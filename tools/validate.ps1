@@ -1,0 +1,172 @@
+﻿<#
+.SYNOPSIS
+  Runs the full ViceFix local & CI validation suite:
+    1. Embedded JS syntax checks (`node --check`) on all 3D phone apps
+    2. JSON validity checks across phone manifests and AC Tech docs
+    3. HD photo resolution check (all 82 Motors + Realty photos must be >= 960x540)
+    4. Strict Luau native/syntax validation (uses VISE validate-luau-scripts.py when RunnerDir available)
+    5. AC Tech zero-secret & zero-personal-path scan across all tracked/source files
+#>
+[CmdletBinding()]
+param(
+  [string]$RunnerDir = $(if ($env:VICEFIX_RUNNER_DIR) { $env:VICEFIX_RUNNER_DIR } elseif ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'larp-more-better\bin' } else { '' })
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$failures = 0
+
+Write-Host "=== [1/5] Phone App Embedded JavaScript Syntax Check ==="
+$jsResult = python -c @"
+import os, re, subprocess, tempfile, sys
+root = r'$RepoRoot'
+apps = [
+    os.path.join(root, 'src', 'phone', 'apps', 'leonida-motors', 'index.html'),
+    os.path.join(root, 'src', 'phone', 'apps', 'leonida-realty', 'index.html'),
+    os.path.join(root, 'src', 'phone', 'apps', 'sunshine-patch', 'index.html'),
+]
+bad = 0
+for p in apps:
+    html = open(p, encoding='utf-8').read()
+    m = re.search(r'<script>(.*)</script>', html, re.S)
+    if not m:
+        print('FAIL: no <script> block in', p); bad += 1; continue
+    tf = tempfile.NamedTemporaryFile(suffix='.js', delete=False, mode='w', encoding='utf-8')
+    tf.write(m.group(1)); tf.close()
+    try:
+        r = subprocess.run(['node', '--check', tf.name], capture_output=True, text=True)
+        if r.returncode != 0:
+            print('FAIL:', p, r.stderr); bad += 1
+        else:
+            print('  OK:', os.path.relpath(p, root))
+    finally:
+        os.unlink(tf.name)
+sys.exit(bad)
+"@
+Write-Host $jsResult
+if ($LASTEXITCODE -ne 0) { $failures++ }
+
+Write-Host "=== [2/5] JSON Manifest & AC Tech Governance Schema Check ==="
+$jsonResult = python -c @"
+import glob, json, os, sys
+root = r'$RepoRoot'
+targets = (
+    glob.glob(os.path.join(root, 'src', 'phone', 'apps', '*', 'app.json')) +
+    glob.glob(os.path.join(root, 'docs', '**', '*.json'), recursive=True)
+)
+bad = 0
+for p in sorted(targets):
+    try:
+        data = json.load(open(p, encoding='utf-8'))
+        print('  OK:', os.path.relpath(p, root))
+    except Exception as e:
+        print('FAIL:', p, e); bad += 1
+sys.exit(bad)
+"@
+Write-Host $jsonResult
+if ($LASTEXITCODE -ne 0) { $failures++ }
+
+Write-Host "=== [3/5] HD Photo Quality Gate (>= 960x540) ==="
+$picResult = python -c @"
+import glob, os, sys
+try:
+    from PIL import Image
+except ImportError:
+    print('  SKIP: Pillow not installed in Python environment')
+    sys.exit(0)
+root = r'$RepoRoot'
+bad = 0
+total = 0
+for app in ('leonida-motors', 'leonida-realty'):
+    fs = sorted(glob.glob(os.path.join(root, 'src', 'phone', 'apps', app, 'pics', '*.jpg')))
+    for f in fs:
+        total += 1
+        w, h = Image.open(f).size
+        if w < 960 or h < 540:
+            print(f'FAIL: low-res photo {os.path.relpath(f, root)} ({w}x{h})')
+            bad += 1
+print(f'  OK: verified {total} HD photos (>= 960x540)')
+sys.exit(bad)
+"@
+Write-Host $picResult
+if ($LASTEXITCODE -ne 0) { $failures++ }
+
+Write-Host "=== [4/5] Strict Luau Script Validation ==="
+$luauFiles = @(Get-ChildItem (Join-Path $RepoRoot 'src\scripts') -Recurse -Filter '*.luau' | Select-Object -ExpandProperty FullName)
+$validator = if ($RunnerDir) { Join-Path $RunnerDir 'tools\validate-luau-scripts.py' } else { '' }
+if ($validator -and (Test-Path $validator)) {
+  # Stage our repo scripts alongside the runner's built-in VISE stdlib (`ui_kit`, `game_ui`, etc.) in a temp dir
+  $tmpStage = Join-Path ([System.IO.Path]::GetTempPath()) ("vicefix-validate-" + [System.Guid]::NewGuid().ToString("N"))
+  try {
+    $tmpScripts = Join-Path $tmpStage 'scripts'
+    $tmpLib     = Join-Path $tmpScripts 'lib'
+    New-Item -ItemType Directory -Force -Path $tmpLib | Out-Null
+    $runnerLib = Join-Path $RunnerDir 'scripts\lib'
+    if (Test-Path $runnerLib) { Copy-Item (Join-Path $runnerLib '*.luau') $tmpLib -Force }
+    Copy-Item (Join-Path $RepoRoot 'src\scripts\*.luau') $tmpScripts -Force
+    Copy-Item (Join-Path $RepoRoot 'src\scripts\lib\*.luau') $tmpLib -Force
+    $targets = @()
+    foreach ($f in (Get-ChildItem (Join-Path $RepoRoot 'src\scripts') -File -Filter '*.luau')) {
+      $targets += (Join-Path $tmpScripts $f.Name)
+    }
+    foreach ($f in (Get-ChildItem (Join-Path $RepoRoot 'src\scripts\lib') -File -Filter '*.luau')) {
+      $targets += (Join-Path $tmpLib $f.Name)
+    }
+    & python $validator --strict @targets
+    if ($LASTEXITCODE -ne 0) { $failures++ }
+  } finally {
+    Remove-Item $tmpStage -Recurse -Force -ErrorAction SilentlyContinue
+  }
+} else {
+  Write-Host "  INFO: VISE validator not present at RunnerDir; running baseline Luau file check ($($luauFiles.Count) files)..."
+  foreach ($lf in $luauFiles) {
+    $txt = Get-Content $lf -Raw
+    if (-not $txt.StartsWith('--!strict')) {
+      Write-Host "FAIL: missing --!strict header in $lf"; $failures++
+    }
+  }
+  if ($failures -eq 0) { Write-Host "  OK: all $($luauFiles.Count) Luau files present with --!strict" }
+}
+
+Write-Host "=== [5/5] AC Tech Secret & Personal-Path Hygiene Scan ==="
+$scanResult = python -c @"
+import os, re, sys
+root = r'$RepoRoot'
+PATTERNS = [
+    (r'ghp_[A-Za-z0-9]{20,}', 'GitHub PAT'),
+    (r'gho_[A-Za-z0-9]{20,}', 'GitHub OAuth token'),
+    (r'sk_[A-Za-z0-9]{20,}', 'API secret key'),
+    (r'AIza[0-9A-Za-z\-_]{35}', 'Google API key'),
+    (r'-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----', 'Private key block'),
+    (r'API Key\.txt', 'Personal API key file path'),
+    (r'C:\\\\Users\\\\[A-Za-z0-9._-]+\\\\AppData\\\\Local\\\\larp', 'Hardcoded local workstation runner path'),
+]
+EXTS = {'.cpp','.hpp','.h','.rs','.luau','.html','.js','.json','.ini','.md','.toml','.txt','.ps1','.py','.yml','.yaml'}
+bad = 0
+checked = 0
+for dirpath, dirnames, filenames in os.walk(root):
+    dirnames[:] = [d for d in dirnames if d not in ('.git', 'build', 'target', 'node_modules')]
+    for fn in filenames:
+        if os.path.splitext(fn)[1].lower() not in EXTS: continue
+        p = os.path.join(dirpath, fn)
+        rel = os.path.relpath(p, root)
+        if rel.replace('\\\\','/') == 'tools/validate.ps1': continue
+        checked += 1
+        txt = open(p, encoding='utf-8', errors='ignore').read()
+        for pat, label in PATTERNS:
+            if re.search(pat, txt):
+                print(f'FAIL: {label} pattern matched in {rel}')
+                bad += 1
+print(f'  OK: scanned {checked} source/doc files — {bad} hygiene hit(s)')
+sys.exit(bad)
+"@
+Write-Host $scanResult
+if ($LASTEXITCODE -ne 0) { $failures++ }
+
+if ($failures -gt 0) {
+  Write-Error "ViceFix validation failed ($failures failing stage(s))."
+  exit 1
+}
+Write-Host "=== ALL VICEFIX VALIDATION GATES PASSED (0 errors) ==="

@@ -1,0 +1,23 @@
+#!/bin/sh
+# ViceFix / AC Tech local pre-commit hygiene guard
+# Blocks accidental commits of API keys, private keys, user saves, or hardcoded workstation paths.
+set -eu
+
+STAGED=$(git diff --cached --name-only --diff-filter=ACM)
+[ -z "$STAGED" ] && exit 0
+
+for f in $STAGED; do
+  case "$f" in
+    *.env|*.env.*|*.key|*.pem|*.age|*.asi|*.dll|*.exe|*.obj|*.pdb|*.log|SARC*|Player~*)
+      echo "[ViceFix pre-commit] BLOCKED forbidden file type: $f" >&2
+      exit 1
+      ;;
+  esac
+done
+
+if git diff --cached -U0 | grep -E '^\+.*(ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|sk_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{35}|BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY|API Key\.txt|C:\\Users\\[A-Za-z0-9._-]+\\AppData\\Local\\larp)' >/dev/null 2>&1; then
+  echo "[ViceFix pre-commit] BLOCKED potential secret or hardcoded personal path in staged diff." >&2
+  exit 1
+fi
+
+exit 0

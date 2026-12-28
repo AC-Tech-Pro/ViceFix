@@ -1,0 +1,487 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Realty</title>
+<style>
+  /* Leonida Realty — Strict Sunshine Alabaster Native Phone Grammar (345x603 CSS px @ 2x DPR) */
+  :root {
+    --bg: #E8E6E2; --card: #F8F7F4; --line: #D3D0CA; --ink: #1A1922; --muted: #6C6973;
+    --navy: #1E1B3A; --sun: #FFB627; --orange: #F47B20; --pink: #E0457B; --teal: #22BFA0;
+    --focus: #F47B20; --radius: 14px;
+    --font: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+    color-scheme: light;
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body { margin: 0; height: auto; min-height: 100%; background: var(--bg); color: var(--ink);
+    font: 400 15px/1.3 var(--font); -webkit-font-smoothing: antialiased; overflow-x: hidden; overflow-y: visible;
+    scrollbar-width: none; user-select: none; }
+  html::-webkit-scrollbar { display: none; }
+  body {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' fill='none' stroke='%23000' stroke-opacity='.035' stroke-width='2'%3E%3Ccircle cx='28' cy='30' r='9'/%3E%3Cpath d='M28 14v-6M28 52v-6M12 30H6M50 30h-6'/%3E%3Cpath d='M86 112V80M86 80c-8-8-20-6-24-2M86 80c8-8 20-6 24-2'/%3E%3C/svg%3E");
+  }
+  [hidden] { display: none !important; }
+  html { scroll-padding-top: 76px; scroll-padding-bottom: 14px; }
+  button, [tabindex] { scroll-margin-top: 76px; scroll-margin-bottom: 14px; }
+  button { all: unset; box-sizing: border-box; cursor: pointer; display: block; width: 100%; }
+
+  /* Sticky Navy Header + 9px Sunset Stripe (identical to Sunshine) */
+  .bar { position: sticky; top: 0; z-index: 5; background: var(--navy); color: #fff; }
+  .bar-in { height: 54px; display: flex; align-items: center; gap: 10px; padding: 0 14px; }
+  .bar .logo { width: 30px; height: 30px; flex: none; display: grid; place-items: center; }
+  .bar .word { flex: 1; min-width: 0; }
+  .bar .name { font-size: 20px; font-weight: 800; letter-spacing: -0.01em; line-height: 22px; }
+  .bar .sub { font-size: 10px; font-weight: 600; letter-spacing: 0.18em; text-transform: uppercase; opacity: .7; }
+  .bar .title { flex: 1; font-size: 18px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pill { background: linear-gradient(90deg, #120F2A, #3A2F7A); border: 1px solid rgba(255,255,255,.18);
+    border-radius: 99px; padding: 4px 12px; font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .stripe { height: 9px; background: linear-gradient(var(--sun) 0 3px, var(--orange) 3px 6px, var(--pink) 6px 9px); }
+
+  main { padding: 6px 12px 20px; }
+  .section { font-size: 17px; font-weight: 700; margin: 14px 4px 8px; display: flex; align-items: center; gap: 6px; }
+  .section .count { font-weight: 500; color: var(--muted); font-size: 14px; }
+  .stack { display: flex; flex-direction: column; gap: 8px; }
+
+  .row { position: relative; display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 10px 14px 10px 10px;
+    background: var(--card); border: 1.5px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+  .row .ic { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; flex: none;
+    background: #E3E1DC; color: var(--navy); }
+  .row .ic.sun { background: linear-gradient(160deg, var(--sun), var(--orange)); color: #fff; }
+  .row .ic.teal { background: var(--teal); color: #fff; }
+  .row .ic.navy { background: var(--navy); color: var(--sun); }
+  .row .ic.pink { background: var(--pink); color: #fff; }
+  .row .tx { flex: 1; min-width: 0; }
+  .row .t { font-size: 16px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .d { font-size: 13.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+  .row .chev { color: var(--muted); flex: none; }
+  .row.static { border-style: dashed; background: transparent; }
+
+  .chip { flex: none; font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 99px; color: #fff; background: var(--muted); }
+  .chip.owned { background: var(--teal); }
+  .chip.active { background: var(--orange); }
+  .chip.price { background: var(--navy); }
+
+  /* Single Sunshine orange focus ring */
+  .pk-focus { outline: 3px solid var(--focus); outline-offset: 1px; }
+  .row.pk-focus, .listing.pk-focus, .btn.pk-focus { border-color: transparent; }
+
+  /* Listing Cards with crisp 960x540 HD Photos */
+  .listing { display: block; background: var(--card); border: 1.5px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+  .listing .pic { width: 100%; height: 136px; object-fit: cover; display: block; background: #2A2650; }
+  .banner { text-align: center; font-weight: 800; font-size: 14px; padding: 4px 0; color: #10302A; background: var(--teal); }
+  .banner.sale { background: var(--sun); color: #3A2400; }
+  .listing .body { padding: 11px 14px 13px; }
+  .listing .big { font-size: 18px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .listing .meta { font-size: 13.5px; color: var(--muted); margin-top: 2px; }
+  .price { font-size: 20px; font-weight: 800; color: var(--pink); font-variant-numeric: tabular-nums; margin-top: 4px; }
+
+  /* Detail Page */
+  .hero-img { width: 100%; height: 174px; object-fit: cover; border-radius: var(--radius); display: block; background: #2A2650; }
+  .h1 { font-size: 23px; font-weight: 800; margin: 12px 4px 0; line-height: 1.15; }
+  .h1 + .d { margin: 2px 4px 0; color: var(--muted); font-size: 14px; }
+  .facts { margin-top: 12px; }
+  .facts .line { display: flex; gap: 10px; align-items: center; padding: 10px 4px; border-top: 1px solid var(--line); font-size: 14.5px; }
+  .facts .line:last-child { border-bottom: 1px solid var(--line); }
+  .facts .v { margin-left: auto; font-weight: 700; text-align: right; }
+  .fine { font-size: 12.5px; line-height: 17px; color: var(--muted); margin: 10px 4px 0; }
+  .gap { height: 12px; }
+
+  .btn { text-align: center; font-weight: 700; font-size: 15.5px; padding: 12px 14px; border-radius: 99px; background: var(--navy); color: #fff; }
+  .btn.ghost { background: transparent; color: var(--ink); border: 1.5px solid var(--line); }
+  .btn.danger { background: transparent; color: #C62D3A; border: 1.5px solid #E3B3B8; }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+  .closed { text-align: center; padding: 60px 20px; }
+  .closed .h1 { margin: 8px 0 0; }
+  .closed .d { color: var(--muted); margin-top: 6px; }
+
+  dialog.sheet { margin: auto 0 0; width: 100%; max-width: none; border: 0; padding: 18px 16px 16px;
+    border-radius: 20px 20px 0 0; background: var(--card); color: var(--ink); box-shadow: 0 -10px 30px rgba(0,0,0,.25); }
+  dialog.sheet::backdrop { background: rgba(15, 12, 35, .55); }
+  .sheet .k { font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--orange); }
+  .sheet .t { font-size: 20px; font-weight: 800; margin-top: 2px; }
+  .sheet .d { font-size: 14px; color: var(--muted); margin-top: 6px; }
+  .sheet .amount { font-size: 28px; font-weight: 800; margin-top: 10px; font-variant-numeric: tabular-nums; }
+  .sheet .bal { font-size: 13px; color: var(--muted); }
+  .sheet .pair { margin-top: 14px; }
+
+  .toast { position: fixed; left: 12px; right: 12px; bottom: 14px; z-index: 9; background: var(--navy); color: #fff;
+    border-radius: 14px; padding: 11px 14px; font-size: 14px; font-weight: 600; box-shadow: 0 8px 24px rgba(0,0,0,.3); }
+  .toast.bad { background: #8E1F2C; }
+  .about { text-align: center; font-size: 12px; color: var(--muted); margin-top: 18px; }
+</style>
+</head>
+<body>
+
+<header class="bar">
+  <div class="bar-in">
+    <span class="logo">
+      <svg viewBox="0 0 32 32" width="28" height="28"><circle cx="16" cy="16" r="15" fill="#FFB627"/><path d="M8 17l8-7 8 7v8H8z" fill="#1E1B3A"/><rect x="14" y="19" width="4" height="6" fill="#FFB627"/></svg>
+    </span>
+    <div class="word" id="bar-word"><div class="name">Realty</div><div class="sub">Leonida Estates &amp; Stays</div></div>
+    <div class="title" id="bar-title" hidden></div>
+    <span class="pill" id="bank" hidden></span>
+  </div>
+  <div class="stripe"></div>
+</header>
+
+<main>
+  <section class="screen closed" id="s-closed" hidden>
+    <div class="h1">Offline</div>
+    <div class="d">Load into Leonida free roam to browse listings.</div>
+  </section>
+
+  <!-- Clean Sunshine-style Home -->
+  <section class="screen" id="s-home" hidden>
+    <div class="section">Browse Leonida</div>
+    <div class="stack">
+      <button class="row" id="to-homes"><span class="ic sun">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg></span>
+        <div class="tx"><div class="t">Homes &amp; Mansions</div><div class="d" id="homes-d">18 walk-in residences with garage, bed &amp; kitchen</div></div>
+        <span class="chev">›</span></button>
+      <button class="row" id="to-storage"><span class="ic teal">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M20 6h-8l-2-2H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2z"/></svg></span>
+        <div class="tx"><div class="t">Marinas, Hangars &amp; Garages</div><div class="d" id="storage-d">Slips, airfields &amp; private collector vaults</div></div>
+        <span class="chev">›</span></button>
+      <button class="row" id="to-hotels"><span class="ic pink">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M7 13c1.66 0 3-1.34 3-3S8.66 7 7 7s-3 1.34-3 3 1.34 3 3 3zm12-6h-8v7H3V5H1v15h2v-3h18v3h2v-9c0-2.21-1.79-4-4-4z"/></svg></span>
+        <div class="tx"><div class="t">Walk-In Hotels &amp; Motels</div><div class="d" id="hotels-d">Book real rooms with bed &amp; room service food</div></div>
+        <span class="chev">›</span></button>
+      <button class="row" id="to-enc"><span class="ic navy">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M4.5 9.5a2.5 2.5 0 1 1 5 0 2.5 2.5 0 0 1-5 0zm10 0a2.5 2.5 0 1 1 5 0 2.5 2.5 0 0 1-5 0zM9 5a2 2 0 1 1 6 0 2 2 0 0 1-6 0zm-3 11c0-2.5 3-4.5 6-4.5s6 2 6 4.5c0 1.6-1.5 3-3 3H9c-1.5 0-3-1.4-3-3z"/></svg></span>
+        <div class="tx"><div class="t">Yard Animal Enclosures</div><div class="d" id="enc-d">Habitats for panthers, tigers, gators &amp; horses</div></div>
+        <span class="chev">›</span></button>
+    </div>
+
+    <div class="section" id="stays-hdr" hidden>Active Stays</div>
+    <div class="stack" id="active-stays"></div>
+
+    <div class="about">Leonida Realty Group · Vice City, FL</div>
+  </section>
+
+  <!-- Listings: Homes / Storage / Hotels / Enclosures -->
+  <section class="screen" id="s-list" hidden>
+    <div class="gap"></div>
+    <div class="stack" id="list-box"></div>
+  </section>
+
+  <!-- Single Item Detail -->
+  <section class="screen" id="s-detail" hidden>
+    <div class="gap"></div>
+    <img class="hero-img" id="det-img" alt="" hidden>
+    <div class="h1" id="det-title"></div>
+    <div class="d" id="det-sub"></div>
+    <div class="facts" id="det-facts"></div>
+    <div class="fine" id="det-desc"></div>
+    <div class="gap"></div>
+    <div class="stack" id="det-actions"></div>
+  </section>
+</main>
+
+<dialog class="sheet" id="sheet">
+  <div class="k" id="sh-k"></div>
+  <div class="t" id="sh-t"></div>
+  <div class="d" id="sh-d"></div>
+  <div class="amount" id="sh-amount"></div>
+  <div class="bal" id="sh-bal"></div>
+  <div class="pair">
+    <button class="btn ghost" id="sh-no">Cancel</button>
+    <button class="btn" id="sh-yes">Confirm</button>
+  </div>
+</dialog>
+<div class="toast" id="toast" hidden></div>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const dollars = (n) => '$' + Number(n || 0).toLocaleString('en-US');
+  const show = (el, on) => { if (el.hidden === !!on) el.hidden = !on; };
+  const setText = (el, t) => { t = t == null ? '' : String(t); if (el.textContent !== t) el.textContent = t; };
+  const list = (x) => Array.isArray(x) ? x : (x && typeof x === 'object' ? Object.values(x) : []);
+  function distStr(st, x, y) {
+    if (st == null || st.px == null || st.py == null || x == null || y == null) return '—';
+    const m = Math.hypot(x - st.px, y - st.py);
+    const mi = m / 1609.344;
+    return mi < 0.1 ? `${Math.round((m * 3.28084) / 10) * 10} ft` : `${mi.toFixed(mi < 10 ? 1 : 0)} mi`;
+  }
+
+  let last = null;
+  let lastSig = '';
+  let focused = null;
+  let sheetDone = null;
+
+  function route() {
+    const h = (location.hash || '#home').slice(1);
+    const [name, id] = h.split('/');
+    return { name: name || 'home', id: id || '' };
+  }
+  function go(to) { location.hash = '#' + to; }
+
+  document.addEventListener('focusin', (e) => {
+    if (focused) focused.classList.remove('pk-focus');
+    focused = e.target;
+    if (focused && focused.classList) focused.classList.add('pk-focus');
+  });
+
+  function confirmSheet({ k, t, d, amount, yes, danger }) {
+    setText($('sh-k'), k); setText($('sh-t'), t); setText($('sh-d'), d);
+    setText($('sh-amount'), amount != null ? dollars(amount) : ''); show($('sh-amount'), amount != null);
+    const bal = last ? (last.bank || 0) : 0;
+    setText($('sh-bal'), amount != null ? (bal >= amount ? `BuckMe ${dollars(bal)} · after ${dollars(bal - amount)}` : `BuckMe ${dollars(bal)} · not enough`) : '');
+    setText($('sh-yes'), yes || 'Confirm');
+    $('sh-yes').style.background = danger ? '#C62D3A' : '';
+    return new Promise((resolve) => {
+      const btn = danger ? $('sh-no') : $('sh-yes');
+      sheetDone = (ok) => { sheetDone = null; btn.removeAttribute('autofocus'); $('sheet').close(); resolve(ok); };
+      btn.setAttribute('autofocus', '');
+      $('sheet').showModal();
+    });
+  }
+  $('sh-yes').addEventListener('click', () => sheetDone && sheetDone(true));
+  $('sh-no').addEventListener('click', () => sheetDone && sheetDone(false));
+  $('sheet').addEventListener('close', () => sheetDone && sheetDone(false));
+
+  let toastT = null;
+  function toast(text, bad) {
+    setText($('toast'), text); $('toast').classList.toggle('bad', !!bad); show($('toast'), true);
+    clearTimeout(toastT); toastT = setTimeout(() => show($('toast'), false), 3200);
+  }
+
+  async function call(fn, ...args) { return phone.call(fn, ...args); }
+
+  function unpack(s) {
+    if (!s) return null;
+    if (s.packed) {
+      for (const k of ['props', 'facilities', 'hotels', 'enclosures']) {
+        const v = s[k];
+        if (typeof v === 'string') s[k] = JSON.parse(v);
+        else if (v && typeof v === 'object') s[k] = JSON.parse(list(v).join(''));
+      }
+    }
+    s.props = list(s.props); s.facilities = list(s.facilities);
+    s.hotels = list(s.hotels); s.enclosures = list(s.enclosures);
+    return s;
+  }
+
+  function addFact(box, label, val) {
+    const l = document.createElement('div'); l.className = 'line';
+    l.append(label);
+    const v = document.createElement('span'); v.className = 'v'; v.textContent = val;
+    l.append(v); box.append(l);
+  }
+
+  function makeBtn(label, cls, fn) {
+    const b = document.createElement('button');
+    b.className = 'btn' + (cls ? ' ' + cls : '');
+    b.textContent = label;
+    b.addEventListener('click', fn);
+    return b;
+  }
+
+  function render(force) {
+    const s = last;
+    const r = route();
+    const sig = !s ? 'closed' : `${r.name}/${r.id}|${s.bank}|${s.props.length}|${s.facilities.filter(f=>f.owned).length}|${s.hotels.map(h=>h.nights).join(',')}|${s.enclosures.filter(e=>e.built).length}`;
+    if (!force && sig === lastSig) return;
+    lastSig = sig;
+
+    for (const sc of document.querySelectorAll('.screen')) show(sc, false);
+    if (!s) {
+      show($('bank'), false); show($('bar-word'), true); show($('bar-title'), false);
+      show($('s-closed'), true);
+      return;
+    }
+
+    setText($('bank'), dollars(s.bank)); show($('bank'), true);
+    const isHome = r.name === 'home';
+    show($('bar-word'), isHome); show($('bar-title'), !isHome);
+
+    if (isHome) {
+      show($('s-home'), true);
+      const ownedFacs = s.facilities.filter((f) => f.owned).length;
+      const activeHots = s.hotels.filter((h) => (h.nights || 0) > 0);
+      const builtEncs = s.enclosures.filter((e) => e.built).length;
+      setText($('homes-d'), `${s.props.length} walk-in residences · garage, bed & kitchen`);
+      setText($('storage-d'), `${ownedFacs} of ${s.facilities.length} owned · marinas, hangars & vaults`);
+      setText($('hotels-d'), activeHots.length ? `${activeHots.length} active stay · ${s.hotels.length} locations` : `${s.hotels.length} walk-in hotels & motels`);
+      setText($('enc-d'), `${builtEncs} of ${s.enclosures.length} yard habitats built`);
+
+      show($('stays-hdr'), activeHots.length > 0);
+      const sb = $('active-stays'); sb.textContent = '';
+      for (const h of activeHots) {
+        const el = document.createElement('button'); el.className = 'row';
+        el.innerHTML = `<span class="ic pink">★</span><div class="tx"><div class="t"></div><div class="d"></div></div><span class="chip active"></span>`;
+        setText(el.querySelector('.t'), h.name);
+        setText(el.querySelector('.d'), h.area);
+        setText(el.querySelector('.chip'), `${h.nights}d left`);
+        el.addEventListener('click', () => go('hotel/' + h.id));
+        sb.append(el);
+      }
+      return;
+    }
+
+    if (r.name === 'homes' || r.name === 'storage' || r.name === 'hotels' || r.name === 'enc') {
+      show($('s-list'), true);
+      setText($('bar-title'), { homes: 'Homes & Mansions', storage: 'Storage & Marinas', hotels: 'Hotels & Motels', enc: 'Yard Enclosures' }[r.name]);
+      const box = $('list-box'); box.textContent = '';
+
+      if (r.name === 'homes') {
+        for (const p of s.props) {
+          const card = document.createElement('button'); card.className = 'listing';
+          card.innerHTML = `<img class="pic" src="pics/realty_${p.tile}.jpg" alt=""><div class="banner sale">For Sale</div><div class="body"><div class="big"></div><div class="meta"></div><div class="price"></div></div>`;
+          setText(card.querySelector('.big'), p.name);
+          setText(card.querySelector('.meta'), `${p.area} · ${distStr(s, p.x, p.y)}`);
+          setText(card.querySelector('.price'), dollars(p.price));
+          card.addEventListener('click', () => go('prop/' + p.id));
+          box.append(card);
+        }
+      } else if (r.name === 'storage') {
+        for (const f of s.facilities) {
+          const card = document.createElement('button'); card.className = 'listing';
+          card.innerHTML = `<img class="pic" src="pics/realty_${f.tile}.jpg" alt=""><div class="banner ${f.owned ? '' : 'sale'}">${f.owned ? 'Owned' : 'For Sale'}</div><div class="body"><div class="big"></div><div class="meta"></div><div class="price"></div></div>`;
+          setText(card.querySelector('.big'), f.name);
+          setText(card.querySelector('.meta'), `${f.area} · ${f.slots} slots · ${distStr(s, f.x, f.y)}`);
+          setText(card.querySelector('.price'), f.owned ? `${f.used} / ${f.slots} occupied` : dollars(f.price));
+          card.addEventListener('click', () => go('fac/' + f.id));
+          box.append(card);
+        }
+      } else if (r.name === 'hotels') {
+        for (const h of s.hotels) {
+          const el = document.createElement('button'); el.className = 'row';
+          el.innerHTML = `<span class="ic ${h.nights > 0 ? 'teal' : 'sun'}">H</span><div class="tx"><div class="t"></div><div class="d"></div></div><span class="chip ${h.nights > 0 ? 'owned' : 'price'}"></span>`;
+          setText(el.querySelector('.t'), h.name);
+          setText(el.querySelector('.d'), `${h.area} · ${distStr(s, h.x, h.y)}`);
+          setText(el.querySelector('.chip'), h.nights > 0 ? `${h.nights}d active` : `${dollars(h.rate)}/d`);
+          el.addEventListener('click', () => go('hotel/' + h.id));
+          box.append(el);
+        }
+      } else {
+        for (const e of s.enclosures) {
+          const el = document.createElement('button'); el.className = 'row';
+          el.innerHTML = `<span class="ic ${e.built ? 'teal' : 'navy'}">P</span><div class="tx"><div class="t"></div><div class="d"></div></div><span class="chip ${e.built ? 'owned' : 'price'}"></span>`;
+          setText(el.querySelector('.t'), e.name);
+          setText(el.querySelector('.d'), e.desc);
+          setText(el.querySelector('.chip'), e.built ? 'Built' : dollars(e.price));
+          el.addEventListener('click', () => go('encdetail/' + e.id));
+          box.append(el);
+        }
+      }
+      return;
+    }
+
+    // Detail views
+    show($('s-detail'), true);
+    const facts = $('det-facts'); facts.textContent = '';
+    const acts = $('det-actions'); acts.textContent = '';
+
+    if (r.name === 'prop') {
+      const p = s.props.find((x) => x.id === r.id);
+      if (!p) { go('homes'); return; }
+      setText($('bar-title'), p.name);
+      $('det-img').src = `pics/realty_${p.tile}.jpg`; show($('det-img'), true);
+      setText($('det-title'), p.name); setText($('det-sub'), `${p.area} · ${p.kind_label}`);
+      addFact(facts, 'List price', dollars(p.price));
+      addFact(facts, 'Distance', distStr(s, p.x, p.y));
+      addFact(facts, 'Safehouse features', 'Garage, bed & kitchen');
+      addFact(facts, 'Yard enclosures', p.has_yard ? 'Eligible' : 'Indoor pets only');
+      setText($('det-desc'), `${p.desc} Visit the For Sale sign on site to close the deed.`);
+      acts.append(makeBtn('Set GPS to Property', '', async () => {
+        try { last = unpack(await call('realty.gps_coord', p.x, p.y)); toast(`GPS set to ${p.name}.`); } catch (e) { toast(String(e), true); }
+      }));
+    } else if (r.name === 'fac') {
+      const f = s.facilities.find((x) => x.id === r.id);
+      if (!f) { go('storage'); return; }
+      setText($('bar-title'), f.name);
+      $('det-img').src = `pics/realty_${f.tile}.jpg`; show($('det-img'), true);
+      setText($('det-title'), f.name); setText($('det-sub'), `${f.area} · ${f.kind_label}`);
+      addFact(facts, 'Status', f.owned ? 'Owned' : 'For Sale');
+      addFact(facts, 'Price', dollars(f.price));
+      addFact(facts, 'Capacity', `${f.used} / ${f.slots} slots`);
+      addFact(facts, 'Distance', distStr(s, f.x, f.y));
+      setText($('det-desc'), f.desc);
+      if (!f.owned) {
+        acts.append(makeBtn(`Buy · ${dollars(f.price)}`, '', async () => {
+          const ok = await confirmSheet({ k: 'Leonida Realty', t: `Buy ${f.name}?`, d: `Adds ${f.slots} physical vehicle slots on your map.`, amount: f.price, yes: 'Pay & Buy' });
+          if (!ok) return;
+          try { last = unpack(await call('realty.buy_facility', f.id)); toast(`Purchased ${f.name}.`); render(true); } catch (e) { toast(String(e), true); }
+        }));
+      }
+      acts.append(makeBtn('Set GPS', 'ghost', async () => {
+        try { last = unpack(await call('realty.gps_coord', f.x, f.y)); toast(`GPS set to ${f.name}.`); } catch (e) { toast(String(e), true); }
+      }));
+    } else if (r.name === 'hotel') {
+      const h = s.hotels.find((x) => x.id === r.id);
+      if (!h) { go('hotels'); return; }
+      setText($('bar-title'), h.name);
+      show($('det-img'), false);
+      setText($('det-title'), h.name); setText($('det-sub'), `${h.area} · Front Desk: ${h.npc_name}`);
+      addFact(facts, 'Daily rate', `${dollars(h.rate)} / day`);
+      addFact(facts, 'Status', h.nights > 0 ? `Checked in (${h.nights}d left)` : 'Available');
+      addFact(facts, 'Distance', distStr(s, h.x, h.y));
+      setText($('det-desc'), `${h.amenities}. Renting unlocks your physical walk-in room door for the full duration.`);
+      for (const n of [1, 3, 7]) {
+        const cost = Math.round(h.rate * n * (n >= 7 ? 0.85 : 1));
+        acts.append(makeBtn(`${h.nights > 0 ? 'Extend' : 'Book'} ${n} Day${n > 1 ? 's' : ''} · ${dollars(cost)}`, n === 1 ? '' : 'ghost', async () => {
+          const ok = await confirmSheet({ k: h.name, t: `Reserve ${n} day${n > 1 ? 's' : ''}?`, d: 'Unlocks your physical room door with bed and buyable minibar food.', amount: cost, yes: 'Pay & Reserve' });
+          if (!ok) return;
+          try { last = unpack(await call('realty.book_hotel', h.id, n)); toast(`Booked ${n}d at ${h.name}. GPS set!`); render(true); } catch (e) { toast(String(e), true); }
+        }));
+      }
+      acts.append(makeBtn('Set GPS to Front Desk', 'ghost', async () => {
+        try { last = unpack(await call('realty.gps_coord', h.x, h.y)); toast(`GPS set to ${h.name}.`); } catch (e) { toast(String(e), true); }
+      }));
+      if (h.nights > 0) {
+        acts.append(makeBtn('Check Out Early', 'danger', async () => {
+          const ok = await confirmSheet({ k: h.name, t: 'Return room key?', d: 'Ends your active stay immediately.', yes: 'Check Out', danger: true });
+          if (!ok) return;
+          try { last = unpack(await call('realty.checkout_hotel', h.id)); toast('Checked out.'); render(true); } catch (e) { toast(String(e), true); }
+        }));
+      }
+    } else if (r.name === 'encdetail') {
+      const e = s.enclosures.find((x) => x.id === r.id);
+      if (!e) { go('enc'); return; }
+      setText($('bar-title'), e.name);
+      show($('det-img'), false);
+      setText($('det-title'), e.name); setText($('det-sub'), 'Physical Residence Yard Upgrade');
+      addFact(facts, 'Status', e.built ? 'Built' : 'Available');
+      addFact(facts, 'Build cost', dollars(e.price));
+      setText($('det-desc'), e.desc);
+      if (!e.built) {
+        acts.append(makeBtn(`Build Habitat · ${dollars(e.price)}`, '', async () => {
+          const ok = await confirmSheet({ k: 'Yard Construction', t: `Build ${e.name}?`, d: 'Constructs physical fencing, shelter & feed bowls at your residence.', amount: e.price, yes: 'Pay & Build' });
+          if (!ok) return;
+          try { last = unpack(await call('realty.build_enclosure', e.id)); toast(`Built ${e.name}!`); render(true); } catch (err) { toast(String(err), true); }
+        }));
+      }
+    }
+  }
+
+  $('to-homes').addEventListener('click', () => go('homes'));
+  $('to-storage').addEventListener('click', () => go('storage'));
+  $('to-hotels').addEventListener('click', () => go('hotels'));
+  $('to-enc').addEventListener('click', () => go('enc'));
+  window.addEventListener('hashchange', () => { scrollTo(0, 0); render(true); });
+
+  // Silky Sunshine right-stick scrolling
+  const STICK_PX_S = 700;
+  let stickWant = 0, stickNow = 0, stickAt = 0, stickRaf = 0, stickLast = 0;
+  function stickFrame(t) {
+    const dt = Math.min(0.05, (t - (stickLast || t)) / 1000);
+    stickLast = t;
+    if (performance.now() - stickAt > 300) stickWant = 0;
+    stickNow += (stickWant - stickNow) * Math.min(1, dt * 12);
+    if (Math.abs(stickNow) < 0.01 && stickWant === 0) { stickNow = 0; stickRaf = 0; stickLast = 0; return; }
+    scrollBy(0, stickNow * STICK_PX_S * dt);
+    stickRaf = requestAnimationFrame(stickFrame);
+  }
+  phone.on('leonida.stick', (v) => {
+    if (typeof v !== 'number') return;
+    stickWant = Math.max(-1, Math.min(1, v)); stickAt = performance.now();
+    if (!stickRaf) stickRaf = requestAnimationFrame(stickFrame);
+  });
+
+  const poll = () => call('realty.status').then((s) => { last = unpack(s); render(false); }, () => { last = null; render(false); });
+  setInterval(poll, 1800);
+  poll();
+</script>
+</body>
+</html>

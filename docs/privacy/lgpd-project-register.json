@@ -1,0 +1,117 @@
+{
+  "$schema": "https://ac-tech.dev/schemas/lgpd-project-register.schema.json",
+  "schema_version": "0.1",
+  "status": "draft",
+  "updated_at": "2026-12-28",
+  "owner_approval": "pending",
+  "product": {
+    "name": "ViceFix",
+    "app_id": "vicefix",
+    "release_stage": "pre-production"
+  },
+  "roles": {
+    "controller": "AC Tech",
+    "operator_status": "controller_by_default",
+    "encarregado_dpo": "Moacir Bilhar Costa Junior",
+    "incident_notification_approver": "AC Tech owner authority through AC-Tech-Pro-Oficial",
+    "legal_privacy_review_owner": "AC Tech owner authority until dedicated counsel or privacy owner is appointed",
+    "public_privacy_contact": "contact@ac-tech.dev",
+    "support_contact": "contact@ac-tech.dev"
+  },
+  "data_subjects": [
+    "None in current offline single-player mod release (no personal data collected or transmitted)"
+  ],
+  "processing_activities": [
+    {
+      "id": "PA-VICEFIX-001",
+      "purpose": "Local offline storage of non-personal GTA VI gameplay settings and mod progression (owned in-game vehicles, hotel stay timers, safehouse parking bays, companion stats).",
+      "feature_or_workflow": "Single-player ViceFix runtime persistence",
+      "data_subject_categories": [
+        "local_offline_player_device_only"
+      ],
+      "personal_data_categories": [],
+      "sensitive_personal_data_categories": [],
+      "legal_basis": "not_applicable_no_personal_data_processed_by_controller",
+      "sensitive_data_legal_basis": "not_applicable",
+      "source_of_data": "In-game gameplay actions generated locally on user device",
+      "storage_locations": [
+        "User local filesystem only (%LOCALAPPDATA%/larp-more-better/bin/scripts/.data/ and plugins/*.ini)"
+      ],
+      "access_roles": [
+        "Local device user only"
+      ],
+      "recipients_or_subprocessors": [],
+      "international_transfer": "not_applicable",
+      "retention_rule": "Controlled entirely by the local user; persists until deleted or uninstalled by the user.",
+      "deletion_trigger": "User deletes local mod folder or .data JSON files.",
+      "security_controls": [
+        "Zero telemetry and zero outbound network calls",
+        "Pre-commit and CI secret/path scanners (.githooks/pre-commit, tools/validate.ps1)"
+      ],
+      "rights_request_path": "contact@ac-tech.dev (for public repo/community inquiries; local mod data is fully self-controlled on the user's PC)",
+      "automated_decision_or_profiling": "none_declared",
+      "ripd_required": "not_required_for_offline_single_player_required_before_sixm_multiplayer",
+      "owner_review": "pending"
+    }
+  ],
+  "rights_requests": {
+    "confirmation": "contact@ac-tech.dev",
+    "access": "User directly holds 100% of local JSON/INI files on their own machine; inquiries via contact@ac-tech.dev.",
+    "correction": "Editable live in-game via Pause > Mods or directly in local INI/JSON files.",
+    "deletion_or_anonymization": "Delete local scripts/.data/*.json and plugins/*.ini files.",
+    "portability": "Standard plaintext JSON and INI formats stored locally.",
+    "sharing_information": "Zero sharing — offline single-player software makes no external data transmissions.",
+    "consent_revocation": "Uninstall ViceFix files locally at any time.",
+    "dpo_escalation": "Moacir Bilhar Costa Junior via contact@ac-tech.dev"
+  },
+  "retention": [
+    {
+      "category": "Local single-player mod settings and game state",
+      "retention": "Indefinite on user's local PC until removed by the user; AC Tech receives zero copies."
+    }
+  ],
+  "database_placement_decisions": [
+    {
+      "workflow": "Single-player ViceFix mod state and configuration",
+      "local_database_viable": "yes",
+      "firebase_or_provider_required": "no",
+      "reason_local_is_insufficient": "Not applicable for single-player. Future SixM custom multiplayer server and optional donation portal will undergo a separate provider, database, and LGPD review before launch.",
+      "privacy_security_evidence": "docs/security/data-protection-plan.md"
+    }
+  ],
+  "international_transfers": [],
+  "ripd": {
+    "required": "not_applicable",
+    "reason": "Current v1.0 single-player mod processes zero personal data on AC Tech servers. A full RIPD/LGPD review is mandatory before launching any SixM multiplayer server or accepting donations.",
+    "artifact": "docs/security/data-protection-plan.md",
+    "owner_review": "pending"
+  },
+  "incident_response": {
+    "intake_channel": "contact@ac-tech.dev",
+    "triage_owner": "AC Tech engineering owners",
+    "dpo": "Moacir Bilhar Costa Junior",
+    "approver": "AC Tech owner authority through AC-Tech-Pro-Oficial",
+    "anpd_deadline_business_days": 3,
+    "data_subject_deadline_business_days": 3,
+    "staged_communication_allowed": true,
+    "evidence_location": "Protected AC Tech administrative incident records (no personal payload in this repository)",
+    "complement_deadline_business_days": 20,
+    "operator_notice_policy": "Operators must inform the controller without unjustified delay."
+  },
+  "providers": [],
+  "release_gates": {
+    "controller_operator_mapping_complete": true,
+    "ropa_processing_activities_complete": true,
+    "legal_basis_defined_for_every_activity": true,
+    "retention_and_deletion_defined_for_every_data_category": true,
+    "data_subject_rights_path_defined": true,
+    "incident_response_owner_and_deadlines_defined": true,
+    "international_transfer_assessment_complete_or_not_applicable": true,
+    "ripd_decision_complete_for_every_activity": true,
+    "sensitive_personal_data_art11_basis_defined_when_present": true,
+    "privacy_register_owner_reviewed": false
+  },
+  "exceptions": [
+    "Offline single-player v1.0 release stores zero data outside the player's local machine; SixM server and donation workflows remain pre-launch and blocked until owner/DPO review."
+  ]
+}

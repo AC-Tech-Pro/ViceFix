@@ -1,0 +1,350 @@
+--!strict
+-- Leonida Rich Multi-Beat NPC Dialogue, Stories & Context Reactions (`scripts/lib/leonida_dialogue.luau`)
+--
+-- Gives every dealership broker, hotel receptionist, and animal handler across Leonida deep,
+-- multi-beat rotating stories, local Vice City / Keys / Port Gellhorn lore, and dynamic
+-- reactions to time of day, weather, owned properties/vehicles/pets, and active hotel stays.
+
+local Dialogue = {}
+
+export type StoryBeat = {
+	line_id: string, -- "greet" | "buy" | "rent" | "adopt" | "test" | "gps" | "bye"
+	text: string,
+	dur_ms: number?,
+}
+
+export type DialogueContext = {
+	hour: number?,
+	raining: boolean?,
+	owned_cars: number?,
+	owned_boats: number?,
+	owned_air: number?,
+	owned_pets: number?,
+	active_pet_name: string?,
+	hotel_nights: number?,
+}
+
+-- Rotation cursor per NPC so consecutive conversations NEVER repeat back-to-back!
+local last_idx: { [string]: number } = {}
+
+local STORIES: { [string]: { { StoryBeat } } } = {
+	-- -----------------------------------------------------------------------
+	-- HOTELS & MOTELS
+	-- -----------------------------------------------------------------------
+	y_hotel = {
+		{
+			{ line_id = "greet", text = "Welcome back to the Y Hotel. Floor seven just came out of a private renovation — ocean breeze hits the balcony around five every afternoon." },
+			{ line_id = "test", text = "Half the record executives on Ocean Beach try to book Suite 701 for the month, but management keeps it open for guests who know how to stay discreet." },
+			{ line_id = "bye", text = "Take either lobby elevator straight up to the seventh floor whenever you hold a keycard — minibar's stocked fresh daily." },
+		},
+		{
+			{ line_id = "greet", text = "Quiet night down on Ocean Drive compared to last weekend. A yacht broker threw his keys off the rooftop pool deck after losing a high-stakes hand." },
+			{ line_id = "test", text = "Security fished them out of a palm planter at three in the morning. That's Ocean Beach for you — everyone wants the skyline until the tab arrives." },
+			{ line_id = "bye", text = "Let me know if you need Suite 701 unlocked or extended. Fresh espresso and cold champagne are waiting upstairs." },
+		},
+		{
+			{ line_id = "greet", text = "The elevators here are original Art Deco brass under the modern panels — you can still feel the old Vice City glamour in the corridors." },
+			{ line_id = "test", text = "Before the resort buyout, boxers and smugglers used to trade suitcases in the seventh-floor stairwell. Nowadays it's mostly tech founders and diplomats." },
+		},
+		{
+			{ line_id = "greet", text = "If you're staying with us, don't bother fighting beach traffic for dinner. The in-suite minibar carries local Cuban espresso and grilled steaks straight from our kitchen." },
+			{ line_id = "bye", text = "Your keycard stays active on the door lock for every day on your reservation — walk right in anytime." },
+		},
+	},
+	sweetbay_inn = {
+		{
+			{ line_id = "greet", text = "Capri moves at half the speed of Vice City, and honestly that's why folks drive all the way across the state to sleep here." },
+			{ line_id = "test", text = "You can hear the shrimp boats throttle down in the bay right before sunrise. Beats sirens and supercar exhaust on Ocean Drive any day." },
+		},
+		{
+			{ line_id = "greet", text = "My uncle built the east wing back in ninety-four with storm shutters thick enough to shrug off a Category Four hurricane." },
+			{ line_id = "test", text = "Most guests just use us as a staging stop before heading up to Port Gellhorn or down toward the Keys. Door lock clears automatically once you check in." },
+		},
+		{
+			{ line_id = "greet", text = "Pet Pep Vet right down the road sends half our weekend guests over — folks adopt a Shepherd in Capri and realize they're too tired to drive back to Vice City." },
+			{ line_id = "bye", text = "Room fridge is stocked with cold beer and deli sandwiches if you get hungry late." },
+		},
+	},
+	sunlite_motel = {
+		{
+			{ line_id = "greet", text = "Sunlite's been standing on South Ocean Beach since the neon sign actually hummed loud enough to keep the pelicans awake." },
+			{ line_id = "test", text = "Big glass towers went up three blocks north, offered the owner four million for the corner lot, and he laughed them straight off the porch." },
+			{ line_id = "bye", text = "We don't ask for ID copies or credit holds here, honey. Pay for your nights, walk right into your room, lock the deadbolt." },
+		},
+		{
+			{ line_id = "greet", text = "Last Tuesday a guy rolled into the lot on a jet ski trailer with zero bumper left on his pickup and paid cash for a whole week." },
+			{ line_id = "test", text = "Didn't come out for two days except to raid the vending machine. That's the kind of peace and quiet you can't buy at a luxury resort." },
+		},
+		{
+			{ line_id = "greet", text = "AC blows ice cold and the mattresses were swapped out last month — don't let the retro stucco fool you." },
+			{ line_id = "bye", text = "Grab a room whenever you need to lay low near the beach." },
+		},
+	},
+	velvet_palm_motel = {
+		{
+			{ line_id = "greet", text = "Velvet Palm sits right between the Tequesta high-rises and the old Crosstown warehouses — five minutes from anywhere, yet nobody ever thinks to look here." },
+			{ line_id = "test", text = "Couriers, private eyes, mechanics off the night shift — everyone passes through these doors sooner or later." },
+		},
+		{
+			{ line_id = "greet", text = "Used to have a jazz lounge next door back in the eighties. Folks say you can still find old poker chips wedged behind the nightstands." },
+			{ line_id = "bye", text = "Room door stays unlocked for your full paid stay. Minibar's right beside the bed." },
+		},
+		{
+			{ line_id = "greet", text = "If you're picking up a car over at Pegassi Plaza or Sunrise Autos, park right outside the courtyard — we keep an eye on the lot all night." },
+		},
+	},
+	manatee_motel = {
+		{
+			{ line_id = "greet", text = "Right off the Keys highway — last honest bed before the bridges stretch out over the salt flats." },
+			{ line_id = "test", text = "Bush pilots flying out of Southpoint Strip crash here whenever coastal fog pins them to the tarmac. Half of them still smell like avgas and swamp mud." },
+		},
+		{
+			{ line_id = "greet", text = "Watch the drainage canal behind the parking strip after dusk — a twelve-foot gator likes to sun himself near the dumpster when the kitchen throws out scraps." },
+			{ line_id = "bye", text = "Keys are ready whenever you want a room for a day or a week." },
+		},
+		{
+			{ line_id = "greet", text = "Cheap nightly rate, cold beer in the room cooler, and zero questions asked if you pull in at three in the morning." },
+		},
+	},
+	gellhorn_motel = {
+		{
+			{ line_id = "greet", text = "Starlet Motel's been hosting Port Gellhorn racers, long-haul truckers, and folks passing through Kelly County for thirty years." },
+			{ line_id = "test", text = "When Gellhorn Raceway runs midnight bike brackets, you can hear those literbikes screaming all the way up the hillside." },
+			{ line_id = "bye", text = "Walk straight up to your numbered unit door once you're checked in — no elevator queues out here." },
+		},
+		{
+			{ line_id = "greet", text = "Port Gellhorn used to be all shipping docks and pawn shops, now everybody's chasing fast money from the coast. Still feels like the real Leonida up here." },
+			{ line_id = "test", text = "Room's got a proper bed and stocked mini-fridge so you can recover before heading back down the interstate." },
+		},
+	},
+
+	-- -----------------------------------------------------------------------
+	-- VEHICLE DEALERSHIPS & REAL ESTATE BROKERAGES
+	-- -----------------------------------------------------------------------
+	sunrise_luxury_autos = {
+		{
+			{ line_id = "greet", text = "Pegassi Plaza isn't a car lot — it's a gallery. Every Emerus, Thrax, and collector classic we move has provenance papers thicker than a phone book." },
+			{ line_id = "test", text = "Last week a developer from Star Island bought a Furia just to match his pool tiles, then traded it back three days later because the splitter scraped his driveway." },
+			{ line_id = "bye", text = "Browse the floor whenever you're ready — each chassis rolls right onto the brick in front of you so you can inspect the lines up close." },
+		},
+		{
+			{ line_id = "greet", text = "People ask why we keep the vintage '95 Cheetah and '96 Infernus beside modern carbon hypercars. Simple: real Vice City money respects history." },
+			{ line_id = "test", text = "Anyone can lease a modern twin-turbo. Showing up to Ocean Beach in an analog V12 wedge tells the valet you actually know cars." },
+		},
+		{
+			{ line_id = "greet", text = "Make sure your bays are open before signing — we deliver straight to your garage or hand you the fob right here on the plaza." },
+			{ line_id = "test", text = "And if you ever want to feel the torque before committing, take any floor model out on a supervised boulevard run." },
+		},
+	},
+	salton_street_autos = {
+		{
+			{ line_id = "greet", text = "Over at Pegassi Plaza they charge you fifty grand just for the espresso while you wait. Here in Salton, you pay for steel, displacement, and tires that bite." },
+			{ line_id = "test", text = "That '19 Buffalo on the apron will walk half the European coupes on a highway roll and still seat four people with gear in the trunk." },
+		},
+		{
+			{ line_id = "greet", text = "My brother used to wrench for underground street crews out by Crosstown before we opened this forecourt. Every coupe and muscle car here gets compression-checked by hand." },
+			{ line_id = "bye", text = "Scroll through the lineup whenever you want — we pull each car right onto the sunlit apron so you see exactly what you're buying." },
+		},
+		{
+			{ line_id = "greet", text = "The Obey 8F Drafter is our sleeper favorite when Leonida rain dumps three inches in ten minutes. All-wheel grip keeps you out of the palm trees." },
+		},
+	},
+	gellhorn_motorsports = {
+		{
+			{ line_id = "greet", text = "Gellhorn pit lane's the only place in Leonida where you can smell race fuel and watch somebody dyno-tune an SFB 1000 before breakfast." },
+			{ line_id = "test", text = "If you're cutting through Mount Kalaga trails, take the Maibatsu Sanchez. If you want to erase the interstate in twenty minutes, the Carbon RS is waiting." },
+		},
+		{
+			{ line_id = "greet", text = "I raced supersport brackets here for six seasons before taking over the paddock dealership. Trust me: lean angle matters more than chrome." },
+			{ line_id = "bye", text = "Flip through our bikes right here on the pit apron — once you buy, you ride straight off the line." },
+		},
+		{
+			{ line_id = "greet", text = "Even the Western Nightblade gets a full suspension re-valve before we hand over the keys. No sloppy choppers leave my pit bay." },
+		},
+	},
+	vice_dock_yachts = {
+		{
+			{ line_id = "greet", text = "Half of Vice City only sees the skyline from traffic. Step onto a fifty-foot flybridge out past the harbor buoys and the whole city belongs to you." },
+			{ line_id = "test", text = "We moor the Calder Yakuruna out at Manatee Pier because regular harbor slips can't swing a ninety-two-foot beam without clipping pilings." },
+		},
+		{
+			{ line_id = "greet", text = "Thirty years running charters from Vice Harbor to the Keys taught me one rule: buy hull weight for the Atlantic, buy twin outboards for the bay." },
+			{ line_id = "bye", text = "Browse our yachts right off the seawall — each vessel streams live into the harbor basin so you can judge her silhouette on the water." },
+		},
+		{
+			{ line_id = "greet", text = "The Speeder 700 GT hits seventy-two knots on flat morning water. Coast Guard doesn't even bother spinning up unless you wake a no-wake zone." },
+		},
+	},
+	key_lento_boatworks = {
+		{
+			{ line_id = "greet", text = "Down here in the Keys, a boat isn't a luxury — it's your pickup truck. Half these islands don't even have a paved shoulder." },
+			{ line_id = "test", text = "Got Airgators that'll skim two inches of sawgrass marsh in the Grassrivers, and L35P center consoles that shrug off six-foot offshore swells." },
+		},
+		{
+			{ line_id = "greet", text = "Word of advice: keep an eye on your marine fuel gauge when running wide open down the Keys chain. ViceGarage dock pumps are scattered all along the channels." },
+			{ line_id = "bye", text = "Take a look at the lineup in the cove — every hull floats right in front of the pier while you browse." },
+		},
+		{
+			{ line_id = "greet", text = "A guy came through last summer trying to tow a marlin bigger than his kayak back to shore. Came back the next morning and bought a Rugger Hemming." },
+		},
+	},
+	autograph_exec_air = {
+		{
+			{ line_id = "greet", text = "Welcome to the private apron at VCIA. Commercial terminals take two hours to clear security; our clients taxi from hangar door to Atlantic airspace in four minutes." },
+			{ line_id = "test", text = "The Lapwing Nimbus is our crown jewel — whisper-quiet cabin, intercontinental range, and climbs past weather cells before the tower finishes clearing you." },
+		},
+		{
+			{ line_id = "greet", text = "For Star Island and rooftop hops, nothing touches the Buckingham Volatus. Carbon blades, zero vibration, and fastest point-to-point cruise in Leonida." },
+			{ line_id = "bye", text = "Every jet and rotorcraft rolls onto the VCIA display apron as you browse our ledger." },
+		},
+		{
+			{ line_id = "greet", text = "If you haven't secured our VCIA Executive Hangar yet, talk to Victoria at Premier Realty — large jets need proper runway clearance." },
+		},
+	},
+	southpoint_bush_air = {
+		{
+			{ line_id = "greet", text = "Out here at Southpoint we don't care about marble lounges. We care about short takeoff rolls, sturdy landing struts, and pontoons that don't leak." },
+			{ line_id = "test", text = "The Mammoth Dodo is still the smartest aircraft in Leonida — land on dirt, asphalt, Lake Bonner, or right next to your Keys stilt house." },
+		},
+		{
+			{ line_id = "greet", text = "Flew mail and bush charters across the Grassrivers for twenty years. If your engine quits over sawgrass, a radial Duster glides like a kite." },
+			{ line_id = "bye", text = "Check out the tarmac lineup — we wheel every prop plane and Sea Sparrow right out front while you browse." },
+		},
+		{
+			{ line_id = "greet", text = "That Lipwing Mallard stunt plane will pull seven Gs if your stomach can take it. Just watch the bridge cables if you buzz the Keys." },
+		},
+	},
+	vice_premier_realty = {
+		{
+			{ line_id = "greet", text = "Star Island, Leaf Links, Vespucci — real estate in Vice City isn't just square footage, it's leverage. Every estate we represent comes with private garage access, bed quarters, and stocked kitchens." },
+			{ line_id = "test", text = "We run live aerial property tours right from my tablet feed — scroll through any listing and you'll inspect the actual estate in real time before setting GPS." },
+		},
+		{
+			{ line_id = "greet", text = "Between you and me, the Vespucci and Star Island mansions have enough landscaped grounds to house exotic sanctuaries without a single HOA complaint." },
+			{ line_id = "bye", text = "We also broker Manatee Superyacht Pier and the VCIA Executive Hangar directly right here at the desk." },
+		},
+		{
+			{ line_id = "greet", text = "Peacock Bay Houseboat is one of the rarest titles on the bay — wake up to gentle harbor swell with zero landlocked neighbors." },
+		},
+	},
+	south_leonida_realty = {
+		{
+			{ line_id = "greet", text = "Not everybody needs a million-dollar marble palace on Star Island. Sometimes a solid cottage in Hamlet or a timber cabin up by Lake Tallaloko is worth ten times more." },
+			{ line_id = "test", text = "Every single home on my books includes a working parking spot for your ride, a proper bed, and kitchen access — even the 10th Ave starter apartment." },
+		},
+		{
+			{ line_id = "greet", text = "Scroll through our listings and I'll pull up a live exterior tour of every house, cabin, and lock-up garage across the county." },
+			{ line_id = "bye", text = "Plus, almost all our county lots have wide yards if you ever decide to build a stable or exotic enclosure." },
+		},
+		{
+			{ line_id = "greet", text = "Waning Sands Trailer out in Kelly County is still my favorite stealth safehouse — dead quiet gravel road, zero traffic, plenty of driveway space." },
+		},
+	},
+
+	-- -----------------------------------------------------------------------
+	-- PET SHOPS & EXOTIC SANCTUARY
+	-- -----------------------------------------------------------------------
+	vice_pet_boutique = {
+		{
+			{ line_id = "greet", text = "Every dog and cat in our care gets full health screening, obedience work, and socialization before adoption. A good K9 reads a room faster than any bodyguard." },
+			{ line_id = "test", text = "Browse our roster and we'll bring each companion right onto the showcase mat in front of you so you can see their build and temperament up close." },
+		},
+		{
+			{ line_id = "greet", text = "Our Belgian Malinois and German Shepherds are former coastal security pups — fiercely loyal once bonded, and they'll jump into action the second anyone threatens you." },
+			{ line_id = "bye", text = "Keep kibble on hand and give them plenty of affection — a well-fed, bonded companion never leaves your flank." },
+		},
+		{
+			{ line_id = "greet", text = "Living in an apartment or beachfront condo? French Bulldogs, Shorthair cats, and Scarlet Macaws adapt effortlessly to indoor suites." },
+		},
+	},
+	pet_pep_vet = {
+		{
+			{ line_id = "greet", text = "Welcome to Pet Pep Veterinary here in Capri! We started as a small coastal clinic and ended up matching half the county with their best friends." },
+			{ line_id = "test", text = "Labradors love riding shotgun out to the beaches, while Dobermans and Rottweilers will watch your porch all night without blinking." },
+		},
+		{
+			{ line_id = "greet", text = "Don't forget our River Otters and hand-raised Raccoons — clever little troublemakers, completely house-broken, and they adore gourmet kibble." },
+			{ line_id = "bye", text = "Take a look at our animals right out front — each one steps right up as you browse." },
+		},
+	},
+	key_lento_exotics = {
+		{
+			{ line_id = "greet", text = "Slow movements around the fencing, friend. Every panther, tiger, bear, and gator here was rescued from private collectors who bit off more than they could chew." },
+			{ line_id = "test", text = "Build a reinforced enclosure on your home yard first — Predator Compound for big cats and bears, Gator Lagoon for marsh reptiles, Timber Stable for horses and boars." },
+		},
+		{
+			{ line_id = "greet", text = "That Shadow Black Panther? Raised her from six weeks old after a Keys storm washed out her pen. Quiet as smoke, faster than a dirt bike over fifty yards." },
+			{ line_id = "bye", text = "Browse the roster and I'll bring each animal onto the viewing apron right in front of us so you can look them in the eye." },
+		},
+		{
+			{ line_id = "greet", text = "Keep prime raw cuts stocked if you're walking a Bengal Tiger or American Alligator through town. Hungry apex predators get irritable real fast." },
+		},
+	},
+}
+
+-- Dynamic context-sensitive bonus story beat (time/weather/owned assets!)
+local function build_contextual_story(venue_id: string, ctx: DialogueContext?): { StoryBeat }?
+	if ctx == nil then return nil end
+	local h = ctx.hour or 12
+	if ctx.raining == true then
+		return {
+			{ line_id = "greet", text = "Classic Leonida squall rolling in off the coast — dumps buckets for twenty minutes and leaves the asphalt steaming." },
+			{ line_id = "test", text = "Good excuse to take your time browsing inside and stay dry until the clouds break." },
+		}
+	end
+	if type(ctx.hotel_nights) == "number" and ctx.hotel_nights > 0 then
+		return {
+			{ line_id = "greet", text = string.format("Looks like your keycard is still active for %d more day%s — your room door stays unlocked around the clock.", ctx.hotel_nights, if ctx.hotel_nights == 1 then "" else "s") },
+			{ line_id = "bye", text = "Need fresh minibar food or a night's rest? Walk straight into your room anytime." },
+		}
+	end
+	if type(ctx.active_pet_name) == "string" and ctx.active_pet_name ~= "" then
+		return {
+			{ line_id = "greet", text = "That " .. ctx.active_pet_name .. " walking with you looks sharp and well-cared-for — you don't see bond like that every day." },
+			{ line_id = "bye", text = "Keep treats handy and they'll watch your back anywhere in Leonida." },
+		}
+	end
+	if h >= 22 or h < 5 then
+		return {
+			{ line_id = "greet", text = "Late-night shift is when the serious deals happen in Leonida. Half the city's asleep and the roads are wide open." },
+			{ line_id = "test", text = "Take your time — I'm on desk duty till sunrise." },
+		}
+	end
+	if (ctx.owned_air or 0) > 0 and (venue_id == "autograph_exec_air" or venue_id == "southpoint_bush_air") then
+		return {
+			{ line_id = "greet", text = "Good seeing a repeat aviator back on the apron — your hangar bird is looking clean and flight-ready." },
+			{ line_id = "bye", text = "Ready to expand the fleet or add a helicopter to your strip?" },
+		}
+	end
+	if (ctx.owned_boats or 0) > 0 and (venue_id == "vice_dock_yachts" or venue_id == "key_lento_boatworks") then
+		return {
+			{ line_id = "greet", text = "Good to see an experienced skipper back on the pier — once you own one hull in Leonida, the water keeps pulling you back for a bigger one." },
+		}
+	end
+	return nil
+end
+
+function Dialogue.next_story(venue_id: string, ctx: DialogueContext?): { StoryBeat }
+	local pool = STORIES[venue_id]
+	if pool == nil or #pool == 0 then
+		return {
+			{ line_id = "greet", text = "Good to see you. Leonida's busier than ever this week — let me know whenever you're ready to browse." },
+		}
+	end
+
+	local prev = last_idx[venue_id] or 0
+	-- Every 3rd conversation weave in a dynamic weather/time/ownership reaction if available!
+	if prev > 0 and (prev % 3 == 0) then
+		local dyn = build_contextual_story(venue_id, ctx)
+		if dyn ~= nil then
+			last_idx[venue_id] = prev + 1
+			return dyn
+		end
+	end
+
+	local idx = (prev % #pool) + 1
+	last_idx[venue_id] = idx
+	return pool[idx]
+end
+
+return Dialogue

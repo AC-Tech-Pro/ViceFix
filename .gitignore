@@ -1,0 +1,47 @@
+# ViceFix — Build outputs, local runtime artifacts, user data & secrets (NEVER commit!)
+
+# Native build intermediates & compiled binaries
+build/
+dist/
+out/
+*.obj
+*.o
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.dll
+*.asi
+*.exe
+src/plugins/classic_mode_vise/target/
+
+# Local runner / game / user save state
+.data/
+*.log
+*.sav
+SARC*
+Player~*
+SettingsProfileSettings*
+vise.log
+
+# Secrets, keys, local env files (AC Tech zero-secret policy)
+.env
+.env.*
+*.key
+*.pem
+*.age
+*secret*
+*api_key*
+*apikey*
+
+# Python / Node / OS / IDE caches
+__pycache__/
+*.pyc
+.venv/
+node_modules/
+.DS_Store
+Thumbs.db
+.vs/
+.vscode/.ropeproject
+*.tmp
+*.bak

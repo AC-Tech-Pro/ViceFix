@@ -1,0 +1,106 @@
+{
+  "$schema": "https://ac-tech.dev/schemas/project-design-spec.schema.json",
+  "schema_version": "0.1",
+  "status": "draft",
+  "updated_at": "2026-12-28",
+  "owner_approval": "pending",
+  "product": {
+    "name": "ViceFix",
+    "app_id": "vicefix",
+    "description": "Free open-source GTA VI gameplay, immersion, world-life, and native UI ultra-mod engine by AC Tech, architected for future SixM custom multiplayer servers."
+  },
+  "audience": {
+    "primary_users": [
+      "Grand Theft Auto VI PC/VISE single-player mod users",
+      "Future SixM custom multiplayer server players and server operators"
+    ],
+    "operating_context": "In-game GTA VI 1.0.2.1 HUD, Pause Menu, 3D Showroom overlays, and 3D Chromium phone apps across 16:9 and 21:9 ultrawide displays using Mouse+Keyboard, Xbox, or DualSense controllers.",
+    "accessibility_notes": "High-contrast native text (>= WCAG AA), explicit text labels alongside color/state indicators, full keyboard and controller focus rings, and toggleable showroom orbital camera motion."
+  },
+  "platforms": [
+    "windows-pc-gta6-vise",
+    "future-sixm-client-nui"
+  ],
+  "theme": {
+    "default_source": "native_game_surface",
+    "required_modes": [
+      "light",
+      "dark"
+    ],
+    "in_app_override": "In-game Scaleform/Showroom overlays match GTA VI native dark (#20202C); 3D Phone apps match Sunshine native warm-alabaster light (#E8E6E2). Future standalone web/desktop companion UIs will expose full system-default light/dark toggles.",
+    "exceptions": [
+      {
+        "id": "EXC-VICEFIX-THEME-001",
+        "reason": "In-game GTA VI HUD, Pause Settings, and 3D Phone surfaces must visually match Rockstar's native game surfaces so modded UIs remain indistinguishable from vanilla.",
+        "status": "owner_directed_pending_formal_signoff"
+      }
+    ]
+  },
+  "localization": {
+    "default_source": "system_locale",
+    "required_languages": [
+      "en",
+      "pt-BR"
+    ],
+    "in_app_override": "v1.0 ships in English matching GTA VI 1.0.2.1 build strings; pt-BR locale tables are scheduled before public v1.x/SixM launch.",
+    "exceptions": [
+      {
+        "id": "EXC-VICEFIX-LOCALE-001",
+        "reason": "Initial VISE 1.0.2.1 runtime baseline uses English to match the current GTA VI build string table; pt-BR localization is tracked for upcoming release milestone.",
+        "status": "tracked_gap"
+      }
+    ]
+  },
+  "brand_assets": {
+    "corporate_identity": "A:\\AC-Tech\\docs\\corporate-identity.md",
+    "asset_reference": "A:\\Assets\\Images\\AC Tech",
+    "usage_notes": "In-game surfaces use Rockstar-native Leonida visual grammar; repository README, release branding, and future web/SixM portals follow AC Tech brand standards."
+  },
+  "color_tokens": [
+    { "name": "hud_panel_bg", "hex": "#20202C", "role": "Showroom & F11 dark panel backdrop" },
+    { "name": "hud_card_bg", "hex": "#2C2B3D", "role": "Elevated dark spec card surface" },
+    { "name": "hud_row_selected", "hex": "#F9F9F9", "role": "Native GTA VI Settings active row highlight" },
+    { "name": "hud_accent_pink", "hex": "#FD8AB4", "role": "Native Vice magenta toggle & header accent" },
+    { "name": "hud_status_owned", "hex": "#38D69A", "role": "Owned / active indicator paired with text label" },
+    { "name": "phone_canvas", "hex": "#E8E6E2", "role": "Sunshine-matched warm alabaster phone background" },
+    { "name": "phone_card", "hex": "#F8F7F4", "role": "Phone listing card surface" },
+    { "name": "phone_header_navy", "hex": "#1E1B3A", "role": "Phone app top bar navy" },
+    { "name": "phone_focus_orange", "hex": "#F47B20", "role": "Active controller/keyboard focus outline" }
+  ],
+  "typography": [
+    { "role": "in_game_headers", "family": "GTA VI Scaleform Condensed / DirectWrite Condensed", "scaling": "u = screenHeight / 1080.0" },
+    { "role": "in_game_body", "family": "GTA VI Scaleform Plain / DirectWrite Sans", "scaling": "u = screenHeight / 1080.0" },
+    { "role": "phone_ui", "family": "System Sans (Sunshine parity)", "scaling": "Native WebView2 690x1206 viewport" }
+  ],
+  "spacing": [
+    { "name": "ultrawide_left_gutter", "value": "32 * u", "notes": "Flush left edge matching native GTA VI 2560x1081 Settings" },
+    { "name": "ultrawide_right_gutter", "value": "70 * u (editorial) / 38 * u (hints)", "notes": "Right-anchored to match native GTA VI Scaleform" }
+  ],
+  "components": [
+    "Scaleform Pause > Mods Settings Page (3 tabs)",
+    "Direct2D Edge-Aligned F11 Mod Manager Hub",
+    "Direct2D Edge-Aligned 3D Showroom Side Panel",
+    "Native GTA VI ListMenu (Hotels, Minibar, Safehouse Kitchen/Garage, Sleep)",
+    "Single Native NPC & Pet Focus Stack (LT/RMB)",
+    "Unified Sunshine 3D Phone App (+ Mega-Lots & Marinas)",
+    "Leonida Realty & Leonida Motors 3D Phone Apps (82 HD 960x540 photos)"
+  ],
+  "accessibility": {
+    "contrast_target": "WCAG AA (>= 4.5:1 body, >= 7:1 primary headings)",
+    "keyboard_navigation": "Full KBM arrow/Space/Ctrl/Tab/Q/E/F/G/F11 navigation verified live.",
+    "screen_reader_labels": "Semantic button/heading/aria-checked attributes preserved in all HTML phone apps.",
+    "focus_states": "High-contrast inverted white row bar in dark HUD menus; 2.5px #F47B20 focus ring in phone apps.",
+    "reduced_motion": "Showroom 3D orbital camera can be disabled live via Pause > Mods > World & Life."
+  },
+  "tests": {
+    "light_mode": "Verified live in GTA VI 1.0.2.1 across Sunshine (+Mega-Lots), Leonida Realty, and Leonida Motors 3D phone apps.",
+    "dark_mode": "Verified live in GTA VI 1.0.2.1 across Pause > Mods, F11 Hub, and 3D Showrooms.",
+    "english": "Verified live across all 17 Luau scripts, 3 phone apps, and native Scaleform menus.",
+    "pt_br": "Tracked roadmap gap — scheduled for public localized release.",
+    "layout_overflow": "Verified live at 2560x1081 (21:9 ultrawide) and 16:9 proportional scaling.",
+    "accessibility": "Automated HTML/JS checks + live KBM/controller focus verification completed; formal assistive-technology audit pending public companion web surfaces."
+  },
+  "exceptions": [
+    "In-game GTA VI native UI surfaces mirror Rockstar's dark/light split per surface rather than overriding game themes."
+  ]
+}

@@ -1,0 +1,74 @@
+<#
+.SYNOPSIS
+  Builds all ViceFix native plugins (C++20 + Rust) from source into build/plugins/.
+.DESCRIPTION
+  Compiles:
+    - mod_manager_bridge.asi  (MSVC C++20 + Direct2D/DirectWrite + VISE 1.2.0 SDK)
+    - boat-dealer-helper.asi  (MSVC C++20 + VISE 1.2.0 SDK)
+    - classic_mode_vise.asi   (Rust Cargo release cdylib)
+  Zero hardcoded user paths; auto-discovers Visual Studio via vswhere.exe.
+#>
+[CmdletBinding()]
+param(
+  [switch]$SkipRust,
+  [switch]$SkipCpp
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$OutDir   = Join-Path $RepoRoot 'build\plugins'
+$ObjDir   = Join-Path $RepoRoot 'build\obj'
+$ViseSdk  = Join-Path $RepoRoot 'third_party\vise-sdk'
+
+New-Item -ItemType Directory -Force -Path $OutDir, $ObjDir | Out-Null
+
+function Find-VcVars64 {
+  $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+  if (Test-Path $vswhere) {
+    $inst = & $vswhere -latest -prerelease -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath 2>$null
+    if ($inst) {
+      $cand = Join-Path $inst 'VC\Auxiliary\Build\vcvars64.bat'
+      if (Test-Path $cand) { return $cand }
+    }
+  }
+  foreach ($year in @('18', '2022', '2019')) {
+    foreach ($ed in @('Insiders', 'Enterprise', 'Professional', 'Community', 'BuildTools')) {
+      $cand = "C:\Program Files\Microsoft Visual Studio\$year\$ed\VC\Auxiliary\Build\vcvars64.bat"
+      if (Test-Path $cand) { return $cand }
+    }
+  }
+  throw "Could not find Visual Studio vcvars64.bat. Install Visual Studio C++ Build Tools (x64)."
+}
+
+if (-not $SkipCpp) {
+  $vcvars = Find-VcVars64
+  Write-Host "[ViceFix] Using MSVC environment: $vcvars"
+
+  $bridgeSrc = Join-Path $RepoRoot 'src\plugins\mod_manager_bridge'
+  $helperSrc = Join-Path $RepoRoot 'src\plugins\boat_dealer_helper'
+
+  $cmdBridge = "call `"$vcvars`" >nul && cl /nologo /LD /O2 /EHsc /std:c++20 /I`"$ViseSdk\include`" /I`"$bridgeSrc`" `"$bridgeSrc\mod_manager_bridge.cpp`" `"$ViseSdk\src\game_files.cpp`" `"$ViseSdk\src\swf_raster.cpp`" /Fe:`"$OutDir\mod_manager_bridge.asi`" /Fo:`"$ObjDir\\`" user32.lib shell32.lib ole32.lib windowscodecs.lib d2d1.lib dwrite.lib"
+  Write-Host "[ViceFix] Building mod_manager_bridge.asi..."
+  & cmd.exe /c $cmdBridge
+  if ($LASTEXITCODE -ne 0) { throw "mod_manager_bridge.asi build failed (exit $LASTEXITCODE)" }
+
+  $cmdHelper = "call `"$vcvars`" >nul && cl /nologo /LD /O2 /EHsc /std:c++20 /I`"$ViseSdk\include`" `"$helperSrc\helper.cpp`" /Fe:`"$OutDir\boat-dealer-helper.asi`" /Fo:`"$ObjDir\\`""
+  Write-Host "[ViceFix] Building boat-dealer-helper.asi..."
+  & cmd.exe /c $cmdHelper
+  if ($LASTEXITCODE -ne 0) { throw "boat-dealer-helper.asi build failed (exit $LASTEXITCODE)" }
+}
+
+if (-not $SkipRust) {
+  $vcvars = Find-VcVars64
+  $crateDir = Join-Path $RepoRoot 'src\plugins\classic_mode_vise'
+  Write-Host "[ViceFix] Building classic_mode_vise.asi (Cargo release)..."
+  $cmdRust = "call `"$vcvars`" >nul && cd /d `"$crateDir`" && cargo build --release"
+  & cmd.exe /c $cmdRust
+  if ($LASTEXITCODE -ne 0) { throw "classic_mode_vise Cargo build failed (exit $LASTEXITCODE)" }
+  Copy-Item (Join-Path $crateDir 'target\release\classic_mode_vise.dll') (Join-Path $OutDir 'classic_mode_vise.asi') -Force
+}
+
+Write-Host "[ViceFix] Build complete! Artifacts in ${OutDir}:"
+Get-ChildItem $OutDir -Filter '*.asi' | Select-Object Name, Length, LastWriteTime | Format-Table -AutoSize

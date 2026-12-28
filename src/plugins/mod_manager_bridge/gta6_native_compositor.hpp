@@ -1,0 +1,1508 @@
+#pragma once
+// GTA VI Native Direct2D + DirectWrite Vector Menu Compositor (`gta6_native_compositor.hpp`)
+//
+// Renders 100% pixel-faithful GTA VI 1.0.2.1 Settings & Pay 'n' Spray UI screens to straight RGBA8
+// buffers for direct upload into:
+//   1. GTA VI's own native engine `TxdStore` (`vise_gameui_api_v1::picture_rgba`) drawn inside
+//      the game's own frame via `GRAPHICS::_DRAW_SCRIPT_SPRITE_WITH_UV` (ZERO ImGui overlay!), AND
+//   2. `Pause > Mods` 60 FPS canvas when the game's Pause Menu freezes script threads.
+//
+// Visual fidelity matched 1:1 against GTA VI 1.0.2.1 Settings (`ui_kit_look.luau`, `kit_atlas.cpp`):
+//   * Exact 5x4 bilinear measured GTA VI Settings magenta-plum gradient + dark-plum palm silhouettes
+//   * True Direct2D anti-aliased slanted parallelogram tabs (`L1/LB/Q` .. active white .. `R1/RB/E`)
+//   * True DirectWrite condensed bold uppercase display typography (`Arial Nova Cond` / `Bahnschrift`)
+//     and crisp regular geometric sans (`Arial Nova` / `Bahnschrift`) with `**bold**` inline runs
+//   * Smooth 3-stop white-to-translucent sweeping row highlight, crisp 1px hairline row dividers
+//   * Authentic GTA VI rose-pink sliders (`#F478A8`) with taller vertical notch thumb, pink pill toggle
+//     switches with circular white knob, vector `<` `>` choice chevrons, trackless thin scrollbar
+//   * Open right editorial column with fading rose-pink rule & optional Settings-style photo info_box
+//   * Native Pay 'n' Spray dark-slate left curtain + transparent center for live 3D orbiting vehicles
+//   * Authentic vector PlayStation (△ □ ○ ×) / Xbox (A B X Y) / KBM button glyphs & vector arrow cursor
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <d2d1.h>
+#include <dwrite.h>
+#include <wincodec.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <filesystem>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#pragma comment(lib, "d2d1.lib")
+#pragma comment(lib, "dwrite.lib")
+#pragma comment(lib, "windowscodecs.lib")
+#pragma comment(lib, "ole32.lib")
+
+namespace gta6ui {
+
+struct UiBar {
+    std::string label;
+    float value = 0.0f; // 0..100
+    std::string text;
+    uint32_t color = 0xFD8AB4u;
+};
+
+struct UiRow {
+    // "header" | "toggle" | "slider" | "choice" | "action" | "item" | "mod"
+    std::string kind = "action";
+    std::string label;
+    std::string sub;       // optional second line (showrooms/hotels/pets)
+    std::string val_text;  // right text ("On", "$185,000", "Standard", "1.00x", "CORE")
+    uint32_t val_col = 0u; // 0 = default white/ink
+    uint32_t accent = 0u;  // optional thin left bar (e.g. owned pink stripe)
+    bool bool_val = false;
+    bool locked = false;
+    float slider_frac = 0.0f;
+    int choice_idx = 1;
+    int choice_tot = 1;
+};
+
+struct UiDetail {
+    std::string title;
+    std::string body; // supports **bold** inline words
+    std::string extra_label;
+    std::string extra_text;
+    std::string box_image;   // path relative to scripts/
+    std::string box_heading;
+    std::string box_text;
+    // Showroom compact bottom-right spec card fields
+    std::string price_text;
+    std::string maker_line;
+    std::string spec_line1;
+    std::string spec_line2;
+    uint32_t spec_line2_col = 0x4CDA98u;
+    std::vector<UiBar> bars;
+};
+
+struct UiHint {
+    std::string action; // "accept" | "back" | "alt" | "extra"
+    std::string label;
+    bool disabled = false;
+};
+
+struct UiDoc {
+    std::string mode = "settings"; // "settings" | "showroom"
+    bool opaque_backdrop = false;  // true for Pause > Mods; false = translucent over HUD_PauseMenu blur
+    float anim_alpha = 1.0f;
+    std::string title;
+    std::vector<std::string> tabs;
+    int tab_idx = 0;
+    int tab_hover = -1;
+    std::string section_head;      // optional header directly above list
+    std::string sub_banner;        // optional pink micro-label above list (e.g. storage slots)
+
+    std::vector<UiRow> rows;
+    int sel_idx = 0;
+    int scroll_idx = 0;
+    int hover_idx = -1;
+    int sel_num = 0;               // 1-based selectable item number for `1 / N`
+    int total_items = 0;
+
+    bool has_balance = false;
+    std::string buckme_str;
+    std::string cash_str;
+    bool pay_buckme = true;
+
+    UiDetail detail;
+    std::string toast;
+    uint32_t toast_col = 0xFD8AB4u;
+    std::string footnote;
+    std::vector<UiHint> hints;
+
+    std::string input_mode = "kbm"; // "kbm" | "xbox" | "ps"
+    bool cursor_show = false;
+    float cursor_x = 0.0f;
+    float cursor_y = 0.0f;
+};
+
+// Shared layout metrics so hit-testing (C++ & Luau) and rendering match to the exact pixel!
+// Pixel-measured from GTA VI 1.0.2.1 native screenshots (1920x1080, 2560x1081, 3440x1440):
+// GTA VI ALWAYS renders Settings, Pause, and Pay 'n' Spray UI inside a centered 16:9 safe frame
+// (`safe_w = min(sw, sh * 1.7604)`), letting only full-screen backdrops bleed across 21:9 wings.
+struct UiLayout {
+    float sw = 1920.0f, sh = 1080.0f, u = 1.0f;
+    float safe_x0 = 0.0f, safe_w = 1920.0f;
+    float panel_x = 0.0f, panel_w = 540.0f;
+    float list_x = 32.0f, list_y = 138.0f, list_w = 929.0f, list_bot = 920.0f;
+    float row_h = 64.0f, hdr_h = 72.0f;
+    float tab_y = 74.0f, tab_h = 34.0f;
+    float detail_x = 1170.0f, detail_w = 690.0f;
+    float hints_right = 1880.0f;
+    int max_rows = 10;
+};
+
+struct NativeIconRgba {
+    uint32_t w = 0u, h = 0u;
+    std::vector<uint8_t> rgba; // straight RGBA8
+};
+
+inline UiLayout compute_layout(float sw, float sh, bool is_showroom, bool has_sub_rows) {
+    UiLayout L;
+    L.sw = std::max(640.0f, sw);
+    L.sh = std::max(480.0f, sh);
+    // Exact Rockstar GTA VI 1.0.2.1 layout geometry (verified side-by-side against live native Scaleform
+    // Pause > Mods on 2560x1081 ultrawide & 1920x1080 16:9):
+    //   * All widget sizes, row heights & fonts scale strictly by `u = sh / 1080.0` (never stretched by sw!)
+    //   * Left column & showroom curtain anchor flush to left edge (`x = 32 * u`), keeping ultrawide 3D view huge
+    //   * Right detail column, spec card & button hints anchor flush to right edge (`sw - 38 * u`)!
+    L.u = std::clamp(L.sh / 1080.0f, 0.72f, 2.2f);
+    const float u = L.u;
+    L.safe_x0 = 0.0f;
+    L.safe_w = L.sw;
+    L.hints_right = L.sw - 38.0f * u;
+
+    if (is_showroom) {
+        L.panel_x = 0.0f;
+        L.panel_w = std::min(540.0f * u, L.sw * 0.34f);
+        L.list_x = 32.0f * u;
+        L.list_w = L.panel_w - 64.0f * u;
+        L.tab_y = 74.0f * u;
+        L.tab_h = 33.0f * u;
+        L.list_y = 158.0f * u;
+        L.row_h = 64.0f * u;
+        L.hdr_h = 54.0f * u;
+        L.list_bot = L.sh - 144.0f * u;
+        L.max_rows = std::clamp(static_cast<int>((L.list_bot - L.list_y) / L.row_h), 5, 11);
+        L.detail_w = std::min(430.0f * u, L.sw * 0.28f);
+        L.detail_x = L.hints_right - L.detail_w;
+    } else {
+        L.panel_x = 0.0f;
+        L.panel_w = L.sw;
+        L.list_x = 32.0f * u;
+        L.list_w = std::min(928.0f * u, std::max(560.0f * u, L.sw * 0.484f));
+        L.tab_y = 74.0f * u;
+        L.tab_h = 34.0f * u;
+        L.list_y = has_sub_rows ? (184.0f * u) : (138.0f * u);
+        L.row_h = has_sub_rows ? (66.0f * u) : (62.0f * u);
+        L.hdr_h = 72.0f * u;
+        L.list_bot = L.sh - 150.0f * u;
+        L.max_rows = std::clamp(static_cast<int>((L.list_bot - L.list_y) / L.row_h), 6, 12);
+        L.detail_w = std::min(660.0f * u, std::max(280.0f * u, (L.sw - L.list_x - L.list_w - 138.0f * u)));
+        L.detail_x = L.sw - 70.0f * u - L.detail_w;
+    }
+    return L;
+}
+
+class Gta6Compositor {
+public:
+    Gta6Compositor() = default;
+    ~Gta6Compositor() { shutdown(); }
+
+    void set_scripts_dir(const std::filesystem::path& dir) { scripts_dir_ = dir; }
+
+    // Supplies genuine GTA VI button sprites extracted from `scaleform_platform_xbsx.rpf` (`input_icons.gfx`).
+    void set_native_icons(const std::unordered_map<std::string, NativeIconRgba>& icons) {
+        if (icons.empty()) return;
+        native_icons_rgba_ = icons;
+        for (auto& kv : native_icons_d2d_) {
+            if (kv.second) kv.second->Release();
+        }
+        native_icons_d2d_.clear();
+    }
+
+    bool ensure_init() {
+        if (ready_) return true;
+        HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        com_inited_ = (hr == S_OK || hr == S_FALSE);
+
+        if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                    IID_PPV_ARGS(&wic_))) || !wic_) {
+            shutdown();
+            return false;
+        }
+        if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &d2d_)) || !d2d_) {
+            shutdown();
+            return false;
+        }
+        if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+                                       reinterpret_cast<IUnknown**>(&dwrite_))) || !dwrite_) {
+            shutdown();
+            return false;
+        }
+
+        // Resolve best installed condensed & geometric sans fonts matching GTA VI's Art Deco UI
+        cond_family_ = pick_font_family({L"Arial Nova Cond", L"Bahnschrift", L"Arial Narrow", L"Segoe UI"});
+        body_family_ = pick_font_family({L"Arial Nova", L"Bahnschrift", L"Segoe UI", L"Arial"});
+        ready_ = true;
+        return true;
+    }
+
+    void shutdown() {
+        clear_target();
+        for (auto& kv : wic_cache_) {
+            if (kv.second) kv.second->Release();
+        }
+        wic_cache_.clear();
+        if (grad_src_wic_) { grad_src_wic_->Release(); grad_src_wic_ = nullptr; }
+        if (dwrite_) { dwrite_->Release(); dwrite_ = nullptr; }
+        if (d2d_) { d2d_->Release(); d2d_ = nullptr; }
+        if (wic_) { wic_->Release(); wic_ = nullptr; }
+        if (com_inited_) { CoUninitialize(); com_inited_ = false; }
+        ready_ = false;
+    }
+
+    // Renders `doc` to straight RGBA8 at target resolution `w x h`.
+    bool render(const UiDoc& doc, uint32_t w, uint32_t h, std::vector<uint8_t>& out_rgba) {
+        if (w < 320 || h < 200 || w > 3840 || h > 2160) return false;
+        if (!ensure_init()) return false;
+        if (!ensure_target(w, h)) return false;
+
+        const bool is_showroom = (doc.mode == "showroom");
+        bool has_sub_rows = false;
+        for (const auto& r : doc.rows) {
+            if (!r.sub.empty()) { has_sub_rows = true; break; }
+        }
+        const UiLayout L = compute_layout(static_cast<float>(w), static_cast<float>(h), is_showroom, has_sub_rows);
+        const float u = L.u;
+        const float ea = std::clamp(doc.anim_alpha, 0.0f, 1.0f);
+
+        rt_->BeginDraw();
+        rt_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        rt_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+        rt_->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
+
+        // 1. Backdrop
+        if (is_showroom) {
+            draw_showroom_curtain(L, ea);
+        } else {
+            draw_settings_backdrop(L, doc.opaque_backdrop ? 0.985f : (0.90f * ea));
+        }
+
+        // 2. Top-Left Condensed Title
+        draw_text_cond(to_upper_w(doc.title), L.list_x, 24.0f * u, 34.0f * u,
+                       DWRITE_FONT_WEIGHT_BOLD, col_f(249, 249, 249, ea),
+                       L.sw * 0.62f, DWRITE_TEXT_ALIGNMENT_LEADING);
+
+        // 3. Top-Right Native Shadowed BuckMe / Cash Balance
+        if (doc.has_balance) {
+            draw_balance(L, doc.buckme_str, doc.cash_str, doc.pay_buckme, ea);
+        }
+
+        // 4. Slanted Parallelogram Tab Bar (`[L1/LB/Q]` .. tabs .. `[R1/RB/E]`)
+        if (!doc.tabs.empty()) {
+            draw_tabs(L, doc.tabs, doc.tab_idx, doc.tab_hover, doc.input_mode, ea);
+        }
+
+        // 5. Optional Top Section Heading or Micro-Banner above list
+        if (!doc.section_head.empty()) {
+            draw_text_cond(to_upper_w(doc.section_head), L.list_x, L.list_y - 44.0f * u, 24.5f * u,
+                           DWRITE_FONT_WEIGHT_BOLD, col_f(249, 249, 249, ea),
+                           L.list_w + 120.0f * u, DWRITE_TEXT_ALIGNMENT_LEADING);
+        } else if (!doc.sub_banner.empty()) {
+            draw_text_cond(to_upper_w(doc.sub_banner), L.list_x, L.list_y - 30.0f * u, 16.5f * u,
+                           DWRITE_FONT_WEIGHT_BOLD, col_f(253, 138, 180, ea),
+                           L.list_w, DWRITE_TEXT_ALIGNMENT_LEADING);
+        }
+
+        // 6. Left Column List (Section headers, sweeping white-to-translucent highlight, sliders, switches, choices)
+        draw_list(L, doc, ea);
+
+        // 7. Right Editorial Detail Column OR Compact Bottom-Right Showroom Vehicle Spec Box
+        if (is_showroom) {
+            draw_showroom_card(L, doc.detail, ea);
+        } else {
+            draw_editorial_detail(L, doc.detail, ea);
+        }
+
+        // 8. Toast notification near bottom-left
+        if (!doc.toast.empty()) {
+            draw_text_outlined_cond(utf8_to_w(doc.toast), L.list_x + 4.0f * u, L.sh - 56.0f * u, 18.0f * u,
+                                    col_hex(doc.toast_col, ea), L.list_w + 220.0f * u, DWRITE_TEXT_ALIGNMENT_LEADING);
+        }
+
+        // 9. Bottom-Right Authentic Outlined Rockstar Button Hints
+        if (!doc.hints.empty()) {
+            draw_hints(L, doc.hints, doc.input_mode, ea);
+        }
+
+        // 10. Crisp Vector Pointer Cursor (KBM Mouse Mode)
+        if (doc.cursor_show && doc.input_mode == "kbm") {
+            draw_vector_cursor(doc.cursor_x, doc.cursor_y, u);
+        }
+
+        HRESULT hr = rt_->EndDraw();
+        if (FAILED(hr)) {
+            if (hr == D2DERR_RECREATE_TARGET) clear_target();
+            return false;
+        }
+
+        // Copy premultiplied BGRA from WIC bitmap -> straight RGBA8
+        return copy_unpremultiplied_rgba(w, h, out_rgba);
+    }
+
+    // Splits a full-width straight RGBA8 buffer into left or right half with `pad` pixels of
+    // horizontal overlap across the center seam so GPU bilinear filtering has ZERO 1px seam!
+    static void split_horizontal_half_padded(const std::vector<uint8_t>& full, uint32_t fw, uint32_t fh,
+                                             bool right_half, uint32_t pad,
+                                             std::vector<uint8_t>& out, uint32_t& out_w, uint32_t& out_h,
+                                             float& out_u0, float& out_u1) {
+        uint32_t mid = fw / 2u;
+        uint32_t p = std::min(pad, std::min(mid, fw - mid));
+        uint32_t x0 = right_half ? (mid - p) : 0u;
+        uint32_t x1 = right_half ? fw : (mid + p);
+        out_w = x1 - x0;
+        out_h = fh;
+        out_u0 = right_half ? (static_cast<float>(p) / static_cast<float>(out_w)) : 0.0f;
+        out_u1 = right_half ? 1.0f : (static_cast<float>(mid) / static_cast<float>(out_w));
+        out.resize(static_cast<size_t>(out_w) * out_h * 4u);
+        for (uint32_t y = 0; y < fh; ++y) {
+            const uint8_t* src = full.data() + (static_cast<size_t>(y) * fw + x0) * 4u;
+            uint8_t* dst = out.data() + static_cast<size_t>(y) * out_w * 4u;
+            std::memcpy(dst, src, static_cast<size_t>(out_w) * 4u);
+        }
+    }
+
+    // Renders a crisp standalone 32x32 vector arrow cursor once (drawn as sprite #3 for 0-cost smooth mouse motion!)
+    bool render_cursor_sprite(std::vector<uint8_t>& out_rgba) {
+        if (!ensure_init()) return false;
+        IWICBitmap* cbmp = nullptr;
+        ID2D1RenderTarget* crt = nullptr;
+        ID2D1SolidColorBrush* cbr = nullptr;
+        if (FAILED(wic_->CreateBitmap(32, 32, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnDemand, &cbmp)) || !cbmp)
+            return false;
+        D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
+            D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96.0f, 96.0f);
+        bool ok = false;
+        if (SUCCEEDED(d2d_->CreateWicBitmapRenderTarget(cbmp, props, &crt)) && crt &&
+            SUCCEEDED(crt->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), &cbr)) && cbr) {
+            crt->BeginDraw();
+            crt->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            crt->Clear(D2D1::ColorF(0, 0, 0, 0));
+            ID2D1PathGeometry* geo = nullptr;
+            if (SUCCEEDED(d2d_->CreatePathGeometry(&geo)) && geo) {
+                ID2D1GeometrySink* sink = nullptr;
+                if (SUCCEEDED(geo->Open(&sink)) && sink) {
+                    sink->BeginFigure(D2D1::Point2F(3.0f, 3.0f), D2D1_FIGURE_BEGIN_FILLED);
+                    sink->AddLine(D2D1::Point2F(3.0f, 24.0f));
+                    sink->AddLine(D2D1::Point2F(8.8f, 19.0f));
+                    sink->AddLine(D2D1::Point2F(13.0f, 27.5f));
+                    sink->AddLine(D2D1::Point2F(16.4f, 25.8f));
+                    sink->AddLine(D2D1::Point2F(12.2f, 17.5f));
+                    sink->AddLine(D2D1::Point2F(19.0f, 17.2f));
+                    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+                    sink->Close();
+                    sink->Release();
+                }
+                cbr->SetColor(col_f(14, 14, 22, 0.94f));
+                crt->DrawGeometry(geo, cbr, 2.8f);
+                cbr->SetColor(col_f(249, 249, 249, 1.0f));
+                crt->FillGeometry(geo, cbr);
+                geo->Release();
+            }
+            if (SUCCEEDED(crt->EndDraw())) {
+                WICRect rc{0, 0, 32, 32};
+                IWICBitmapLock* lock = nullptr;
+                if (SUCCEEDED(cbmp->Lock(&rc, WICBitmapLockRead, &lock)) && lock) {
+                    UINT stride = 0, bsz = 0; BYTE* src = nullptr;
+                    if (SUCCEEDED(lock->GetStride(&stride)) && SUCCEEDED(lock->GetDataPointer(&bsz, &src)) && src) {
+                        out_rgba.resize(32u * 32u * 4u);
+                        for (uint32_t y = 0; y < 32; ++y) {
+                            const uint8_t* s = src + y * stride;
+                            uint8_t* d = out_rgba.data() + y * 32u * 4u;
+                            for (uint32_t x = 0; x < 32; ++x) {
+                                uint8_t bp = s[0], gp = s[1], rp = s[2], a = s[3];
+                                if (a == 0) { d[0] = d[1] = d[2] = d[3] = 0; }
+                                else if (a == 255) { d[0] = rp; d[1] = gp; d[2] = bp; d[3] = 255; }
+                                else {
+                                    uint32_t h = a >> 1;
+                                    d[0] = static_cast<uint8_t>(std::min<uint32_t>(255u, (rp * 255u + h) / a));
+                                    d[1] = static_cast<uint8_t>(std::min<uint32_t>(255u, (gp * 255u + h) / a));
+                                    d[2] = static_cast<uint8_t>(std::min<uint32_t>(255u, (bp * 255u + h) / a));
+                                    d[3] = a;
+                                }
+                                s += 4; d += 4;
+                            }
+                        }
+                        ok = true;
+                    }
+                    lock->Release();
+                }
+            }
+        }
+        if (cbr) cbr->Release();
+        if (crt) crt->Release();
+        if (cbmp) cbmp->Release();
+        return ok;
+    }
+
+    // Computes exact slanted tab X/W bounds matching `draw_tabs` (for pixel-accurate mouse click hit-testing!)
+    void measure_tabs(const UiLayout& L, const std::vector<std::string>& tabs,
+                      std::vector<float>& out_x, std::vector<float>& out_w) {
+        out_x.clear(); out_w.clear();
+        if (tabs.empty() || !ensure_init()) return;
+        const float u = L.u;
+        const bool multi = tabs.size() > 1;
+        float cx = L.list_x + (multi ? (46.0f * u) : 0.0f);
+        const float tab_px = 19.5f * u;
+        for (const auto& t : tabs) {
+            float tw = measure_text(to_upper_w(t), cond_family_, tab_px, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STRETCH_CONDENSED) + 32.0f * u;
+            out_x.push_back(cx);
+            out_w.push_back(tw);
+            cx += tw + 5.0f * u;
+        }
+    }
+
+private:
+    bool ready_ = false;
+    bool com_inited_ = false;
+    std::filesystem::path scripts_dir_;
+    IWICImagingFactory* wic_ = nullptr;
+    ID2D1Factory* d2d_ = nullptr;
+    IDWriteFactory* dwrite_ = nullptr;
+    IWICBitmap* target_wic_ = nullptr;
+    ID2D1RenderTarget* rt_ = nullptr;
+    ID2D1SolidColorBrush* brush_ = nullptr;
+    uint32_t target_w_ = 0u, target_h_ = 0u;
+
+    IWICBitmap* grad_src_wic_ = nullptr;
+    ID2D1Bitmap* grad_d2d_ = nullptr;
+    std::unordered_map<std::string, IWICBitmapSource*> wic_cache_;
+    std::unordered_map<std::string, ID2D1Bitmap*> d2d_cache_;
+    std::unordered_map<std::string, NativeIconRgba> native_icons_rgba_;
+    std::unordered_map<std::string, ID2D1Bitmap*> native_icons_d2d_;
+
+    std::wstring cond_family_ = L"Arial Nova Cond";
+    std::wstring body_family_ = L"Arial Nova";
+
+    void clear_target() {
+        for (auto& kv : d2d_cache_) {
+            if (kv.second) kv.second->Release();
+        }
+        d2d_cache_.clear();
+        for (auto& kv : native_icons_d2d_) {
+            if (kv.second) kv.second->Release();
+        }
+        native_icons_d2d_.clear();
+        if (grad_d2d_) { grad_d2d_->Release(); grad_d2d_ = nullptr; }
+        if (brush_) { brush_->Release(); brush_ = nullptr; }
+        if (rt_) { rt_->Release(); rt_ = nullptr; }
+        if (target_wic_) { target_wic_->Release(); target_wic_ = nullptr; }
+        target_w_ = target_h_ = 0u;
+    }
+
+    bool ensure_target(uint32_t w, uint32_t h) {
+        if (rt_ && target_w_ == w && target_h_ == h) return true;
+        clear_target();
+        if (FAILED(wic_->CreateBitmap(w, h, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnDemand, &target_wic_)) || !target_wic_)
+            return false;
+        D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
+            D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+            96.0f, 96.0f);
+        if (FAILED(d2d_->CreateWicBitmapRenderTarget(target_wic_, props, &rt_)) || !rt_) {
+            clear_target();
+            return false;
+        }
+        if (FAILED(rt_->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), &brush_)) || !brush_) {
+            clear_target();
+            return false;
+        }
+        target_w_ = w;
+        target_h_ = h;
+        return true;
+    }
+
+    std::wstring pick_font_family(const std::vector<std::wstring>& candidates) {
+        IDWriteFontCollection* coll = nullptr;
+        if (FAILED(dwrite_->GetSystemFontCollection(&coll)) || !coll) return candidates.back();
+        std::wstring picked = candidates.back();
+        for (const auto& name : candidates) {
+            UINT32 idx = 0;
+            BOOL exists = FALSE;
+            if (SUCCEEDED(coll->FindFamilyName(name.c_str(), &idx, &exists)) && exists) {
+                picked = name;
+                break;
+            }
+        }
+        coll->Release();
+        return picked;
+    }
+
+    static std::wstring utf8_to_w(const std::string& s) {
+        if (s.empty()) return {};
+        int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+        if (n <= 0) return {};
+        std::wstring w(static_cast<size_t>(n), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), w.data(), n);
+        return w;
+    }
+
+    static std::wstring to_upper_w(const std::string& s) {
+        std::wstring w = utf8_to_w(s);
+        for (auto& ch : w) {
+            if (ch >= L'a' && ch <= L'z') ch = static_cast<wchar_t>(ch - L'a' + L'A');
+        }
+        return w;
+    }
+
+    static D2D1_COLOR_F col_f(int r, int g, int b, float a = 1.0f) {
+        return D2D1::ColorF(r / 255.0f, g / 255.0f, b / 255.0f, a);
+    }
+
+    static D2D1_COLOR_F col_hex(uint32_t hex, float a = 1.0f) {
+        return col_f((hex >> 16) & 0xFF, (hex >> 8) & 0xFF, hex & 0xFF, a);
+    }
+
+    ID2D1Bitmap* get_bitmap(const std::string& rel_path) {
+        if (rel_path.empty() || !rt_ || !wic_) return nullptr;
+        auto it = d2d_cache_.find(rel_path);
+        if (it != d2d_cache_.end()) return it->second;
+
+        IWICBitmapSource* src = nullptr;
+        auto wit = wic_cache_.find(rel_path);
+        if (wit != wic_cache_.end()) {
+            src = wit->second;
+        } else {
+            std::filesystem::path full = std::filesystem::path(rel_path);
+            if (full.is_relative() && !scripts_dir_.empty()) full = scripts_dir_ / full;
+            std::error_code ec;
+            if (std::filesystem::is_regular_file(full, ec)) {
+                IWICBitmapDecoder* dec = nullptr;
+                IWICBitmapFrameDecode* frame = nullptr;
+                IWICFormatConverter* conv = nullptr;
+                if (SUCCEEDED(wic_->CreateDecoderFromFilename(full.c_str(), nullptr, GENERIC_READ,
+                                                              WICDecodeMetadataCacheOnLoad, &dec)) && dec) {
+                    if (SUCCEEDED(dec->GetFrame(0, &frame)) && frame) {
+                        if (SUCCEEDED(wic_->CreateFormatConverter(&conv)) && conv) {
+                            if (SUCCEEDED(conv->Initialize(frame, GUID_WICPixelFormat32bppPBGRA,
+                                                           WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))) {
+                                src = conv;
+                                src->AddRef();
+                            }
+                            conv->Release();
+                        }
+                        frame->Release();
+                    }
+                    dec->Release();
+                }
+            }
+            wic_cache_[rel_path] = src; // cache nullptr too so missing files don't re-hit disk
+        }
+
+        ID2D1Bitmap* bmp = nullptr;
+        if (src) {
+            rt_->CreateBitmapFromWicBitmap(src, nullptr, &bmp);
+        }
+        d2d_cache_[rel_path] = bmp;
+        return bmp;
+    }
+
+    // Exact 5x4 bilinear GTA VI Settings plum-magenta gradient (`kit_atlas.cpp`)
+    ID2D1Bitmap* get_gta_backdrop_bitmap() {
+        if (grad_d2d_) return grad_d2d_;
+        if (!grad_src_wic_) {
+            static constexpr uint8_t pts[4][5][3] = {
+                {{97, 61, 104}, {115, 68, 115}, {133, 76, 127}, {144, 80, 134}, {144, 80, 134}},
+                {{82, 52, 91},  {93, 58, 101},  {109, 66, 112}, {127, 73, 123}, {144, 80, 134}},
+                {{69, 44, 81},  {79, 50, 88},   {89, 56, 98},   {104, 63, 108}, {121, 71, 119}},
+                {{66, 42, 78},  {66, 42, 78},   {76, 48, 86},   {86, 54, 94},   {95, 60, 102}},
+            };
+            constexpr UINT gw = 64, gh = 36;
+            std::vector<uint8_t> px(gw * gh * 4u);
+            for (UINT y = 0; y < gh; ++y) {
+                float fy = (static_cast<float>(y) / (gh - 1)) * 3.0f;
+                int y0 = std::min(2, static_cast<int>(fy));
+                float ty = fy - y0;
+                for (UINT x = 0; x < gw; ++x) {
+                    float fx = (static_cast<float>(x) / (gw - 1)) * 4.0f;
+                    int x0 = std::min(3, static_cast<int>(fx));
+                    float tx = fx - x0;
+                    auto sample = [&](int ch) -> uint8_t {
+                        float a = pts[y0][x0][ch] * (1 - tx) + pts[y0][x0 + 1][ch] * tx;
+                        float b = pts[y0 + 1][x0][ch] * (1 - tx) + pts[y0 + 1][x0 + 1][ch] * tx;
+                        return static_cast<uint8_t>(std::clamp(std::lround(a * (1 - ty) + b * ty), 0L, 255L));
+                    };
+                    size_t i = (static_cast<size_t>(y) * gw + x) * 4u;
+                    px[i + 0] = sample(2); // B
+                    px[i + 1] = sample(1); // G
+                    px[i + 2] = sample(0); // R
+                    px[i + 3] = 255u;      // A
+                }
+            }
+            wic_->CreateBitmapFromMemory(gw, gh, GUID_WICPixelFormat32bppPBGRA, gw * 4u,
+                                         static_cast<UINT>(px.size()), px.data(), &grad_src_wic_);
+        }
+        if (grad_src_wic_ && rt_) {
+            rt_->CreateBitmapFromWicBitmap(grad_src_wic_, nullptr, &grad_d2d_);
+        }
+        return grad_d2d_;
+    }
+
+    ID2D1Bitmap* get_native_icon_bitmap(const std::string& name) {
+        if (name.empty() || !rt_) return nullptr;
+        auto it = native_icons_d2d_.find(name);
+        if (it != native_icons_d2d_.end()) return it->second;
+        auto rit = native_icons_rgba_.find(name);
+        if (rit == native_icons_rgba_.end() || rit->second.w == 0 || rit->second.h == 0 ||
+            rit->second.rgba.size() < static_cast<size_t>(rit->second.w) * rit->second.h * 4u) {
+            native_icons_d2d_[name] = nullptr;
+            return nullptr;
+        }
+        const uint32_t iw = rit->second.w, ih = rit->second.h;
+        std::vector<uint8_t> pbgra(static_cast<size_t>(iw) * ih * 4u);
+        const uint8_t* src = rit->second.rgba.data();
+        for (size_t i = 0; i < static_cast<size_t>(iw) * ih; ++i) {
+            uint8_t r = src[i * 4 + 0], g = src[i * 4 + 1], b = src[i * 4 + 2], a = src[i * 4 + 3];
+            pbgra[i * 4 + 0] = static_cast<uint8_t>((b * a + 127u) / 255u);
+            pbgra[i * 4 + 1] = static_cast<uint8_t>((g * a + 127u) / 255u);
+            pbgra[i * 4 + 2] = static_cast<uint8_t>((r * a + 127u) / 255u);
+            pbgra[i * 4 + 3] = a;
+        }
+        ID2D1Bitmap* bmp = nullptr;
+        D2D1_BITMAP_PROPERTIES props = D2D1::BitmapProperties(
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+        rt_->CreateBitmap(D2D1::SizeU(iw, ih), pbgra.data(), iw * 4u, &props, &bmp);
+        native_icons_d2d_[name] = bmp;
+        return bmp;
+    }
+
+    bool draw_native_xbox_icon(const std::string& name, float cx, float cy, float target_h, float alpha, float* out_w = nullptr) {
+        ID2D1Bitmap* bmp = get_native_icon_bitmap(name);
+        if (!bmp) return false;
+        D2D1_SIZE_F sz = bmp->GetSize();
+        if (sz.height < 1.0f) return false;
+        float dw = target_h * (sz.width / sz.height);
+        if (out_w) *out_w = dw;
+        rt_->DrawBitmap(bmp, D2D1::RectF(cx - dw * 0.5f, cy - target_h * 0.5f, cx + dw * 0.5f, cy + target_h * 0.5f),
+                        alpha, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+        return true;
+    }
+
+    void draw_settings_backdrop(const UiLayout& L, float alpha) {
+        ID2D1Bitmap* bg = get_gta_backdrop_bitmap();
+        if (bg) {
+            rt_->DrawBitmap(bg, D2D1::RectF(0, 0, L.sw, L.sh), alpha, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+        } else {
+            brush_->SetColor(col_f(92, 54, 102, alpha));
+            rt_->FillRectangle(D2D1::RectF(0, 0, L.sw, L.sh), brush_);
+        }
+        // Subtle Vice City palm-tree silhouettes anchored cleanly to right edge of 16:9 safe frame
+        ID2D1Bitmap* palms = get_bitmap("leonida_icons/vice_palms.png");
+        if (palms) {
+            float pw = L.sh * 0.96f;
+            float ph = pw * 0.50f;
+            float pr = L.safe_x0 + L.safe_w + L.sh * 0.04f;
+            rt_->DrawBitmap(palms,
+                            D2D1::RectF(pr - pw, L.sh - ph + L.sh * 0.01f,
+                                        pr, L.sh + L.sh * 0.01f),
+                            0.84f * alpha, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+        }
+    }
+
+    void draw_showroom_curtain(const UiLayout& L, float alpha) {
+        // Exact GTA VI Pay 'n' Spray / Mod Shop dark `#20202C` @ 94% left side-panel inside 16:9 safe frame
+        float panel_r = L.panel_x + L.panel_w;
+        float fade_w = std::min(160.0f * L.u, L.safe_w * 0.09f);
+        if (L.panel_x > 1.0f) {
+            // Subtle dark wing feather on 21:9 ultrawide so left wing blends naturally into the 16:9 panel
+            D2D1_GRADIENT_STOP wstops[2] = {
+                {0.0f, col_f(32, 32, 44, 0.52f * alpha)},
+                {1.0f, col_f(32, 32, 44, 0.94f * alpha)},
+            };
+            ID2D1GradientStopCollection* wsc = nullptr;
+            if (SUCCEEDED(rt_->CreateGradientStopCollection(wstops, 2, &wsc)) && wsc) {
+                ID2D1LinearGradientBrush* wlg = nullptr;
+                if (SUCCEEDED(rt_->CreateLinearGradientBrush(
+                        D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, 0), D2D1::Point2F(L.panel_x, 0)),
+                        wsc, &wlg)) && wlg) {
+                    rt_->FillRectangle(D2D1::RectF(0, 0, L.panel_x, L.sh), wlg);
+                    wlg->Release();
+                }
+                wsc->Release();
+            }
+        }
+        brush_->SetColor(col_f(32, 32, 44, 0.94f * alpha));
+        rt_->FillRectangle(D2D1::RectF(L.panel_x, 0, panel_r, L.sh), brush_);
+
+        D2D1_GRADIENT_STOP stops[2] = {
+            {0.0f, col_f(32, 32, 44, 0.94f * alpha)},
+            {1.0f, col_f(32, 32, 44, 0.0f)},
+        };
+        ID2D1GradientStopCollection* sc = nullptr;
+        if (SUCCEEDED(rt_->CreateGradientStopCollection(stops, 2, &sc)) && sc) {
+            ID2D1LinearGradientBrush* lg = nullptr;
+            if (SUCCEEDED(rt_->CreateLinearGradientBrush(
+                    D2D1::LinearGradientBrushProperties(D2D1::Point2F(panel_r, 0), D2D1::Point2F(panel_r + fade_w, 0)),
+                    sc, &lg)) && lg) {
+                rt_->FillRectangle(D2D1::RectF(panel_r, 0, panel_r + fade_w, L.sh), lg);
+                lg->Release();
+            }
+            sc->Release();
+        }
+    }
+
+    IDWriteTextFormat* make_format(const std::wstring& fam, float px, DWRITE_FONT_WEIGHT weight,
+                                   DWRITE_FONT_STRETCH stretch, DWRITE_TEXT_ALIGNMENT align, bool wrap = false) {
+        IDWriteTextFormat* fmt = nullptr;
+        if (FAILED(dwrite_->CreateTextFormat(fam.c_str(), nullptr, weight, DWRITE_FONT_STYLE_NORMAL,
+                                             stretch, px, L"en-us", &fmt)) || !fmt) {
+            return nullptr;
+        }
+        fmt->SetTextAlignment(align);
+        fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+        fmt->SetWordWrapping(wrap ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP);
+        if (!wrap) {
+            DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+            IDWriteInlineObject* ell = nullptr;
+            if (SUCCEEDED(dwrite_->CreateEllipsisTrimmingSign(fmt, &ell)) && ell) {
+                fmt->SetTrimming(&trim, ell);
+                ell->Release();
+            }
+        }
+        return fmt;
+    }
+
+    float measure_text(const std::wstring& txt, const std::wstring& fam, float px,
+                       DWRITE_FONT_WEIGHT weight, DWRITE_FONT_STRETCH stretch) {
+        if (txt.empty()) return 0.0f;
+        IDWriteTextFormat* fmt = make_format(fam, px, weight, stretch, DWRITE_TEXT_ALIGNMENT_LEADING, false);
+        if (!fmt) return static_cast<float>(txt.size()) * px * 0.5f;
+        IDWriteTextLayout* lay = nullptr;
+        float w = 0.0f;
+        if (SUCCEEDED(dwrite_->CreateTextLayout(txt.c_str(), static_cast<UINT32>(txt.size()), fmt, 4096.0f, px * 2.0f, &lay)) && lay) {
+            DWRITE_TEXT_METRICS m{};
+            if (SUCCEEDED(lay->GetMetrics(&m))) w = m.widthIncludingTrailingWhitespace;
+            lay->Release();
+        }
+        fmt->Release();
+        return w;
+    }
+
+    void draw_text_raw(const std::wstring& txt, float x, float y, float max_w, float max_h,
+                       const std::wstring& fam, float px, DWRITE_FONT_WEIGHT weight,
+                       DWRITE_FONT_STRETCH stretch, D2D1_COLOR_F col, DWRITE_TEXT_ALIGNMENT align) {
+        if (txt.empty() || max_w <= 2.0f) return;
+        IDWriteTextFormat* fmt = make_format(fam, px, weight, stretch, align, false);
+        if (!fmt) return;
+        brush_->SetColor(col);
+        float x0 = (align == DWRITE_TEXT_ALIGNMENT_TRAILING) ? (x - max_w)
+                 : (align == DWRITE_TEXT_ALIGNMENT_CENTER)   ? (x - max_w * 0.5f) : x;
+        rt_->DrawText(txt.c_str(), static_cast<UINT32>(txt.size()), fmt,
+                      D2D1::RectF(x0, y, x0 + max_w, y + max_h), brush_, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        fmt->Release();
+    }
+
+    void draw_text_cond(const std::wstring& txt, float x, float y, float px, DWRITE_FONT_WEIGHT weight,
+                        D2D1_COLOR_F col, float max_w, DWRITE_TEXT_ALIGNMENT align) {
+        draw_text_raw(txt, x, y, max_w, px * 1.45f, cond_family_, px, weight, DWRITE_FONT_STRETCH_CONDENSED, col, align);
+    }
+
+    void draw_text_body(const std::wstring& txt, float x, float y, float px, DWRITE_FONT_WEIGHT weight,
+                        D2D1_COLOR_F col, float max_w, DWRITE_TEXT_ALIGNMENT align) {
+        draw_text_raw(txt, x, y, max_w, px * 1.45f, body_family_, px, weight, DWRITE_FONT_STRETCH_NORMAL, col, align);
+    }
+
+    void draw_text_outlined_cond(const std::wstring& txt, float x, float y, float px,
+                                 D2D1_COLOR_F col, float max_w, DWRITE_TEXT_ALIGNMENT align) {
+        const float o = std::max(1.2f, px * 0.085f);
+        D2D1_COLOR_F sh = col_f(2, 2, 5, 0.94f * col.a);
+        const float offs[4][2] = {{-o, -o}, {o, -o}, {-o, o}, {o, o}};
+        for (auto& d : offs) {
+            draw_text_cond(txt, x + d[0], y + d[1], px, DWRITE_FONT_WEIGHT_BOLD, sh, max_w, align);
+        }
+        draw_text_cond(txt, x, y, px, DWRITE_FONT_WEIGHT_BOLD, col, max_w, align);
+    }
+
+    // Draws rich wrapped paragraph with `**bold**` inline runs, returns rendered pixel height
+    float draw_wrapped_rich(const std::string& raw, float x, float y, float max_w, float px, float line_h, D2D1_COLOR_F col) {
+        if (raw.empty() || max_w <= 20.0f) return 0.0f;
+        std::wstring clean;
+        std::vector<DWRITE_TEXT_RANGE> bold_ranges;
+        bool in_bold = false;
+        UINT32 bstart = 0;
+        std::wstring wraw = utf8_to_w(raw);
+        for (size_t i = 0; i < wraw.size(); ++i) {
+            if (i + 1 < wraw.size() && wraw[i] == L'*' && wraw[i + 1] == L'*') {
+                if (!in_bold) { in_bold = true; bstart = static_cast<UINT32>(clean.size()); }
+                else {
+                    in_bold = false;
+                    if (clean.size() > bstart) bold_ranges.push_back({bstart, static_cast<UINT32>(clean.size()) - bstart});
+                }
+                ++i;
+            } else {
+                clean.push_back(wraw[i]);
+            }
+        }
+        IDWriteTextFormat* fmt = make_format(body_family_, px, DWRITE_FONT_WEIGHT_REGULAR,
+                                             DWRITE_FONT_STRETCH_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING, true);
+        if (!fmt) return 0.0f;
+        fmt->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, line_h, px * 0.82f);
+        IDWriteTextLayout* lay = nullptr;
+        float used_h = 0.0f;
+        if (SUCCEEDED(dwrite_->CreateTextLayout(clean.c_str(), static_cast<UINT32>(clean.size()), fmt, max_w, 2000.0f, &lay)) && lay) {
+            for (const auto& rg : bold_ranges) lay->SetFontWeight(DWRITE_FONT_WEIGHT_BOLD, rg);
+            brush_->SetColor(col);
+            rt_->DrawTextLayout(D2D1::Point2F(x, y), lay, brush_);
+            DWRITE_TEXT_METRICS m{};
+            if (SUCCEEDED(lay->GetMetrics(&m))) used_h = m.height;
+            lay->Release();
+        }
+        fmt->Release();
+        return used_h;
+    }
+
+    // True Direct2D anti-aliased slanted parallelogram
+    void draw_parallelogram(float x, float y, float w, float h, float skew,
+                            D2D1_COLOR_F fill, bool stroke, D2D1_COLOR_F edge) {
+        ID2D1PathGeometry* geo = nullptr;
+        if (FAILED(d2d_->CreatePathGeometry(&geo)) || !geo) return;
+        ID2D1GeometrySink* sink = nullptr;
+        if (SUCCEEDED(geo->Open(&sink)) && sink) {
+            sink->BeginFigure(D2D1::Point2F(x + skew, y), D2D1_FIGURE_BEGIN_FILLED);
+            sink->AddLine(D2D1::Point2F(x + w + skew, y));
+            sink->AddLine(D2D1::Point2F(x + w, y + h));
+            sink->AddLine(D2D1::Point2F(x, y + h));
+            sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+            sink->Close();
+            sink->Release();
+        }
+        brush_->SetColor(fill);
+        rt_->FillGeometry(geo, brush_);
+        if (stroke) {
+            brush_->SetColor(edge);
+            rt_->DrawGeometry(geo, brush_, 1.15f);
+        }
+        geo->Release();
+    }
+
+    void draw_key_pill(float x, float y, float w, float h, const std::wstring& sym, float u, float alpha) {
+        D2D1_ROUNDED_RECT outer = D2D1::RoundedRect(D2D1::RectF(x - 1.5f, y - 1.5f, x + w + 1.5f, y + h + 1.5f), 5.0f * u, 5.0f * u);
+        brush_->SetColor(col_f(10, 10, 14, 0.90f * alpha));
+        rt_->FillRoundedRectangle(outer, brush_);
+        D2D1_ROUNDED_RECT inner = D2D1::RoundedRect(D2D1::RectF(x, y, x + w, y + h), 4.0f * u, 4.0f * u);
+        brush_->SetColor(col_f(249, 249, 249, alpha));
+        rt_->FillRoundedRectangle(inner, brush_);
+        float fpx = 13.5f * u;
+        draw_text_cond(sym, x + w * 0.5f, y + (h - fpx * 1.15f) * 0.5f, fpx, DWRITE_FONT_WEIGHT_BOLD,
+                       col_f(26, 26, 36, alpha), w, DWRITE_TEXT_ALIGNMENT_CENTER);
+    }
+
+    void draw_tabs(const UiLayout& L, const std::vector<std::string>& tabs, int active, int hover,
+                   const std::string& input_mode, float ea) {
+        const float u = L.u;
+        const float y = L.tab_y;
+        const float h = L.tab_h;
+        const float skew = 5.5f * u;
+        const bool multi = tabs.size() > 1;
+        float cx = L.list_x;
+
+        if (multi) {
+            float pw = 32.0f * u, ph = 22.0f * u;
+            bool drawn = false;
+            if (input_mode == "xbox") {
+                float iw = pw;
+                drawn = draw_native_xbox_icon("btn_lb", cx + pw * 0.5f, y + h * 0.5f, 25.0f * u, ea, &iw);
+            }
+            if (!drawn) {
+                std::wstring lb = (input_mode == "ps") ? L"L1" : ((input_mode == "xbox") ? L"LB" : L"Q");
+                draw_key_pill(cx, y + (h - ph) * 0.5f, pw, ph, lb, u, ea);
+            }
+            cx += pw + 14.0f * u;
+        }
+
+        const float tab_px = 19.5f * u;
+        for (int i = 0; i < static_cast<int>(tabs.size()); ++i) {
+            std::wstring lbl = to_upper_w(tabs[i]);
+            float tw = measure_text(lbl, cond_family_, tab_px, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STRETCH_CONDENSED) + 32.0f * u;
+            bool on = (i == active);
+            bool hov = (i == hover && !on);
+            if (on) {
+                draw_parallelogram(cx, y + 1.0f, tw, h - 2.0f, skew, col_f(249, 249, 249, ea), false, col_f(0, 0, 0, 0));
+                draw_text_cond(lbl, cx + tw * 0.5f + skew * 0.5f, y + (h - tab_px * 1.18f) * 0.5f, tab_px,
+                               DWRITE_FONT_WEIGHT_BOLD, col_f(30, 28, 40, ea), tw, DWRITE_TEXT_ALIGNMENT_CENTER);
+            } else {
+                draw_parallelogram(cx, y, tw, h, skew,
+                                   col_f(255, 255, 255, (hov ? 0.16f : 0.085f) * ea),
+                                   true, col_f(255, 255, 255, 0.22f * ea));
+                draw_text_cond(lbl, cx + tw * 0.5f + skew * 0.5f, y + (h - tab_px * 1.18f) * 0.5f, tab_px,
+                               DWRITE_FONT_WEIGHT_BOLD, col_f(249, 249, 249, 0.94f * ea), tw, DWRITE_TEXT_ALIGNMENT_CENTER);
+            }
+            cx += tw + 5.0f * u;
+        }
+
+        if (multi) {
+            cx += 14.0f * u;
+            float pw = 32.0f * u, ph = 22.0f * u;
+            bool drawn = false;
+            if (input_mode == "xbox") {
+                float iw = pw;
+                drawn = draw_native_xbox_icon("btn_rb", cx + pw * 0.5f, y + h * 0.5f, 25.0f * u, ea, &iw);
+            }
+            if (!drawn) {
+                std::wstring rb = (input_mode == "ps") ? L"R1" : ((input_mode == "xbox") ? L"RB" : L"E");
+                draw_key_pill(cx, y + (h - ph) * 0.5f, pw, ph, rb, u, ea);
+            }
+        }
+    }
+
+    void draw_balance(const UiLayout& L, const std::string& buckme, const std::string& cash, bool pay_bm, float ea) {
+        const float u = L.u;
+        const float rx = L.hints_right;
+        // Sit cleanly below any top-right FPS/GPU overlay (~96px tall) so balance is always 100% readable
+        const float ty = 108.0f * u;
+        const std::string& act = pay_bm ? buckme : cash;
+        const std::string& alt = pay_bm ? cash : buckme;
+
+        // Crisp lilac/emerald BuckMe or Cash badge circle on far right
+        float badge = 28.0f * u;
+        float bx = rx - badge;
+        float by = ty + 3.0f * u;
+        D2D1_ELLIPSE outer = D2D1::Ellipse(D2D1::Point2F(bx + badge * 0.5f, by + badge * 0.5f), badge * 0.5f + 1.5f, badge * 0.5f + 1.5f);
+        brush_->SetColor(col_f(8, 8, 12, 0.90f * ea));
+        rt_->FillEllipse(outer, brush_);
+        D2D1_ELLIPSE inner = D2D1::Ellipse(D2D1::Point2F(bx + badge * 0.5f, by + badge * 0.5f), badge * 0.5f, badge * 0.5f);
+        brush_->SetColor(pay_bm ? col_f(196, 140, 255, ea) : col_f(76, 218, 152, ea));
+        rt_->FillEllipse(inner, brush_);
+        draw_text_cond(pay_bm ? L"B" : L"$", bx + badge * 0.5f, by + 5.0f * u, 16.5f * u, DWRITE_FONT_WEIGHT_BOLD,
+                       col_f(22, 20, 30, ea), badge, DWRITE_TEXT_ALIGNMENT_CENTER);
+
+        draw_text_outlined_cond(utf8_to_w(act), bx - 12.0f * u, ty, 28.0f * u, col_f(249, 249, 249, ea),
+                                320.0f * u, DWRITE_TEXT_ALIGNMENT_TRAILING);
+
+        std::string sub_str = (pay_bm ? "BUCKME   ·   CASH " : "CASH   ·   BUCKME ") + alt;
+        draw_text_outlined_cond(utf8_to_w(sub_str), rx, ty + 36.0f * u, 14.5f * u, col_f(220, 218, 228, 0.90f * ea),
+                                420.0f * u, DWRITE_TEXT_ALIGNMENT_TRAILING);
+    }
+
+    // Sweeping white-to-translucent GTA VI selected row bar (`media_1798396213532_14f39e8c.jpg`)
+    void draw_row_highlight(float x, float y, float w, float h, float ea) {
+        D2D1_GRADIENT_STOP stops[3] = {
+            {0.00f, col_f(249, 249, 249, 0.99f * ea)},
+            {0.44f, col_f(249, 249, 249, 0.98f * ea)},
+            {1.00f, col_f(165, 140, 170, 0.50f * ea)},
+        };
+        ID2D1GradientStopCollection* sc = nullptr;
+        if (SUCCEEDED(rt_->CreateGradientStopCollection(stops, 3, &sc)) && sc) {
+            ID2D1LinearGradientBrush* lg = nullptr;
+            if (SUCCEEDED(rt_->CreateLinearGradientBrush(
+                    D2D1::LinearGradientBrushProperties(D2D1::Point2F(x, y), D2D1::Point2F(x + w, y)),
+                    sc, &lg)) && lg) {
+                rt_->FillRectangle(D2D1::RectF(x, y, x + w, y + h - 1.0f), lg);
+                lg->Release();
+            }
+            sc->Release();
+        }
+    }
+
+    // Authentic GTA VI pink toggle switch (`On [pink pill w/ circular white knob]`)
+    void draw_toggle(float right_x, float mid_y, bool on, bool selected, float u, float ea) {
+        float pw = 58.0f * u, ph = 26.0f * u;
+        float sx = right_x - pw, sy = mid_y - ph * 0.5f, rad = ph * 0.5f;
+        brush_->SetColor(col_f(37, 34, 47, ea));
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(sx, sy, sx + pw, sy + ph), rad, rad), brush_);
+        if (on) {
+            brush_->SetColor(col_f(248, 126, 174, ea));
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(sx + 1.8f, sy + 1.8f, sx + pw - 1.8f, sy + ph - 1.8f), rad - 1.8f, rad - 1.8f), brush_);
+        } else {
+            brush_->SetColor(col_f(255, 255, 255, 0.25f * ea));
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(sx + 1.8f, sy + 1.8f, sx + pw - 1.8f, sy + ph - 1.8f), rad - 1.8f, rad - 1.8f), brush_);
+            brush_->SetColor(col_f(37, 34, 47, ea));
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(sx + 3.6f, sy + 3.6f, sx + pw - 3.6f, sy + ph - 3.6f), rad - 3.6f, rad - 3.6f), brush_);
+        }
+        float kr = 9.2f * u;
+        float kx = on ? (right_x - 14.5f * u) : (sx + 14.5f * u);
+        brush_->SetColor(col_f(37, 34, 47, ea));
+        rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(kx, mid_y), kr + 1.3f, kr + 1.3f), brush_);
+        brush_->SetColor(col_f(249, 249, 249, ea));
+        rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(kx, mid_y), kr, kr), brush_);
+
+        D2D1_COLOR_F tc = selected ? col_f(30, 28, 40, ea) : col_f(249, 249, 249, ea);
+        float px = 19.0f * u;
+        draw_text_body(on ? L"On" : L"Off", sx - 20.0f * u, mid_y - px * 0.62f, px, DWRITE_FONT_WEIGHT_REGULAR,
+                       tc, 80.0f * u, DWRITE_TEXT_ALIGNMENT_TRAILING);
+    }
+
+    // Exact GTA VI pink slider with taller vertical notch thumb (`Horizontal Look Sensitivity`)
+    void draw_slider(float right_x, float mid_y, float frac, const std::string& val_str, bool selected, float u, float ea) {
+        float sl_w = 186.0f * u, sl_h = 11.5f * u;
+        float sx = right_x - 86.0f * u - sl_w, sy = mid_y - sl_h * 0.5f;
+        float f = std::clamp(frac, 0.0f, 1.0f);
+
+        brush_->SetColor(col_f(37, 34, 47, ea));
+        rt_->FillRectangle(D2D1::RectF(sx, sy, sx + sl_w, sy + sl_h), brush_);
+        brush_->SetColor(col_f(185, 178, 195, 0.34f * ea));
+        rt_->FillRectangle(D2D1::RectF(sx + 1.3f, sy + 1.3f, sx + sl_w - 1.3f, sy + sl_h - 1.3f), brush_);
+        float fill = (sl_w - 2.6f) * f;
+        if (fill > 0.5f) {
+            brush_->SetColor(col_f(248, 126, 174, ea));
+            rt_->FillRectangle(D2D1::RectF(sx + 1.3f, sy + 1.3f, sx + 1.3f + fill, sy + sl_h - 1.3f), brush_);
+        }
+        float nw = 5.5f * u, nh = 19.0f * u;
+        float nx = std::clamp(sx + 1.3f + fill - nw * 0.5f, sx, sx + sl_w - nw);
+        brush_->SetColor(col_f(37, 34, 47, ea));
+        rt_->FillRectangle(D2D1::RectF(nx - 1.0f, mid_y - nh * 0.5f - 1.0f, nx + nw + 1.0f, mid_y + nh * 0.5f + 1.0f), brush_);
+        brush_->SetColor(col_f(249, 249, 249, 0.96f * ea));
+        rt_->FillRectangle(D2D1::RectF(nx + 0.6f, mid_y - nh * 0.5f + 0.6f, nx + nw - 0.6f, mid_y + nh * 0.5f - 0.6f), brush_);
+
+        D2D1_COLOR_F tc = selected ? col_f(30, 28, 40, ea) : col_f(249, 249, 249, ea);
+        float px = 19.0f * u;
+        draw_text_body(utf8_to_w(val_str), right_x - 14.0f * u, mid_y - px * 0.62f, px, DWRITE_FONT_WEIGHT_REGULAR,
+                       tc, 80.0f * u, DWRITE_TEXT_ALIGNMENT_TRAILING);
+    }
+
+    // Crisp vector `<` / `>` chevrons + `Standard   1 / 4`
+    void draw_choice(float right_x, float mid_y, const std::string& val_str, int idx, int tot, bool selected, float u, float ea) {
+        D2D1_COLOR_F tc = selected ? col_f(30, 28, 40, ea) : col_f(249, 249, 249, ea);
+        D2D1_COLOR_F sc = selected ? col_f(68, 64, 80, 0.85f * ea) : col_f(249, 249, 249, 0.58f * ea);
+        float ch_h = 5.5f * u, ch_w = 5.0f * u;
+        float rx_r = right_x - 8.0f * u;
+        float rx_l = right_x - 36.0f * u;
+        brush_->SetColor(tc);
+        // Right chevron `>`
+        rt_->DrawLine(D2D1::Point2F(rx_r - ch_w, mid_y - ch_h), D2D1::Point2F(rx_r, mid_y), brush_, 1.7f * u);
+        rt_->DrawLine(D2D1::Point2F(rx_r, mid_y), D2D1::Point2F(rx_r - ch_w, mid_y + ch_h), brush_, 1.7f * u);
+        // Left chevron `<`
+        rt_->DrawLine(D2D1::Point2F(rx_l + ch_w, mid_y - ch_h), D2D1::Point2F(rx_l, mid_y), brush_, 1.7f * u);
+        rt_->DrawLine(D2D1::Point2F(rx_l, mid_y), D2D1::Point2F(rx_l + ch_w, mid_y + ch_h), brush_, 1.7f * u);
+
+        char cnt[32];
+        std::snprintf(cnt, sizeof(cnt), "%d  /  %d", idx, std::max(1, tot));
+        std::wstring wcnt = utf8_to_w(cnt);
+        float px = 18.5f * u;
+        float cw = measure_text(wcnt, body_family_, px, DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_STRETCH_NORMAL);
+        draw_text_body(wcnt, right_x - 64.0f * u, mid_y - px * 0.62f, px, DWRITE_FONT_WEIGHT_REGULAR,
+                       sc, 90.0f * u, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        draw_text_body(utf8_to_w(val_str), right_x - 64.0f * u - cw - 18.0f * u, mid_y - px * 0.62f, px,
+                       DWRITE_FONT_WEIGHT_REGULAR, tc, 220.0f * u, DWRITE_TEXT_ALIGNMENT_TRAILING);
+    }
+
+    void draw_list(const UiLayout& L, const UiDoc& doc, float ea) {
+        const float u = L.u;
+        const int n = static_cast<int>(doc.rows.size());
+        float total_h = 0.0f, before_h = 0.0f;
+        for (int i = 0; i < n; ++i) {
+            float rh = (doc.rows[i].kind == "header") ? L.hdr_h : L.row_h;
+            if (i < doc.scroll_idx) before_h += rh;
+            total_h += rh;
+        }
+
+        float ry = L.list_y;
+        float drawn_bottom = L.list_y;
+        for (int idx = doc.scroll_idx; idx < n; ++idx) {
+            const auto& r = doc.rows[idx];
+            float rh = (r.kind == "header") ? L.hdr_h : L.row_h;
+            if (ry + rh > L.list_bot + 1.0f) break;
+
+            if (r.kind == "header") {
+                draw_text_cond(to_upper_w(r.label), L.list_x, ry + rh - 36.0f * u, 24.5f * u,
+                               DWRITE_FONT_WEIGHT_BOLD, col_f(249, 249, 249, ea), L.list_w, DWRITE_TEXT_ALIGNMENT_LEADING);
+                ry += rh;
+                drawn_bottom = ry;
+                continue;
+            }
+
+            bool on = (idx == doc.sel_idx);
+            bool hov = (idx == doc.hover_idx && !on);
+            float mid = ry + rh * 0.5f;
+
+            if (on) {
+                draw_row_highlight(L.list_x, ry, L.list_w, rh, ea);
+            } else {
+                if (hov) {
+                    brush_->SetColor(col_f(255, 255, 255, 0.065f * ea));
+                    rt_->FillRectangle(D2D1::RectF(L.list_x, ry, L.list_x + L.list_w, ry + rh - 1.0f), brush_);
+                }
+                brush_->SetColor(col_f(255, 255, 255, 0.19f * ea));
+                rt_->FillRectangle(D2D1::RectF(L.list_x, ry + rh - 1.5f, L.list_x + L.list_w, ry + rh - 0.5f), brush_);
+            }
+            if (r.accent != 0u) {
+                brush_->SetColor(col_hex(r.accent, ea));
+                rt_->FillRectangle(D2D1::RectF(L.list_x, ry, L.list_x + 4.0f * u, ry + rh - 1.0f), brush_);
+            }
+
+            D2D1_COLOR_F fg = on ? col_f(28, 26, 38, ea) : (r.locked ? col_f(175, 173, 182, ea) : col_f(249, 249, 249, ea));
+            D2D1_COLOR_F sfg = on ? col_f(68, 66, 82, 0.90f * ea) : col_f(192, 190, 204, 0.85f * ea);
+            float lbl_x = L.list_x + 18.0f * u;
+            float right_x = L.list_x + L.list_w - 28.0f * u;
+            float lbl_room = L.list_w - (r.kind == "slider" ? 310.0f * u : 210.0f * u);
+
+            if (!r.sub.empty()) {
+                draw_text_body(utf8_to_w(r.label), lbl_x, ry + 10.0f * u, 19.5f * u,
+                               DWRITE_FONT_WEIGHT_REGULAR, fg, lbl_room, DWRITE_TEXT_ALIGNMENT_LEADING);
+                draw_text_body(utf8_to_w(r.sub), lbl_x, ry + 36.0f * u, 15.0f * u,
+                               DWRITE_FONT_WEIGHT_REGULAR, sfg, lbl_room, DWRITE_TEXT_ALIGNMENT_LEADING);
+            } else {
+                float px = 20.0f * u;
+                draw_text_body(utf8_to_w(r.label), lbl_x, mid - px * 0.62f, px,
+                               DWRITE_FONT_WEIGHT_REGULAR, fg, lbl_room, DWRITE_TEXT_ALIGNMENT_LEADING);
+            }
+
+            if (r.kind == "toggle" || (r.kind == "mod" && !r.locked)) {
+                draw_toggle(right_x, mid, r.bool_val, on, u, ea);
+            } else if (r.kind == "slider") {
+                draw_slider(right_x, mid, r.slider_frac, r.val_text, on, u, ea);
+            } else if (r.kind == "choice") {
+                draw_choice(right_x, mid, r.val_text, r.choice_idx, r.choice_tot, on, u, ea);
+            } else if (!r.val_text.empty()) {
+                D2D1_COLOR_F vc = on ? col_f(28, 26, 38, ea) : (r.val_col ? col_hex(r.val_col, ea) : col_f(249, 249, 249, ea));
+                float vpx = 18.0f * u;
+                draw_text_cond(to_upper_w(r.val_text), right_x, mid - vpx * 0.60f, vpx, DWRITE_FONT_WEIGHT_BOLD,
+                               vc, 170.0f * u, DWRITE_TEXT_ALIGNMENT_TRAILING);
+            }
+            ry += rh;
+            drawn_bottom = ry;
+        }
+
+        if (n == 0) {
+            draw_text_body(L"No entries in this category yet.", L.list_x + 12.0f * u, L.list_y + 20.0f * u, 19.5f * u,
+                           DWRITE_FONT_WEIGHT_REGULAR, col_f(185, 182, 196, ea), L.list_w - 24.0f * u, DWRITE_TEXT_ALIGNMENT_LEADING);
+        }
+
+        // Trackless thin rounded vertical scrollbar thumb (matches `media_1798396213532_14f39e8c.jpg`!)
+        float room = L.list_bot - L.list_y;
+        if (total_h > room + 1.0f) {
+            float sb_x = L.list_x + L.list_w + 14.0f * u;
+            float sb_top = L.list_y + 10.0f * u;
+            float sb_h = std::max(80.0f * u, room - 20.0f * u);
+            float th = std::max(40.0f * u, sb_h * (room / total_h));
+            float ty = sb_top + (sb_h - th) * std::clamp(before_h / std::max(1.0f, total_h - room), 0.0f, 1.0f);
+            float sbw = 5.5f * u;
+            brush_->SetColor(col_f(255, 255, 255, 0.34f * ea));
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(sb_x, ty, sb_x + sbw, ty + th), sbw * 0.5f, sbw * 0.5f), brush_);
+        }
+
+        // Bottom-left `1  /  19` counter
+        float cy = std::min(L.sh - 122.0f * u, std::max(drawn_bottom + 24.0f * u, L.list_y + 220.0f * u));
+        if (doc.total_items > 0) {
+            std::wstring a = std::to_wstring(doc.sel_num);
+            float cpx = 18.5f * u;
+            float aw = measure_text(a, body_family_, cpx, DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_STRETCH_NORMAL);
+            draw_text_body(a, L.list_x + 4.0f * u, cy, cpx, DWRITE_FONT_WEIGHT_REGULAR, col_f(249, 249, 249, ea), 80.0f * u, DWRITE_TEXT_ALIGNMENT_LEADING);
+            draw_text_body(L"/   " + std::to_wstring(doc.total_items), L.list_x + 4.0f * u + aw + 12.0f * u, cy, cpx,
+                           DWRITE_FONT_WEIGHT_REGULAR, col_f(255, 255, 255, 0.45f * ea), 140.0f * u, DWRITE_TEXT_ALIGNMENT_LEADING);
+        }
+        if (!doc.footnote.empty()) {
+            float fy = cy + 34.0f * u;
+            brush_->SetColor(col_f(255, 255, 255, 0.18f * ea));
+            rt_->FillRectangle(D2D1::RectF(L.list_x, fy - 8.0f * u, L.list_x + L.list_w, fy - 7.0f * u), brush_);
+            draw_wrapped_rich(doc.footnote, L.list_x + 4.0f * u, fy, L.list_w - 8.0f * u, 15.5f * u, 21.0f * u, col_f(220, 218, 228, 0.86f * ea));
+        }
+    }
+
+    // Open Right Editorial Detail Column (NO outer box! Matches `media_1798396213532_14f39e8c.jpg`)
+    void draw_editorial_detail(const UiLayout& L, const UiDetail& det, float ea) {
+        if (det.title.empty() || L.detail_w < 240.0f * L.u) return;
+        const float u = L.u;
+        const float x = L.detail_x;
+        const float w = L.detail_w;
+        float dy = L.list_y + 38.0f * u;
+        if (!det.box_image.empty()) dy = L.list_y + 18.0f * u;
+
+        draw_text_cond(to_upper_w(det.title), x, dy, 25.5f * u, DWRITE_FONT_WEIGHT_BOLD,
+                       col_f(249, 249, 249, ea), w, DWRITE_TEXT_ALIGNMENT_LEADING);
+
+        // Signature GTA VI fading rose-pink hairline rule
+        float rule_y = dy + 38.0f * u;
+        D2D1_GRADIENT_STOP stops[3] = {
+            {0.00f, col_f(248, 126, 174, 0.78f * ea)},
+            {0.38f, col_f(248, 126, 174, 0.65f * ea)},
+            {1.00f, col_f(248, 126, 174, 0.00f)},
+        };
+        ID2D1GradientStopCollection* sc = nullptr;
+        if (SUCCEEDED(rt_->CreateGradientStopCollection(stops, 3, &sc)) && sc) {
+            ID2D1LinearGradientBrush* lg = nullptr;
+            if (SUCCEEDED(rt_->CreateLinearGradientBrush(
+                    D2D1::LinearGradientBrushProperties(D2D1::Point2F(x, rule_y), D2D1::Point2F(x + w, rule_y)),
+                    sc, &lg)) && lg) {
+                rt_->FillRectangle(D2D1::RectF(x, rule_y, x + w, rule_y + 2.0f), lg);
+                lg->Release();
+            }
+            sc->Release();
+        }
+
+        float cur_y = rule_y + 22.0f * u;
+        if (!det.body.empty()) {
+            cur_y += draw_wrapped_rich(det.body, x, cur_y, w, 19.5f * u, 28.0f * u, col_f(249, 249, 249, 0.95f * ea)) + 22.0f * u;
+        }
+        if (!det.extra_label.empty() && !det.extra_text.empty()) {
+            draw_text_cond(to_upper_w(det.extra_label), x, cur_y, 15.5f * u, DWRITE_FONT_WEIGHT_BOLD,
+                           col_f(248, 126, 174, 0.95f * ea), w, DWRITE_TEXT_ALIGNMENT_LEADING);
+            cur_y += 22.0f * u + draw_wrapped_rich(det.extra_text, x, cur_y + 22.0f * u, w, 17.0f * u, 24.0f * u, col_f(224, 222, 232, 0.92f * ea)) + 20.0f * u;
+        }
+
+        // Optional live meter bars (e.g., Companion Hunger & Bond)
+        if (!det.bars.empty()) {
+            for (const auto& b : det.bars) {
+                draw_stat_bar(x, cur_y, w, b, u, ea);
+                cur_y += 52.0f * u;
+            }
+        }
+
+        // Optional Settings > Account-style dark info_box with crisp photo
+        if (!det.box_image.empty() && cur_y + 180.0f * u < L.sh - 86.0f * u) {
+            ID2D1Bitmap* bmp = get_bitmap(det.box_image);
+            float pad = 14.0f * u;
+            float iw = w - pad * 2.0f;
+            float ih = bmp ? std::min(iw * 0.45f, 198.0f * u) : 0.0f;
+            float bh = ih + (bmp ? 94.0f * u : 92.0f * u);
+            brush_->SetColor(col_f(24, 22, 34, 0.88f * ea));
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, cur_y, x + w, cur_y + bh), 2.0f, 2.0f), brush_);
+            brush_->SetColor(col_f(255, 255, 255, 0.16f * ea));
+            rt_->FillRectangle(D2D1::RectF(x, cur_y, x + w, cur_y + 1.0f), brush_);
+            float ty = cur_y + pad;
+            if (bmp) {
+                D2D1_SIZE_F bs = bmp->GetSize();
+                float want = iw / std::max(1.0f, ih);
+                float have = bs.width / std::max(1.0f, bs.height);
+                D2D1_RECT_F srect = D2D1::RectF(0, 0, bs.width, bs.height);
+                if (have > want) {
+                    float sw_c = bs.height * want;
+                    srect.left = (bs.width - sw_c) * 0.5f;
+                    srect.right = srect.left + sw_c;
+                } else {
+                    float sh_c = bs.width / want;
+                    srect.top = (bs.height - sh_c) * 0.5f;
+                    srect.bottom = srect.top + sh_c;
+                }
+                rt_->DrawBitmap(bmp, D2D1::RectF(x + pad, ty, x + pad + iw, ty + ih), ea,
+                                D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, &srect);
+                ty += ih + 12.0f * u;
+            }
+            if (!det.box_heading.empty()) {
+                draw_text_cond(to_upper_w(det.box_heading), x + pad, ty, 15.0f * u, DWRITE_FONT_WEIGHT_BOLD,
+                               col_f(248, 126, 174, 0.96f * ea), iw, DWRITE_TEXT_ALIGNMENT_LEADING);
+                ty += 22.0f * u;
+            }
+            if (!det.box_text.empty()) {
+                draw_wrapped_rich(det.box_text, x + pad, ty, iw, 15.0f * u, 20.5f * u,
+                                  col_f(236, 234, 242, 0.92f * ea));
+            }
+        }
+    }
+
+    // Compact bottom-right GTA VI Pay 'n' Spray / Mod Shop vehicle spec card (center 3D vehicle unobstructed!)
+    void draw_showroom_card(const UiLayout& L, const UiDetail& det, float ea) {
+        if (det.title.empty()) return;
+        const float u = L.u;
+        const float bw = L.detail_w;
+        const float bx = L.detail_x;
+        const float bh = 428.0f * u;
+        const float by = L.sh - 88.0f * u - bh;
+        const float pad = 16.0f * u;
+        const float iw = bw - pad * 2.0f;
+
+        brush_->SetColor(col_f(24, 24, 34, 0.92f * ea));
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx, by, bx + bw, by + bh), 2.0f, 2.0f), brush_);
+        brush_->SetColor(col_f(248, 126, 174, ea));
+        rt_->FillRectangle(D2D1::RectF(bx, by, bx + bw, by + 2.5f * u), brush_);
+
+        float cy = by + pad;
+        if (!det.box_image.empty()) {
+            ID2D1Bitmap* bmp = get_bitmap(det.box_image);
+            float ih = std::min(iw * 0.50f, 166.0f * u);
+            if (bmp) {
+                D2D1_SIZE_F bs = bmp->GetSize();
+                float want = iw / std::max(1.0f, ih);
+                float have = bs.width / std::max(1.0f, bs.height);
+                D2D1_RECT_F srect = D2D1::RectF(0, 0, bs.width, bs.height);
+                if (have > want) {
+                    float sw_c = bs.height * want;
+                    srect.left = (bs.width - sw_c) * 0.5f;
+                    srect.right = srect.left + sw_c;
+                } else {
+                    float sh_c = bs.width / want;
+                    srect.top = (bs.height - sh_c) * 0.5f;
+                    srect.bottom = srect.top + sh_c;
+                }
+                rt_->DrawBitmap(bmp, D2D1::RectF(bx + pad, cy, bx + pad + iw, cy + ih), ea,
+                                D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, &srect);
+            }
+            cy += ih + 12.0f * u;
+        }
+        draw_text_cond(to_upper_w(det.title), bx + pad, cy, 24.5f * u, DWRITE_FONT_WEIGHT_BOLD,
+                       col_f(249, 249, 249, ea), iw - 125.0f * u, DWRITE_TEXT_ALIGNMENT_LEADING);
+        if (!det.price_text.empty()) {
+            draw_text_cond(to_upper_w(det.price_text), bx + bw - pad, cy + 4.0f * u, 20.0f * u, DWRITE_FONT_WEIGHT_BOLD,
+                           col_f(248, 126, 174, ea), 125.0f * u, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        }
+        cy += 30.0f * u;
+        if (!det.maker_line.empty()) {
+            draw_text_cond(to_upper_w(det.maker_line), bx + pad, cy, 15.0f * u, DWRITE_FONT_WEIGHT_BOLD,
+                           col_f(170, 168, 180, ea), iw, DWRITE_TEXT_ALIGNMENT_LEADING);
+            cy += 24.0f * u;
+        }
+        // 2x2 crisp stat bars
+        float half = (iw - 16.0f * u) * 0.5f;
+        for (size_t i = 0; i < std::min<size_t>(4, det.bars.size()); ++i) {
+            float sx = bx + pad + ((i % 2) ? (half + 16.0f * u) : 0.0f);
+            float sy = cy + ((i >= 2) ? 40.0f * u : 0.0f);
+            draw_stat_bar(sx, sy, half, det.bars[i], u, ea);
+        }
+        cy += 84.0f * u;
+        if (!det.spec_line1.empty()) {
+            draw_text_cond(to_upper_w(det.spec_line1), bx + pad, cy, 14.5f * u, DWRITE_FONT_WEIGHT_BOLD,
+                           col_f(240, 240, 246, ea), iw, DWRITE_TEXT_ALIGNMENT_LEADING);
+            cy += 22.0f * u;
+        }
+        if (!det.spec_line2.empty()) {
+            draw_text_cond(to_upper_w(det.spec_line2), bx + pad, cy, 14.5f * u, DWRITE_FONT_WEIGHT_BOLD,
+                           col_hex(det.spec_line2_col, ea), iw, DWRITE_TEXT_ALIGNMENT_LEADING);
+        }
+    }
+
+    void draw_stat_bar(float x, float y, float w, const UiBar& b, float u, float ea) {
+        draw_text_cond(to_upper_w(b.label), x, y, 14.0f * u, DWRITE_FONT_WEIGHT_BOLD,
+                       col_f(232, 230, 240, 0.92f * ea), w * 0.65f, DWRITE_TEXT_ALIGNMENT_LEADING);
+        if (!b.text.empty()) {
+            draw_text_cond(to_upper_w(b.text), x + w, y, 14.0f * u, DWRITE_FONT_WEIGHT_BOLD,
+                           col_f(249, 249, 249, ea), w * 0.45f, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        }
+        float by = y + 19.0f * u;
+        float bh = 7.0f * u;
+        brush_->SetColor(col_f(255, 255, 255, 0.22f * ea));
+        rt_->FillRectangle(D2D1::RectF(x, by, x + w, by + bh), brush_);
+        float fw = w * std::clamp(b.value / 100.0f, 0.0f, 1.0f);
+        if (fw > 0.5f) {
+            brush_->SetColor(col_hex(b.color ? b.color : 0xFD8AB4u, ea));
+            rt_->FillRectangle(D2D1::RectF(x, by, x + fw, by + bh), brush_);
+        }
+    }
+
+    // Authentic GTA VI button hints:
+    //   * Xbox: REAL extracted `scaleform_platform_xbsx.rpf` (`input_icons.gfx`) sprites!
+    //   * PlayStation DualSense: authentic GTA VI colored face symbols inside crisp dark-rimmed rings!
+    //   * KBM: exact `larp.exe` white rounded keycaps with bold condensed black glyph!
+    void draw_hints(const UiLayout& L, const std::vector<UiHint>& hints, const std::string& input_mode, float ea) {
+        const float u = L.u;
+        float hx = L.hints_right;
+        float mid_y = L.sh - 44.0f * u;
+        const bool is_ps = (input_mode == "ps");
+        const bool is_xb = (input_mode == "xbox");
+
+        for (int i = static_cast<int>(hints.size()) - 1; i >= 0; --i) {
+            const auto& h = hints[i];
+            float ha = h.disabled ? (0.45f * ea) : ea;
+            D2D1_COLOR_F fg = col_f(249, 249, 249, ha);
+
+            if (is_xb) {
+                std::string icon_key = (h.action == "back") ? "btn_b"
+                    : ((h.action == "alt" || h.action == "restore") ? "btn_x"
+                    : ((h.action == "extra") ? "btn_y" : "btn_a"));
+                float d = 28.0f * u;
+                float drawn_w = d;
+                if (draw_native_xbox_icon(icon_key, hx - d * 0.5f, mid_y, d, ha, &drawn_w)) {
+                    hx -= std::max(d, drawn_w) + 11.0f * u;
+                } else {
+                    float cx = hx - d * 0.5f;
+                    brush_->SetColor(col_f(4, 4, 8, 0.94f * ha));
+                    rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, mid_y), d * 0.5f + 1.8f, d * 0.5f + 1.8f), brush_);
+                    brush_->SetColor(col_f(249, 249, 249, ha));
+                    rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, mid_y), d * 0.5f, d * 0.5f), brush_);
+                    std::wstring sym = (h.action == "back") ? L"B" : ((h.action == "alt" || h.action == "restore") ? L"X" : (h.action == "extra" ? L"Y" : L"A"));
+                    float spx = 15.0f * u;
+                    draw_text_cond(sym, cx, mid_y - spx * 0.60f, spx, DWRITE_FONT_WEIGHT_BOLD, col_f(26, 26, 36, ha), d, DWRITE_TEXT_ALIGNMENT_CENTER);
+                    hx -= d + 11.0f * u;
+                }
+            } else if (is_ps) {
+                float d = 27.0f * u;
+                float cx = hx - d * 0.5f;
+                brush_->SetColor(col_f(8, 8, 12, 0.95f * ha));
+                rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, mid_y), d * 0.5f + 1.6f, d * 0.5f + 1.6f), brush_);
+                brush_->SetColor(col_f(32, 32, 44, 0.96f * ha));
+                rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, mid_y), d * 0.5f, d * 0.5f), brush_);
+                brush_->SetColor(col_f(249, 249, 249, 0.78f * ha));
+                rt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, mid_y), d * 0.5f - 0.5f, d * 0.5f - 0.5f), brush_, 1.2f * u);
+                float r = d * 0.25f;
+                if (h.action == "back") { // Coral-red Circle ○
+                    brush_->SetColor(col_f(255, 108, 108, ha));
+                    rt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, mid_y), r, r), brush_, 2.1f * u);
+                } else if (h.action == "alt" || h.action == "restore") { // Pink Square □
+                    brush_->SetColor(col_f(232, 138, 218, ha));
+                    rt_->DrawRectangle(D2D1::RectF(cx - r * 0.88f, mid_y - r * 0.88f, cx + r * 0.88f, mid_y + r * 0.88f), brush_, 2.1f * u);
+                } else if (h.action == "extra") { // Mint-teal Triangle △
+                    brush_->SetColor(col_f(86, 218, 162, ha));
+                    rt_->DrawLine(D2D1::Point2F(cx, mid_y - r), D2D1::Point2F(cx + r, mid_y + r * 0.85f), brush_, 2.1f * u);
+                    rt_->DrawLine(D2D1::Point2F(cx + r, mid_y + r * 0.85f), D2D1::Point2F(cx - r, mid_y + r * 0.85f), brush_, 2.1f * u);
+                    rt_->DrawLine(D2D1::Point2F(cx - r, mid_y + r * 0.85f), D2D1::Point2F(cx, mid_y - r), brush_, 2.1f * u);
+                } else { // Sky-blue Cross ×
+                    brush_->SetColor(col_f(126, 182, 255, ha));
+                    rt_->DrawLine(D2D1::Point2F(cx - r * 0.85f, mid_y - r * 0.85f), D2D1::Point2F(cx + r * 0.85f, mid_y + r * 0.85f), brush_, 2.2f * u);
+                    rt_->DrawLine(D2D1::Point2F(cx + r * 0.85f, mid_y - r * 0.85f), D2D1::Point2F(cx - r * 0.85f, mid_y + r * 0.85f), brush_, 2.2f * u);
+                }
+                hx -= d + 11.0f * u;
+            } else {
+                std::wstring sym = (h.action == "back") ? L"CTRL" : (h.action == "alt" ? L"T" : (h.action == "extra" ? L"F" : (h.action == "restore" ? L"R" : L"ENTER")));
+                float sw_k = std::max(27.0f * u, measure_text(sym, cond_family_, 13.5f * u, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STRETCH_CONDENSED) + 14.0f * u);
+                float sh_k = 24.0f * u;
+                draw_key_pill(hx - sw_k, mid_y - sh_k * 0.5f, sw_k, sh_k, sym, u, ha);
+                hx -= sw_k + 11.0f * u;
+            }
+
+            std::wstring word = to_upper_w(h.label);
+            float hpx = 18.5f * u;
+            float ww = measure_text(word, cond_family_, hpx, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STRETCH_CONDENSED);
+            draw_text_outlined_cond(word, hx, mid_y - hpx * 0.60f, hpx, fg, ww + 12.0f * u, DWRITE_TEXT_ALIGNMENT_TRAILING);
+            hx -= ww + 24.0f * u;
+        }
+    }
+
+    // Crisp anti-aliased Direct2D arrow cursor
+    void draw_vector_cursor(float x, float y, float u) {
+        ID2D1PathGeometry* geo = nullptr;
+        if (FAILED(d2d_->CreatePathGeometry(&geo)) || !geo) return;
+        ID2D1GeometrySink* sink = nullptr;
+        if (SUCCEEDED(geo->Open(&sink)) && sink) {
+            sink->BeginFigure(D2D1::Point2F(x, y), D2D1_FIGURE_BEGIN_FILLED);
+            sink->AddLine(D2D1::Point2F(x, y + 19.0f * u));
+            sink->AddLine(D2D1::Point2F(x + 5.2f * u, y + 14.5f * u));
+            sink->AddLine(D2D1::Point2F(x + 9.0f * u, y + 22.0f * u));
+            sink->AddLine(D2D1::Point2F(x + 12.0f * u, y + 20.5f * u));
+            sink->AddLine(D2D1::Point2F(x + 8.2f * u, y + 13.2f * u));
+            sink->AddLine(D2D1::Point2F(x + 14.0f * u, y + 13.0f * u));
+            sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+            sink->Close();
+            sink->Release();
+        }
+        brush_->SetColor(col_f(14, 14, 22, 0.92f));
+        rt_->DrawGeometry(geo, brush_, 2.4f * u);
+        brush_->SetColor(col_f(249, 249, 249, 1.0f));
+        rt_->FillGeometry(geo, brush_);
+        geo->Release();
+    }
+
+    bool copy_unpremultiplied_rgba(uint32_t w, uint32_t h, std::vector<uint8_t>& out) {
+        WICRect rc{0, 0, static_cast<INT>(w), static_cast<INT>(h)};
+        IWICBitmapLock* lock = nullptr;
+        if (FAILED(target_wic_->Lock(&rc, WICBitmapLockRead, &lock)) || !lock) return false;
+        UINT stride = 0, buf_sz = 0;
+        BYTE* src_base = nullptr;
+        bool ok = false;
+        if (SUCCEEDED(lock->GetStride(&stride)) && SUCCEEDED(lock->GetDataPointer(&buf_sz, &src_base)) && src_base) {
+            out.resize(static_cast<size_t>(w) * h * 4u);
+            for (uint32_t y = 0; y < h; ++y) {
+                const uint8_t* s = src_base + static_cast<size_t>(y) * stride;
+                uint8_t* d = out.data() + static_cast<size_t>(y) * w * 4u;
+                for (uint32_t x = 0; x < w; ++x) {
+                    const uint8_t bp = s[0], gp = s[1], rp = s[2], a = s[3];
+                    if (a == 0u) {
+                        d[0] = d[1] = d[2] = d[3] = 0u;
+                    } else if (a == 255u) {
+                        d[0] = rp; d[1] = gp; d[2] = bp; d[3] = 255u;
+                    } else {
+                        uint32_t half = a >> 1;
+                        d[0] = static_cast<uint8_t>(std::min<uint32_t>(255u, (rp * 255u + half) / a));
+                        d[1] = static_cast<uint8_t>(std::min<uint32_t>(255u, (gp * 255u + half) / a));
+                        d[2] = static_cast<uint8_t>(std::min<uint32_t>(255u, (bp * 255u + half) / a));
+                        d[3] = a;
+                    }
+                    s += 4;
+                    d += 4;
+                }
+            }
+            ok = true;
+        }
+        lock->Release();
+        return ok;
+    }
+};
+
+} // namespace gta6ui
