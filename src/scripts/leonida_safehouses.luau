@@ -22,6 +22,7 @@ local Look: any = UI.look
 local Parts: any = UI.parts
 local World = require("world_helpers")
 local G = require("leonida_ui")
+local I18n = require("leonida_i18n")
 
 local ok_gui, GameUI = pcall(function()
 	return require("game_ui")
@@ -822,10 +823,10 @@ vise.on_tick(function(dt: number)
 		local anchor = cached_fridge
 		local show_kitchen = false
 		local ax, ay, az = kit.x, kit.y, kit.z
-		if anchor ~= nil and dist2d(px, py, anchor.x, anchor.y) < 2.6 then
+		if anchor ~= nil and dist2d(px, py, anchor.x, anchor.y) < 2.1 then
 			show_kitchen = true
 			ax, ay, az = anchor.x, anchor.y, anchor.z
-		elseif dist2d(px, py, kit.x, kit.y) < 2.8 and math.abs(pz - kit.z) < 2.2 then
+		elseif dist2d(px, py, kit.x, kit.y) < 2.1 and math.abs(pz - kit.z) < 2.0 then
 			show_kitchen = true
 		end
 
@@ -836,7 +837,7 @@ vise.on_tick(function(dt: number)
 				clear_prompt("kitchen")
 				if ok_gui and type(GameUI) == "table" and type(GameUI.prompt) == "function" then
 					local okp, ph = pcall(GameUI.prompt, {
-						text = if anchor ~= nil then "Safehouse Fridge & Food" else "Safehouse Kitchen & Food",
+						text = I18n.t("safehouse_fridge"),
 						at = { x = ax, y = ay, z = az + 0.92 },
 						on_press = function() open_kitchen_menu(ih) end,
 					})
@@ -847,12 +848,12 @@ vise.on_tick(function(dt: number)
 			clear_prompt("kitchen")
 		end
 
-		if not near_bed_from_sleep and not show_kitchen and d_kit >= 2.4 and dist2d(px, py, intr.x, intr.y) < 4.5 then
+		if not near_bed_from_sleep and not show_kitchen and d_kit >= 2.2 and dist2d(px, py, intr.x, intr.y) < 2.2 then
 			if bed_hid ~= ih.id or (bed_prompt ~= nil and not bed_prompt:exists()) then
 				clear_prompt("bed")
 				if ok_gui and type(GameUI) == "table" and type(GameUI.prompt) == "function" then
 					local okp, ph = pcall(GameUI.prompt, {
-						text = "Sleep in Safehouse Bed",
+						text = I18n.t("sleep_bed"),
 						at = { x = intr.x, y = intr.y, z = intr.z + 0.8 },
 						on_press = function()
 							vise.events.emit("leonida:trigger_sleep", {

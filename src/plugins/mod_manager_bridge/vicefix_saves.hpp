@@ -189,6 +189,23 @@ inline bool copy_tree_overwrite(const fs::path& src, const fs::path& dst) {
     return !ec;
 }
 
+inline void prune_vicefix_backups(const fs::path& title_data_dir, size_t keep_max = 5) {
+    std::error_code ec;
+    fs::path root = title_data_dir / "save-backups";
+    if (!fs::is_directory(root, ec)) return;
+    std::vector<fs::path> dirs;
+    for (const auto& e : fs::directory_iterator(root, ec)) {
+        if (!e.is_directory(ec)) continue;
+        std::string n = e.path().filename().string();
+        if (n.rfind("vicefix_", 0) == 0) dirs.push_back(e.path());
+    }
+    if (dirs.size() <= keep_max) return;
+    std::sort(dirs.begin(), dirs.end()); // timestamp suffix sorts oldest-first!
+    for (size_t i = 0; i + keep_max < dirs.size(); ++i) {
+        fs::remove_all(dirs[i], ec);
+    }
+}
+
 inline bool backup_port_saves(const fs::path& title_data_dir, std::string& out_backup_path) {
     std::error_code ec;
     fs::path saves_dir = title_data_dir / "saves";
@@ -197,13 +214,18 @@ inline bool backup_port_saves(const fs::path& title_data_dir, std::string& out_b
     fs::create_directories(bdir, ec);
     if (ec) return false;
     bool ok = copy_tree_overwrite(saves_dir, bdir / "saves");
-    if (ok) out_backup_path = bdir.string();
+    if (ok) {
+        out_backup_path = bdir.string();
+        prune_vicefix_backups(title_data_dir, 5);
+    }
     return ok;
 }
 
 // Mirror all gameplay save containers (SARC* + Player~*) from `src` to `dst`,
-// safely backing up `dst` first and ALWAYS preserving `dst`'s own `SettingsProfileSettings*`!
-inline bool sync_saves_one_way(const fs::path& src_title_dir, const fs::path& dst_title_dir, int& out_copied) {
+// safely backing up `dst` first (optional during rapid auto-sync after first session backup)
+// and ALWAYS preserving `dst`'s own `SettingsProfileSettings*`!
+inline bool sync_saves_one_way(const fs::path& src_title_dir, const fs::path& dst_title_dir,
+                               int& out_copied, bool create_backup = true) {
     out_copied = 0;
     std::error_code ec;
     fs::path src_scid = find_save_scid_dir(src_title_dir / "saves");
@@ -215,9 +237,11 @@ inline bool sync_saves_one_way(const fs::path& src_title_dir, const fs::path& ds
         dst_scid = dst_title_dir / "saves" / kSaveUser / scid_name;
     }
 
-    // 1. Always create safety backup of target port's current saves first!
-    std::string bpath;
-    backup_port_saves(dst_title_dir, bpath);
+    // 1. Create safety backup of target port's current saves (capped at 5 rolling snapshots!)
+    if (create_backup) {
+        std::string bpath;
+        backup_port_saves(dst_title_dir, bpath);
+    }
 
     // 2. Check if target already has its own SettingsProfileSettings*
     bool dst_has_settings = false;
@@ -257,24 +281,31 @@ inline bool sync_saves_one_way(const fs::path& src_title_dir, const fs::path& ds
 
 // Computes a fast recursive signature of the active port's `saves/` directory so we detect
 // story manual saves & autosaves reliably across ALL ports!
+// Computes a fast recursive signature of the active port's `SARC*` story save containers
+// (ignoring transient `Player~*` profile heartbeats that GTA VI touches frequently) so auto-sync
+// fires strictly once per actual manual save or autosave!
 inline uint64_t compute_saves_signature(const fs::path& title_data_dir) {
     std::error_code ec;
     fs::path scid = find_save_scid_dir(title_data_dir / "saves");
     if (scid.empty()) return 0;
-    uint64_t h = 14695981039346656037ULL;
+    std::vector<std::string> entries;
     for (const auto& c : fs::directory_iterator(scid, ec)) {
         if (!c.is_directory(ec)) continue;
         std::string cname = c.path().filename().string();
-        if (is_settings_container(cname) || !is_save_container_dir(c.path())) continue;
+        if (cname.rfind("SARC", 0) != 0) continue; // only trigger on actual SARC* story saves!
         for (const auto& e : fs::recursive_directory_iterator(c.path(), ec)) {
             if (!e.is_regular_file(ec)) continue;
-            std::string pstr = cname + "/" + e.path().filename().string();
             auto sz = e.file_size(ec);
             auto mt = e.last_write_time(ec).time_since_epoch().count();
-            for (unsigned char ch : pstr) { h ^= ch; h *= 1099511628211ULL; }
-            h ^= static_cast<uint64_t>(sz); h *= 1099511628211ULL;
-            h ^= static_cast<uint64_t>(mt); h *= 1099511628211ULL;
+            entries.push_back(cname + "/" + e.path().filename().string() + ":" +
+                              std::to_string(sz) + ":" + std::to_string(mt));
         }
+    }
+    if (entries.empty()) return 0;
+    std::sort(entries.begin(), entries.end());
+    uint64_t h = 14695981039346656037ULL;
+    for (const auto& s : entries) {
+        for (unsigned char ch : s) { h ^= ch; h *= 1099511628211ULL; }
     }
     return h;
 }
@@ -288,6 +319,7 @@ struct Manager {
     uint64_t pending_since_ms = 0;
     uint64_t last_scan_ms = 0;
     uint64_t last_sync_done_ms = 0;
+    bool session_backup_done = false;
     std::string last_status = "Ready";
 
     void load_from_ini(const std::map<std::string, std::string>& ini, const std::vector<vicefix_gfx::PortInfo>& ports) {
@@ -326,12 +358,18 @@ struct Manager {
         return o.str();
     }
 
-    SyncReport sync_to_enabled_ports(const fs::path& active_title_dir, const std::vector<vicefix_gfx::PortInfo>& ports) {
+    SyncReport sync_to_enabled_ports(const fs::path& active_title_dir, const std::vector<vicefix_gfx::PortInfo>& ports,
+                                     bool force_backup = true) {
         SyncReport rep;
         std::set<std::string> tgts;
+        bool do_bak = force_backup;
         {
             std::lock_guard<std::mutex> lk(mtx);
             tgts = enabled_targets;
+            if (!force_backup && !session_backup_done) {
+                do_bak = true;
+                session_backup_done = true;
+            }
         }
         if (active_title_dir.empty()) {
             rep.summary = "Active port saves directory not found";
@@ -345,7 +383,7 @@ struct Manager {
             if (p.is_current) continue;
             if (!tgts.count(vicefix_gfx::lo_str(p.id))) continue;
             int cnt = 0;
-            if (sync_saves_one_way(active_title_dir, p.title_data_dir, cnt)) {
+            if (sync_saves_one_way(active_title_dir, p.title_data_dir, cnt, do_bak)) {
                 rep.ports_synced++;
                 rep.containers_copied += cnt;
             } else {
@@ -390,12 +428,12 @@ struct Manager {
                 pending_since_ms = now;
                 return false;
             }
-            // Wait 2.0s settle + 20s quiet cooldown after prior sync so rapid autosave writes coalesce cleanly
-            if (now - pending_since_ms >= 2000u && (last_sync_done_ms == 0 || now - last_sync_done_ms >= 20000u)) {
+            // Wait 2.5s settle + 45s cooldown after prior auto-sync so autosaves coalesce cleanly without spamming
+            if (now - pending_since_ms >= 2500u && (last_sync_done_ms == 0 || now - last_sync_done_ms >= 45000u)) {
                 baseline_sig = sig;
                 pending_sig = 0;
                 if (do_auto) {
-                    auto rep = sync_to_enabled_ports(active_title_dir, ports);
+                    auto rep = sync_to_enabled_ports(active_title_dir, ports, false);
                     last_sync_done_ms = GetTickCount64();
                     if (rep.ports_synced > 0) {
                         out_synced_msg = rep.summary;

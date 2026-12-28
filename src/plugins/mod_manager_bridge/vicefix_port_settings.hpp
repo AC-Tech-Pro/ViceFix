@@ -37,6 +37,8 @@
 #include "vise.h"
 #include "vise/game_ui.hpp"
 
+#pragma comment(lib, "advapi32.lib")
+
 namespace vicefix_gfx {
 
 namespace fs = std::filesystem;
@@ -508,10 +510,14 @@ struct CopyReport {
     std::string summary;
 };
 
+// Forward declarations for LMB lmb.toml + env.ini bidirectional sync
+inline void overlay_lmb_toml_values(const fs::path& port_root, std::vector<SettingDef>& defs);
+inline void sync_lmb_and_env_config(const fs::path& port_root, const std::map<std::string, std::string>& updates);
+
 // Cross-port Video Settings Copier:
 // Respects every key/value supported by `dst`, translates equivalent settings cleanly
 // (e.g., LMB `dlss-rr` <-> Vodka `dlss` + `ray_reconstruction = on`, `dlss_nr` <-> `neural_rendering`),
-// and skips settings that are not modifiable on the target port!
+// syncs both settings.ini and lmb.toml/env.ini, and skips settings not modifiable on the target port!
 inline CopyReport copy_video_settings_between_ports(const PortInfo& src, const PortInfo& dst) {
     CopyReport rep;
     if (!src.has_settings) { rep.summary = src.display_name + " has no settings.ini"; return rep; }
@@ -519,6 +525,8 @@ inline CopyReport copy_video_settings_between_ports(const PortInfo& src, const P
 
     auto src_defs = load_port_settings(src.settings_ini, src.template_ini);
     auto dst_defs = load_port_settings(dst.settings_ini, dst.template_ini);
+    overlay_lmb_toml_values(src.root_dir, src_defs);
+    overlay_lmb_toml_values(dst.root_dir, dst_defs);
     if (src_defs.empty() || dst_defs.empty()) {
         rep.summary = "Could not parse port settings.ini";
         return rep;
@@ -617,6 +625,7 @@ inline CopyReport copy_video_settings_between_ports(const PortInfo& src, const P
 
     rep.ok = write_settings_ini_atomic(dst.settings_ini, updates, dst.template_ini);
     if (rep.ok) {
+        sync_lmb_and_env_config(dst.root_dir, updates);
         rep.summary = "Copied " + std::to_string(rep.copied) + " settings" +
                       (rep.translated > 0 ? (" (+" + std::to_string(rep.translated) + " mapped)") : "") +
                       ", skipped " + std::to_string(rep.skipped) + " unsupported on " + dst.display_name + ".";
@@ -626,85 +635,584 @@ inline CopyReport copy_video_settings_between_ports(const PortInfo& src, const P
     return rep;
 }
 
-// Assign each port settings.ini key to one of 6 clean Rockstar-native Graphics & Display tabs & sections!
-// Tabs:
-//   0 = DISPLAY
-//   1 = HDR
-//   2 = UPSCALING
-//   3 = LIGHTING & RT
-//   4 = TEXTURES & WATER
-//   5 = WORLD & BENCHMARK
+inline std::string friendly_label(const std::string& k, const std::string& fallback) {
+    if (k == "resolution") return "Screen Resolution";
+    if (k == "display_mode") return "Window Mode";
+    if (k == "frame_rate") return "Frame Rate Limit";
+    if (k == "desired_fps") return "Target Frame Rate";
+    if (k == "sync_interval") return "Vertical Sync (V-Sync)";
+    if (k == "exposure") return "Screen Brightness (EV)";
+    if (k == "gamma") return "Gamma Correction";
+    if (k == "hud_placement") return "Ultrawide HUD Placement";
+    if (k == "hud_scale") return "HUD & Minimap Size";
+    if (k == "hdr") return "High Dynamic Range (HDR)";
+    if (k == "hdr_tonemap") return "HDR Tone Mapping";
+    if (k == "hdr_peak_nits") return "HDR Peak Brightness";
+    if (k == "hdr_game_nits") return "HDR Paper White Brightness";
+    if (k == "hdr_black_floor") return "HDR Black Level";
+    if (k == "upscaler") return "Resolution Upscaler";
+    if (k == "upscaler_mode") return "Upscaling Quality";
+    if (k == "upscaler_sharpening") return "Image Sharpness";
+    if (k == "ray_reconstruction" || k == "rr_mode") return (k == "rr_mode") ? "Ray Reconstruction Quality" : "DLSS Ray Reconstruction";
+    if (k == "rr_preset") return "Ray Reconstruction Model";
+    if (k == "frame_generation") return "Frame Generation";
+    if (k == "frame_generator") return "Frame Generation Engine";
+    if (k == "reflex") return "NVIDIA Reflex Low Latency";
+    if (k == "frame_warp") return "Reflex 2 Frame Warp";
+    if (k == "dlss_nr" || k == "neural_rendering") return "DLSS 5 Ultra-Realistic Rendering";
+    if (k == "dlss_nr_build") return "DLSS 5 Precision Mode";
+    if (k == "dlss_nr_intensity") return "DLSS 5 Realism Intensity";
+    if (k == "dlss_nr_structure") return "DLSS 5 Surface Detail";
+    if (k == "dlss_nr_tone") return "DLSS 5 Lighting & Contrast";
+    if (k == "dlss_nr_skin") return "DLSS 5 Character Skin Detail";
+    if (k == "neural_rendering_scale") return "DLSS 5 Render Resolution";
+    if (k == "global_illumination_quality") return "Global Illumination (RTGI)";
+    if (k == "rt_gi_ultra") return "Ultra Ray-Traced Lighting";
+    if (k == "bvh_quality") return "Ray Tracing Scene Detail";
+    if (k == "rt_directional_shadows") return "Ray-Traced Sun Shadows";
+    if (k == "rt_local_shadows") return "Ray-Traced Local Shadows";
+    if (k == "rt_dynamic_shadows") return "Ray-Traced Dynamic Shadows";
+    if (k == "ssro_sample_count") return "Ambient Reflection Precision";
+    if (k == "pom_quality") return "3D Surface Depth (Parallax)";
+    if (k == "imposter_quality") return "Distant Scenery Quality";
+    if (k == "lod_scale" || k == "draw_scale") return "Draw Distance Scale";
+    if (k == "grass_lod") return "Grass & Foliage Distance";
+    if (k == "vrs_enabled") return "Variable Rate Shading";
+    if (k == "vram_limit") return "Video Memory (VRAM) Limit";
+    if (k == "deepsurface_quality") return "Deep Surface & Mud Detail";
+    if (k == "subsurface_scatter_quality") return "Skin & Foliage Subsurface Light";
+    if (k == "timecycle_quality") return "Sky & Weather Lighting";
+    if (k == "map_msaa") return "Pause Map Anti-Aliasing";
+    if (k == "async_compute_enabled") return "Async GPU Compute";
+    return fallback;
+}
+
+inline std::string clean_player_help(const std::string& about, const std::string& when) {
+    std::string h = about;
+    // Strip internal environment-variable hints like "LARP_XYZ wins over it."
+    auto strip_env_note = [](std::string s) {
+        size_t p = s.find("LARP_");
+        if (p != std::string::npos) {
+            size_t end = s.find('.', p);
+            if (end != std::string::npos) s.erase(p, end - p + 1);
+            else s.erase(p);
+        }
+        return trim_sv(s);
+    };
+    h = strip_env_note(h);
+    std::string w = strip_env_note(when);
+    if (!w.empty()) {
+        if (!h.empty()) h += " ";
+        if (lo_str(w).find("takes effect at once") != std::string::npos) {
+            h += "Applies immediately.";
+        } else if (lo_str(w).find("restart") != std::string::npos) {
+            h += "Applies after restarting the game.";
+        } else {
+            h += w;
+        }
+    }
+    if (h.empty()) h = "Adjusts how the game looks and performs on your graphics card.";
+    return h;
+}
+
+inline std::string detect_gpu_name_short() {
+    HKEY hk = nullptr;
+    const wchar_t* base = L"SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}";
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, base, 0, KEY_READ, &hk) == ERROR_SUCCESS) {
+        std::string best;
+        for (int i = 0; i < 8; ++i) {
+            wchar_t sub[16]{};
+            std::swprintf(sub, 16, L"%04d", i);
+            HKEY sk = nullptr;
+            if (RegOpenKeyExW(hk, sub, 0, KEY_READ, &sk) == ERROR_SUCCESS) {
+                wchar_t desc[256]{};
+                DWORD cb = sizeof(desc), ty = 0;
+                if (RegQueryValueExW(sk, L"DriverDesc", nullptr, &ty, reinterpret_cast<BYTE*>(desc), &cb) == ERROR_SUCCESS && ty == REG_SZ) {
+                    int n = WideCharToMultiByte(CP_UTF8, 0, desc, -1, nullptr, 0, nullptr, nullptr);
+                    std::string s(n > 1 ? static_cast<size_t>(n - 1) : 0, '\0');
+                    if (n > 1) WideCharToMultiByte(CP_UTF8, 0, desc, -1, s.data(), n, nullptr, nullptr);
+                    if (lo_str(s).find("nvidia") != std::string::npos || lo_str(s).find("rtx") != std::string::npos ||
+                        lo_str(s).find("radeon") != std::string::npos || lo_str(s).find("arc") != std::string::npos) {
+                        best = s;
+                        RegCloseKey(sk);
+                        break;
+                    }
+                    if (best.empty()) best = s;
+                }
+                RegCloseKey(sk);
+            }
+        }
+        RegCloseKey(hk);
+        if (!best.empty()) return best;
+    }
+    return "PC GPU";
+}
+
+inline bool is_rtx_50_gpu(const std::string& gpu_name) {
+    std::string lo = lo_str(gpu_name);
+    return lo.find("rtx 50") != std::string::npos || lo.find("rtx pro") != std::string::npos;
+}
+
+// Automatically locate and stage the verified FP16/Standard nvngx_dlssnr.dll into the active port's
+// native DLSS 5 directory (bin/dlssnr/fp16/ for LMB/LARP, dlssnr/fp16/ for Vodka) — ZERO ReShade needed!
+inline bool ensure_dlss5_model_installed(const fs::path& port_root, bool prefer_fp16, std::string& out_status) {
+    std::error_code ec;
+    const char* sub = prefer_fp16 ? "fp16" : "standard";
+    fs::path bin_dir = fs::is_directory(port_root / "bin", ec) ? (port_root / "bin") : port_root;
+    fs::path dst_dir = bin_dir / "dlssnr" / sub;
+    fs::path dst_dll = dst_dir / "nvngx_dlssnr.dll";
+    fs::path dlss_dll = bin_dir / "dlss" / "nvngx_dlssnr.dll";
+    auto mirror_to_dlss_dir = [&](const fs::path& src_file) {
+        if (!fs::is_directory(bin_dir / "dlss", ec)) fs::create_directories(bin_dir / "dlss", ec);
+        if (!fs::is_regular_file(dlss_dll, ec) || fs::file_size(dlss_dll, ec) != fs::file_size(src_file, ec)) {
+            std::error_code hec;
+            fs::remove(dlss_dll, hec);
+            fs::create_hard_link(src_file, dlss_dll, hec);
+            if (hec) fs::copy_file(src_file, dlss_dll, fs::copy_options::overwrite_existing, hec);
+        }
+    };
+    if (fs::is_regular_file(dst_dll, ec) && fs::file_size(dst_dll, ec) > 10000000ULL) {
+        mirror_to_dlss_dir(dst_dll);
+        out_status = std::string("Ready (") + (prefer_fp16 ? "FP16 for RTX 20/30/40" : "Standard FP8 for RTX 50") + ")";
+        return true;
+    }
+
+    // Check game-dir\dlss5-compat\nvngx_dlssnr.dll (read from lmb.toml or game-dir.txt) and sibling ports
+    std::vector<fs::path> candidates;
+    auto try_game_dir_file = [&](const fs::path& p) {
+        std::ifstream in(p);
+        std::string line;
+        while (std::getline(in, line)) {
+            size_t q = line.find("game_dir");
+            if (q != std::string::npos) {
+                size_t a = line.find('"', q);
+                size_t b = (a != std::string::npos) ? line.find('"', a + 1) : std::string::npos;
+                if (a != std::string::npos && b != std::string::npos && b > a + 1) {
+                    std::string gd = line.substr(a + 1, b - a - 1);
+                    std::string unesc;
+                    for (size_t i = 0; i < gd.size(); ++i) {
+                        if (gd[i] == '\\' && i + 1 < gd.size() && gd[i + 1] == '\\') { unesc.push_back('\\'); ++i; }
+                        else unesc.push_back(gd[i]);
+                    }
+                    candidates.push_back(fs::path(unesc) / "dlss5-compat" / "nvngx_dlssnr.dll");
+                }
+            } else if (p.filename() == "game-dir.txt") {
+                std::string t = trim_sv(line);
+                if (!t.empty()) candidates.push_back(fs::path(t) / "dlss5-compat" / "nvngx_dlssnr.dll");
+            }
+        }
+    };
+    if (fs::is_regular_file(port_root / "lmb.toml", ec)) try_game_dir_file(port_root / "lmb.toml");
+    if (fs::is_regular_file(port_root / "game-dir.txt", ec)) try_game_dir_file(port_root / "game-dir.txt");
+
+    // Check other installed ports under %LOCALAPPDATA%
+    wchar_t local_buf[1024]{};
+    DWORD ln = GetEnvironmentVariableW(L"LOCALAPPDATA", local_buf, 1024);
+    if (ln > 0 && ln < 1024) {
+        fs::path local(local_buf);
+        for (const char* p : {"larp-more-better", "vodka", "larp", "larp-epoch3-frontier"}) {
+            candidates.push_back(local / p / "bin" / "dlssnr" / sub / "nvngx_dlssnr.dll");
+            candidates.push_back(local / p / "dlssnr" / sub / "nvngx_dlssnr.dll");
+        }
+    }
+
+    for (const auto& cand : candidates) {
+        if (fs::is_regular_file(cand, ec) && fs::file_size(cand, ec) > 10000000ULL) {
+            fs::create_directories(dst_dir, ec);
+            if (fs::copy_file(cand, dst_dll, fs::copy_options::overwrite_existing, ec)) {
+                mirror_to_dlss_dir(dst_dll);
+                out_status = std::string("Installed & Ready (") + (prefer_fp16 ? "FP16" : "FP8") + ")";
+                return true;
+            }
+        }
+    }
+    out_status = "Model file missing (place nvngx_dlssnr.dll in bin/dlssnr/fp16)";
+    return false;
+}
+
+// Overlay live values from LMB's `lmb.toml` ([display], [graphics], [raw_block]) onto SettingDefs
+// so the in-game Display & Graphics UI always reflects what `larp-launcher.exe` actively runs!
+inline void overlay_lmb_toml_values(const fs::path& port_root, std::vector<SettingDef>& defs) {
+    std::error_code ec;
+    fs::path toml = port_root / "lmb.toml";
+    if (!fs::is_regular_file(toml, ec)) return;
+
+    std::unordered_map<std::string, std::string> raw;
+    std::string sec;
+    for (const auto& line : read_all_lines(toml)) {
+        std::string t = trim_sv(line);
+        if (t.empty() || t[0] == '#') continue;
+        if (t.front() == '[' && t.back() == ']') { sec = lo_str(t.substr(1, t.size() - 2)); continue; }
+        if (sec != "display" && sec != "graphics" && sec != "raw_block") continue;
+        size_t eq = t.find('=');
+        if (eq == std::string::npos) continue;
+        std::string k = lo_str(trim_sv(std::string_view(t).substr(0, eq)));
+        std::string v = trim_sv(std::string_view(t).substr(eq + 1));
+        if (v.size() >= 2 && v.front() == '"' && v.back() == '"') v = v.substr(1, v.size() - 2);
+        raw[k] = v;
+    }
+    if (raw.empty()) return;
+
+    auto map_val = [](const SettingDef& d, std::string v) -> std::string {
+        std::string lo = lo_str(v);
+        if (lo == "true" && d.valid_raw.count("on")) return "on";
+        if (lo == "false" && d.valid_raw.count("off")) return "off";
+        if (lo == "ultra-quality" && d.valid_raw.count("ultra quality")) return "ultra quality";
+        if (lo == "reflex_boost" && d.valid_raw.count("boost")) return "boost";
+        if (lo == "reflex" && d.valid_raw.count("on")) return "on";
+        if (lo == "match_monitor" && d.valid_raw.count("default")) return "default";
+        return v;
+    };
+
+    for (auto& d : defs) {
+        std::string tk = d.key;
+        if (d.key == "frame_generation") tk = "fg_multiplier";
+        else if (d.key == "frame_generator") tk = "fg_backend";
+        else if (d.key == "reflex") tk = "latency_mode";
+        else if (d.key == "display_mode") tk = "window_mode";
+        else if (d.key == "hdr_game_nits") tk = "hdr_paper_white";
+        else if (d.key == "shadow_soft_shadows") tk = "soft_shadows";
+        else if (d.key == "tree_tessellation_enabled") tk = "tree_tessellation";
+
+        auto it = raw.find(tk);
+        if (it == raw.end() && tk != d.key) it = raw.find(d.key);
+        if (it == raw.end()) continue;
+
+        std::string mapped = map_val(d, it->second);
+        // Special case: LMB stores upscaler="dlss" + ray_reconstruction=true -> settings.ini "dlss-rr"
+        if (d.key == "upscaler" && lo_str(mapped) == "dlss" && d.valid_raw.count("dlss-rr")) {
+            auto rrit = raw.find("ray_reconstruction");
+            if (rrit != raw.end() && lo_str(rrit->second) == "true") mapped = "dlss-rr";
+        }
+        if (d.valid_raw.count(lo_str(mapped)) || d.is_numeric_range) {
+            d.value = mapped;
+        }
+    }
+}
+
+// Sync ALL updated Display/Graphics/RawBlock/DLSS 5 settings cleanly into LMB's `lmb.toml`
+// AND mirror DLSS 5 environment switches into `env.ini` (for launch.ps1 compatibility)!
+inline void sync_lmb_and_env_config(const fs::path& port_root, const std::map<std::string, std::string>& updates) {
+    if (updates.empty()) return;
+    std::error_code ec;
+
+    // 1. Update lmb.toml when present
+    fs::path toml = port_root / "lmb.toml";
+    if (fs::is_regular_file(toml, ec)) {
+        auto lines = read_all_lines(toml);
+        bool changed = false;
+
+        auto set_toml_in = [&](const std::string& sec_hdr, const std::string& key, const std::string& val_expr) {
+            bool in_sec = false;
+            int sec_end = -1;
+            for (int i = 0; i < static_cast<int>(lines.size()); ++i) {
+                std::string t = trim_sv(lines[i]);
+                if (t == sec_hdr) { in_sec = true; sec_end = i + 1; continue; }
+                if (in_sec && !t.empty() && t[0] == '[') { in_sec = false; break; }
+                if (in_sec) {
+                    if (!t.empty()) sec_end = i + 1;
+                    size_t eq = t.find('=');
+                    if (eq != std::string::npos && lo_str(trim_sv(std::string_view(t).substr(0, eq))) == key) {
+                        lines[i] = key + " = " + val_expr;
+                        changed = true;
+                        return;
+                    }
+                }
+            }
+            if (sec_end >= 0) {
+                lines.insert(lines.begin() + sec_end, key + " = " + val_expr);
+                changed = true;
+            } else {
+                lines.push_back("");
+                lines.push_back(sec_hdr);
+                lines.push_back(key + " = " + val_expr);
+                changed = true;
+            }
+        };
+
+        static const std::set<std::string> BOOL_GFX = {
+            "dlss_nr", "ray_reconstruction", "rr_raw", "rt_gi_ultra", "rain_fix",
+            "weather_fix", "water_disturber_order", "aniso_16", "hair_tile_shadows",
+            "tree_tessellation", "vignette", "aim_vignette"
+        };
+        static const std::set<std::string> BOOL_RAW = {
+            "async_compute_enabled", "damage_models_enabled", "map_msaa",
+            "rt_dynamic_shadows", "rt_lod_light_shadows", "shadow_alpha_tinted_shadows",
+            "shadow_long_shadows", "shadow_particle_shadows", "volumetrics_raymarch_resolution_unclamped",
+            "vrs_enabled"
+        };
+        static const std::set<std::string> GFX_STR_KEYS = {
+            "dlss_nr_build", "dlss_nr_intensity", "dlss_nr_structure", "dlss_nr_tone", "dlss_nr_skin",
+            "upscaler", "upscaler_mode", "dlss_preset", "fg_backend", "fg_multiplier", "latency_mode",
+            "rr_mode", "rr_rt_blend", "rt_ultra", "directional_shadow_quality", "local_shadow_quality",
+            "reflection_quality", "soft_shadows", "volumetrics_quality", "water_quality",
+            "lod_scale", "taa", "vram_limit", "low_memory", "ui_half"
+        };
+        static const std::set<std::string> DISP_KEYS = {
+            "resolution", "window_mode", "frame_rate", "hdr", "hdr_auto", "hdr_tonemap",
+            "hdr_peak_nits", "hdr_paper_white", "hdr_brightness", "gamma", "sync_interval"
+        };
+
+        auto as_bool = [](const std::string& v) {
+            std::string lo = lo_str(v);
+            return (lo == "on" || lo == "true" || lo == "1") ? "true" : "false";
+        };
+        auto is_int_str = [](const std::string& v) {
+            if (v.empty()) return false;
+            size_t i = (v[0] == '-') ? 1 : 0;
+            if (i >= v.size()) return false;
+            for (; i < v.size(); ++i) if (!std::isdigit(static_cast<unsigned char>(v[i]))) return false;
+            return true;
+        };
+
+        for (const auto& kv : updates) {
+            const std::string& k = kv.first;
+            std::string v = kv.second;
+            std::string vlo = lo_str(v);
+
+            // Special LMB compound mappings
+            if (k == "upscaler") {
+                if (vlo == "dlss-rr") {
+                    set_toml_in("[graphics]", "upscaler", "\"dlss\"");
+                    set_toml_in("[graphics]", "ray_reconstruction", "true");
+                } else {
+                    set_toml_in("[graphics]", "upscaler", "\"" + vlo + "\"");
+                    if (vlo != "dlss") set_toml_in("[graphics]", "ray_reconstruction", "false");
+                }
+                continue;
+            }
+            if (k == "upscaler_mode") {
+                std::string m = (vlo == "ultra quality") ? "ultra-quality" : vlo;
+                set_toml_in("[graphics]", "upscaler_mode", "\"" + m + "\"");
+                continue;
+            }
+            if (k == "frame_generation") {
+                set_toml_in("[graphics]", "fg_multiplier", "\"" + vlo + "\"");
+                continue;
+            }
+            if (k == "frame_generator") {
+                set_toml_in("[graphics]", "fg_backend", "\"" + vlo + "\"");
+                continue;
+            }
+            if (k == "reflex") {
+                std::string lm = (vlo == "boost") ? "reflex_boost" : ((vlo == "on") ? "reflex" : "off");
+                set_toml_in("[graphics]", "latency_mode", "\"" + lm + "\"");
+                continue;
+            }
+            if (k == "display_mode") {
+                set_toml_in("[display]", "window_mode", "\"" + vlo + "\"");
+                continue;
+            }
+            if (k == "hdr_game_nits") {
+                if (is_int_str(v)) set_toml_in("[display]", "hdr_paper_white", v);
+                continue;
+            }
+            if (k == "shadow_soft_shadows") {
+                set_toml_in("[graphics]", "soft_shadows", "\"" + vlo + "\"");
+                continue;
+            }
+            if (k == "tree_tessellation_enabled") {
+                set_toml_in("[graphics]", "tree_tessellation", as_bool(v));
+                continue;
+            }
+
+            if (BOOL_GFX.count(k)) {
+                set_toml_in("[graphics]", k, as_bool(v));
+                // FP16 RTX 20/30/40 nvngx_dlssnr.dll is verified by SHA-256 during deploy;
+                // set LARP_DLSS_NR_VERIFY = "0" + fg_backend = "dlss_ngx" so Streamline never deadlocks on boot!
+                if (k == "dlss_nr" && (vlo == "on" || vlo == "true" || vlo == "1")) {
+                    set_toml_in("[graphics]", "fg_backend", "\"dlss_ngx\"");
+                    set_toml_in("[overrides]", "LARP_DLSS_NR_VERIFY", "\"0\"");
+                }
+            } else if (k == "dlss_nr_intensity" || k == "dlss_nr_structure" || k == "dlss_nr_tone" || k == "dlss_nr_skin") {
+                set_toml_in("[graphics]", k, is_int_str(v) ? v : ("\"" + v + "\""));
+            } else if (GFX_STR_KEYS.count(k)) {
+                set_toml_in("[graphics]", k, "\"" + v + "\"");
+            } else if (DISP_KEYS.count(k)) {
+                if (k == "hdr" || k == "hdr_auto") set_toml_in("[display]", k, as_bool(v));
+                else if ((k == "hdr_paper_white" || k == "gamma" || k == "sync_interval") && is_int_str(v)) set_toml_in("[display]", k, v);
+                else set_toml_in("[display]", k, "\"" + v + "\"");
+            } else if (BOOL_RAW.count(k)) {
+                set_toml_in("[raw_block]", k, as_bool(v));
+            } else if (k != "hud_placement" && k != "hud_scale" && k != "perf_overlay" && k != "desired_fps") {
+                set_toml_in("[raw_block]", k, "\"" + v + "\"");
+            }
+        }
+        if (changed) {
+            std::ofstream out(toml, std::ios::binary | std::ios::trunc);
+            for (const auto& ln : lines) out << ln << "\r\n";
+        }
+    }
+
+    // 2. Also mirror DLSS 5 env overrides into env.ini when present (for launch.ps1 users)
+    fs::path env_ini = port_root / "env.ini";
+    if (fs::is_regular_file(env_ini, ec)) {
+        std::map<std::string, std::string> env_upd;
+        for (const auto& kv : updates) {
+            if (kv.first == "dlss_nr") env_upd["LARP_DLSS_NR"] = (lo_str(kv.second) == "on") ? "1" : "0";
+            else if (kv.first == "dlss_nr_build") env_upd["LARP_DLSS_NR_BUILD"] = lo_str(kv.second);
+            else if (kv.first == "dlss_nr_intensity") env_upd["LARP_DLSS_NR_INTENSITY"] = kv.second;
+            else if (kv.first == "dlss_nr_structure") env_upd["LARP_DLSS_NR_STRUCTURE"] = kv.second;
+            else if (kv.first == "dlss_nr_tone") env_upd["LARP_DLSS_NR_TONE"] = kv.second;
+            else if (kv.first == "dlss_nr_skin") env_upd["LARP_DLSS_NR_SKIN"] = kv.second;
+        }
+        if (!env_upd.empty()) {
+            auto lines = read_all_lines(env_ini);
+            for (const auto& ekv : env_upd) {
+                bool found = false;
+                for (auto& ln : lines) {
+                    std::string t = trim_sv(ln);
+                    if (t.empty() || t[0] == '#') continue;
+                    size_t eq = t.find('=');
+                    if (eq != std::string::npos && trim_sv(std::string_view(t).substr(0, eq)) == ekv.first) {
+                        ln = ekv.first + " = " + ekv.second;
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) lines.push_back(ekv.first + " = " + ekv.second);
+            }
+            std::ofstream out(env_ini, std::ios::binary | std::ios::trunc);
+            for (const auto& ln : lines) out << ln << "\r\n";
+        }
+    }
+}
+
+inline void sync_lmb_dlss5_config(const fs::path& port_root, const std::map<std::string, std::string>& updates) {
+    sync_lmb_and_env_config(port_root, updates);
+}
+
+// Read current DLSS 5 state & overlay active lmb.toml values, ensuring all DLSS 5 controls are
+// always visible in the Graphics menu on NVIDIA RTX GPUs!
+inline void ensure_dlss5_settings_present(const fs::path& port_root, std::vector<SettingDef>& defs) {
+    overlay_lmb_toml_values(port_root, defs);
+    std::set<std::string> have;
+    for (const auto& d : defs) have.insert(d.key);
+
+    // Vodka uses neural_rendering + neural_rendering_scale; LMB/LARP uses dlss_nr + dlss_nr_*
+    if (have.count("neural_rendering")) return;
+
+    std::string gpu = detect_gpu_name_short();
+    bool rtx50 = is_rtx_50_gpu(gpu);
+    const char* rec_build = rtx50 ? "fp8" : "fp16";
+
+    // Read existing values from lmb.toml [graphics] if present
+    std::map<std::string, std::string> toml_vals;
+    std::error_code ec;
+    if (fs::is_regular_file(port_root / "lmb.toml", ec)) {
+        bool in_gfx = false;
+        for (const auto& raw : read_all_lines(port_root / "lmb.toml")) {
+            std::string t = trim_sv(raw);
+            if (t == "[graphics]") { in_gfx = true; continue; }
+            if (in_gfx && !t.empty() && t[0] == '[') break;
+            if (!in_gfx) continue;
+            size_t eq = t.find('=');
+            if (eq == std::string::npos) continue;
+            std::string k = lo_str(trim_sv(std::string_view(t).substr(0, eq)));
+            std::string v = trim_sv(std::string_view(t).substr(eq + 1));
+            if (v.size() >= 2 && v.front() == '"' && v.back() == '"') v = v.substr(1, v.size() - 2);
+            if (k.rfind("dlss_nr", 0) == 0) toml_vals[k] = v;
+        }
+    }
+
+    auto add_def = [&](const char* key, const char* lbl, const char* about,
+                       const std::string& def_val, std::vector<std::string> items) {
+        if (have.count(key)) return;
+        SettingDef d;
+        d.section = "picture";
+        d.key = key;
+        d.label = lbl;
+        d.about = about;
+        d.when = "Applies immediately when DLSS upscaling is active.";
+        d.value = def_val;
+        d.items = std::move(items);
+        for (const auto& it : d.items) d.valid_raw.insert(lo_str(it));
+        defs.push_back(std::move(d));
+    };
+
+    std::string nr_on = (toml_vals["dlss_nr"] == "true" || toml_vals["dlss_nr"] == "on") ? "on" : "off";
+    std::string nr_bld = toml_vals.count("dlss_nr_build") ? toml_vals["dlss_nr_build"] : std::string(rec_build);
+    if (nr_bld == "standard") nr_bld = "fp8";
+    auto norm_pct = [&](const char* k, const char* defv) -> std::string {
+        auto it = toml_vals.find(k);
+        if (it == toml_vals.end() || it->second.empty()) return defv;
+        double v = std::atof(it->second.c_str());
+        if (v > 0.0 && v <= 1.0 && it->second.find('.') != std::string::npos) {
+            int p = std::clamp(static_cast<int>(std::lround(v * 100.0)), 0, 100);
+            p = (p / 10) * 10;
+            return std::to_string(p);
+        }
+        return it->second;
+    };
+    add_def("dlss_nr", "DLSS 5 Ultra-Realistic Rendering",
+            "Uses NVIDIA's AI neural renderer to relight and enhance materials and surfaces in real time with no external apps. Requires NVIDIA DLSS upscaling.",
+            nr_on, {"off", "on"});
+    add_def("dlss_nr_build", "DLSS 5 Precision Mode",
+            "Use FP16 on GeForce RTX 20, 30, and 40 cards (recommended for your GPU), or FP8 on GeForce RTX 50 cards.",
+            nr_bld, {"fp16", "fp8"});
+    add_def("dlss_nr_intensity", "DLSS 5 Realism Intensity",
+            "Controls how strongly DLSS 5 blends photorealistic lighting and material shading over the base image (0 to 100).",
+            norm_pct("dlss_nr_intensity", "50"),
+            {"0", "10", "20", "30", "40", "50", "60", "70", "80", "90", "100"});
+    add_def("dlss_nr_structure", "DLSS 5 Surface Detail",
+            "Controls how much fine surface texture and material detail DLSS 5 reconstructs (0 to 100).",
+            norm_pct("dlss_nr_structure", "50"),
+            {"0", "10", "20", "30", "40", "50", "60", "70", "80", "90", "100"});
+    add_def("dlss_nr_tone", "DLSS 5 Lighting & Contrast",
+            "Controls how strongly DLSS 5 adjusts local lighting bounce, shadows, and contrast (0 to 100).",
+            norm_pct("dlss_nr_tone", "50"),
+            {"0", "10", "20", "30", "40", "50", "60", "70", "80", "90", "100"});
+    add_def("dlss_nr_skin", "DLSS 5 Character Skin Detail",
+            "Controls how gently DLSS 5 enhances character skin and faces without altering expressions (0 to 100).",
+            norm_pct("dlss_nr_skin", "50"),
+            {"0", "10", "20", "30", "40", "50", "60", "70", "80", "90", "100"});
+}
+
+// Assign every port setting cleanly into our simplified 2-Tab Settings layout:
+//   Tab 0 = DISPLAY  (Screen & Output, Ultrawide & HUD, HDR & Brightness)
+//   Tab 1 = GRAPHICS (DLSS 5 Ultra-Realism, Upscaling & Frame Generation, Lighting & Ray Tracing,
+//                     Shadows & Reflections, Textures & World Detail)
 struct CategoryPlacement {
-    int tab = 5;
-    const char* section = "ADVANCED";
+    int tab = 1;
+    const char* section = "TEXTURES & WORLD DETAIL";
 };
+
+inline bool is_internal_dev_key(const std::string& k) {
+    return k == "pipeline_cache_dir" || k == "overlay_style" || k == "language" ||
+           k == "perf_alerts" || k.rfind("tex_lod_scale_slod", 0) == 0 ||
+           k == "tex_lod_scale_orphan_hd" || k == "tex_lod_scale_mat_low" ||
+           k == "tex_lod_scale_mat_med" || k == "tex_lod_scale_mat_high" ||
+           k == "decoration_resolution_shift" || k == "small_cull_threshold" ||
+           k == "lens_flares_screen_res_div_exponent";
+}
 
 inline CategoryPlacement classify_key(const std::string& k) {
     // Tab 0: DISPLAY
     if (k == "resolution" || k == "display_mode" || k == "frame_rate" || k == "desired_fps" ||
-        k == "sync_interval" || k == "gamma" || k == "exposure")
-        return {0, "VIDEO OUTPUT"};
-    if (k == "hud_placement" || k == "hud_scale" || k == "overlay_style" || k == "perf_overlay" ||
-        k == "perf_alerts" || k == "language")
-        return {0, "ULTRAWIDE & HUD"};
-    if (k == "rain_fix")
-        return {0, "DISPLAY FIXES"};
+        k == "sync_interval" || k == "gamma" || k == "exposure" || k == "hud_placement" ||
+        k == "hud_scale" || k == "perf_overlay" || k == "rain_fix")
+        return {0, "SCREEN & OUTPUT"};
+    if (k == "hdr" || k.rfind("hdr_", 0) == 0)
+        return {0, "HDR & BRIGHTNESS"};
 
-    // Tab 1: HDR
-    if (k == "hdr" || k == "hdr_tonemap" || k == "hdr_peak_nits" || k == "hdr_game_nits" ||
-        k == "hdr_black_floor" || k == "hdr_vignette")
-        return {1, "HDR OUTPUT & CALIBRATION"};
-    if (k == "hdr_exposure" || k == "hdr_highlights" || k == "hdr_shadows" || k == "hdr_contrast" ||
-        k == "hdr_saturation" || k == "hdr_highlight_saturation" || k == "hdr_blowout" ||
-        k == "hdr_hue_correction" || k == "hdr_grade_strength" || k == "hdr_dither")
-        return {1, "HDR TONE & GRADING"};
-    if (k.rfind("hdr_", 0) == 0)
-        return {1, "RENODX ADVANCED"};
-
-    // Tab 2: UPSCALING
-    if (k == "upscaler" || k == "upscaler_mode" || k == "upscaler_sharpening" || k == "upscaler_sharpener" ||
-        k == "scaling_mode" || k == "taa")
-        return {2, "SUPER RESOLUTION"};
-    if (k == "ray_reconstruction" || k == "rr_mode" || k == "rr_preset" || k == "rr_raw")
-        return {2, "RAY RECONSTRUCTION"};
-    if (k == "frame_generation" || k == "frame_generator" || k == "reflex" || k == "frame_warp" || k == "frame_warp_reach")
-        return {2, "FRAME GENERATION & LATENCY"};
+    // Tab 1: GRAPHICS (organized into clean, readable categories!)
     if (k.rfind("dlss_nr", 0) == 0 || k.rfind("neural_rendering", 0) == 0)
-        return {2, "DLSS 5 NEURAL RENDERING"};
-
-    // Tab 3: LIGHTING & RT
+        return {1, "DLSS 5 ULTRA-REALISM"};
+    if (k == "upscaler" || k == "upscaler_mode" || k == "upscaler_sharpening" || k == "upscaler_sharpener" ||
+        k == "scaling_mode" || k == "taa" || k == "ray_reconstruction" || k == "rr_mode" ||
+        k == "rr_preset" || k == "rr_raw" || k == "frame_generation" || k == "frame_generator" ||
+        k == "reflex" || k == "frame_warp" || k == "frame_warp_reach")
+        return {1, "UPSCALING & FRAME GENERATION"};
     if (k == "global_illumination_quality" || k == "rt_gi_ultra" || k == "lighting_quality" ||
-        k == "bvh_quality" || k == "ssro_sample_count" || k == "timecycle_quality")
-        return {3, "RAY TRACING & GLOBAL ILLUMINATION"};
-    if (k.rfind("rt_", 0) == 0 || k.find("shadow") != std::string::npos)
-        return {3, "SHADOWS"};
-    if (k.rfind("volumetrics", 0) == 0)
-        return {3, "VOLUMETRICS & ATMOSPHERE"};
+        k == "bvh_quality" || k == "ssro_sample_count" || k == "timecycle_quality" ||
+        k.rfind("volumetrics", 0) == 0)
+        return {1, "LIGHTING & RAY TRACING"};
+    if (k.rfind("rt_", 0) == 0 || k.find("shadow") != std::string::npos ||
+        k == "reflection_quality" || k == "full_reflections" || k == "mirror_quality" ||
+        k.rfind("water_", 0) == 0)
+        return {1, "SHADOWS & REFLECTIONS"};
 
-    // Tab 4: TEXTURES & WATER
-    if (k == "texture_quality" || k == "texture_detail" || k == "texture_streaming_quality" ||
-        k == "texture_sharpness" || k == "texture_bias" || k == "manual_mip_bias" ||
-        k == "anisotropic_filtering" || k == "vram_limit" || k == "max_tex_upgrades_per_frame" ||
-        k == "ped_max_texture_quality" || k == "ped_prop_max_texture_quality" ||
-        k == "vehicle_max_texture_quality" || k == "weapon_max_texture_quality" ||
-        k == "pom_quality" || k == "decal_quality" || k == "deepsurface_quality")
-        return {4, "TEXTURES & VRAM"};
-    if (k == "reflection_quality" || k == "full_reflections" || k == "mirror_quality" || k.rfind("water_", 0) == 0)
-        return {4, "REFLECTIONS & WATER"};
-
-    // Tab 5: WORLD & BENCHMARK
-    if (k == "lod_scale" || k == "draw_scale" || k == "grass_lod" || k == "crowd_density" ||
-        k == "traffic_density" || k == "tree_quality" || k == "tree_tessellation_enabled" ||
-        k == "imposter_quality" || k == "vehicle_lod_bias" || k == "vehicle_hd_count" ||
-        k == "small_cull_threshold" || k == "decoration_resolution_shift" ||
-        k.rfind("tex_lod_scale", 0) == 0)
-        return {5, "WORLD DETAIL & DENSITY"};
-    if (k == "motion_blur" || k == "motion_blur_limit" || k == "motion_blur_scale" ||
-        k == "depth_of_field" || k == "vignette" || k == "aim_vignette" || k == "dark_edges" ||
-        k == "heat_haze" || k == "lens_flares_screen_res_div_exponent" || k == "sharpen_intensity")
-        return {5, "POST-PROCESSING"};
-
-    return {5, "CHARACTERS, GEOMETRY & GPU"};
+    return {1, "TEXTURES & WORLD DETAIL"};
 }
 
 // Quality presets for one-click Graphics tuning

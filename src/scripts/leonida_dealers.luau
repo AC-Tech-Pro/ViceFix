@@ -647,7 +647,7 @@ local function register_dealer_focus(sr: Catalog.ShowroomSpec, ped: string)
 		entity = ped,
 		name = sr.npc_name,
 		role = sr.short,
-		max_dist = 8.0,
+		max_dist = 4.5,
 		is_animal = false,
 		-- R1: Strictly 1 primary browse action + 1 rich multi-beat storytelling conversation!
 		actions = function()

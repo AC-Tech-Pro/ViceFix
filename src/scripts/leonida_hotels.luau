@@ -27,6 +27,7 @@ local Dialogue = require("leonida_dialogue")
 local Focus = require("leonida_npc_focus")
 local Cinematics = require("leonida_cinematics")
 local G = require("leonida_ui")
+local I18n = require("leonida_i18n")
 
 local ok_gui, GameUI = pcall(function()
 	return require("game_ui")
@@ -655,7 +656,7 @@ local function register_hotel_focus(h: HotelDef, ped: string)
 		entity = ped,
 		name = h.npc_name,
 		role = h.name,
-		max_dist = 7.5,
+		max_dist = 4.2,
 		is_animal = false,
 		-- R1: Strictly 1 primary in-world action (`Check In / Rooms` -> native ListMenu, NO extra popup!)
 		-- + 1 rich rotating storytelling conversation (`Talk to <Name>` -> multi-beat lore!)
@@ -920,14 +921,14 @@ vise.on_tick(function(dt: number)
 			local ex, ey, ez = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", mb_ent, true)
 			if ex and ey and ez then mbx, mby, mbz = ex, ey, ez end
 		end
-		-- 1. Buyable Room Minibar / Food prompt anchored directly at physical minibar prop
+		-- 1. Buyable Room Minibar / Food prompt anchored strictly beside the physical minibar prop
 		local d_mb = dist2d(px, py, mbx, mby)
-		if d_mb < 3.0 then
+		if d_mb < 2.1 then
 			if room_minibar_hid ~= rh.id or (room_minibar_prompt ~= nil and not room_minibar_prompt:exists()) then
 				if room_minibar_prompt ~= nil then pcall(function() room_minibar_prompt:remove() end) end
 				if ok_gui and type(GameUI) == "table" and type(GameUI.prompt) == "function" then
 					local okp, ph = pcall(GameUI.prompt, {
-						text = "Room Minibar & Food",
+						text = I18n.t("room_minibar"),
 						at = { x = mbx, y = mby, z = mbz + 0.85 },
 						on_press = function() open_native_minibar_menu(rh) end,
 					})
@@ -943,13 +944,13 @@ vise.on_tick(function(dt: number)
 			room_minibar_hid = ""
 		end
 
-		-- 2. Guaranteed Suite Bed prompt (only if leonida_sleep didn't already pick up a physical bed prop!)
-		if not near_bed_from_sleep and d_mb >= 2.2 and dist2d(px, py, rh.room.x, rh.room.y) < 3.6 then
+		-- 2. Guaranteed Suite Bed prompt (only when standing right next to the bed and leonida_sleep didn't already show it!)
+		if not near_bed_from_sleep and d_mb >= 2.1 and dist2d(px, py, rh.room.x, rh.room.y) < 2.2 then
 			if room_bed_hid ~= rh.id or (room_bed_prompt ~= nil and not room_bed_prompt:exists()) then
 				if room_bed_prompt ~= nil then pcall(function() room_bed_prompt:remove() end) end
 				if ok_gui and type(GameUI) == "table" and type(GameUI.prompt) == "function" then
 					local okp, ph = pcall(GameUI.prompt, {
-						text = "Sleep in Hotel Bed",
+						text = I18n.t("sleep_bed"),
 						at = { x = rh.room.x, y = rh.room.y, z = rh.room.z + 0.85 },
 						on_press = function()
 							vise.events.emit("leonida:trigger_sleep", {

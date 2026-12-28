@@ -627,7 +627,7 @@ local function register_active_pet_focus(rec: OwnedPet, sp: PetSpec, h: string)
 		name = sp.name,
 		role = sp.species,
 		sub = string.format("Hunger %d%% · Bond %d%% · %s", math.floor(rec.hunger), math.floor(rec.bond), string.upper(pet_mode)),
-		max_dist = 5.5,
+		max_dist = 4.2,
 		min_dot = 0.93,
 		is_animal = true,
 		keep_native_pet = keep_native,
@@ -796,7 +796,7 @@ local function tick_world_enclosures_and_home_pets(step: number, px: number, py:
 								name = sp.name,
 								role = sp.species .. " (At Home)",
 								sub = string.format("Hunger %d%% · Bond %d%%", math.floor(rec.hunger), math.floor(rec.bond)),
-								max_dist = 7.0,
+								max_dist = 4.5,
 								is_animal = true,
 								keep_native_pet = keep_nat,
 								actions = function()
@@ -1436,7 +1436,7 @@ local function register_pet_shop_focus(s: PetShopDef, ped: string)
 		entity = ped,
 		name = s.npc_name,
 		role = s.short,
-		max_dist = 8.0,
+		max_dist = 4.5,
 		is_animal = false,
 		-- R1: Strictly 1 primary action + 1 rich rotating storytelling conversation!
 		actions = function()
@@ -2048,7 +2048,7 @@ vise.on_tick(function(dt: number)
 					entity = stray_h,
 					name = "Stray " .. stray_sp.name,
 					role = "Wild Stray",
-					max_dist = 6.0,
+					max_dist = 4.2,
 					min_dot = 0.90,
 					is_animal = true,
 					keep_native_pet = true,

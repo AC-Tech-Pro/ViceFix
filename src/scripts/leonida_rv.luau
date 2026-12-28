@@ -17,6 +17,7 @@ local Look: any = UI.look
 local Parts: any = UI.parts
 local World = require("world_helpers")
 local G = require("leonida_ui")
+local I18n = require("leonida_i18n")
 
 local ok_gui, GameUI = pcall(function()
 	return require("game_ui")
@@ -175,9 +176,10 @@ local _cabin_hud = UI.hud(function()
 	if sp == nil or G.is_other_ui_active("rv_cabin") or is_list_open() then return end
 	local H = Look.hints
 	local right = Draw.width() - H.right
-	local lbl = if sp.kind == "rv" then "RV CAMPER CABIN" else "YACHT CABIN"
+	local base_lbl = if sp.kind == "rv" then I18n.t("rv_cabin") else I18n.t("yacht_cabin")
+	local lbl = string.upper(base_lbl)
 	if G.input_mode == "xbox" or G.input_mode == "ps" then
-		Parts.hints({ { "right", if sp.kind == "rv" then "RV Camper Cabin" else "Yacht Cabin" } }, right, H.cap_top)
+		Parts.hints({ { "right", base_lbl } }, right, H.cap_top)
 		return
 	end
 	local btn_d = H.button
@@ -277,7 +279,7 @@ vise.on_tick(function(dt: number)
 							if vx and vy and vz and math.abs(vz - pz) < 4.5 then
 								local dx, dy = vx - px, vy - py
 								local d2 = dx * dx + dy * dy
-								local max_r = if sp.kind == "yacht" then 11.0 else 5.2
+								local max_r = if sp.kind == "yacht" then 6.5 else 3.4
 								if d2 < max_r * max_r and d2 < best_d2 then
 									best_d2 = d2
 									near_veh = vh
@@ -295,7 +297,7 @@ vise.on_tick(function(dt: number)
 		local nv = near_veh :: string
 		local ns = near_spec :: CabinSpec
 		local vx, vy, vz = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", nv, true)
-		local ptxt = if ns.kind == "rv" then "RV Camper Cabin" else "Yacht Sleeper Cabin"
+		local ptxt = if ns.kind == "rv" then I18n.t("rv_cabin") else I18n.t("yacht_cabin")
 		local pk = ns.name .. ":" .. ptxt
 		if vx and vy and vz and (foot_prompt_key ~= pk or (foot_prompt ~= nil and not foot_prompt:exists())) then
 			clear_foot_prompt()

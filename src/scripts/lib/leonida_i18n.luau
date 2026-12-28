@@ -1,0 +1,216 @@
+--!strict
+-- ViceFix 12-Language Native Localization Engine for Luau (`scripts/lib/leonida_i18n.luau`)
+--
+-- Automatically tracks GTA VI's active UI language via `LOCALIZATION::GET_CURRENT_LANGUAGE`
+-- (0x397CA033246E825A) and stays in lockstep with `mod_manager_bridge.asi`.
+-- Supports all 12 languages shipped by GTA VI: en, fr, de, it, es, pt, pl, ru, ko, ja, zh, tr.
+
+local I18n = {}
+
+local GET_CURRENT_LANGUAGE = "0x397CA033246E825A"
+local current_lang = "en"
+local poll_acc = 0.0
+
+local LEGACY_IDS: { [number]: string } = {
+	[0] = "en", [1] = "fr", [2] = "de", [3] = "it", [4] = "es", [5] = "pt", [6] = "pl",
+	[7] = "ru", [8] = "ko", [9] = "zh", [10] = "ja", [11] = "es", [12] = "zh",
+}
+
+local HASH_TO_LANG: { [number]: string } = {}
+do
+	local groups: { [string]: { string } } = {
+		en = { "en", "en-us", "en-gb", "american", "english" },
+		fr = { "fr", "fr-fr", "fr-ca", "french" },
+		de = { "de", "de-de", "german" },
+		it = { "it", "it-it", "italian" },
+		es = { "es", "es-es", "es-mx", "mx", "spanish", "mexican" },
+		pt = { "pt", "pt-br", "pt-pt", "br", "portuguese", "brazilian" },
+		pl = { "pl", "pl-pl", "polish" },
+		ru = { "ru", "ru-ru", "russian" },
+		ko = { "ko", "ko-kr", "korean" },
+		ja = { "ja", "ja-jp", "japanese" },
+		zh = { "zh", "zh-cn", "zh-tw", "zh-hk", "chs", "cht", "chinese" },
+		tr = { "tr", "tr-tr", "turkish" },
+	}
+	if vise and vise.joaat then
+		for lang, codes in pairs(groups) do
+			for _, c in ipairs(codes) do
+				HASH_TO_LANG[vise.joaat(c)] = lang
+			end
+		end
+	end
+end
+
+local STRINGS: { [string]: { [string]: string } } = {
+	sleep_bed = {
+		en = "Sleep in Bed", fr = "Dormir dans le lit", de = "Im Bett schlafen", it = "Dormi nel letto",
+		es = "Dormir en la cama", pt = "Dormir na Cama", pl = "Śpij w łóżku", ru = "Лечь спать",
+		ko = "침대에서 잠자기", ja = "ベッドで寝る", zh = "在床上睡觉", tr = "Yatakta Uyu",
+	},
+	safehouse_fridge = {
+		en = "Fridge & Snacks", fr = "Réfrigérateur", de = "Kühlschrank", it = "Frigorifero",
+		es = "Nevera y aperitivos", pt = "Geladeira e Lanches", pl = "Lodówka", ru = "Холодильник",
+		ko = "냉장고 및 간식", ja = "冷蔵庫", zh = "冰箱与零食", tr = "Buzdolabı",
+	},
+	room_minibar = {
+		en = "Room Minibar", fr = "Minibar", de = "Minibar", it = "Minibar",
+		es = "Minibar", pt = "Frigobar", pl = "Minibar", ru = "Мини-бар",
+		ko = "객실 미니바", ja = "ミニバー", zh = "客房迷你吧", tr = "Oda Minibarı",
+	},
+	rv_cabin = {
+		en = "RV Camper Cabin", fr = "Cabine du camping-car", de = "Wohnmobil-Kabine", it = "Cabina camper",
+		es = "Cabina de autocaravana", pt = "Cabine do Motorhome", pl = "Kabina kampera", ru = "Салон автодома",
+		ko = "캠핑카 객실", ja = "キャンピングカー車内", zh = "房车车厢", tr = "Karavan Kabini",
+	},
+	yacht_cabin = {
+		en = "Yacht Cabin", fr = "Cabine du yacht", de = "Yacht-Kabine", it = "Cabina dello yacht",
+		es = "Cabina del yate", pt = "Cabine do Iate", pl = "Kajuta jachtu", ru = "Каюта яхты",
+		ko = "요트 선실", ja = "ヨット船室", zh = "游艇客舱", tr = "Yat Kamarası",
+	},
+	garage_spot = {
+		en = "Safehouse Garage", fr = "Garage de la planque", de = "Unterschlupf-Garage", it = "Garage del rifugio",
+		es = "Garaje del piso franco", pt = "Garagem da Casa", pl = "Garaż kryjówki", ru = "Гараж убежища",
+		ko = "은신처 차고", ja = "隠れ家のガレージ", zh = "安全屋车库", tr = "Sığınak Garajı",
+	},
+	boat_mooring = {
+		en = "Private Boat Mooring", fr = "Amarrage privé", de = "Privater Bootsanleger", it = "Ormeggio privato",
+		es = "Amarre privado", pt = "Píer Privado", pl = "Prywatne nabrzeże", ru = "Частный причал",
+		ko = "전용 보트 선착장", ja = "専用ボート係留所", zh = "私人游艇泊位", tr = "Özel Tekne İskelesi",
+	},
+	hotel_checkin = {
+		en = "Front Desk Check-In", fr = "Réception", de = "Rezeption", it = "Reception",
+		es = "Recepción", pt = "Recepção do Hotel", pl = "Recepcja", ru = "Стойка регистрации",
+		ko = "프런트 데스크", ja = "フロント", zh = "前台办理入住", tr = "Resepsiyon",
+	},
+	talk_npc = {
+		en = "Talk", fr = "Parler", de = "Sprechen", it = "Parla",
+		es = "Hablar", pt = "Conversar", pl = "Porozmawiaj", ru = "Поговорить",
+		ko = "대화하기", ja = "話す", zh = "交谈", tr = "Konuş",
+	},
+	bench_pass = {
+		en = "BENCHMARK  ·  SCENE %d / %d", fr = "BENCHMARK  ·  SCÈNE %d / %d", de = "BENCHMARK  ·  SZENE %d / %d",
+		it = "BENCHMARK  ·  SCENA %d / %d", es = "PRUEBA  ·  ESCENA %d / %d", pt = "BENCHMARK  ·  CENA %d / %d",
+		pl = "BENCHMARK  ·  SCENA %d / %d", ru = "БЕНЧМАРК  ·  СЦЕНА %d / %d", ko = "벤치마크  ·  장면 %d / %d",
+		ja = "ベンチマーク  ·  シーン %d / %d", zh = "性能测试  ·  场景 %d / %d", tr = "PERFORMANS TESTİ  ·  SAHNE %d / %d",
+	},
+	bench_streaming = {
+		en = "Preparing standardized scene...", fr = "Préparation de la scène...", de = "Szene wird vorbereitet...",
+		it = "Preparazione scena...", es = "Preparando escena estándar...", pt = "Preparando cena padronizada...",
+		pl = "Przygotowywanie sceny...", ru = "Подготовка сцены...", ko = "표준 장면 준비 중...",
+		ja = "標準シーンを準備中...", zh = "正在准备标准场景...", tr = "Standart sahne hazırlanıyor...",
+	},
+	bench_live = {
+		en = "LIVE %.1f FPS (%.2f ms)   |   AVG %.1f FPS   |   ESC / B Cancel",
+		fr = "DIRECT %.1f FPS (%.2f ms)   |   MOY %.1f FPS   |   ÉCHAP / B Annuler",
+		de = "LIVE %.1f FPS (%.2f ms)   |   Ø %.1f FPS   |   ESC / B Abbrechen",
+		it = "LIVE %.1f FPS (%.2f ms)   |   MEDIA %.1f FPS   |   ESC / B Annulla",
+		es = "VIVO %.1f FPS (%.2f ms)   |   MEDIA %.1f FPS   |   ESC / B Cancelar",
+		pt = "ATUAL %.1f FPS (%.2f ms)   |   MÉDIA %.1f FPS   |   ESC / B Cancelar",
+		pl = "TERAZ %.1f FPS (%.2f ms)   |   ŚR %.1f FPS   |   ESC / B Anuluj",
+		ru = "ТЕК. %.1f FPS (%.2f ms)   |   СР. %.1f FPS   |   ESC / B Отмена",
+		ko = "실시간 %.1f FPS (%.2f ms)   |   평균 %.1f FPS   |   ESC / B 취소",
+		ja = "現在 %.1f FPS (%.2f ms)   |   平均 %.1f FPS   |   ESC / B 中止",
+		zh = "实时 %.1f FPS (%.2f ms)   |   平均 %.1f FPS   |   ESC / B 取消",
+		tr = "ANLIK %.1f FPS (%.2f ms)   |   ORT %.1f FPS   |   ESC / B İptal",
+	},
+	ach_unlocked = {
+		en = "ACHIEVEMENT UNLOCKED", fr = "SUCCÈS DÉVERROUILLÉ", de = "ERFOLG FREIGESCHALTET",
+		it = "OBIETTIVO SBLOCCATO", es = "LOGRO DESBLOQUEADO", pt = "CONQUISTA DESBLOQUEADA",
+		pl = "ODBLOKOWANO OSIĄGNIĘCIE", ru = "ДОСТИЖЕНИЕ ПОЛУЧЕНО", ko = "도전 과제 달성",
+		ja = "実績を解除", zh = "成就已解锁", tr = "BAŞARIM AÇILDI",
+	},
+	sleep_short = {
+		en = "Short Nap (+3 Hours)", fr = "Sieste (+3 h)", de = "Nickerchen (+3 Std.)", it = "Pisolino (+3 ore)",
+		es = "Siesta (+3 horas)", pt = "Cochilo (+3 horas)", pl = "Drzemka (+3 godz.)", ru = "Вздремнуть (+3 ч)",
+		ko = "짧은 낮잠 (+3시간)", ja = "仮眠（+3時間）", zh = "小憩（+3小时）", tr = "Kısa Şekerleme (+3 Saat)",
+	},
+	sleep_rest = {
+		en = "Full Sleep (+6 Hours)", fr = "Repos complet (+6 h)", de = "Ausschlafen (+6 Std.)", it = "Riposo completo (+6 ore)",
+		es = "Dormir (+6 horas)", pt = "Dormir (+6 horas)", pl = "Pełny sen (+6 godz.)", ru = "Поспать (+6 ч)",
+		ko = "충분히 자기 (+6시간)", ja = "しっかり寝る（+6時間）", zh = "安睡（+6小时）", tr = "Tam Uyku (+6 Saat)",
+	},
+	sleep_morning = {
+		en = "Sleep Until Morning", fr = "Dormir jusqu'au matin", de = "Bis zum Morgen schlafen", it = "Dormi fino al mattino",
+		es = "Dormir hasta la mañana", pt = "Dormir até de Manhã", pl = "Śpij do rana", ru = "Спать до утра",
+		ko = "아침까지 자기", ja = "朝まで寝る", zh = "睡到早晨", tr = "Sabaha Kadar Uyu",
+	},
+	sleep_night = {
+		en = "Rest Until Nightfall", fr = "Se reposer jusqu'à la nuit", de = "Bis zum Abend ruhen", it = "Riposa fino a sera",
+		es = "Descansar hasta la noche", pt = "Descansar até a Noite", pl = "Odpocznij do wieczora", ru = "Отдохнуть до вечера",
+		ko = "밤까지 휴식", ja = "夜まで休む", zh = "休息到夜晚", tr = "Geceye Kadar Dinlen",
+	},
+	rv_sleep = {
+		en = "Sleep in RV Bed", fr = "Dormir dans le camping-car", de = "Im Wohnmobil schlafen", it = "Dormi nel camper",
+		es = "Dormir en la cama del RV", pt = "Dormir na Cama do Motorhome", pl = "Śpij w łóżku kampera", ru = "Спать в автодоме",
+		ko = "캠핑카 침대에서 자기", ja = "キャンピングカーで寝る", zh = "在房车床上睡觉", tr = "Karavan Yatağında Uyu",
+	},
+	yacht_sleep = {
+		en = "Sleep in Yacht Stateroom", fr = "Dormir dans la cabine", de = "In der Kajüte schlafen", it = "Dormi in cabina",
+		es = "Dormir en el camarote", pt = "Dormir na Suíte do Iate", pl = "Śpij w kajucie", ru = "Спать в каюте",
+		ko = "요트 선실에서 자기", ja = "船室で寝る", zh = "在游艇客舱睡觉", tr = "Yat Kamarasında Uyu",
+	},
+	rv_coffee = {
+		en = "Coffee & Light Snack", fr = "Café et encas", de = "Kaffee & Snack", it = "Caffè e snack",
+		es = "Café y tentempié", pt = "Café e Lanche Leve", pl = "Kawa i przekąska", ru = "Кофе и перекус",
+		ko = "커피와 간단한 간식", ja = "コーヒーと軽食", zh = "咖啡与小点心", tr = "Kahve ve Atıştırmalık",
+	},
+	rv_meal = {
+		en = "Hot Camp Meal", fr = "Repas chaud", de = "Warmes Essen", it = "Pasto caldo",
+		es = "Comida caliente", pt = "Refeição Quente", pl = "Ciepły posiłek", ru = "Горячий обед",
+		ko = "따뜻한 식사", ja = "温かい食事", zh = "热餐", tr = "Sıcak Yemek",
+	},
+	rv_freshen = {
+		en = "Freshen Up", fr = "Se rafraîchir", de = "Erfrischen", it = "Rinfrescati",
+		es = "Asearse", pt = "Tomar Banho e Trocar", pl = "Odśwież się", ru = "Освежиться",
+		ko = "몸 단장하기", ja = "身支度を整える", zh = "洗漱整装", tr = "Tazelen",
+	},
+	rv_wardrobe = {
+		en = "Change Outfit", fr = "Changer de tenue", de = "Outfit wechseln", it = "Cambia abito",
+		es = "Cambiar atuendo", pt = "Trocar de Roupa", pl = "Zmień strój", ru = "Сменить одежду",
+		ko = "의상 변경", ja = "服装を変える", zh = "更换服装", tr = "Kıyafet Değiştir",
+	},
+}
+
+function I18n.get_lang(): string
+	return current_lang
+end
+
+function I18n.refresh(dt: number?): string
+	if type(dt) == "number" then
+		poll_acc += dt
+		if poll_acc < 2.0 then return current_lang end
+		poll_acc = 0.0
+	end
+	if vise and vise.native and vise.native.available and vise.native.available() then
+		local ok, raw = pcall(vise.native.call, GET_CURRENT_LANGUAGE, "->u32")
+		if ok and type(raw) == "number" then
+			local detected = LEGACY_IDS[raw] or HASH_TO_LANG[raw]
+			if detected ~= nil then
+				current_lang = detected
+			end
+		end
+	end
+	return current_lang
+end
+
+function I18n.t(key: string): string
+	local row = STRINGS[key]
+	if row == nil then return key end
+	local s = row[current_lang] or row.en or key
+	if current_lang == "ru" or current_lang == "ko" or current_lang == "ja" or current_lang == "zh" or current_lang == "pl" or current_lang == "tr" then
+		if vise and (vise :: any).gameui and (vise :: any).gameui.need_text then
+			pcall((vise :: any).gameui.need_text, s)
+		end
+	end
+	return s
+end
+
+if vise and vise.events and vise.events.on then
+	pcall(vise.events.on, "vicefix:lang", function(p: any)
+		if type(p) == "table" and type(p.lang) == "string" and #p.lang == 2 then
+			current_lang = p.lang
+		end
+	end)
+end
+
+return I18n

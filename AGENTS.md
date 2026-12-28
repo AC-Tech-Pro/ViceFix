@@ -15,13 +15,12 @@
 
 Every feature, enhancement, refactor, and bug fix in ViceFix MUST uphold this baseline quality bar—**zero compromises, zero shortcuts, zero "vibe-coded" approximations**:
 
-1. **Indistinguishable-from-Rockstar Native In-Game UI:**
-   - Use **GTA VI's real native UI surfaces first**:
-     - `Pause > Mods` -> VISE ABI 1.1+ real Scaleform Settings screen (`settings_page_*`).
-     - In-world contextual lists (hotel check-in, room minibar, safehouse kitchen, safehouse garage bay, sleep) -> GTA VI's real built-in vertical `ListMenu` (`GameUI.menu(...)` driven solely by `GameUI.update()` — **never** call `ListMenu.open` + `ListMenu.update()` directly alongside `GameUI.update()` or picks get swallowed!).
-     - NPC interactions -> GTA VI's single native Focus stack (`LT` / `RMB`) via `lib/leonida_npc_focus.luau` + `mod_manager_bridge`. **Zero** extra overlapping popup menus, **zero** duplicate options (e.g., never duplicate native `"Pet"` on dogs).
-     - `F11` Mod Manager Hub & 3D Showroom side panels -> match Rockstar's exact ultrawide edge-aligned geometry (`u = sh / 1080.0`, left edge `32*u`, right-anchored editorial descriptions & hints).
-     - 3D Phone Apps -> follow the clean warm-alabaster `Sunshine` design grammar (`#E8E6E2` canvas, `#F8F7F4` cards, `#1E1B3A` navy header + sunset stripe, single `#F47B20` focus ring, zero duplicate home-screen tiles).
+1. **Official Game Expansion — Indistinguishable-from-Rockstar Native In-Game UI (Zero Classic Mod Menus):**
+   - ViceFix is an **official-style GTA VI expansion**, NEVER a classic mod menu. Everything works through in-world physical interactions, animations, and 1:1 native GTA VI menus/icons/fonts/schemas.
+   - **Full 12-Language Native Support & Plain Player Copy:** Auto-detect GTA VI's UI language (`LOCALIZATION::GET_CURRENT_LANGUAGE`) across all 12 supported languages (`en, pt, es, fr, de, it, pl, ru, ko, ja, zh, tr`), and write every label/description in clear everyday player language (zero internal jargon).
+   - **Unified Pause Menu (Exact Order):** `Map`, `Game` *(with unified Save Manager)*, `Store`, `Photo Studio`, `Mods` *(own icon)*, `Settings` *(with integrated Display & Graphics)*, `Achievements` *(own icon, exact Stats layout, all 55 Xbox+PS5 achievements + ViceFix tab)*, `Help`, `Quit Game`.
+   - In-world contextual prompts & lists MUST only appear in tight physical proximity to the exact object (`<= 2.2m` appliances/beds, `<= 3.8m` vehicles/bays) and use GTA VI's exact native `GameUI.prompt` / `GameUI.menu` (`ListMenu`, never double-polled with `ListMenu.update()`) / native `LT` / `RMB` Focus stack with **zero** overlapping interfaces.
+   - 3D Phone Apps -> exact 5-app split (`Sunshine`, `Realty`, `Motors`, `Marine`, `Aviation`), all cloned 1:1 on Sunshine's warm-alabaster design grammar (`#E8E6E2` canvas, `#F8F7F4` cards, `#1E1B3A` navy header + sunset stripe, single `#F47B20` focus ring, zero duplicate tiles).
 2. **Full In-Game Animations & Seamless Physical World Interactions:**
    - Never fake physical experiences with silent teleports or bare text toasts when an animation or walk-in world interaction exists.
    - Hotels unlock **real physical MLO doors** (and lobby elevators such as Y Hotel Floor 7 Suite 701) for the purchased duration—**zero teleports** to enter rooms.

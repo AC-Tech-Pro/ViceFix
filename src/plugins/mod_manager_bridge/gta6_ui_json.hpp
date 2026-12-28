@@ -241,7 +241,42 @@ inline bool parse_ui_doc_json(std::string_view json, UiDoc& doc) {
             r.slider_frac = gf(ro, "slider_frac", 0.0f);
             r.choice_idx = gi(ro, "choice_idx", 1);
             r.choice_tot = gi(ro, "choice_tot", 1);
+            r.grade = gi(ro, "grade", 0);
+            r.progress = gi(ro, "progress", 0);
+            r.unlocked = gb(ro, "unlocked", false);
             doc.rows.push_back(std::move(r));
+        }
+    }
+    if (const JVal* bi = root.get("bench"); bi && bi->kind == JVal::JOBJ) {
+        doc.bench.for_export = gb(*bi, "for_export", false);
+        doc.bench.run_idx = gi(*bi, "run_idx", 1);
+        doc.bench.run_total = gi(*bi, "run_total", 1);
+        doc.bench.timestamp = gs(*bi, "timestamp");
+        doc.bench.port_name = gs(*bi, "port_name");
+        doc.bench.gpu_name = gs(*bi, "gpu_name");
+        doc.bench.resolution = gs(*bi, "resolution");
+        doc.bench.settings_brief = gs(*bi, "settings_brief");
+        doc.bench.avg_fps = gf(*bi, "avg_fps", 0.0f);
+        doc.bench.low1_fps = gf(*bi, "low1_fps", 0.0f);
+        doc.bench.low01_fps = gf(*bi, "low01_fps", 0.0f);
+        doc.bench.min_fps = gf(*bi, "min_fps", 0.0f);
+        doc.bench.max_fps = gf(*bi, "max_fps", 0.0f);
+        doc.bench.avg_ms = gf(*bi, "avg_ms", 0.0f);
+        doc.bench.total_frames = gi(*bi, "total_frames", 0);
+        doc.bench.duration_s = gf(*bi, "duration_s", 0.0f);
+        if (const JVal* ps = bi->get("passes"); ps && ps->kind == JVal::JARR) {
+            for (const auto& po : ps->arr) {
+                if (po.kind != JVal::JOBJ) continue;
+                BenchPassVisual pv;
+                pv.name = gs(po, "name");
+                pv.subtitle = gs(po, "subtitle");
+                pv.avg_fps = gf(po, "avg_fps", 0.0f);
+                pv.low1_fps = gf(po, "low1_fps", 0.0f);
+                pv.low01_fps = gf(po, "low01_fps", 0.0f);
+                pv.avg_ms = gf(po, "avg_ms", 0.0f);
+                pv.frames = gi(po, "frames", 0);
+                doc.bench.passes.push_back(std::move(pv));
+            }
         }
     }
     if (const JVal* det = root.get("detail"); det && det->kind == JVal::JOBJ) {

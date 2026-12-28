@@ -179,7 +179,7 @@ local function register_concierge_focus(ped: string)
 		entity = ped,
 		name = RESORT.npc_name,
 		role = RESORT.name,
-		max_dist = 7.5,
+		max_dist = 4.2,
 		is_animal = false,
 		actions = function()
 			return {

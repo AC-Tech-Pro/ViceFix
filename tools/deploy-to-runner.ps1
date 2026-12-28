@@ -92,4 +92,55 @@ Get-ChildItem (Join-Path $RepoRoot 'src\configs\*.json') -ErrorAction SilentlyCo
   Write-Host "[Deploy] Catalog: $($_.Name)"
 }
 
+# 6. Native DLSS 5 Neural Rendering model staging (zero external apps / zero ReShade)
+# Automatically detects verified official FP16 nvngx_dlssnr.dll from the game install's dlss5-compat folder
+# and stages it into the active runner's native bin\dlssnr\fp16\ and bin\dlss\ paths (plus Vodka if installed).
+$runnerRoot = Split-Path -Parent $RunnerDir
+$gameDirCandidates = @()
+$tomlPath = Join-Path $runnerRoot 'lmb.toml'
+if (Test-Path $tomlPath) {
+  $m = Select-String -Path $tomlPath -Pattern '^\s*game_dir\s*=\s*"(.+)"' | Select-Object -First 1
+  if ($m) { $gameDirCandidates += ($m.Matches[0].Groups[1].Value -replace '\\\\', '\') }
+}
+$gdTxt = Join-Path $runnerRoot 'game-dir.txt'
+if (Test-Path $gdTxt) {
+  $gline = (Get-Content $gdTxt -TotalCount 1).Trim()
+  if ($gline) { $gameDirCandidates += $gline }
+}
+$expectedFp16Sha = 'cdfa6c1ec784867182164c7836f324f087b5c9f374d0c9fe46f54999feabf3ed'
+$dlss5Src = $null
+foreach ($gd in ($gameDirCandidates | Select-Object -Unique)) {
+  $cand = Join-Path $gd 'dlss5-compat\nvngx_dlssnr.dll'
+  if (Test-Path $cand) {
+    $sha = (Get-FileHash -Path $cand -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($sha -eq $expectedFp16Sha) {
+      $dlss5Src = $cand
+      break
+    }
+  }
+}
+if ($dlss5Src) {
+  $dlss5Targets = @(
+    (Join-Path $RunnerDir 'dlssnr\fp16\nvngx_dlssnr.dll'),
+    (Join-Path $RunnerDir 'dlss\nvngx_dlssnr.dll')
+  )
+  $vodkaDir = Join-Path $env:LOCALAPPDATA 'vodka'
+  if (Test-Path $vodkaDir) {
+    $dlss5Targets += (Join-Path $vodkaDir 'dlssnr\fp16\nvngx_dlssnr.dll')
+  }
+  foreach ($dst in $dlss5Targets) {
+    $dstParent = Split-Path -Parent $dst
+    New-Item -ItemType Directory -Force -Path $dstParent | Out-Null
+    $needCopy = $true
+    if (Test-Path $dst) {
+      $existingSha = (Get-FileHash -Path $dst -Algorithm SHA256).Hash.ToLowerInvariant()
+      if ($existingSha -eq $expectedFp16Sha) { $needCopy = $false }
+    }
+    if ($needCopy) {
+      Copy-Item -LiteralPath $dlss5Src -Destination $dst -Force
+      Write-Host "[Deploy] Staged verified DLSS 5 FP16 model (310.9.16.0) -> $dst"
+    }
+  }
+}
+
 Write-Host "[ViceFix] Deployment to $RunnerDir complete."

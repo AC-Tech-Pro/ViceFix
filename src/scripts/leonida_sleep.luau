@@ -13,6 +13,7 @@
 local UI = require("ui_kit")
 local Draw: any = UI.draw
 local G = require("leonida_ui")
+local I18n = require("leonida_i18n")
 
 local ok_gui, GameUI = pcall(function()
 	return require("game_ui")
@@ -259,12 +260,12 @@ end
 
 local function scan_nearest_bed(px: number, py: number, pz: number)
 	local best_h: string? = nil
-	local best_d2 = 3.5 * 3.5
+	local best_d2 = 2.2 * 2.2
 	local bx, by, bz, bh = 0.0, 0.0, 0.0, 0.0
 	for _, hash in ipairs(BED_HASH_LIST) do
-		local obj = ncall("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "v3,f32,u64,u64,b->h", px, py, pz, 3.5, hash, 0, false)
+		local obj = ncall("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "v3,f32,u64,u64,b->h", px, py, pz, 2.2, hash, 0, false)
 		if not exists(obj) then
-			obj = ncall("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "v3,f32,u64,u64,b->h", px, py, pz, 3.5, hash, 0, true)
+			obj = ncall("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "v3,f32,u64,u64,b->h", px, py, pz, 2.2, hash, 0, true)
 		end
 		if exists(obj) then
 			local ox, oy, oz = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", obj, true)
@@ -387,7 +388,7 @@ vise.on_tick(function(dt: number)
 			clear_bed_prompt()
 			if ok_gui and type(GameUI) == "table" and type(GameUI.prompt) == "function" then
 				local okp, ph = pcall(GameUI.prompt, {
-					text = "Sleep in Bed",
+					text = I18n.t("sleep_bed"),
 					at = { x = b.x, y = b.y, z = b.z + 0.85 },
 					on_press = function()
 						open_sleep_menu("Bed", b.x, b.y, b.z, b.h)

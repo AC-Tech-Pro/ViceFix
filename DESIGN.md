@@ -1,6 +1,6 @@
 # ViceFix — Product & Interface Design Specification
 
-**Status:** Active Baseline (v1.0)  
+**Status:** Active Baseline (v3.0 — Official Expansion Architecture)  
 **Updated:** 2026-12-28  
 **App ID:** `vicefix`  
 **Owner:** AC Tech (`contact@ac-tech.dev`)  
@@ -8,53 +8,52 @@
 
 ---
 
-## 1. Design Philosophy: Zero-Seam Rockstar-Native Craft
+## 1. Design Philosophy: Official Game Expansion (Zero Classic Mod Menus)
 
-ViceFix does **not** impose an external dark-dashboard "mod menu" aesthetic onto Grand Theft Auto VI. Every player-facing surface belongs organically to Leonida and obeys GTA VI's native Scaleform, HUD, and 3D phone visual language—so an uninitiated player cannot distinguish ViceFix features from built-in Rockstar systems.
+ViceFix is **not a traditional mod menu or trainer** — it is designed as an **official-caliber GTA VI game expansion and further development**. Every single feature blends naturally into Leonida with zero seams:
 
-At the same time, ViceFix aligns with AC Tech's engineering clarity standards:
-- **Zero bloat:** Remove debug/plumbing toggles from player menus; pair every setting with a concise right-column explanation of what it changes and when it applies.
-- **No silent errors:** Decline messages (insufficient funds, unavailable berth, active mission protection) use GTA VI's native hint banners with exact actionable amounts.
-- **Evidence over claims:** Every UI screen, aspect ratio, and icon set is verified live on-screen in GTA VI `1.0.2.1` (both 16:9 and 21:9 ultrawide).
+- **World-First Physical Interactions:** Everything happens in the physical world through native GTA VI animations, real props, contextual NPCs, and tight proximity prompts (`<= 2.2m` for fridges/minibars/beds, `<= 3.8m` for vehicles/RVs/bays) using the exact same layout and input grammar as the base game.
+- **100% Native 1:1 In-Game UI:** Whenever a menu is required, it uses GTA VI's exact native Scaleform screens, native Stats/Settings/ListMenu/Focus schemas, genuine game fonts, 1:1 native icons, and Rockstar proportions — with small extensions only where strictly necessary.
+- **Unified Pause Menu Architecture (Exact 9-Item Order):**
+  1. `Map`
+  2. `Game` *(includes unified Multi-Port Save Manager — zero duplicate Save menus)*
+  3. `Store`
+  4. `Photo Studio`
+  5. `Mods` *(dedicated custom Rockstar-style icon)*
+  6. `Settings` *(contains `Display` & `Graphics` categories, DLSS 5 Neural Rendering, Benchmark, and Cross-Port Import/Copy)*
+  7. `Achievements` *(dedicated custom Trophy icon, exact native **Stats** layout, all 55 Xbox + PS5 achievements/trophies + Platinum + `ViceFix` tab + refined native unlock popup)*
+  8. `Help`
+  9. `Quit Game` *(native full-screen confirmation alert with Save & Quit)*
+- **Full 12-Language Localization (Auto-Matched to Game Language):** Automatically reads GTA VI's active UI language via `LOCALIZATION::GET_CURRENT_LANGUAGE` and renders every menu, setting, achievement, prompt, and notification natively in all 12 supported languages (`English`, `Português`, `Español`, `Français`, `Deutsch`, `Italiano`, `Polski`, `Русский`, `한국어`, `日本語`, `中文`, `Türkçe`).
+- **Clear Everyday Player Language:** Zero internal developer jargon (`MLO`, `INI`, `VK`, `QPC`, `SHA-256`, `ABI`, `SARC`, raw cvar keys) in player-facing menus, labels, or descriptions. Every option explains clearly what it does for the player.
+- **Evidence Over Claims:** Every UI screen, aspect ratio (16:9 & 21:9 ultrawide), icon, animation, and benchmark infographic is verified live on-screen in GTA VI `1.0.2.1`.
 
 ---
 
 ## 2. Surface-by-Surface Visual Contract
 
-### 2.1 `Pause > Mods` (Primary Settings Surface)
-- **Implementation:** Real GTA VI in-engine Scaleform Settings screen via VISE ABI 1.1+ (`settings_page_*`).
-- **Structure (Debloated 3-Tab Layout):**
-  1. `INSTALLED MODS` — High-level overview of active gameplay modules (hides low-level runtime plumbing DLLs).
-  2. `GAMEPLAY` — Freedom & Criminal Profile controls (Professional Profile lock, Shoot Anybody, Mission Exception, Draw Weapons Anywhere, Steal Any Car) + Camera & Input (`Disable Idle Camera Permanently`, trainer hotkey).
-  3. `WORLD & LIFE` — Economy multiplier, NPC Voice mode (`Native First` / `Studio Custom` / `Muted`), map blips, showroom 3D orbit, companion hunger/combat, sleep recovery.
-- **Right Column:** Contextual setting title, clear human-readable description, and live-apply confirmation.
-- **Footer Hints:** Native Scaleform prompts (`RESTORE ALL`, `RESTORE DEFAULT`, `BACK`).
+### 2.1 `Pause > Settings` (`Display` & `Graphics` Integrated)
+- **Implementation:** Integrated cleanly into GTA VI's native `Pause > Settings` (`Display` & `Graphics` tabs/categories via VISE ABI 1.11 Scaleform `settings_page_*` + `settings_section_add` bridge) with zero separate top-level `Graphics` clutter.
+- **Categories:** Display & Resolution, HDR & Brightness, Upscaling & Frame Generation, DLSS 5 Neural Rendering (native FP16/Standard — zero ReShade), Lighting & Ray Tracing, Shadows & Reflections, Textures & World Detail, Graphics Benchmark (standardized 4-scene test, last 10 runs history, Desktop PNG infographic export), and Cross-Port Settings Import/Copy.
 
-### 2.2 `F11` Mod Manager Hub & 3D Showroom Side Panels
-- **Ultrawide Geometry Contract (Verified against GTA VI `2560×1081` Settings):**
-  - Scale unit: `u = screenHeight / 1080.0` (never pillarbox-center into a 16:9 box on 21:9!).
-  - Left panel/list: flush to `x = 32 * u` (`928 * u` width for Mod Manager Hub; `540 * u` width for Pay 'n' Spray-style `#20202C` 3D showroom side panels).
-  - Right editorial column / vehicle spec card: anchored flush to `screenWidth - 70 * u` (`660 * u` width).
-  - Bottom-right input hints: anchored flush to `screenWidth - 38 * u`, `y = screenHeight - 36 * u`.
-  - Showroom balance pill: positioned cleanly below top-right performance overlays (`y = 108 * u`).
-- **Color Grammar (GTA VI Native Dark & Magenta Accent):**
-  - Panel backdrop: `#20202C` (92–96% opacity) with `#2C2B3D` elevated cards and subtle `1px` hairline dividers.
-  - Primary highlight / active row: `#F9F9F9` light bar with `#14141C` dark text (exact GTA VI Settings selection inversion).
-  - Accent / toggle pink: `#FD8AB4` (Vice magenta-pink) & `#38D69A` (mint owned/active indicator).
-  - Text contrast: `>= 7:1` WCAG AAA for primary labels (`#F6F6FA` on `#20202C`), `>= 4.8:1` WCAG AA+ for secondary descriptions (`#C5C5D6`).
+### 2.2 `Pause > Game` (Unified Save Manager)
+- Substitutes/unifies story saving and multi-port sync cleanly inside `Game` (automatic multi-port sync on every story save, one-click Save to All Ports, automatic safety backups, and cross-port slot import — zero duplicate top-level Save menus).
 
-### 2.3 In-World Focus Prompts & `ListMenu`
-- **NPC Focus (`LT` / `RMB`):** Single unified Rockstar bottom-right focus stack (`TALK TO <NAME>`, `<PRIMARY ACTION>`). Never render a second prompt stack or duplicate vanilla actions (such as `"Pet"` on dogs).
-- **World Lists (Hotel Check-In, Room Minibar, Safehouse Kitchen, Safehouse Garage Bay, Bed Sleep):** Strictly GTA VI's built-in vertical `ListMenu` (`GameUI.menu`) with native `[Space]`/`[A]` selection, bullet dots, and bottom-right `BACK [Ctrl]`/`[B]`.
-- **In-Vehicle Safehouse Bay Prompt:** Bottom-right native-matched white keycap `[G]` / `[D-Pad Right]` + `SAFEHOUSE GARAGE SPOT` label (matching Real Garages VI's bay convention without colliding with `[E]`/`[Y]` Exit Vehicle).
+### 2.3 `Pause > Achievements` (Exact Native `Stats` Screen Layout)
+- Modeled 1:1 on GTA VI's measured `Stats` screen (`Look.map` dark top tab strip with `LB`/`RB` pills and pink-underlined tabs `ALL | STORY | EXPLORATION | COMBAT & CRIME | VICEFIX`, left trophy & completion showcase card, right hairline-divided Stats rows with Platinum/Gold/Silver/Bronze icons, Gamerscore, and progress bars).
+- Covers all **55 official Xbox & PlayStation 5 achievements/trophies** (`Vice Got a Price!` Platinum + 2 Gold + 6 Silver + 46 Bronze = `1,000 G`) plus ViceFix milestones under the clean `ViceFix` tab (zero `[VICEFIX LOCKED]` tags).
+- Accompanied by a refined Rockstar-native slide-in **Achievement Unlocked** popup banner overriding port overlays.
 
-### 2.4 3D Phone Apps (`Sunshine`, `Leonida Realty`, `Leonida Motors`)
-- **Shared Design Grammar (Modeled 1:1 on Real Garages VI `Sunshine`):**
-  - **Canvas:** Warm alabaster `#E8E6E2`; cards `#F8F7F4` with subtle `#DDD9D1` borders.
-  - **Top Bar:** Deep Vice navy `#1E1B3A` with warm sunset accent stripe (`#F47B20` -> `#E64E7E`) and pill balance display.
-  - **Focus State:** Single crisp `2.5px` `#F47B20` orange focus outline on the active interactive card/button—clear on both D-Pad/Arrow navigation and mouse hover.
-  - **Zero Duplication:** `ViceGarage` (118+ space Mega-Lots & Cars) and `ViceGarageBoats` (Marinas & Boat Docks) live cleanly inside `Sunshine > Mega-Lots & Marinas` (`#s-vg`), leaving strictly one Garage app on the phone home screen.
-  - **Photography:** Every listing card and detail hero renders a native **`960×540` HD** daytime in-engine photograph (82 total: 58 vehicles + 24 properties) with zero UI/FPS overlays.
+### 2.4 `Pause > Mods`
+- Dedicated Rockstar-native Scaleform hub (`INSTALLED MODS`, `MOD BROWSER`, `CONFIGS & 1P`, `GAMEPLAY`) with one-click verified installation/uninstallation and live in-game configuration of all installed mods.
+
+### 2.5 3D Showroom Side Panels, In-World Prompts & 5 Sunshine-Exact Phone Apps
+- **Ultrawide Geometry Contract (`u = screenHeight / 1080.0`):** Left panel flush to `32 * u`, right editorial column anchored to `screenWidth - 70 * u`, bottom-right input hints flush to `screenWidth - 38 * u`.
+- **In-World Focus Prompts & `ListMenu`:** Strict proximity-only world interactions (`GameUI.prompt` / `LT` / `RMB` Focus / `GameUI.menu`), global UI overlap mutex, native animations & HUD bar refills with zero post-action bottom banner spam.
+- **Exact 5-App Alabaster Phone Suite (Cloned 1:1 on Real Garages VI `v0.23.0` Sunshine):** `Sunshine` (Garages + Unified Mega-Lots & Marinas), `Realty`, `Motors` (Cars, Trucks, Bikes & 4 Buyable/Sleepable RVs), `Marine` (Boats & Cabin Superyachts), `Aviation` (Planes & Helicopters) — backed by 86 native HD zero-HUD photographs.
+
+### 2.6 External Branding (Installer, GitHub & Docs Only)
+- Official GTA VI-inspired ViceFix vector & raster branding assets are stored in `A:\Assets\Images\ViceFix\` (transparent SVGs, multi-res `.ico`, square icon PNG, wide banner PNG) for repository, documentation, and future installer usage — never replacing native GTA VI in-game art.
 
 ---
 
@@ -76,5 +75,6 @@ At the same time, ViceFix aligns with AC Tech's engineering clarity standards:
 ## 4. Theme, Localization & Accessibility Posture (AC Tech Alignment)
 
 - **Theme Modes (Scoped Native Game Exception):** In-game HUD/Pause/Showroom surfaces match GTA VI's dark Scaleform theme (`#20202C`) while 3D Phone apps follow GTA VI / Sunshine's light alabaster theme (`#E8E6E2`). Future standalone companion/web tools (e.g., SixM server control panel or ViceFix installer) MUST support full Light & Dark mode following system preference.
-- **Localization (`en` & `pt-BR` Roadmap):** Current v1.0 in-game strings are authored in English (`en`) matching the GTA VI `1.0.2.1` client locale. All future string tables (`leonida_dialogue.luau`, `leonida_catalog.luau`, phone apps, and SixM UI) MUST externalize user-visible strings behind a locale table supporting **`en` and `pt-BR`** without hardcoding copy inside rendering logic.
+- **Localization (Full 12-Language Native Parity):** ViceFix auto-detects GTA VI's active UI language (`LOCALIZATION::GET_CURRENT_LANGUAGE`) and localizes all UI surfaces across all 12 languages shipped by GTA VI (`en`, `pt`, `es`, `fr`, `de`, `it`, `pl`, `ru`, `ko`, `ja`, `zh`, `tr`) with full UTF-8/Cyrillic/CJK glyph support.
+- **Player-First Copy Standard:** Every menu title, tab, option label, and right-column description MUST be written in clear, natural language understandable by everyday players (zero internal jargon or raw config keys).
 - **Accessibility:** Maintain WCAG AA+ text contrast on every card/overlay, never rely on color alone for owned/locked/active states (always pair color with explicit text labels/badges/icons), keep full keyboard + controller navigation with unmistakable focus rings, and support disabling orbital showroom camera motion (`camera_orbit = false`) for reduced motion.
