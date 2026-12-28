@@ -8,12 +8,16 @@
 local Dialogue = {}
 
 export type StoryBeat = {
-	line_id: string, -- "greet" | "buy" | "rent" | "adopt" | "test" | "gps" | "bye"
+	line_id: string, -- "greet" | "buy" | "rent" | "adopt" | "test" | "gps" | "bye" | "reply"
 	text: string,
 	dur_ms: number?,
+	speaker: string?, -- "npc" | "player"
+	jason_text: string?,
+	lucia_text: string?,
 }
 
 export type DialogueContext = {
+	protagonist: string?, -- "jason" | "lucia"
 	hour: number?,
 	raining: boolean?,
 	owned_cars: number?,
@@ -33,8 +37,18 @@ local STORIES: { [string]: { { StoryBeat } } } = {
 	-- -----------------------------------------------------------------------
 	y_hotel = {
 		{
-			{ line_id = "greet", text = "Welcome back to the Y Hotel. Floor seven just came out of a private renovation — ocean breeze hits the balcony around five every afternoon." },
-			{ line_id = "test", text = "Half the record executives on Ocean Beach try to book Suite 701 for the month, but management keeps it open for guests who know how to stay discreet." },
+			{
+				line_id = "greet",
+				text = "Welcome back to the Y Hotel. Floor seven just came out of a private renovation — ocean breeze hits the balcony around five every afternoon.",
+				jason_text = "Good seeing you back at the Y Hotel, sir. Floor seven just came out of renovation — ocean breeze hits that balcony around five every afternoon.",
+				lucia_text = "Welcome back to the Y Hotel, ma'am. Floor seven just came out of renovation — the sunset view off Suite 701's balcony is unbeatable.",
+			},
+			{
+				line_id = "reply", speaker = "player",
+				text = "Sounds like our kind of spot. Appreciate the quiet treatment.",
+				jason_text = "Sounds quiet enough. Appreciate you keeping the place low-key.",
+				lucia_text = "Ocean view and zero nosy neighbors — that's exactly what I'm looking for.",
+			},
 			{ line_id = "bye", text = "Take either lobby elevator straight up to the seventh floor whenever you hold a keycard — minibar's stocked fresh daily." },
 		},
 		{
@@ -114,7 +128,50 @@ local STORIES: { [string]: { { StoryBeat } } } = {
 		},
 		{
 			{ line_id = "greet", text = "Port Gellhorn used to be all shipping docks and pawn shops, now everybody's chasing fast money from the coast. Still feels like the real Leonida up here." },
+			{
+				line_id = "reply", speaker = "player",
+				text = "Feels good to get out of Vice City traffic for a night.",
+				jason_text = "Yeah, beats sitting bumper to bumper on the causeway.",
+				lucia_text = "Honestly? A quiet room up in Gellhorn sounds pretty good right now.",
+			},
 			{ line_id = "test", text = "Room's got a proper bed and stocked mini-fridge so you can recover before heading back down the interstate." },
+		},
+	},
+	big_day_motel = {
+		{
+			{ line_id = "greet", text = "Welcome to Big Day Motel out here in Ambrosia — halfway between the cane fields and the highway ramps, so nobody bothers you." },
+			{
+				line_id = "reply", speaker = "player",
+				text = "Low profile is the whole point.",
+				jason_text = "Good to know. Just need a clean bed and a place to park.",
+				lucia_text = "Quiet courtyard, ground floor — works for me.",
+			},
+			{ line_id = "bye", text = "Unit Two stays unlocked on your keycard for every day on your stay. Cold drinks waiting in the mini-fridge." },
+		},
+		{
+			{ line_id = "greet", text = "Mill workers from Ambrosia used to fill half these rooms every Friday night. Nowadays it's mostly long-haul drivers and folks heading up toward Mount Kalaga." },
+			{ line_id = "bye", text = "Let me know whenever you want to book a night or extend your stay." },
+		},
+	},
+	tallaloko_resort = {
+		{
+			{
+				line_id = "greet",
+				text = "Welcome to Tallaloko Lakeside Resort. Up here under Mount Kalaga's pines, the air drops ten degrees the moment the sun clears the ridge.",
+				jason_text = "Welcome to Tallaloko, sir. Up here under Mount Kalaga's pines you're miles away from Vice City noise.",
+				lucia_text = "Welcome to Tallaloko, ma'am. Between the lake breeze and the mountain bistro, most guests never want to drive back down south.",
+			},
+			{
+				line_id = "reply", speaker = "player",
+				text = "Worth the drive up from the coast.",
+				jason_text = "Worth the drive up here. Good view over the water.",
+				lucia_text = "I could definitely get used to waking up by this lake.",
+			},
+			{ line_id = "bye", text = "Lifetime VIP membership unlocks private lodge rest, complimentary bistro meals, and full vehicle valet anytime you pass through." },
+		},
+		{
+			{ line_id = "greet", text = "Half our members fly a Dodo seaplane straight onto Lake Tallaloko and dock below the pines for lunch. No valet queue beats a private cove." },
+			{ line_id = "bye", text = "Speak with me anytime at the concierge desk for suites, refreshments, or valet service." },
 		},
 	},
 
@@ -123,8 +180,18 @@ local STORIES: { [string]: { { StoryBeat } } } = {
 	-- -----------------------------------------------------------------------
 	sunrise_luxury_autos = {
 		{
-			{ line_id = "greet", text = "Pegassi Plaza isn't a car lot — it's a gallery. Every Emerus, Thrax, and collector classic we move has provenance papers thicker than a phone book." },
-			{ line_id = "test", text = "Last week a developer from Star Island bought a Furia just to match his pool tiles, then traded it back three days later because the splitter scraped his driveway." },
+			{
+				line_id = "greet",
+				text = "Pegassi Plaza isn't a car lot — it's a gallery. Every Emerus, Thrax, and collector classic we move has provenance papers thicker than a phone book.",
+				jason_text = "Welcome to Pegassi Plaza, man. You look like someone who actually respects horsepower — every Emerus and classic here is hand-picked.",
+				lucia_text = "Welcome to Pegassi Plaza. You've got an eye for style — every Emerus, Thrax, and vintage wedge on this plaza is collector grade.",
+			},
+			{
+				line_id = "reply", speaker = "player",
+				text = "Let's see what you've got on the floor.",
+				jason_text = "I care more about how it pulls off the line than the paperwork, but let's take a look.",
+				lucia_text = "If I'm dropping real money on a car in Vice City, it better turn heads on Ocean Drive.",
+			},
 			{ line_id = "bye", text = "Browse the floor whenever you're ready — each chassis rolls right onto the brick in front of you so you can inspect the lines up close." },
 		},
 		{
@@ -138,8 +205,14 @@ local STORIES: { [string]: { { StoryBeat } } } = {
 	},
 	salton_street_autos = {
 		{
-			{ line_id = "greet", text = "Over at Pegassi Plaza they charge you fifty grand just for the espresso while you wait. Here in Salton, you pay for steel, displacement, and tires that bite." },
-			{ line_id = "test", text = "That '19 Buffalo on the apron will walk half the European coupes on a highway roll and still seat four people with gear in the trunk." },
+			{ line_id = "greet", text = "Over at Pegassi Plaza they charge you fifty grand just for the espresso while you wait. Here in Salton, you pay for steel, displacement, and tires that bite — plus full road-ready RVs." },
+			{
+				line_id = "reply", speaker = "player",
+				text = "That's more my speed.",
+				jason_text = "Now you're talking. Practical torque beats velvet ropes every day.",
+				lucia_text = "Good — I'm here for something that runs hard, not fancy showroom coffee.",
+			},
+			{ line_id = "test", text = "That '19 Buffalo will walk half the European coupes on a highway roll, and our Voyager and Trotter campers let you sleep anywhere across Leonida." },
 		},
 		{
 			{ line_id = "greet", text = "My brother used to wrench for underground street crews out by Crosstown before we opened this forecourt. Every coupe and muscle car here gets compression-checked by hand." },
@@ -216,7 +289,18 @@ local STORIES: { [string]: { { StoryBeat } } } = {
 	},
 	vice_premier_realty = {
 		{
-			{ line_id = "greet", text = "Star Island, Leaf Links, Vespucci — real estate in Vice City isn't just square footage, it's leverage. Every estate we represent comes with private garage access, bed quarters, and stocked kitchens." },
+			{
+				line_id = "greet",
+				text = "Star Island, Leaf Links, Vespucci — real estate in Vice City isn't just square footage, it's leverage. Every estate we represent comes with private multi-bay garages, bed quarters, and stocked kitchens.",
+				jason_text = "Star Island, Leaf Links, Vespucci — if you're upgrading from small garages, every estate we represent gives you multi-bay parking, boat slips, and real privacy.",
+				lucia_text = "Star Island, Leaf Links, Vespucci — real estate in Vice City is power. Every estate on my books comes with multi-car bays, waterfront docks, and real security.",
+			},
+			{
+				line_id = "reply", speaker = "player",
+				text = "Show me what's on the market.",
+				jason_text = "Multi-car space and a quiet driveway? Yeah, let's see the listings.",
+				lucia_text = "We didn't come this far to stay in a motel forever. Show me the best ones.",
+			},
 			{ line_id = "test", text = "We run live aerial property tours right from my tablet feed — scroll through any listing and you'll inspect the actual estate in real time before setting GPS." },
 		},
 		{
@@ -247,6 +331,12 @@ local STORIES: { [string]: { { StoryBeat } } } = {
 	vice_pet_boutique = {
 		{
 			{ line_id = "greet", text = "Every dog and cat in our care gets full health screening, obedience work, and socialization before adoption. A good K9 reads a room faster than any bodyguard." },
+			{
+				line_id = "reply", speaker = "player",
+				text = "Good company never hurts.",
+				jason_text = "Always good having a loyal dog watching your six.",
+				lucia_text = "A smart dog that stays by your side? Hard to beat that.",
+			},
 			{ line_id = "test", text = "Browse our roster and we'll bring each companion right onto the showcase mat in front of you so you can see their build and temperament up close." },
 		},
 		{
@@ -307,6 +397,12 @@ local function build_contextual_story(venue_id: string, ctx: DialogueContext?): 
 	if h >= 22 or h < 5 then
 		return {
 			{ line_id = "greet", text = "Late-night shift is when the serious deals happen in Leonida. Half the city's asleep and the roads are wide open." },
+			{
+				line_id = "reply", speaker = "player",
+				text = "Quiet hours are the best time to get things done.",
+				jason_text = "Less traffic, fewer questions. Works for me.",
+				lucia_text = "Vice City always feels better after midnight anyway.",
+			},
 			{ line_id = "test", text = "Take your time — I'm on desk duty till sunrise." },
 		}
 	end

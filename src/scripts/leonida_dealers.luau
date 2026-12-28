@@ -613,6 +613,8 @@ local function close_shop(speak_bye: boolean?)
 end
 
 local function enter_showroom(sr: Catalog.ShowroomSpec, start_tab: number?, speak_greet: boolean?)
+	if is_open or Cinematics.is_active() or G.is_other_ui_active("leonida_dealers") then return end
+	if not G.ui_acquire("leonida_dealers", "menu") then return end
 	clear_display_veh()
 	cur_sr = sr
 	tab_idx = start_tab or 1
@@ -663,6 +665,7 @@ local function register_dealer_focus(sr: Catalog.ShowroomSpec, ped: string)
 						local bu = Storage.capacity_summary("boat")
 						local au = Storage.capacity_summary("aircraft")
 						local story = Dialogue.next_story(sr.id, {
+							protagonist = Talk.get_protagonist(),
 							hour = ch, raining = rain,
 							owned_cars = cu, owned_boats = bu, owned_air = au,
 						})

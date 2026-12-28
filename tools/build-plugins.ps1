@@ -49,7 +49,7 @@ if (-not $SkipCpp) {
   $bridgeSrc = Join-Path $RepoRoot 'src\plugins\mod_manager_bridge'
   $helperSrc = Join-Path $RepoRoot 'src\plugins\boat_dealer_helper'
 
-  $cmdBridge = "call `"$vcvars`" >nul && cl /nologo /LD /O2 /EHsc /std:c++20 /I`"$ViseSdk\include`" /I`"$bridgeSrc`" `"$bridgeSrc\mod_manager_bridge.cpp`" `"$ViseSdk\src\game_files.cpp`" `"$ViseSdk\src\swf_raster.cpp`" /Fe:`"$OutDir\mod_manager_bridge.asi`" /Fo:`"$ObjDir\\`" user32.lib shell32.lib ole32.lib windowscodecs.lib d2d1.lib dwrite.lib"
+  $cmdBridge = "call `"$vcvars`" >nul && cl /nologo /LD /O2 /EHsc /std:c++20 /I`"$ViseSdk\include`" /I`"$bridgeSrc`" `"$bridgeSrc\mod_manager_bridge.cpp`" `"$ViseSdk\src\game_files.cpp`" `"$ViseSdk\src\swf_raster.cpp`" /Fe:`"$OutDir\mod_manager_bridge.asi`" /Fo:`"$ObjDir\\`" user32.lib shell32.lib ole32.lib windowscodecs.lib d2d1.lib dwrite.lib winhttp.lib bcrypt.lib"
   Write-Host "[ViceFix] Building mod_manager_bridge.asi..."
   & cmd.exe /c $cmdBridge
   if ($LASTEXITCODE -ne 0) { throw "mod_manager_bridge.asi build failed (exit $LASTEXITCODE)" }
@@ -62,12 +62,19 @@ if (-not $SkipCpp) {
 
 if (-not $SkipRust) {
   $vcvars = Find-VcVars64
-  $crateDir = Join-Path $RepoRoot 'src\plugins\classic_mode_vise'
-  Write-Host "[ViceFix] Building classic_mode_vise.asi (Cargo release)..."
-  $cmdRust = "call `"$vcvars`" >nul && cd /d `"$crateDir`" && cargo build --release"
-  & cmd.exe /c $cmdRust
-  if ($LASTEXITCODE -ne 0) { throw "classic_mode_vise Cargo build failed (exit $LASTEXITCODE)" }
-  Copy-Item (Join-Path $crateDir 'target\release\classic_mode_vise.dll') (Join-Path $OutDir 'classic_mode_vise.asi') -Force
+  $rustPlugins = @(
+    @{ Dir = 'src\plugins\classic_mode_vise';   Dll = 'classic_mode_vise.dll';   Out = 'classic_mode_vise.asi' },
+    @{ Dir = 'src\plugins\native_first_person'; Dll = 'NativeFirstPerson.dll';   Out = 'NativeFirstPerson.asi' },
+    @{ Dir = 'src\plugins\native_quit';         Dll = 'NativeQuit.dll';          Out = 'NativeQuit.asi' }
+  )
+  foreach ($rp in $rustPlugins) {
+    $crateDir = Join-Path $RepoRoot $rp.Dir
+    Write-Host "[ViceFix] Building $($rp.Out) (Cargo release)..."
+    $cmdRust = "call `"$vcvars`" >nul && cd /d `"$crateDir`" && cargo build --release"
+    & cmd.exe /c $cmdRust
+    if ($LASTEXITCODE -ne 0) { throw "$($rp.Out) Cargo build failed (exit $LASTEXITCODE)" }
+    Copy-Item (Join-Path $crateDir "target\release\$($rp.Dll)") (Join-Path $OutDir $rp.Out) -Force
+  }
 }
 
 Write-Host "[ViceFix] Build complete! Artifacts in ${OutDir}:"

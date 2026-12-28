@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>Motors</title>
 <style>
-  /* Leonida Motors — Strict Sunshine Alabaster Native Phone Grammar (345x603 CSS px @ 2x DPR) */
+  /* Leonida Motors — Exact 1:1 Sunshine Native iFruit Phone Grammar (Land Vehicles, Bikes & RVs) */
   :root {
     --bg: #E8E6E2; --card: #F8F7F4; --line: #D3D0CA; --ink: #1A1922; --muted: #6C6973;
     --navy: #1E1B3A; --sun: #FFB627; --orange: #F47B20; --pink: #E0457B; --teal: #22BFA0;
@@ -18,12 +18,13 @@
     scrollbar-width: none; user-select: none; }
   html::-webkit-scrollbar { display: none; }
   body {
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' fill='none' stroke='%23000' stroke-opacity='.035' stroke-width='2'%3E%3Ccircle cx='28' cy='30' r='9'/%3E%3Cpath d='M28 14v-6M28 52v-6M12 30H6M50 30h-6'/%3E%3Cpath d='M86 112V80M86 80c-8-8-20-6-24-2M86 80c8-8 20-6 24-2'/%3E%3C/svg%3E");
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' fill='none' stroke='%23000' stroke-opacity='.035' stroke-width='2'%3E%3Ccircle cx='28' cy='30' r='9'/%3E%3Cpath d='M28 14v-6M28 52v-6M12 30H6M50 30h-6M17 19l-4-4M43 45l-4-4M17 41l-4 4M43 15l-4 4'/%3E%3Cpath d='M86 112V80M86 80c-8-8-20-6-24-2M86 80c8-8 20-6 24-2M86 80c-4-10-14-14-20-12M86 80c4-10 14-14 20-12'/%3E%3C/svg%3E");
   }
   [hidden] { display: none !important; }
   html { scroll-padding-top: 76px; scroll-padding-bottom: 14px; }
   button, [tabindex] { scroll-margin-top: 76px; scroll-margin-bottom: 14px; }
   button { all: unset; box-sizing: border-box; cursor: pointer; display: block; width: 100%; }
+  svg.i { width: 22px; height: 22px; display: block; fill: currentColor; flex: none; }
 
   .bar { position: sticky; top: 0; z-index: 5; background: var(--navy); color: #fff; }
   .bar-in { height: 54px; display: flex; align-items: center; gap: 10px; padding: 0 14px; }
@@ -36,7 +37,7 @@
     border-radius: 99px; padding: 4px 12px; font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
   .stripe { height: 9px; background: linear-gradient(var(--sun) 0 3px, var(--orange) 3px 6px, var(--pink) 6px 9px); }
 
-  main { padding: 6px 12px 20px; }
+  main { padding: 6px 12px 18px; }
   .section { font-size: 17px; font-weight: 700; margin: 14px 4px 8px; display: flex; align-items: center; gap: 6px; }
   .section .count { font-weight: 500; color: var(--muted); font-size: 14px; }
   .stack { display: flex; flex-direction: column; gap: 8px; }
@@ -44,7 +45,7 @@
   .row { position: relative; display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 10px 14px 10px 10px;
     background: var(--card); border: 1.5px solid var(--line); border-radius: var(--radius); overflow: hidden; }
   .row .ic { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; flex: none;
-    background: #E3E1DC; color: var(--navy); font-weight: 800; }
+    background: #E3E1DC; color: var(--navy); }
   .row .ic.sun { background: linear-gradient(160deg, var(--sun), var(--orange)); color: #fff; }
   .row .ic.teal { background: var(--teal); color: #fff; }
   .row .ic.navy { background: var(--navy); color: var(--sun); }
@@ -53,6 +54,7 @@
   .row .t { font-size: 16px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .row .d { font-size: 13.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
   .row .chev { color: var(--muted); flex: none; }
+  .row .chev svg { width: 18px; height: 18px; }
   .row.static { border-style: dashed; background: transparent; }
 
   .chip { flex: none; font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 99px; color: #fff; background: var(--muted); }
@@ -63,7 +65,7 @@
   .row.pk-focus, .listing.pk-focus, .btn.pk-focus { border-color: transparent; }
 
   .listing { display: block; background: var(--card); border: 1.5px solid var(--line); border-radius: var(--radius); overflow: hidden; }
-  .listing .pic { width: 100%; height: 132px; object-fit: cover; display: block; background: #2A2650; }
+  .listing .pic { width: 100%; height: 134px; object-fit: cover; display: block; background: linear-gradient(150deg, #1E1B3A, #3D2B63); }
   .banner { text-align: center; font-weight: 800; font-size: 14px; padding: 4px 0; color: #10302A; background: var(--teal); }
   .banner.sale { background: var(--sun); color: #3A2400; }
   .listing .body { padding: 11px 14px 13px; }
@@ -71,7 +73,7 @@
   .listing .meta { font-size: 13.5px; color: var(--muted); margin-top: 2px; }
   .price { font-size: 20px; font-weight: 800; color: var(--pink); font-variant-numeric: tabular-nums; margin-top: 4px; }
 
-  .hero-img { width: 100%; height: 172px; object-fit: cover; border-radius: var(--radius); display: block; background: #2A2650; }
+  .hero-img { width: 100%; height: 174px; object-fit: cover; border-radius: var(--radius); display: block; background: linear-gradient(150deg, #1E1B3A, #3D2B63); }
   .h1 { font-size: 23px; font-weight: 800; margin: 12px 4px 0; line-height: 1.15; }
   .h1 + .d { margin: 2px 4px 0; color: var(--muted); font-size: 14px; }
   .facts { margin-top: 12px; }
@@ -110,10 +112,8 @@
 
 <header class="bar">
   <div class="bar-in">
-    <span class="logo">
-      <svg viewBox="0 0 32 32" width="28" height="28"><circle cx="16" cy="16" r="15" fill="#F47B20"/><path d="M7 19l2-6h14l2 6v4h-2v-1H9v1H7v-4zm3.5-4.5L9.5 18h13l-1-3.5h-11z" fill="#fff"/></svg>
-    </span>
-    <div class="word" id="bar-word"><div class="name">Motors</div><div class="sub">Cars · Boats · Aircraft</div></div>
+    <span class="logo" data-svg="logo"></span>
+    <div class="word" id="bar-word"><div class="name">Motors</div><div class="sub">Cars · Bikes · RVs</div></div>
     <div class="title" id="bar-title" hidden></div>
     <span class="pill" id="bank" hidden></span>
   </div>
@@ -123,32 +123,35 @@
 <main>
   <section class="screen closed" id="s-closed" hidden>
     <div class="h1">Offline</div>
-    <div class="d">Load into Leonida free roam to browse dealerships.</div>
+    <div class="d">Load into Leonida free roam to browse land dealerships.</div>
   </section>
 
   <section class="screen" id="s-home" hidden>
     <div class="section">Dealerships</div>
     <div class="stack">
-      <button class="row" id="to-cars"><span class="ic pink">C</span>
-        <div class="tx"><div class="t">Cars &amp; Motorcycles</div><div class="d" id="cars-d">Hypercars, muscle, coupes &amp; superbikes</div></div>
-        <span class="chev">›</span></button>
-      <button class="row" id="to-boats"><span class="ic teal">B</span>
-        <div class="tx"><div class="t">Boats &amp; Superyachts</div><div class="d" id="boats-d">Jet skis, offshore consoles &amp; yachts</div></div>
-        <span class="chev">›</span></button>
-      <button class="row" id="to-air"><span class="ic sun">A</span>
-        <div class="tx"><div class="t">Planes &amp; Helicopters</div><div class="d" id="air-d">Bush planes, private jets &amp; VIP helis</div></div>
-        <span class="chev">›</span></button>
-      <button class="row" id="to-dealers"><span class="ic navy">G</span>
-        <div class="tx"><div class="t">Physical Showrooms (GPS)</div><div class="d">Visit brokers in person for live 3D previews</div></div>
-        <span class="chev">›</span></button>
+      <button class="row" id="to-luxury"><span class="ic pink" data-svg="car"></span>
+        <div class="tx"><div class="t">Exotics &amp; Grand Tourers</div><div class="d">Hypercars, supercars &amp; collector classics</div></div>
+        <span class="chev" data-svg="chev"></span></button>
+      <button class="row" id="to-street"><span class="ic sun" data-svg="car"></span>
+        <div class="tx"><div class="t">Muscle &amp; Street Cars</div><div class="d">Everyday sports coupes &amp; American muscle</div></div>
+        <span class="chev" data-svg="chev"></span></button>
+      <button class="row" id="to-bikes"><span class="ic navy" data-svg="bike"></span>
+        <div class="tx"><div class="t">Motorcycles &amp; Track</div><div class="d">Superbikes, choppers &amp; off-road dirt bikes</div></div>
+        <span class="chev" data-svg="chev"></span></button>
+      <button class="row" id="to-rvs"><span class="ic teal" data-svg="rv"></span>
+        <div class="tx"><div class="t">RVs &amp; Campers</div><div class="d">Buyable mobile homes with sleeper cabins</div></div>
+        <span class="chev" data-svg="chev"></span></button>
+      <button class="row" id="to-dealers"><span class="ic" data-svg="pin"></span>
+        <div class="tx"><div class="t">Showroom Locations</div><div class="d" id="cap-d">Pin GPS to visit dealers in person</div></div>
+        <span class="chev" data-svg="chev"></span></button>
     </div>
 
-    <div class="section">My Fleet <span class="count" id="fleet-count"></span></div>
+    <div class="section">My Land Fleet <span class="count" id="fleet-count"></span></div>
     <div class="stack" id="fleet-box"></div>
-    <div class="row static" id="fleet-empty"><span class="ic">–</span>
-      <div class="tx"><div class="t">No delivered vehicles yet</div><div class="d">Order from a catalog above or visit any showroom.</div></div></div>
+    <div class="row static" id="fleet-empty"><span class="ic" data-svg="car"></span>
+      <div class="tx"><div class="t">No delivered cars or RVs yet</div><div class="d">Order from a category above or visit a showroom.</div></div></div>
 
-    <div class="about">Leonida Auto Group · Vice City, FL</div>
+    <div class="about">Leonida Motors · Cars, Bikes &amp; RVs</div>
   </section>
 
   <section class="screen" id="s-list" hidden>
@@ -182,18 +185,25 @@
 <div class="toast" id="toast" hidden></div>
 
 <script>
+  const SVG = {
+    logo: '<svg viewBox="0 0 32 32" class="i" style="width:100%;height:100%"><circle cx="16" cy="16" r="15" fill="#F47B20"/><path d="M7.5 18.8l2-5.8h13l2 5.8V23h-2.2v-1.2H9.7V23H7.5v-4.2zm3.3-4.3l-1 3.3h12.4l-1-3.3H10.8z" fill="#fff"/></svg>',
+    car: '<svg viewBox="0 0 24 24" class="i"><path d="M6.6 5.2A2.5 2.5 0 0 1 8.9 3.7h6.2a2.5 2.5 0 0 1 2.3 1.5L19 9h.6a1.4 1.4 0 0 1 0 2.8H21v6.2a1 1 0 0 1-1 1h-1.6a1 1 0 0 1-1-1V17H6.6v1a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-6.2h1.4a1.4 1.4 0 0 1 0-2.8H5zM8.6 6l-1.3 3.4h9.4L15.4 6zM6.8 12.3a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm10.4 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z"/></svg>',
+    bike: '<svg viewBox="0 0 24 24" class="i"><path d="M9 3h6v2h-2.1v2.3l1.9 1.2V7h3v2.6l-3.6 1.4.8 1.3V20a2 2 0 0 1-4 0v-3h-.2v3a2 2 0 0 1-4 0v-7.7l.8-1.3L3.9 9.6V7h3v1.5l1.9-1.2V5H9zM10 13.5h4V11h-4z"/></svg>',
+    rv: '<svg viewBox="0 0 24 24" class="i"><path d="M3 6a2 2 0 0 1 2-2h11.5a2 2 0 0 1 1.8 1.1L20 8.5V16a1.5 1.5 0 0 1-1.5 1.5H18a2.5 2.5 0 0 1-5 0H9a2.5 2.5 0 0 1-5 0H3V6zm3 1.5v3h4.5v-3H6zm6.5 0v3H17l-1.1-3h-3.4zM6.5 16a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2zm9 0a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2z"/></svg>',
+    pin: '<svg viewBox="0 0 24 24" class="i"><path d="M12 2a7 7 0 0 1 7 7c0 5.2-7 13-7 13S5 14.2 5 9a7 7 0 0 1 7-7zm0 4.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6z"/></svg>',
+    chev: '<svg viewBox="0 0 24 24" class="i"><path d="M8.6 4.6 10 3.2 18.8 12 10 20.8l-1.4-1.4 7.4-7.4z"/></svg>',
+  };
+  const svgEl = (n) => { const t = document.createElement('template'); t.innerHTML = SVG[n] || ''; return t.content.firstChild; };
+  const hydrate = (root) => { for (const el of root.querySelectorAll('[data-svg]')) if (!el.firstChild) el.appendChild(svgEl(el.dataset.svg)); };
+  hydrate(document);
+
   const $ = (id) => document.getElementById(id);
   const dollars = (n) => '$' + Number(n || 0).toLocaleString('en-US');
   const show = (el, on) => { if (el.hidden === !!on) el.hidden = !on; };
   const setText = (el, t) => { t = t == null ? '' : String(t); if (el.textContent !== t) el.textContent = t; };
   const list = (x) => Array.isArray(x) ? x : (x && typeof x === 'object' ? Object.values(x) : []);
 
-  let last = null;
-  let lastSig = '';
-  let focused = null;
-  let sheetDone = null;
-  let catData = {};
-  let detData = null;
+  let last = null, lastSig = '', focused = null, sheetDone = null, catData = {}, detData = null;
 
   function route() {
     const h = (location.hash || '#home').slice(1);
@@ -231,7 +241,6 @@
     setText($('toast'), text); $('toast').classList.toggle('bad', !!bad); show($('toast'), true);
     clearTimeout(toastT); toastT = setTimeout(() => show($('toast'), false), 3200);
   }
-
   async function call(fn, ...args) { return phone.call(fn, ...args); }
 
   function unpackStatus(s) {
@@ -246,20 +255,17 @@
     s.fleet = list(s.fleet); s.showrooms = list(s.showrooms);
     return s;
   }
-
   function unpackPieces(p) {
     if (typeof p === 'string') return JSON.parse(p);
     if (p && typeof p === 'object') return JSON.parse(list(p).join(''));
     return [];
   }
-
   function addFact(box, label, val) {
     const l = document.createElement('div'); l.className = 'line';
     l.append(label);
     const v = document.createElement('span'); v.className = 'v'; v.textContent = val;
     l.append(v); box.append(l);
   }
-
   function makeBtn(label, cls, fn) {
     const b = document.createElement('button');
     b.className = 'btn' + (cls ? ' ' + cls : '');
@@ -268,14 +274,13 @@
     return b;
   }
 
-  async function loadCatalog(kind) {
+  async function loadCatalog(group) {
     try {
-      const pieces = await call('motors.catalog', kind);
-      catData[kind] = list(unpackPieces(pieces));
+      const pieces = await call('motors.catalog', group);
+      catData[group] = list(unpackPieces(pieces));
       render(true);
     } catch (e) { toast(String(e), true); }
   }
-
   async function loadDetail(id) {
     try {
       const res = await call('motors.detail', id);
@@ -283,6 +288,8 @@
       render(true);
     } catch (e) { toast(String(e), true); }
   }
+
+  const TITLES = { luxury: 'Exotics & Grand Tourers', street: 'Muscle & Street Cars', bikes: 'Motorcycles & Track', rvs: 'RVs & Campers' };
 
   function render(force) {
     const s = last;
@@ -292,11 +299,7 @@
     lastSig = sig;
 
     for (const sc of document.querySelectorAll('.screen')) show(sc, false);
-    if (!s) {
-      show($('bank'), false); show($('bar-word'), true); show($('bar-title'), false);
-      show($('s-closed'), true);
-      return;
-    }
+    if (!s) { show($('bank'), false); show($('bar-word'), true); show($('bar-title'), false); show($('s-closed'), true); return; }
 
     setText($('bank'), dollars(s.bank)); show($('bank'), true);
     const isHome = r.name === 'home';
@@ -304,35 +307,36 @@
 
     if (isHome) {
       show($('s-home'), true);
-      const cap = s.cap || { cu: 0, ct: 0, bu: 0, bt: 0, au: 0, at: 0 };
-      setText($('cars-d'), `Storage: ${cap.cu} / ${cap.ct} bays used`);
-      setText($('boats-d'), `Slips: ${cap.bu} / ${cap.bt} slips used`);
-      setText($('air-d'), `Hangars: ${cap.au} / ${cap.at} pads used`);
+      const cap = s.cap || { u: 0, t: 0 };
+      setText($('cap-d'), `Garage capacity: ${cap.u} / ${cap.t} bays used`);
       setText($('fleet-count'), s.fleet.length ? String(s.fleet.length) : '');
       show($('fleet-empty'), s.fleet.length === 0);
       const fb = $('fleet-box'); fb.textContent = '';
       for (const f of s.fleet) {
         const el = document.createElement('button'); el.className = 'row';
-        el.innerHTML = `<span class="ic teal">V</span><div class="tx"><div class="t"></div><div class="d"></div></div><span class="chev">›</span>`;
+        const icName = f.rv ? 'rv' : (f.cat === 'bikes' ? 'bike' : 'car');
+        el.innerHTML = `<span class="ic teal" data-svg="${icName}"></span><div class="tx"><div class="t"></div><div class="d"></div></div><span class="chev" data-svg="chev"></span>`;
         setText(el.querySelector('.t'), f.name);
         setText(el.querySelector('.d'), `${f.fac_name} · ${f.slot_label}`);
         el.addEventListener('click', () => go('owned/' + f.uid));
+        hydrate(el);
         fb.append(el);
       }
       return;
     }
 
-    if (r.name === 'cars' || r.name === 'boats' || r.name === 'air') {
+    if (TITLES[r.name]) {
       show($('s-list'), true);
-      setText($('bar-title'), { cars: 'Cars & Motorcycles', boats: 'Boats & Superyachts', air: 'Planes & Helicopters' }[r.name]);
+      setText($('bar-title'), TITLES[r.name]);
       const items = catData[r.name];
       const box = $('list-box'); box.textContent = '';
       if (!items) { loadCatalog(r.name); return; }
       for (const v of items) {
         const card = document.createElement('button'); card.className = 'listing';
-        card.innerHTML = `<img class="pic" src="pics/${v.atlas}_${v.tile}.jpg" alt=""><div class="banner ${v.owned ? '' : 'sale'}">${v.owned ? 'In Your Fleet' : v.class_label}</div><div class="body"><div class="big"></div><div class="meta"></div><div class="price"></div></div>`;
+        card.innerHTML = `<img class="pic" src="pics/${v.atlas}_${v.tile}.jpg" alt="" onerror="this.style.display='none'"><div class="banner ${v.owned ? '' : 'sale'}">${v.owned ? 'In Your Garage' : v.class_label}</div><div class="body"><div class="big"></div><div class="meta"></div><div class="price"></div></div>`;
         setText(card.querySelector('.big'), v.name);
-        setText(card.querySelector('.meta'), `${v.maker} · ${v.seats} seats · ${v.top_str}`);
+        const extra = v.rv ? ' · Sleepable Cabin' : '';
+        setText(card.querySelector('.meta'), `${v.maker} · ${v.seats} seats · ${v.top_str}${extra}`);
         setText(card.querySelector('.price'), dollars(v.price));
         card.addEventListener('click', () => { detData = null; go('veh/' + v.id); });
         box.append(card);
@@ -342,16 +346,17 @@
 
     if (r.name === 'dealers') {
       show($('s-list'), true);
-      setText($('bar-title'), 'Physical Showrooms');
+      setText($('bar-title'), 'Showroom Locations');
       const box = $('list-box'); box.textContent = '';
       for (const sr of s.showrooms) {
         const el = document.createElement('button'); el.className = 'row';
-        el.innerHTML = `<span class="ic sun">G</span><div class="tx"><div class="t"></div><div class="d"></div></div><span class="chip price">GPS</span>`;
+        el.innerHTML = `<span class="ic sun" data-svg="pin"></span><div class="tx"><div class="t"></div><div class="d"></div></div><span class="chip price">GPS</span>`;
         setText(el.querySelector('.t'), sr.name);
         setText(el.querySelector('.d'), sr.sub);
         el.addEventListener('click', async () => {
           try { last = unpackStatus(await call('motors.gps_coord', sr.x, sr.y)); toast(`GPS set to ${sr.name}.`); } catch (e) { toast(String(e), true); }
         });
+        hydrate(el);
         box.append(el);
       }
       return;
@@ -362,24 +367,28 @@
       if (!detData || detData.id !== r.id) { loadDetail(r.id); return; }
       const v = detData;
       setText($('bar-title'), v.name);
-      $('det-img').src = `pics/${v.atlas}_${v.tile}.jpg`;
+      const img = $('det-img');
+      img.style.display = 'block';
+      img.onerror = () => { img.style.display = 'none'; };
+      img.src = `pics/${v.atlas}_${v.tile}.jpg`;
       setText($('det-title'), v.name);
       setText($('det-sub'), `${v.maker} · ${v.class_label}`);
       const facts = $('det-facts'); facts.textContent = '';
       addFact(facts, 'Price', dollars(v.price));
       addFact(facts, 'Top speed', v.top_str);
       addFact(facts, 'Capacity', `${v.seats} seats · ${v.len_ft} ft`);
+      if (v.rv) addFact(facts, 'Sleeper cabin', 'Built-in RV bed (sleep anywhere)');
       const free = list(v.free_slots);
       addFact(facts, 'Storage', free.length ? `${free[0].fac_name} (${free[0].slot_label})` : 'No free slot');
       setText($('det-desc'), free.length ? v.desc : `${v.desc} ${v.hint || ''}`);
       const acts = $('det-actions'); acts.textContent = '';
       for (const sl of free) {
         acts.append(makeBtn(`Order to ${sl.fac_name} · ${dollars(v.price)}`, '', async () => {
-          const ok = await confirmSheet({ k: 'Leonida Motors', t: `Order ${v.name}?`, d: `Delivered straight to ${sl.fac_name} (${sl.slot_label}).`, amount: v.price, yes: 'Pay & Order' });
+          const ok = await confirmSheet({ k: 'Leonida Motors', t: `Order ${v.name}?`, d: `Delivered to ${sl.fac_name} (${sl.slot_label}).`, amount: v.price, yes: 'Pay & Order' });
           if (!ok) return;
           try {
             last = unpackStatus(await call('motors.buy', v.id, sl.fac_id, sl.slot_idx));
-            catData = {}; // invalidate cache cleanly so Owned badge updates!
+            catData = {};
             toast(`Delivered ${v.name} to ${sl.fac_name}. GPS set!`);
             go('home');
           } catch (e) { toast(String(e), true); }
@@ -393,20 +402,24 @@
       if (!f) { go('home'); return; }
       show($('s-detail'), true);
       setText($('bar-title'), f.name);
-      $('det-img').src = `pics/${f.atlas}_${f.tile}.jpg`;
+      const img = $('det-img');
+      img.style.display = 'block';
+      img.onerror = () => { img.style.display = 'none'; };
+      img.src = `pics/${f.atlas}_${f.tile}.jpg`;
       setText($('det-title'), f.name);
       setText($('det-sub'), `${f.fac_name} · ${f.slot_label}`);
       const facts = $('det-facts'); facts.textContent = '';
       const refund = Math.round((f.paid || 0) * 0.6);
       addFact(facts, 'Stored at', f.fac_name);
-      addFact(facts, 'Bay / Slip', f.slot_label);
+      addFact(facts, 'Bay', f.slot_label);
+      if (f.rv) addFact(facts, 'Mobile cabin', 'Park anywhere to sleep inside');
       addFact(facts, 'Resale value', dollars(refund));
-      setText($('det-desc'), 'Parked physically at its bay. Set GPS to drive, sail, or fly it out.');
+      setText($('det-desc'), 'Parked physically at its bay. Set GPS to drive it out.');
       const acts = $('det-actions'); acts.textContent = '';
       acts.append(makeBtn('Set GPS to Vehicle', '', async () => {
         try { last = unpackStatus(await call('motors.gps_vehicle', f.uid)); toast(`GPS pinned to ${f.name}.`); } catch (e) { toast(String(e), true); }
       }));
-      acts.append(makeBtn('Move to Another Slot', 'ghost', async () => {
+      acts.append(makeBtn('Move to Another Garage', 'ghost', async () => {
         try { last = unpackStatus(await call('motors.move', f.uid)); toast(`Moved ${f.name}.`); render(true); } catch (e) { toast(String(e), true); }
       }));
       acts.append(makeBtn(`Sell Vehicle · +${dollars(refund)}`, 'danger', async () => {
@@ -417,9 +430,10 @@
     }
   }
 
-  $('to-cars').addEventListener('click', () => go('cars'));
-  $('to-boats').addEventListener('click', () => go('boats'));
-  $('to-air').addEventListener('click', () => go('air'));
+  $('to-luxury').addEventListener('click', () => go('luxury'));
+  $('to-street').addEventListener('click', () => go('street'));
+  $('to-bikes').addEventListener('click', () => go('bikes'));
+  $('to-rvs').addEventListener('click', () => go('rvs'));
   $('to-dealers').addEventListener('click', () => go('dealers'));
   window.addEventListener('hashchange', () => { scrollTo(0, 0); render(true); });
 

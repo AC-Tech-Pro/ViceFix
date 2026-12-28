@@ -549,6 +549,8 @@ end
 
 local function open_hub(mode: string)
 	if is_open then return end
+	if mode ~= "pause" and G.is_other_ui_active("mod_manager_hub") then return end
+	if mode ~= "pause" and not G.ui_acquire("mod_manager_hub", "menu") then return end
 	view_mode = mode
 	is_open = true
 	open_anim = 1.0
@@ -833,7 +835,7 @@ vise.on_tick(function(dt: number)
 		if is_open then
 			close_hub()
 			play_snd("back")
-		else
+		elseif not G.is_other_ui_active("mod_manager_hub") then
 			open_hub("f11")
 		end
 	end

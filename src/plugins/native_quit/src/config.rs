@@ -1,0 +1,765 @@
+//! Configuration loader for `NativeQuit.ini` (supports hot-reloading `skip_confirmation`,
+//! `save_before_quit`, and `language`).
+
+use crate::lang::Lang;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::Mutex;
+use std::time::SystemTime;
+
+static CHECK_UPDATES: AtomicBool = AtomicBool::new(true);
+static WARN_OUTDATED_VISE: AtomicBool = AtomicBool::new(true);
+static SKIP_CONFIRMATION: AtomicBool = AtomicBool::new(false);
+static SAVE_BEFORE_QUIT: AtomicBool = AtomicBool::new(true);
+static NATIVE_ALERT: AtomicBool = AtomicBool::new(true);
+static ALERT_BACKGROUND: AtomicU8 = AtomicU8::new(DEFAULT_ALERT_BACKGROUND);
+/// The picture behind most of the game's own alerts.
+const DEFAULT_ALERT_BACKGROUND: u8 = 2;
+
+struct WatchedIni {
+    path: PathBuf,
+    mtime: Option<SystemTime>,
+}
+
+static WATCH: Mutex<Option<WatchedIni>> = Mutex::new(None);
+
+const INI_TEMPLATE: &[(&str, &str)] = &[
+    (
+        "check_updates",
+        "; Check GitHub Releases on startup and show a brief in-game toast if a newer version is out.\n\
+; Set to false to disable update checks.\n\
+check_updates = true",
+    ),
+    (
+        "warn_outdated_vise",
+        "; Show an in-game warning on startup if the installed VISE version is below this release's minimum.\n\
+warn_outdated_vise = true",
+    ),
+    (
+        "skip_confirmation",
+        "; Skip the confirmation modal and quit immediately when selecting \"Quit Game\" in the Pause Menu.\n\
+skip_confirmation = false",
+    ),
+    (
+        "save_before_quit",
+        "; Offer \"Save and quit\" alongside \"Quit without saving\" in the confirmation panel.\n\
+; Confirming \"Save and quit\" triggers the game's autosave and closes the game once it finishes.\n\
+; Set to false to use the classic two-button YES/NO quit-without-saving prompt.\n\
+save_before_quit = true",
+    ),
+    (
+        "native_alert",
+        "; Ask on the game's own full-screen alert instead of the drawn panel.\n\
+; The panel is used whenever the alert is not available. Set to false to always use the panel.\n\
+native_alert = true",
+    ),
+    (
+        "alert_background",
+        "; Picture behind the full-screen alert: 1 to 6, or 0 for none.\n\
+alert_background = 2",
+    ),
+    (
+        "language",
+        "; Language of the Pause Menu entry, the confirmation panel, and the update alerts.\n\
+; \"auto\" follows the game's own language setting; or pin one of:\n\
+; en, fr, de, it, es, pt, pl, ru, ko, ja, zh, tr.\n\
+; Followed live: the game is asked for its language every 10 s, and the Pause Menu\n\
+; entry is replaced with a newly registered one when that language changes.\n\
+language = auto",
+    ),
+];
+
+fn default_ini() -> String {
+    let mut out = String::new();
+    for (i, (_, block)) in INI_TEMPLATE.iter().enumerate() {
+        if i > 0 {
+            out.push_str("\n\n");
+        }
+        out.push_str(block);
+    }
+    out.push('\n');
+    out
+}
+
+fn key_on_line(raw: &str) -> Option<String> {
+    let line = raw.split([';', '#']).next().unwrap_or("").trim();
+    if line.is_empty() || line.starts_with('[') {
+        return None;
+    }
+    let (k, _) = line.split_once('=')?;
+    let k = k.trim();
+    (!k.is_empty()).then(|| k.to_ascii_lowercase())
+}
+
+/// Returns a new file body with any missing template sections inserted in canonical template
+/// order (preserving all existing lines, comments, and values untouched), or `None` when every
+/// Explicitly retired keys pruned automatically from outdated `NativeQuit.ini` files.
+/// Unknown/custom user keys not listed here are never removed.
+const DEPRECATED_KEYS: &[&str] = &[];
+
+struct IniSync {
+    text: String,
+    added: Vec<&'static str>,
+    removed: Vec<&'static str>,
+}
+
+fn is_section_divider_comment(trimmed: &str) -> bool {
+    trimmed.starts_with("; ---") || trimmed.starts_with("# ---")
+}
+
+fn collapse_duplicate_blank_lines(lines: &mut Vec<String>) {
+    let mut prev_blank = false;
+    lines.retain(|line| {
+        let blank = line.trim().is_empty();
+        let keep = !(blank && prev_blank);
+        prev_blank = blank;
+        keep
+    });
+}
+
+fn prune_deprecated_keys(
+    lines: &mut Vec<String>,
+    deprecated_keys: &[&'static str],
+) -> Vec<&'static str> {
+    let mut removed = Vec::new();
+    for &dep in deprecated_keys {
+        let mut removed_this = false;
+        while let Some(pos) = lines
+            .iter()
+            .position(|l| key_on_line(l).as_deref() == Some(dep))
+        {
+            let mut start = pos;
+            while start > 0 {
+                let prev = lines[start - 1].trim();
+                if (prev.starts_with(';') || prev.starts_with('#'))
+                    && !is_section_divider_comment(prev)
+                {
+                    start -= 1;
+                } else {
+                    break;
+                }
+            }
+            if start == 0 && start < pos {
+                start = pos;
+            }
+            lines.drain(start..=pos);
+            removed_this = true;
+        }
+        if removed_this {
+            removed.push(dep);
+        }
+    }
+    if !removed.is_empty() {
+        collapse_duplicate_blank_lines(lines);
+    }
+    removed
+}
+
+fn insert_missing_keys(lines: &mut Vec<String>) -> Vec<&'static str> {
+    let mut added_keys = Vec::new();
+    for (tmpl_idx, &(key, block)) in INI_TEMPLATE.iter().enumerate() {
+        if lines.iter().any(|l| key_on_line(l).as_deref() == Some(key)) {
+            continue;
+        }
+
+        // Place before the first later template key already present in the file.
+        let anchor_line = INI_TEMPLATE[tmpl_idx + 1..]
+            .iter()
+            .find_map(|(next_key, _)| {
+                lines
+                    .iter()
+                    .position(|l| key_on_line(l).as_deref() == Some(*next_key))
+            });
+
+        let block_lines: Vec<String> = block.lines().map(str::to_string).collect();
+
+        if let Some(mut insert_at) = anchor_line {
+            // Keep contiguous comment lines directly above the anchor key attached to it,
+            // stopping at `; ---` / `# ---` section dividers so headers stay above the section.
+            while insert_at > 0 {
+                let prev = lines[insert_at - 1].trim();
+                if (prev.starts_with(';') || prev.starts_with('#'))
+                    && !is_section_divider_comment(prev)
+                {
+                    insert_at -= 1;
+                } else {
+                    break;
+                }
+            }
+            // Collapse any blank lines immediately before `insert_at` so there is always at most
+            // one blank line separating the inserted block from what precedes it.
+            while insert_at > 0 && lines[insert_at - 1].trim().is_empty() {
+                insert_at -= 1;
+                lines.remove(insert_at);
+            }
+            let mut to_insert = Vec::with_capacity(block_lines.len() + 2);
+            if insert_at > 0 {
+                to_insert.push(String::new());
+            }
+            to_insert.extend(block_lines);
+            to_insert.push(String::new());
+            lines.splice(insert_at..insert_at, to_insert);
+        } else {
+            // Belongs at the end: trim extra trailing blank lines so there is cleanly one blank
+            // line before the newly appended section.
+            while lines.last().is_some_and(|l| l.trim().is_empty()) {
+                lines.pop();
+            }
+            if !lines.is_empty() {
+                lines.push(String::new());
+            }
+            lines.extend(block_lines);
+        }
+        added_keys.push(key);
+    }
+    added_keys
+}
+
+/// Returns a new file body with any missing template keys inserted in canonical template order
+/// and explicitly deprecated keys pruned (preserving all existing lines, comments, and values
+/// untouched), or `None` when already up to date.
+fn sync_ini_keys(existing: &str, deprecated_keys: &[&'static str]) -> Option<IniSync> {
+    let has_bom = existing.starts_with('\u{FEFF}');
+    let body = existing.trim_start_matches('\u{FEFF}');
+    let eol = if body.contains("\r\n") { "\r\n" } else { "\n" };
+
+    let mut lines: Vec<String> = body
+        .lines()
+        .map(|l| l.strip_suffix('\r').unwrap_or(l).to_string())
+        .collect();
+
+    let any_missing = INI_TEMPLATE.iter().any(|(key, _)| {
+        !lines
+            .iter()
+            .any(|l| key_on_line(l).as_deref() == Some(*key))
+    });
+    let any_deprecated = deprecated_keys.iter().any(|dep| {
+        lines
+            .iter()
+            .any(|l| key_on_line(l).as_deref() == Some(*dep))
+    });
+    if !any_missing && !any_deprecated {
+        return None;
+    }
+
+    let removed = prune_deprecated_keys(&mut lines, deprecated_keys);
+    let added = insert_missing_keys(&mut lines);
+
+    while lines.last().is_some_and(|l| l.trim().is_empty()) {
+        lines.pop();
+    }
+
+    let mut out = String::new();
+    if has_bom {
+        out.push('\u{FEFF}');
+    }
+    out.push_str(&lines.join(eol));
+    out.push_str(eol);
+    Some(IniSync {
+        text: out,
+        added,
+        removed,
+    })
+}
+
+#[cfg(test)]
+fn append_missing_keys(existing: &str) -> Option<(String, Vec<&'static str>)> {
+    let synced = sync_ini_keys(existing, DEPRECATED_KEYS)?;
+    Some((synced.text, synced.added))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "mirrors five independent boolean INI settings"
+)]
+struct ParsedConfig {
+    check_updates: bool,
+    warn_outdated_vise: bool,
+    skip_confirmation: bool,
+    save_before_quit: bool,
+    native_alert: bool,
+    alert_background: u8,
+    language: Option<Lang>,
+}
+
+fn parse_bool(raw: &str) -> Option<bool> {
+    let token = raw.trim();
+    if token.eq_ignore_ascii_case("true")
+        || token == "1"
+        || token.eq_ignore_ascii_case("yes")
+        || token.eq_ignore_ascii_case("on")
+    {
+        Some(true)
+    } else if token.eq_ignore_ascii_case("false")
+        || token == "0"
+        || token.eq_ignore_ascii_case("no")
+        || token.eq_ignore_ascii_case("off")
+    {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+fn parse_config(text: &str) -> ParsedConfig {
+    let mut cfg = ParsedConfig {
+        check_updates: true,
+        warn_outdated_vise: true,
+        skip_confirmation: false,
+        save_before_quit: true,
+        native_alert: true,
+        alert_background: DEFAULT_ALERT_BACKGROUND,
+        language: None,
+    };
+    for raw in text.trim_start_matches('\u{FEFF}').lines() {
+        let line = raw.split([';', '#']).next().unwrap_or("").trim();
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        let key = k.trim();
+        if key.eq_ignore_ascii_case("check_updates") {
+            if let Some(b) = parse_bool(v) {
+                cfg.check_updates = b;
+            }
+        } else if key.eq_ignore_ascii_case("warn_outdated_vise") {
+            if let Some(b) = parse_bool(v) {
+                cfg.warn_outdated_vise = b;
+            }
+        } else if key.eq_ignore_ascii_case("skip_confirmation") {
+            if let Some(b) = parse_bool(v) {
+                cfg.skip_confirmation = b;
+            }
+        } else if key.eq_ignore_ascii_case("save_before_quit") {
+            if let Some(b) = parse_bool(v) {
+                cfg.save_before_quit = b;
+            }
+        } else if key.eq_ignore_ascii_case("native_alert") {
+            if let Some(b) = parse_bool(v) {
+                cfg.native_alert = b;
+            }
+        } else if key.eq_ignore_ascii_case("alert_background") {
+            if let Some(n) = v.trim().parse().ok().filter(|n| *n <= 6) {
+                cfg.alert_background = n;
+            }
+        } else if key.eq_ignore_ascii_case("language") {
+            cfg.language = Lang::parse(v);
+        }
+    }
+    cfg
+}
+
+fn file_mtime(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).ok().and_then(|m| m.modified().ok())
+}
+
+fn write_text_file_atomic(path: &Path, contents: &str) -> std::io::Result<()> {
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("NativeQuit.ini");
+    let tmp = path.with_file_name(format!("{file_name}.tmp.{}", std::process::id()));
+    let atomic_res = std::fs::File::create(&tmp)
+        .and_then(|mut f| {
+            f.write_all(contents.as_bytes())?;
+            f.sync_all()
+        })
+        .and_then(|()| std::fs::rename(&tmp, path));
+    if atomic_res.is_ok() {
+        return Ok(());
+    }
+    let _ = std::fs::remove_file(&tmp);
+    std::fs::write(path, contents)
+}
+
+fn load_file(path: &Path) -> bool {
+    let Ok(text) = crate::read_bounded_utf8(path, crate::MAX_CONFIG_FILE_BYTES) else {
+        return false;
+    };
+    let cfg = parse_config(&text);
+    CHECK_UPDATES.store(cfg.check_updates, Ordering::Relaxed);
+    WARN_OUTDATED_VISE.store(cfg.warn_outdated_vise, Ordering::Relaxed);
+    SKIP_CONFIRMATION.store(cfg.skip_confirmation, Ordering::Relaxed);
+    SAVE_BEFORE_QUIT.store(cfg.save_before_quit, Ordering::Relaxed);
+    NATIVE_ALERT.store(cfg.native_alert, Ordering::Relaxed);
+    ALERT_BACKGROUND.store(cfg.alert_background, Ordering::Relaxed);
+    crate::lang::set_pinned(cfg.language);
+    true
+}
+
+pub fn init(path: PathBuf) {
+    if !path.exists() {
+        let _ = write_text_file_atomic(&path, &default_ini());
+    } else if let Ok(existing) = crate::read_bounded_utf8(&path, crate::MAX_CONFIG_FILE_BYTES) {
+        if let Some(synced) = sync_ini_keys(&existing, DEPRECATED_KEYS) {
+            if write_text_file_atomic(&path, &synced.text).is_ok() {
+                if !synced.added.is_empty() {
+                    crate::log::line(&format!(
+                        "NativeQuit: appended missing NativeQuit.ini setting(s): {}",
+                        synced.added.join(", ")
+                    ));
+                }
+                if !synced.removed.is_empty() {
+                    crate::log::line(&format!(
+                        "NativeQuit: pruned deprecated NativeQuit.ini setting(s): {}",
+                        synced.removed.join(", ")
+                    ));
+                }
+            }
+        }
+    }
+    if !load_file(&path) {
+        let cfg = parse_config("");
+        CHECK_UPDATES.store(cfg.check_updates, Ordering::Relaxed);
+        WARN_OUTDATED_VISE.store(cfg.warn_outdated_vise, Ordering::Relaxed);
+        SKIP_CONFIRMATION.store(cfg.skip_confirmation, Ordering::Relaxed);
+        SAVE_BEFORE_QUIT.store(cfg.save_before_quit, Ordering::Relaxed);
+        NATIVE_ALERT.store(cfg.native_alert, Ordering::Relaxed);
+        ALERT_BACKGROUND.store(cfg.alert_background, Ordering::Relaxed);
+        crate::lang::set_pinned(cfg.language);
+    }
+    let mtime = file_mtime(&path);
+    *WATCH
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(WatchedIni { path, mtime });
+}
+
+pub fn check_updates_enabled() -> bool {
+    CHECK_UPDATES.load(Ordering::Relaxed)
+}
+
+pub fn warn_outdated_vise_enabled() -> bool {
+    WARN_OUTDATED_VISE.load(Ordering::Relaxed)
+}
+
+/// Re-reads the ini when its timestamp changed, so `skip_confirmation`,
+/// `save_before_quit`, and `language` apply without restarting the game.
+/// If the file is temporarily locked by an editor mid-save, keeps the previous
+/// mtime and active values so the next tick retries cleanly.
+fn refresh_if_changed() {
+    if let Ok(mut guard) = WATCH.lock() {
+        if let Some(watch) = guard.as_mut() {
+            let Some(mtime) = file_mtime(&watch.path) else {
+                return;
+            };
+            if watch.mtime != Some(mtime) && load_file(&watch.path) {
+                watch.mtime = Some(mtime);
+            }
+        }
+    }
+}
+
+/// Called from the tick path so a `language =` edit is picked up while playing.
+pub fn reload_if_changed() {
+    refresh_if_changed();
+}
+
+pub fn save_before_quit_enabled() -> bool {
+    refresh_if_changed();
+    SAVE_BEFORE_QUIT.load(Ordering::Relaxed)
+}
+
+/// Returns cached `(skip_confirmation, save_before_quit)` without synchronous disk I/O
+/// on the Pause Menu click path (background ticks keep these hot-reloaded via `reload_if_changed`).
+pub fn modal_open_flags() -> (bool, bool) {
+    (
+        SKIP_CONFIRMATION.load(Ordering::Relaxed),
+        SAVE_BEFORE_QUIT.load(Ordering::Relaxed),
+    )
+}
+
+/// Cached `(native_alert, alert_background)`, read on the Pause Menu click path.
+pub fn native_alert_flags() -> (bool, u8) {
+    (
+        NATIVE_ALERT.load(Ordering::Relaxed),
+        ALERT_BACKGROUND.load(Ordering::Relaxed),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{append_missing_keys, default_ini, parse_config, ParsedConfig};
+    use crate::lang::Lang;
+
+    #[test]
+    fn save_before_quit_is_on_by_default_and_can_be_disabled() {
+        assert!(parse_config("").save_before_quit);
+        assert!(parse_config("save_before_quit = maybe").save_before_quit);
+        assert!(!parse_config("save_before_quit = false ; classic quit").save_before_quit);
+    }
+
+    #[test]
+    fn native_alert_is_on_by_default_and_refuses_unknown_backgrounds() {
+        let cfg = parse_config("");
+        assert!(cfg.native_alert);
+        assert_eq!(cfg.alert_background, 2);
+        let cfg = parse_config("native_alert = false\nalert_background = 0 ; none\n");
+        assert!(!cfg.native_alert);
+        assert_eq!(cfg.alert_background, 0);
+        assert_eq!(parse_config("alert_background = 7").alert_background, 2);
+        assert_eq!(parse_config("alert_background = -1").alert_background, 2);
+        assert_eq!(parse_config("alert_background = blue").alert_background, 2);
+    }
+
+    #[test]
+    fn parses_check_updates_and_skip_confirmation_with_defaults() {
+        assert_eq!(
+            parse_config(""),
+            ParsedConfig {
+                check_updates: true,
+                warn_outdated_vise: true,
+                skip_confirmation: false,
+                save_before_quit: true,
+                native_alert: true,
+                alert_background: 2,
+                language: None,
+            }
+        );
+        assert_eq!(
+            parse_config("check_updates = false\nskip_confirmation = true ; instant quit\n"),
+            ParsedConfig {
+                check_updates: false,
+                warn_outdated_vise: true,
+                skip_confirmation: true,
+                save_before_quit: true,
+                native_alert: true,
+                alert_background: 2,
+                language: None,
+            }
+        );
+        assert_eq!(
+            parse_config(
+                "check_updates = 0\nwarn_outdated_vise = false\nskip_confirmation = invalid\n"
+            ),
+            ParsedConfig {
+                check_updates: false,
+                warn_outdated_vise: false,
+                skip_confirmation: false,
+                save_before_quit: true,
+                native_alert: true,
+                alert_background: 2,
+                language: None,
+            }
+        );
+    }
+
+    #[test]
+    fn append_missing_keys_preserves_existing_values_and_comments() {
+        let old = "; custom comment\ncheck_updates = false\nskip_confirmation = true\n";
+        let (updated, added) = append_missing_keys(old).expect("missing keys should be appended");
+        assert_eq!(
+            added,
+            vec![
+                "warn_outdated_vise",
+                "save_before_quit",
+                "native_alert",
+                "alert_background",
+                "language"
+            ]
+        );
+        // Existing custom comment and values are preserved, and warn_outdated_vise is inserted
+        // in canonical order between check_updates and skip_confirmation.
+        let pos_check = updated.find("check_updates = false").unwrap();
+        let pos_warn = updated.find("warn_outdated_vise = true").unwrap();
+        let pos_skip = updated.find("skip_confirmation = true").unwrap();
+        let pos_save = updated.find("save_before_quit = true").unwrap();
+        let pos_lang = updated.find("language = auto").unwrap();
+        assert!(updated.starts_with("; custom comment\ncheck_updates = false\n"));
+        assert!(
+            pos_check < pos_warn
+                && pos_warn < pos_skip
+                && pos_skip < pos_save
+                && pos_save < pos_lang
+        );
+        let cfg = parse_config(&updated);
+        assert!(!cfg.check_updates);
+        assert!(cfg.skip_confirmation);
+        assert!(cfg.warn_outdated_vise);
+        assert!(cfg.save_before_quit);
+        assert_eq!(cfg.language, None);
+        // Running a second time is a no-op.
+        assert!(append_missing_keys(&updated).is_none());
+    }
+
+    #[test]
+    fn inserts_missing_middle_key_in_exact_template_position() {
+        let without_warn = "\
+; Check GitHub Releases on startup and show a brief in-game toast if a newer version is out.
+; Set to false to disable update checks.
+check_updates = false
+
+; Skip the confirmation modal and quit immediately when selecting \"Quit Game\" in the Pause Menu.
+skip_confirmation = true
+
+; Offer \"Save and quit\" alongside \"Quit without saving\" in the confirmation panel.
+; Confirming \"Save and quit\" triggers the game's autosave and closes the game once it finishes.
+; Set to false to use the classic two-button YES/NO quit-without-saving prompt.
+save_before_quit = false
+
+; Ask on the game's own full-screen alert instead of the drawn panel.
+; The panel is used whenever the alert is not available. Set to false to always use the panel.
+native_alert = true
+
+; Picture behind the full-screen alert: 1 to 6, or 0 for none.
+alert_background = 2
+
+; Language of the Pause Menu entry, the confirmation panel, and the update alerts.
+; \"auto\" follows the game's own language setting; or pin one of:
+; en, fr, de, it, es, pt, pl, ru, ko, ja, zh, tr.
+; Followed live: the game is asked for its language every 10 s, and the Pause Menu
+; entry is replaced with a newly registered one when that language changes.
+language = en
+";
+        let (updated, added) =
+            append_missing_keys(without_warn).expect("warn_outdated_vise should be inserted");
+        assert_eq!(added, vec!["warn_outdated_vise"]);
+        let expected = default_ini()
+            .replace("check_updates = true", "check_updates = false")
+            .replace("skip_confirmation = false", "skip_confirmation = true")
+            .replace("save_before_quit = true", "save_before_quit = false")
+            .replace("language = auto", "language = en");
+        assert_eq!(updated, expected);
+    }
+
+    #[test]
+    fn handles_utf8_bom_and_trailing_blank_lines() {
+        let old = "\u{FEFF}check_updates = false\r\nwarn_outdated_vise = false\r\nskip_confirmation = false\r\nsave_before_quit = false\r\nnative_alert = false\r\nalert_background = 0\r\n\r\n\r\n";
+        let (updated, added) = append_missing_keys(old).expect("only language should be appended");
+        assert_eq!(added, vec!["language"]);
+        assert!(updated.starts_with("\u{FEFF}check_updates = false\r\n"));
+        assert!(
+            !updated.contains("\r\n\r\n\r\n"),
+            "extra trailing blank lines should be collapsed to one blank line"
+        );
+        let cfg = parse_config(&updated);
+        assert!(!cfg.check_updates);
+        assert!(!cfg.warn_outdated_vise);
+        assert!(!cfg.save_before_quit);
+        assert!(append_missing_keys(&updated).is_none());
+    }
+
+    #[test]
+    fn default_ini_contains_every_template_key_and_is_up_to_date() {
+        let ini = default_ini();
+        assert!(append_missing_keys(&ini).is_none());
+        let cfg = parse_config(&ini);
+        assert!(cfg.check_updates);
+        assert!(cfg.warn_outdated_vise);
+        assert!(!cfg.skip_confirmation);
+        assert!(cfg.save_before_quit);
+        assert_eq!(cfg.language, None);
+    }
+
+    #[test]
+    fn language_can_be_pinned_or_left_on_auto() {
+        assert_eq!(
+            parse_config("language = ru\n").language,
+            Some(Lang::Ru),
+            "short code pins the language"
+        );
+        assert_eq!(
+            parse_config("language = pt-BR ; brazilian\n").language,
+            Some(Lang::Pt),
+            "locale form and trailing comment are accepted"
+        );
+        assert_eq!(
+            parse_config("language = auto\n").language,
+            None,
+            "auto follows the game"
+        );
+        assert_eq!(
+            parse_config("language = klingon\n").language,
+            None,
+            "unknown value falls back to following the game"
+        );
+    }
+
+    #[test]
+    fn malformed_booleans_fall_back_to_defaults_without_corrupting_siblings() {
+        let cfg = parse_config(
+            "check_updates = nope\nwarn_outdated_vise = 42\nskip_confirmation = maybe\nsave_before_quit = false\n",
+        );
+        assert_eq!(
+            cfg,
+            ParsedConfig {
+                check_updates: true,
+                warn_outdated_vise: true,
+                skip_confirmation: false,
+                save_before_quit: false,
+                native_alert: true,
+                alert_background: 2,
+                language: None,
+            }
+        );
+    }
+
+    #[test]
+    fn sync_ini_keys_prunes_explicitly_deprecated_keys_and_preserves_custom_lines() {
+        use super::sync_ini_keys;
+
+        let mut old = default_ini();
+        old.push_str(
+            "\n; --- Legacy ---\n; Retired toggle comment\nold_toggle = true\n\n; Keep my note\ncustom_note = hello\n",
+        );
+        let synced = sync_ini_keys(&old, &["old_toggle"]).expect("deprecated key should be pruned");
+        assert!(synced.added.is_empty());
+        assert_eq!(synced.removed, vec!["old_toggle"]);
+        assert!(!synced.text.contains("old_toggle"));
+        assert!(!synced.text.contains("Retired toggle comment"));
+        assert!(synced.text.contains("; --- Legacy ---"));
+        assert!(synced.text.contains("custom_note = hello"));
+        assert!(!synced.text.contains("\n\n\n"));
+        assert!(sync_ini_keys(&synced.text, &["old_toggle"]).is_none());
+    }
+
+    #[test]
+    fn default_ini_matches_example_file_verbatim() {
+        let example = include_str!("../NativeQuit.ini.example").replace("\r\n", "\n");
+        assert_eq!(default_ini(), example);
+    }
+
+    #[test]
+    fn sync_ini_keys_preserves_section_divider_above_anchor_key() {
+        let old = "; --- General ---\nwarn_outdated_vise = true\nskip_confirmation = false\nsave_before_quit = true\nnative_alert = true\nalert_background = 2\nlanguage = auto\n";
+        let (updated, added) = append_missing_keys(old).expect("check_updates should be inserted");
+        assert_eq!(added, vec!["check_updates"]);
+        let div_pos = updated.find("; --- General ---").unwrap();
+        let check_pos = updated.find("check_updates = true").unwrap();
+        let warn_pos = updated.find("warn_outdated_vise = true").unwrap();
+        assert!(
+            div_pos < check_pos && check_pos < warn_pos,
+            "check_updates should be inserted below the section divider, got:\n{updated}"
+        );
+    }
+
+    #[test]
+    fn atomic_write_creates_and_overwrites_ini_without_leaving_temp_file() {
+        use super::write_text_file_atomic;
+
+        let dir = std::env::temp_dir().join(format!(
+            "native_quit_atomic_ini_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let ini_path = dir.join("NativeQuit.ini");
+
+        write_text_file_atomic(&ini_path, "skip_confirmation = true\n").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&ini_path).unwrap(),
+            "skip_confirmation = true\n"
+        );
+        write_text_file_atomic(&ini_path, "skip_confirmation = false\n").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&ini_path).unwrap(),
+            "skip_confirmation = false\n"
+        );
+        let entries: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(entries, vec!["NativeQuit.ini"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

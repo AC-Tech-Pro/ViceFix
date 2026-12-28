@@ -1,0 +1,120 @@
+{
+  "schema": 1,
+  "description": "ViceFix Approved Community Mod Sources (SHA-256 verified official GitHub releases; zero duplicate or excluded packs).",
+  "allowlisted_hosts": [
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+    "raw.githubusercontent.com"
+  ],
+  "mods": [
+    {
+      "id": "real-garages-vi",
+      "name": "Real Garages VI (Sunshine Storage)",
+      "author": "korpsicle",
+      "version": "0.23.0",
+      "category": "Garages & Storage",
+      "description": "Physical multi-lot vehicle storage, Sunshine phone app, Rafi at Wild Hog Point repairs & deliveries. Integrates cleanly with ViceFix's unified Sunshine app.",
+      "url": "https://github.com/korpsicle/real-garages-vi/releases/download/v0.23.0/real-garages-vi-0.23.0.zip",
+      "sha256": "07cc1fb041d11c2c32e0daffdc3b8099cadf95e2d141f22e772573fada94041c",
+      "detect_files": ["plugins/real-garages-vi.asi", "scripts/real_garages.luau"],
+      "config_ini": "plugins/real-garages-vi.ini"
+    },
+    {
+      "id": "gps-tools",
+      "name": "GPS Tools (Multi-Stop Routing)",
+      "author": "Broekmans",
+      "version": "1.5.2",
+      "category": "Navigation & World",
+      "description": "Smoother GPS routing, multi-stop itineraries, saved custom destinations, and cleaner on-road route lines for GTA VI.",
+      "url": "https://github.com/Broekmans/GPS-Tools/releases/download/v1.5.2/GPS-Tools-1.5.2.zip",
+      "sha256": "a7efa1d955dc0d476463ca30b54b3d0f2ff04c0d04e9ae2e8c74c72e69cb84ed",
+      "detect_files": ["plugins/GPS-Tools.asi", "scripts/gps_tools.luau"],
+      "config_ini": "plugins/GPS-Tools.ini"
+    },
+    {
+      "id": "pool-plus",
+      "name": "Pool+ (9-Ball & Overhead Cam)",
+      "author": "jayem1427",
+      "version": "3.0.0",
+      "category": "Activities & Minigames",
+      "description": "Adds an overhead pool table camera and full 9-ball matches against AI opponents at Leonida bars and pool halls.",
+      "url": "https://github.com/jayem1427/pool-plus/releases/download/v3.0.0/PoolPlus-3.0.0.zip",
+      "sha256": "c9c0f8397811b0554faeadf7c276172e6ea898f98796626e0ee66f81f76c1f27",
+      "detect_files": ["plugins/PoolPlus.asi", "scripts/pool_plus.luau"],
+      "config_ini": "plugins/PoolPlus.ini"
+    },
+    {
+      "id": "pear-music-radio",
+      "name": "Pear Music Radio (Custom Audio)",
+      "author": "weskerhelper",
+      "version": "0.4.1",
+      "category": "Audio & Radio",
+      "description": "Custom music station and in-game radio integration for GTA VI VISE with directional vehicle audio.",
+      "url": "https://github.com/weskerhelper/pear-music-radio/releases/download/v0.4.1/pear-music-0.4.1-windows-x64.zip",
+      "sha256": "f7c4adcfb323b941d4c7c62db7171967f23e65af5810e27801b2275923a636f2",
+      "detect_files": ["plugins/pear_music.asi", "plugins/PearMusic.asi"],
+      "config_ini": "plugins/pear_music.ini"
+    },
+    {
+      "id": "radio-subtitles",
+      "name": "Police Radio Subtitles",
+      "author": "JhonCondor",
+      "version": "1.1",
+      "category": "Audio & Immersion",
+      "description": "Real-time Leonida police dispatch radio subtitles synced directly to scanner calls during chases and free roam.",
+      "url": "https://github.com/JhonCondor/RadioSubtitles/releases/download/v1.1/RadioSubtitles_v1.1.zip",
+      "sha256": "84629e1065793ab588c438c12be9d4f0b590adae005602cc6d7dad801bd41427",
+      "detect_files": ["plugins/RadioSubtitles.asi", "scripts/radio_subtitles.luau"],
+      "config_ini": "plugins/RadioSubtitles.ini"
+    },
+    {
+      "id": "back-seat-bags",
+      "name": "Back Seat Bags",
+      "author": "ZBGC",
+      "version": "1.0.0",
+      "category": "Vehicles & Immersion",
+      "description": "Lets Jason and Lucia stow carried duffel bags physically on the back seats of vehicles instead of hiding them.",
+      "url": "https://github.com/ZBGC/Back-Seat-Bags/releases/download/v1.0.0/Back-Seat-Bags-v1.0.0.zip",
+      "sha256": "23f4d6cb40a6147dd4713378e09975d5b12cde98eb9fd4ce2ea9d9e617f3766e",
+      "detect_files": ["plugins/BackSeatBags.asi", "scripts/back_seat_bags.luau"],
+      "config_ini": "plugins/BackSeatBags.ini"
+    },
+    {
+      "id": "vistancer",
+      "name": "VIStancer (Suspension & Wheel Tuner)",
+      "author": "Bepsiii",
+      "version": "1.4.1",
+      "category": "Vehicles & Tuning",
+      "description": "Real-time suspension height, camber, track width, and wheel size tuner with per-vehicle saved presets.",
+      "url": "https://github.com/Bepsiii/VIStancer/releases/download/v1.4.1/VIStancer-v1.4.1-windows-x64.zip",
+      "sha256": "4d24087ddcad0e5c0e5b8d491f2cc1ef46b8bab4a3f9b4c697357766eea517c0",
+      "detect_files": ["plugins/VIStancer.asi"],
+      "config_ini": "plugins/VIStancer.ini"
+    },
+    {
+      "id": "gta6-vices",
+      "name": "Vices (Smoking, Drinks & Habits)",
+      "author": "Kyrumin",
+      "version": "0.1.0",
+      "category": "Roleplay & Immersion",
+      "description": "Adds interactive smoking, vaping, drinks, and habit effects across Leonida.",
+      "url": "https://github.com/Kyrumin/gta6-vices/releases/download/v0.1.0/VICES-0.1.0.zip",
+      "sha256": "22542d968928be92597f4d66d88024d3f4fdbcf5f099c1b8b88ab008ffc17939",
+      "detect_files": ["scripts/vices.luau", "plugins/VICES.asi"],
+      "config_ini": "plugins/vices.ini"
+    },
+    {
+      "id": "minimap-blips",
+      "name": "Tactical Minimap Blips",
+      "author": "lethaltoast",
+      "version": "1.5.0",
+      "category": "HUD & Combat",
+      "description": "Adds clean tactical radar blips for armed hostiles, police units, and mission targets.",
+      "url": "https://github.com/lethaltoast/MinimapBlips/releases/download/v1.5.0/EnemyBlips-v1.5.0.zip",
+      "sha256": "601ba6acca021d45e546241050f542127299ba11e84defd21c35dfda73e9e7ee",
+      "detect_files": ["plugins/EnemyBlips.asi", "scripts/enemy_blips.luau"],
+      "config_ini": "plugins/EnemyBlips.ini"
+    }
+  ]
+}

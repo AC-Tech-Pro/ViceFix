@@ -1,6 +1,15 @@
 --!strict
--- Leonida Custom Map & Minimap Icon Registry (`scripts/lib/leonida_icons.luau`)
--- Loads bespoke 128x128 GTA VI art-direction PNG sprites and registers custom Pause Map filter rows.
+-- Leonida Stock-Aligned GTA VI Map & Minimap Icon Registry (`scripts/lib/leonida_icons.luau`)
+--
+-- Follows GTA VI's exact native map icon standard:
+--   * ZERO redundant custom Pause Map filter categories — every blip inherits GTA VI's built-in
+--     stock parent categories cleanly (`BLIP_STYLE_SAFEHOUSE`) so the map legend stays uncluttered.
+--   * Reuses GTA VI's literal stock Safehouse icon personalized via color tints where a similar
+--     in-game icon already exists (Real Estate, Luxury Realty, Resort).
+--   * Reserves bespoke silhouettes strictly for genuinely new venue types with no stock equivalent
+--     (dealerships, marinas, airfields, hotels, pets), baked into GTA VI's native circular rimmed
+--     map plate (`shape = "circle", rim = 6, rim_color = 0xFFFFFF, size = 0.88`) so proportions,
+--     contrast, and rim thickness match Rockstar's native map icons 1:1!
 
 local ok_gui, GameUI = pcall(function()
 	return require("game_ui")
@@ -11,57 +20,68 @@ local Icons = {}
 local SAFEHOUSE_PARENT = 0xFA79D23F
 local sprites: { [string]: any } = {}
 local styles: { [string]: any } = {}
-local rows: { [string]: any } = {}
-local rows_ready = false
 
-local ICON_FILES: { [string]: { file: string, row: string } } = {
-	luxury_car = { file = "leonida_icons/luxury_car.png", row = "dealers" },
-	street_car = { file = "leonida_icons/street_car.png", row = "dealers" },
-	moto       = { file = "leonida_icons/moto.png",       row = "dealers" },
-	yacht      = { file = "leonida_icons/yacht.png",      row = "dealers" },
-	boat       = { file = "leonida_icons/boat.png",       row = "dealers" },
-	plane      = { file = "leonida_icons/plane.png",      row = "dealers" },
-	airfield   = { file = "leonida_icons/airfield.png",   row = "dealers" },
-	realty_lux = { file = "leonida_icons/realty_lux.png", row = "dealers" },
-	realty     = { file = "leonida_icons/realty.png",     row = "dealers" },
-	garage     = { file = "leonida_icons/garage.png",     row = "dealers" },
-	hotel      = { file = "leonida_icons/hotel.png",      row = "hotels" },
-	pet_shop   = { file = "leonida_icons/pet_shop.png",   row = "pets" },
-	pet_exotic = { file = "leonida_icons/pet_exotic.png", row = "pets" },
-	pet_active = { file = "leonida_icons/pet_active.png", row = "pets" },
+type IconSpec = {
+	-- nil image = reuse GTA VI's native stock parent sprite directly (personalized via frame/sprite color!)
+	file: string?,
+	sprite_color: number?,
+	frame_color: number?,
+	rim_color: number?,
+	scale: number?,
 }
 
-local ROW_DEFS: { [string]: { label: string, img: string } } = {
-	dealers = { label = "Leonida Dealerships", img = "leonida_icons/luxury_car.png" },
-	hotels  = { label = "Hotels & Motels",     img = "leonida_icons/hotel.png" },
-	pets    = { label = "Pets & Sanctuaries",  img = "leonida_icons/pet_shop.png" },
-}
+local ICON_SPECS: { [string]: IconSpec } = {
+	-- Reuse GTA VI's literal stock Safehouse icon with subtle Rockstar-native personalization tints!
+	realty     = { file = nil, sprite_color = 0xFFFFFF, frame_color = 0x2E8B57, scale = 0.92 },
+	realty_lux = { file = nil, sprite_color = 0xFFD966, frame_color = 0x1E2433, scale = 0.96 },
+	resort     = { file = nil, sprite_color = 0xFFFFFF, frame_color = 0x1E8C7A, scale = 0.95 },
 
-local function ensure_row(row_id: string)
-	if rows[row_id] ~= nil then return end
-	if not (ok_gui and type(GameUI) == "table" and GameUI.map and type(GameUI.map.row) == "function") then return end
-	local d = ROW_DEFS[row_id]
-	if d == nil then return end
-	local ok, rh = pcall(GameUI.map.row, "leonida_row_" .. row_id, {
-		label = d.label,
-		image = d.img,
-	})
-	if ok and rh ~= nil then
-		rows[row_id] = rh
-	end
-end
+	-- Minimal bespoke silhouettes baked into GTA VI's native rimmed circular map plate (1:1 proportions!)
+	luxury_car = { file = "leonida_icons/luxury_car.png", rim_color = 0xFFFFFF, scale = 0.88 },
+	street_car = { file = "leonida_icons/street_car.png", rim_color = 0xFFFFFF, scale = 0.88 },
+	moto       = { file = "leonida_icons/moto.png",       rim_color = 0xFFFFFF, scale = 0.88 },
+	yacht      = { file = "leonida_icons/yacht.png",      rim_color = 0xFFFFFF, scale = 0.88 },
+	boat       = { file = "leonida_icons/boat.png",       rim_color = 0xFFFFFF, scale = 0.88 },
+	plane      = { file = "leonida_icons/plane.png",      rim_color = 0xFFFFFF, scale = 0.88 },
+	airfield   = { file = "leonida_icons/airfield.png",   rim_color = 0xFFFFFF, scale = 0.88 },
+	garage     = { file = "leonida_icons/garage.png",     rim_color = 0xFFFFFF, scale = 0.88 },
+	hotel      = { file = "leonida_icons/hotel.png",      rim_color = 0xFFFFFF, scale = 0.88 },
+	pet_shop   = { file = "leonida_icons/pet_shop.png",   rim_color = 0xFFFFFF, scale = 0.88 },
+	pet_exotic = { file = "leonida_icons/pet_exotic.png", rim_color = 0xFFFFFF, scale = 0.88 },
+	pet_active = { file = "leonida_icons/pet_active.png", rim_color = 0x4CDA98, scale = 0.86 },
+}
 
 function Icons.style_for(icon_name: string): any
 	if styles[icon_name] ~= nil then return styles[icon_name] end
 	if not (ok_gui and type(GameUI) == "table" and GameUI.map) then return SAFEHOUSE_PARENT end
-	local def = ICON_FILES[icon_name]
+	local def = ICON_SPECS[icon_name]
 	if def == nil then return SAFEHOUSE_PARENT end
-	ensure_row(def.row)
 
+	-- Stock-reused icon (no custom sprite image needed!)
+	if def.file == nil then
+		if type(GameUI.map.style) == "function" then
+			local ok_s, st = pcall(GameUI.map.style, "vf_stk_" .. icon_name, {
+				parent = SAFEHOUSE_PARENT,
+				sprite_color = def.sprite_color,
+				frame_color = def.frame_color,
+				size = def.scale or 0.92,
+			})
+			if ok_s and st ~= nil then
+				styles[icon_name] = st
+				return st
+			end
+		end
+		return SAFEHOUSE_PARENT
+	end
+
+	-- Bespoke white silhouette baked into GTA VI's native rimmed circular plate
 	if sprites[icon_name] == nil and type(GameUI.map.sprite) == "function" then
-		local ok1, sp = pcall(GameUI.map.sprite, "leonida_ico_" .. icon_name, {
+		local ok1, sp = pcall(GameUI.map.sprite, "vf_ico_" .. icon_name, {
 			image = def.file,
-			frame = "none",
+			shape = "circle",
+			fit = "cover",
+			rim = 6,
+			rim_color = def.rim_color or 0xFFFFFF,
 		})
 		if ok1 and sp ~= nil then
 			sprites[icon_name] = sp
@@ -70,16 +90,11 @@ function Icons.style_for(icon_name: string): any
 
 	local sp = sprites[icon_name]
 	if sp ~= nil and type(GameUI.map.style) == "function" then
-		local opts: { [string]: any } = {
+		local ok2, st = pcall(GameUI.map.style, "vf_sty_" .. icon_name, {
 			parent = SAFEHOUSE_PARENT,
 			sprite = sp,
-			sprite_color = 0xFFFFFF,
-			size = 1.0,
-		}
-		if rows[def.row] ~= nil then
-			opts.category = rows[def.row]
-		end
-		local ok2, st = pcall(GameUI.map.style, "leonida_sty_" .. icon_name, opts)
+			size = def.scale or 0.88,
+		})
 		if ok2 and st ~= nil then
 			styles[icon_name] = st
 			return st

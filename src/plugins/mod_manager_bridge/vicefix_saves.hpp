@@ -1,0 +1,411 @@
+#pragma once
+// ViceFix Multi-Port Save Manager (`vicefix_saves.hpp`)
+//
+// Syncs GTA VI story saves (`SARCnnnn~<16hex>` + `Player~*`) cleanly across multiple PC ports
+// (`larp-more-better`, `vodka`, `larp`, `larp-epoch3-frontier`, and any other port under %LOCALAPPDATA%):
+//   * Parses exact GTA VI binary slot headers (offset 16 = u32 Unix time, offset 36 = UTF-16LE mission title)
+//   * Always creates timestamped safety backups in `<target>\data\7952987A\save-backups\<YYYYMMDD_HHMMSS>\`
+//   * Always preserves each target port's own `SettingsProfileSettings*` container when already present!
+//   * Supports BOTH one-click manual sync/import AND automatic mirroring whenever GTA VI writes a save!
+//   * Powers the native GTA VI Scaleform `Pause > Save Manager` page (`VISE ABI 1.11`).
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <ctime>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
+#include <set>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "vicefix_port_settings.hpp"
+
+namespace vicefix_saves {
+
+namespace fs = std::filesystem;
+
+static constexpr const char* kSaveUser = "0009000000000001";
+
+struct SaveSlotInfo {
+    int slot_num = -1;
+    std::string container_name;
+    std::string mission_name;
+    int64_t saved_unix = 0;
+    bool is_autosave = false;
+    fs::path container_path;
+};
+
+struct SyncReport {
+    int ports_synced = 0;
+    int containers_copied = 0;
+    int failed = 0;
+    std::string summary;
+};
+
+inline bool is_settings_container(const std::string& name) {
+    return vicefix_gfx::lo_str(name).rfind("settingsprofilesettings", 0) == 0;
+}
+
+inline bool is_save_container_dir(const fs::path& dir) {
+    std::error_code ec;
+    if (!fs::is_directory(dir, ec)) return false;
+    std::string n = dir.filename().string();
+    if (n.find('~') != std::string::npos) return true;
+    std::string lo = vicefix_gfx::lo_str(n);
+    if (lo.rfind("sarc", 0) == 0 || lo == "player" || is_settings_container(n)) return true;
+    return fs::is_regular_file(dir / ".display", ec);
+}
+
+inline fs::path find_save_scid_dir(const fs::path& saves_root) {
+    std::error_code ec;
+    if (!fs::is_directory(saves_root, ec)) return {};
+    fs::path user_dir = saves_root / kSaveUser;
+    if (!fs::is_directory(user_dir, ec)) {
+        for (const auto& u : fs::directory_iterator(saves_root, ec)) {
+            if (u.is_directory(ec) && u.path().filename().string().size() == 16) {
+                user_dir = u.path();
+                break;
+            }
+        }
+    }
+    if (!fs::is_directory(user_dir, ec)) return {};
+    for (const auto& scid : fs::directory_iterator(user_dir, ec)) {
+        if (!scid.is_directory(ec)) continue;
+        for (const auto& c : fs::directory_iterator(scid.path(), ec)) {
+            if (is_save_container_dir(c.path())) return scid.path();
+        }
+    }
+    // Fallback: return first scid dir if empty
+    for (const auto& scid : fs::directory_iterator(user_dir, ec)) {
+        if (scid.is_directory(ec)) return scid.path();
+    }
+    return {};
+}
+
+inline std::string utf16le_to_utf8(const uint8_t* data, size_t max_bytes) {
+    std::wstring w;
+    for (size_t i = 0; i + 1 < max_bytes; i += 2) {
+        wchar_t ch = static_cast<wchar_t>(data[i] | (static_cast<uint16_t>(data[i + 1]) << 8));
+        if (ch == 0) break;
+        w.push_back(ch);
+    }
+    if (w.empty()) return {};
+    int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+    if (n <= 0) return {};
+    std::string out(static_cast<size_t>(n), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), out.data(), n, nullptr, nullptr);
+    return vicefix_gfx::trim_sv(out);
+}
+
+inline std::vector<SaveSlotInfo> list_save_slots(const fs::path& title_data_dir) {
+    std::vector<SaveSlotInfo> out;
+    std::error_code ec;
+    fs::path scid = find_save_scid_dir(title_data_dir / "saves");
+    if (scid.empty()) return out;
+
+    for (const auto& c : fs::directory_iterator(scid, ec)) {
+        if (!c.is_directory(ec)) continue;
+        std::string cname = c.path().filename().string();
+        if (vicefix_gfx::lo_str(cname).rfind("sarc", 0) != 0) continue;
+
+        SaveSlotInfo slot;
+        slot.container_name = cname;
+        slot.container_path = c.path();
+        if (cname.size() >= 8) slot.slot_num = std::atoi(cname.substr(4, 4).c_str());
+
+        // Find highest version directory v<N>
+        int best_v = -1;
+        fs::path best_vdir;
+        for (const auto& sub : fs::directory_iterator(c.path(), ec)) {
+            if (!sub.is_directory(ec)) continue;
+            std::string sn = sub.path().filename().string();
+            if (sn.size() >= 2 && (sn[0] == 'v' || sn[0] == 'V')) {
+                int vn = std::atoi(sn.substr(1).c_str());
+                if (vn > best_v) { best_v = vn; best_vdir = sub.path(); }
+            }
+        }
+        if (!best_vdir.empty()) {
+            fs::path hdr = best_vdir / "1";
+            std::ifstream in(hdr, std::ios::binary);
+            if (in) {
+                uint8_t buf[300]{};
+                in.read(reinterpret_cast<char*>(buf), sizeof(buf));
+                size_t got = static_cast<size_t>(in.gcount());
+                if (got >= 38) {
+                    uint32_t ts = 0;
+                    std::memcpy(&ts, buf + 16, 4);
+                    if (ts > 1500000000u) slot.saved_unix = static_cast<int64_t>(ts);
+                    slot.mission_name = utf16le_to_utf8(buf + 36, std::min<size_t>(256, got - 36));
+                }
+            }
+        }
+        if (slot.mission_name.empty()) slot.mission_name = "(Unnamed Save)";
+        slot.is_autosave = (slot.mission_name.rfind("(Autosave)", 0) == 0);
+        out.push_back(std::move(slot));
+    }
+
+    std::sort(out.begin(), out.end(), [](const SaveSlotInfo& a, const SaveSlotInfo& b) {
+        if (a.saved_unix != b.saved_unix) return a.saved_unix > b.saved_unix;
+        return a.slot_num < b.slot_num;
+    });
+    return out;
+}
+
+inline std::string format_unix_time(int64_t ts) {
+    if (ts <= 0) return "Unknown time";
+    std::time_t tt = static_cast<std::time_t>(ts);
+    std::tm tm_l{};
+    if (localtime_s(&tm_l, &tt) != 0) return "Unknown time";
+    char buf[48];
+    std::strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M", &tm_l);
+    return buf;
+}
+
+inline std::string make_backup_stamp() {
+    std::time_t tt = std::time(nullptr);
+    std::tm tm_l{};
+    if (localtime_s(&tm_l, &tt) != 0) return "backup";
+    char buf[32];
+    std::strftime(buf, sizeof(buf), "%Y%m%d_%H%M%S", &tm_l);
+    return buf;
+}
+
+inline bool copy_tree_overwrite(const fs::path& src, const fs::path& dst) {
+    std::error_code ec;
+    if (!fs::is_directory(src, ec)) return false;
+    fs::create_directories(dst, ec);
+    fs::copy(src, dst, fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
+    return !ec;
+}
+
+inline bool backup_port_saves(const fs::path& title_data_dir, std::string& out_backup_path) {
+    std::error_code ec;
+    fs::path saves_dir = title_data_dir / "saves";
+    if (!fs::is_directory(saves_dir, ec)) return true; // nothing to back up yet
+    fs::path bdir = title_data_dir / "save-backups" / ("vicefix_" + make_backup_stamp());
+    fs::create_directories(bdir, ec);
+    if (ec) return false;
+    bool ok = copy_tree_overwrite(saves_dir, bdir / "saves");
+    if (ok) out_backup_path = bdir.string();
+    return ok;
+}
+
+// Mirror all gameplay save containers (SARC* + Player~*) from `src` to `dst`,
+// safely backing up `dst` first and ALWAYS preserving `dst`'s own `SettingsProfileSettings*`!
+inline bool sync_saves_one_way(const fs::path& src_title_dir, const fs::path& dst_title_dir, int& out_copied) {
+    out_copied = 0;
+    std::error_code ec;
+    fs::path src_scid = find_save_scid_dir(src_title_dir / "saves");
+    if (src_scid.empty()) return false;
+
+    std::string scid_name = src_scid.filename().string();
+    fs::path dst_scid = find_save_scid_dir(dst_title_dir / "saves");
+    if (dst_scid.empty()) {
+        dst_scid = dst_title_dir / "saves" / kSaveUser / scid_name;
+    }
+
+    // 1. Always create safety backup of target port's current saves first!
+    std::string bpath;
+    backup_port_saves(dst_title_dir, bpath);
+
+    // 2. Check if target already has its own SettingsProfileSettings*
+    bool dst_has_settings = false;
+    if (fs::is_directory(dst_scid, ec)) {
+        for (const auto& c : fs::directory_iterator(dst_scid, ec)) {
+            if (c.is_directory(ec) && is_settings_container(c.path().filename().string())) {
+                dst_has_settings = true;
+                break;
+            }
+        }
+    } else {
+        fs::create_directories(dst_scid, ec);
+        if (ec) return false;
+    }
+
+    // 3. Remove old SARC* / Player~* containers in dst before writing clean snapshot (preserving SettingsProfileSettings*)
+    for (const auto& c : fs::directory_iterator(dst_scid, ec)) {
+        if (!c.is_directory(ec)) continue;
+        std::string cname = c.path().filename().string();
+        if (is_settings_container(cname)) continue;
+        if (is_save_container_dir(c.path())) {
+            fs::remove_all(c.path(), ec);
+        }
+    }
+
+    // 4. Copy every SARC* / Player~* container (plus SettingsProfileSettings* ONLY if dst had none!)
+    for (const auto& c : fs::directory_iterator(src_scid, ec)) {
+        if (!c.is_directory(ec) || !is_save_container_dir(c.path())) continue;
+        std::string cname = c.path().filename().string();
+        if (is_settings_container(cname) && dst_has_settings) continue;
+        if (copy_tree_overwrite(c.path(), dst_scid / cname)) {
+            out_copied++;
+        }
+    }
+    return out_copied > 0;
+}
+
+// Computes a fast recursive signature of the active port's `saves/` directory so we detect
+// story manual saves & autosaves reliably across ALL ports!
+inline uint64_t compute_saves_signature(const fs::path& title_data_dir) {
+    std::error_code ec;
+    fs::path scid = find_save_scid_dir(title_data_dir / "saves");
+    if (scid.empty()) return 0;
+    uint64_t h = 14695981039346656037ULL;
+    for (const auto& c : fs::directory_iterator(scid, ec)) {
+        if (!c.is_directory(ec)) continue;
+        std::string cname = c.path().filename().string();
+        if (is_settings_container(cname) || !is_save_container_dir(c.path())) continue;
+        for (const auto& e : fs::recursive_directory_iterator(c.path(), ec)) {
+            if (!e.is_regular_file(ec)) continue;
+            std::string pstr = cname + "/" + e.path().filename().string();
+            auto sz = e.file_size(ec);
+            auto mt = e.last_write_time(ec).time_since_epoch().count();
+            for (unsigned char ch : pstr) { h ^= ch; h *= 1099511628211ULL; }
+            h ^= static_cast<uint64_t>(sz); h *= 1099511628211ULL;
+            h ^= static_cast<uint64_t>(mt); h *= 1099511628211ULL;
+        }
+    }
+    return h;
+}
+
+struct Manager {
+    std::mutex mtx;
+    bool auto_sync = true;
+    std::set<std::string> enabled_targets; // lowercase port folder ids (e.g. "vodka", "larp")
+    uint64_t baseline_sig = 0;
+    uint64_t pending_sig = 0;
+    uint64_t pending_since_ms = 0;
+    uint64_t last_scan_ms = 0;
+    uint64_t last_sync_done_ms = 0;
+    std::string last_status = "Ready";
+
+    void load_from_ini(const std::map<std::string, std::string>& ini, const std::vector<vicefix_gfx::PortInfo>& ports) {
+        std::lock_guard<std::mutex> lk(mtx);
+        auto it_a = ini.find("auto_sync_saves");
+        if (it_a != ini.end()) {
+            std::string lo = vicefix_gfx::lo_str(it_a->second);
+            auto_sync = (lo == "1" || lo == "true" || lo == "on");
+        }
+        enabled_targets.clear();
+        auto it_t = ini.find("sync_save_ports");
+        if (it_t != ini.end()) {
+            std::istringstream ss(it_t->second);
+            std::string tok;
+            while (std::getline(ss, tok, ',')) {
+                std::string k = vicefix_gfx::lo_str(vicefix_gfx::trim_sv(tok));
+                if (!k.empty()) enabled_targets.insert(k);
+            }
+        } else {
+            // Default: auto-select every other discovered port that already has a saves directory!
+            for (const auto& p : ports) {
+                if (!p.is_current) enabled_targets.insert(vicefix_gfx::lo_str(p.id));
+            }
+        }
+    }
+
+    std::string serialize_targets() {
+        std::lock_guard<std::mutex> lk(mtx);
+        std::ostringstream o;
+        bool first = true;
+        for (const auto& t : enabled_targets) {
+            if (!first) o << ",";
+            first = false;
+            o << t;
+        }
+        return o.str();
+    }
+
+    SyncReport sync_to_enabled_ports(const fs::path& active_title_dir, const std::vector<vicefix_gfx::PortInfo>& ports) {
+        SyncReport rep;
+        std::set<std::string> tgts;
+        {
+            std::lock_guard<std::mutex> lk(mtx);
+            tgts = enabled_targets;
+        }
+        if (active_title_dir.empty()) {
+            rep.summary = "Active port saves directory not found";
+            return rep;
+        }
+        if (tgts.empty()) {
+            rep.summary = "No target ports enabled for save sync";
+            return rep;
+        }
+        for (const auto& p : ports) {
+            if (p.is_current) continue;
+            if (!tgts.count(vicefix_gfx::lo_str(p.id))) continue;
+            int cnt = 0;
+            if (sync_saves_one_way(active_title_dir, p.title_data_dir, cnt)) {
+                rep.ports_synced++;
+                rep.containers_copied += cnt;
+            } else {
+                rep.failed++;
+            }
+        }
+        if (rep.ports_synced > 0) {
+            rep.summary = "Synced " + std::to_string(rep.containers_copied) + " save container(s) to " +
+                          std::to_string(rep.ports_synced) + " port(s)" +
+                          (rep.failed > 0 ? (" (" + std::to_string(rep.failed) + " skipped)") : "") + ".";
+        } else {
+            rep.summary = "Could not sync saves (check target port folders).";
+        }
+        {
+            std::lock_guard<std::mutex> lk(mtx);
+            last_status = rep.summary;
+        }
+        return rep;
+    }
+
+    // Called from tick: watches active port's `saves/` for new writes and auto-mirrors after 1.5s settle!
+    bool poll_auto_sync(const fs::path& active_title_dir,
+                        const std::vector<vicefix_gfx::PortInfo>& ports,
+                        std::string& out_synced_msg) {
+        if (active_title_dir.empty()) return false;
+        uint64_t now = GetTickCount64();
+        if (now - last_scan_ms < 1500u) return false;
+        last_scan_ms = now;
+
+        bool do_auto = false;
+        {
+            std::lock_guard<std::mutex> lk(mtx);
+            do_auto = auto_sync && !enabled_targets.empty();
+        }
+        uint64_t sig = compute_saves_signature(active_title_dir);
+        if (sig == 0) return false;
+        if (baseline_sig == 0) { baseline_sig = sig; return false; }
+
+        if (sig != baseline_sig) {
+            if (sig != pending_sig) {
+                pending_sig = sig;
+                pending_since_ms = now;
+                return false;
+            }
+            // Wait 2.0s settle + 20s quiet cooldown after prior sync so rapid autosave writes coalesce cleanly
+            if (now - pending_since_ms >= 2000u && (last_sync_done_ms == 0 || now - last_sync_done_ms >= 20000u)) {
+                baseline_sig = sig;
+                pending_sig = 0;
+                if (do_auto) {
+                    auto rep = sync_to_enabled_ports(active_title_dir, ports);
+                    last_sync_done_ms = GetTickCount64();
+                    if (rep.ports_synced > 0) {
+                        out_synced_msg = rep.summary;
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+};
+
+} // namespace vicefix_saves

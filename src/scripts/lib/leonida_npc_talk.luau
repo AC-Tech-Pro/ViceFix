@@ -16,6 +16,8 @@ local World = require("world_helpers")
 local Talk = {}
 
 local NO_ENTITY = string.rep("\0", 16)
+local JASON_HASH = "0xC2EF4E3028B7EF11" -- vise-validate: model-hash
+local LUCIA_HASH = "0x0D55AC9A19F4487A" -- vise-validate: model-hash
 
 -- Live-verified GTA VI 1.0.2.1 NPC scenarios
 Talk.SCENARIOS = {
@@ -38,6 +40,7 @@ local NATIVE_CTXS: { [string]: string } = {
 	test  = "38D50FCA,9123729A,697B520F,9C023ECA",          -- shop_nice_vehicle -> greet_friendly -> thanks -> generic_greet
 	gps   = "9123729A,697B520F,9C023ECA",                   -- greet_friendly -> thanks -> generic_greet
 	bye   = "960B1274,9AE2B3FC,C048E0C5,697B520F",          -- shop_goodbye -> bye -> generic_bye -> thanks
+	reply = "9123729A,697B520F,82D7C4BE,9C023ECA",          -- protagonist friendly reply (Jason / Lucia native voice!)
 }
 
 local HAS_STUDIO_WAV: { [string]: boolean } = {
@@ -104,12 +107,21 @@ local pending_req: PendingReq? = nil
 local talking_until: { [string]: number } = {}
 local now_s = 0.0
 
--- Active Multi-Beat Conversation Queue (R2)
+-- Active Multi-Beat Conversation Queue (R2 — supports two-way NPC + Jason/Lucia spoken replies!)
+export type ConvoBeat = {
+	line_id: string,
+	text: string,
+	dur_ms: number?,
+	speaker: string?, -- "npc" (default) | "player"
+	jason_text: string?,
+	lucia_text: string?,
+}
+
 type ConvoState = {
 	npc_ped: string?,
 	speaker_name: string,
 	voice_pack: string,
-	beats: { { line_id: string, text: string, dur_ms: number? } },
+	beats: { ConvoBeat },
 	idx: number,
 	wait_s: number,
 }
@@ -152,6 +164,15 @@ local function guid_to_hex_pair(h: string): (string, string)
 	local hi_lo = string.byte(h, 9) + string.byte(h, 10) * 256 + string.byte(h, 11) * 65536 + string.byte(h, 12) * 16777216
 	local hi_hi = string.byte(h, 13) + string.byte(h, 14) * 256 + string.byte(h, 15) * 65536 + string.byte(h, 16) * 16777216
 	return string.format("0x%08X%08X", lo_hi, lo_lo), string.format("0x%08X%08X", hi_hi, hi_lo)
+end
+
+function Talk.get_protagonist(): string
+	local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
+	if not exists(ped) then return "jason" end
+	local mdl = string.upper(tostring(ncall("ENTITY::GET_ENTITY_MODEL", "h->u64", ped) or ""))
+	if mdl == string.upper(LUCIA_HASH) then return "lucia" end
+	if mdl == string.upper(JASON_HASH) then return "jason" end
+	return "jason"
 end
 
 function Talk.set_voice_mode(mode: string)
@@ -241,7 +262,7 @@ if vise and vise.events and vise.events.on then
 			show_subtitle(pr.speaker_name, pr.subtitle_text, pr.dur_ms)
 			return
 		end
-		if voice_mode == "native_first" then
+		if voice_mode == "native_first" and pr.voice_pack ~= "__player__" then
 			play_studio_wav(pr.npc_ped, pr.voice_pack, pr.line_id)
 		end
 		show_subtitle(pr.speaker_name, pr.subtitle_text, pr.dur_ms)
@@ -565,12 +586,61 @@ function Talk.speak(npc_ped: string?, speaker_name: string, voice_pack: string, 
 	speak_single(npc_ped, speaker_name, voice_pack, line_id, subtitle_text, dur_ms)
 end
 
--- Play a multi-beat NPC story sequentially with natural timing and walk-away cancellation (R2)
-function Talk.play_conversation(npc_ped: string?, speaker_name: string, voice_pack: string, beats: { { line_id: string, text: string, dur_ms: number? } })
+local function resolve_beat_text(b: ConvoBeat, protag: string): string
+	if protag == "lucia" and type(b.lucia_text) == "string" and b.lucia_text ~= "" then
+		return b.lucia_text
+	elseif protag == "jason" and type(b.jason_text) == "string" and b.jason_text ~= "" then
+		return b.jason_text
+	end
+	return b.text
+end
+
+local function speak_beat(npc_ped: string?, speaker_name: string, voice_pack: string, b: ConvoBeat): number
+	local protag = Talk.get_protagonist()
+	local txt = resolve_beat_text(b, protag)
+	if b.speaker == "player" then
+		local player_ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
+		local pname = if protag == "lucia" then "Lucia" else "Jason"
+		local ms = b.dur_ms or math.clamp(#txt * 52 + 1300, 2600, 6200)
+		if exists(player_ped) then
+			if exists(npc_ped) then
+				ncall("TASK::TASK_LOOK_AT_ENTITY", "h,h,i32,b,i32,u64->", player_ped, npc_ped, ms + 800, false, 2, 0)
+			end
+			ncall("PED::_PED_APPLY_SPEECH_GESTURES", "h,u32->", player_ped, vise.joaat("GENERIC_TALK"))
+			if voice_mode ~= "muted" and vise and vise.events and vise.events.emit then
+				req_seq += 1
+				local lo_hex, hi_hex = guid_to_hex_pair(player_ped)
+				pending_req = {
+					req_id = req_seq,
+					npc_ped = player_ped,
+					speaker_name = pname,
+					voice_pack = "__player__", -- never play NPC studio WAV for Jason/Lucia!
+					line_id = b.line_id,
+					subtitle_text = txt,
+					dur_ms = ms,
+				}
+				pcall(vise.events.emit, "modmgr:cmd", {
+					op = "native_speech",
+					req_id = tostring(req_seq),
+					lo = lo_hex,
+					hi = hi_hex,
+					ctxs = NATIVE_CTXS[b.line_id] or NATIVE_CTXS.reply,
+				})
+				return ms
+			end
+		end
+		show_subtitle(pname, txt, ms)
+		return ms
+	end
+	return speak_single(npc_ped, speaker_name, voice_pack, b.line_id, txt, b.dur_ms)
+end
+
+-- Play a multi-beat NPC story sequentially with natural timing, Jason/Lucia spoken replies & walk-away cancellation (R2)
+function Talk.play_conversation(npc_ped: string?, speaker_name: string, voice_pack: string, beats: { ConvoBeat })
 	Talk.stop()
 	if #beats == 0 then return end
 	local b1 = beats[1]
-	local ms1 = speak_single(npc_ped, speaker_name, voice_pack, b1.line_id, b1.text, b1.dur_ms)
+	local ms1 = speak_beat(npc_ped, speaker_name, voice_pack, b1)
 	if #beats > 1 then
 		active_convo = {
 			npc_ped = npc_ped,
@@ -613,7 +683,7 @@ function Talk.tick(dt: number)
 			active_convo = nil
 			return
 		end
-		local ms = speak_single(cv.npc_ped, cv.speaker_name, cv.voice_pack, b.line_id, b.text, b.dur_ms)
+		local ms = speak_beat(cv.npc_ped, cv.speaker_name, cv.voice_pack, b)
 		cv.idx += 1
 		if cv.idx > #cv.beats then
 			active_convo = nil

@@ -30,6 +30,8 @@ export type VehicleSpec = {
 	top_str: string,
 	stats: { number },  -- { speed, accel, handling, armor } 0..100
 	desc: string,
+	rv: boolean?,
+	cabin_sleep: boolean?,
 }
 
 export type PropertySpec = {
@@ -150,19 +152,19 @@ Catalog.BOATS = {
 	{
 		id = "seaenchantress", name = "Sea Enchantress", maker = "Keys Custom", kind = "boat", tier = "small_boat", cat = "sport",
 		class_label = "SPORTFISHER", model = "0x1D607A69053F1E1D", price = 195000, atlas = "boats", tile = 11, -- vise-validate: model-hash
-		seats = 6, len_ft = 58, top_str = "36 KTS", stats = { 54, 48, 56, 82 },
-		desc = "Tower-rigged deep-sea marlin cruiser with enclosed cabin and heavy-weather bluewater hull.",
+		seats = 6, len_ft = 58, top_str = "36 KTS", stats = { 54, 48, 56, 82 }, cabin_sleep = true,
+		desc = "Tower-rigged deep-sea marlin cruiser with enclosed sleeping cabin and heavy-weather bluewater hull.",
 	},
 	{
 		id = "rhode", name = "Rugger Rhode 51", maker = "Rugger", kind = "boat", tier = "small_boat", cat = "sport",
 		class_label = "OFFSHORE RACER", model = "0x9B5FFA9D722EF2D7", price = 225000, atlas = "boats", tile = 12, -- vise-validate: model-hash
-		seats = 6, len_ft = 51, top_str = "62 KTS", stats = { 88, 80, 74, 72 },
-		desc = "Quad-outboard 51-foot performance hull favored for Keys poker runs and open-ocean pace.",
+		seats = 6, len_ft = 51, top_str = "62 KTS", stats = { 88, 80, 74, 72 }, cabin_sleep = true,
+		desc = "Quad-outboard 51-foot performance hull with forward cabin berth for Keys poker runs.",
 	},
 	{
 		id = "hemming", name = "Rugger Hemming", maker = "Rugger", kind = "boat", tier = "small_boat", cat = "sport",
 		class_label = "CABIN CRUISER", model = "0x743D62FABE07D567", price = 165000, atlas = "boats", tile = 13, -- vise-validate: model-hash
-		seats = 4, len_ft = 43, top_str = "42 KTS", stats = { 62, 56, 64, 84 },
+		seats = 4, len_ft = 43, top_str = "42 KTS", stats = { 62, 56, 64, 84 }, cabin_sleep = true,
 		desc = "All-weather pilot-house work cruiser pairing heavy hull plating with twin marine diesels.",
 	},
 	-- Luxury Cruisers, Hyper Boats & Superyachts (Vice Dock Luxury Yachts ONLY!)
@@ -175,38 +177,38 @@ Catalog.BOATS = {
 	{
 		id = "shasa", name = "Calder Shasa 39", maker = "Calder Yachts", kind = "boat", tier = "yacht", cat = "cruisers",
 		class_label = "EXPRESS CRUISER", model = "0x59428F74A4FF74E6", price = 290000, atlas = "boats", tile = 15, -- vise-validate: model-hash
-		seats = 6, len_ft = 39, top_str = "48 KTS", stats = { 70, 64, 68, 76 },
-		desc = "Sleek open-cockpit day yacht crafted for Star Island sunset cruises and bay anchorage.",
+		seats = 6, len_ft = 39, top_str = "48 KTS", stats = { 70, 64, 68, 76 }, cabin_sleep = true,
+		desc = "Sleek open-cockpit day yacht with below-deck sleeper cabin crafted for Star Island sunset cruises.",
 	},
 	{
 		id = "marquis", name = "Calder Marquis", maker = "Calder Yachts", kind = "boat", tier = "yacht", cat = "cruisers",
 		class_label = "LUXURY SAILBOAT", model = "0xBACEFD457E065833", price = 365000, atlas = "boats", tile = 20, -- vise-validate: model-hash
-		seats = 6, len_ft = 54, top_str = "28 KTS", stats = { 42, 38, 66, 80 },
-		desc = "Classic teak-decked 54-foot ocean sloop blending timeless nautical craft with auxiliary power.",
+		seats = 6, len_ft = 54, top_str = "28 KTS", stats = { 42, 38, 66, 80 }, cabin_sleep = true,
+		desc = "Classic teak-decked 54-foot ocean sloop with below-deck berth blending nautical craft with auxiliary power.",
 	},
 	{
 		id = "torlan", name = "Calder Torlan 52", maker = "Calder Yachts", kind = "boat", tier = "yacht", cat = "yachts",
 		class_label = "SPORT YACHT", model = "0x132AA45AE110FEDB", price = 485000, atlas = "boats", tile = 16, -- vise-validate: model-hash
-		seats = 6, len_ft = 52, top_str = "46 KTS", stats = { 68, 60, 62, 84 },
-		desc = "Hardtop metallic sport yacht with panoramic salon glass and effortless coastal cruising range.",
+		seats = 6, len_ft = 52, top_str = "46 KTS", stats = { 68, 60, 62, 84 }, cabin_sleep = true,
+		desc = "Hardtop metallic sport yacht with panoramic salon glass and full overnight sleeping quarters.",
 	},
 	{
 		id = "calder", name = "Calder CB69 Cat", maker = "Calder Yachts", kind = "boat", tier = "yacht", cat = "yachts",
 		class_label = "POWER CATAMARAN", model = "0x7929BE798B1D0469", price = 740000, atlas = "boats", tile = 17, -- vise-validate: model-hash
-		seats = 8, len_ft = 69, top_str = "34 KTS", stats = { 50, 44, 52, 92 },
-		desc = "Double-deck 69-foot twin-hull catamaran offering wide beam stability and panoramic flybridge.",
+		seats = 8, len_ft = 69, top_str = "34 KTS", stats = { 50, 44, 52, 92 }, cabin_sleep = true,
+		desc = "Double-deck 69-foot twin-hull catamaran offering wide beam stability, staterooms and flybridge.",
 	},
 	{
 		id = "dibnah", name = "Calder Dibnah 84", maker = "Calder Yachts", kind = "boat", tier = "yacht", cat = "yachts",
 		class_label = "FLYBRIDGE YACHT", model = "0x253F459366E7DC59", price = 1050000, atlas = "boats", tile = 19, -- vise-validate: model-hash
-		seats = 10, len_ft = 84, top_str = "38 KTS", stats = { 56, 48, 50, 95 },
-		desc = "Three-tier bluewater motor yacht with towering upper helm, sun deck and lavish lower suites.",
+		seats = 10, len_ft = 84, top_str = "38 KTS", stats = { 56, 48, 50, 95 }, cabin_sleep = true,
+		desc = "Three-tier bluewater motor yacht with towering upper helm, sun deck and lavish sleeping suites.",
 	},
 	{
 		id = "yakuruna", name = "Calder Yakuruna", maker = "Calder Yachts", kind = "boat", tier = "yacht", cat = "yachts",
 		class_label = "SUPERYACHT", model = "0x13BE53D008CE965F", price = 1450000, atlas = "boats", tile = 18, -- vise-validate: model-hash
-		seats = 10, len_ft = 92, top_str = "40 KTS", stats = { 60, 50, 48, 98 },
-		desc = "Flagship 92-foot stealth superyacht - Vice City's ultimate floating penthouse. Requires a Superyacht Berth.",
+		seats = 10, len_ft = 92, top_str = "40 KTS", stats = { 60, 50, 48, 98 }, cabin_sleep = true,
+		desc = "Flagship 92-foot stealth superyacht with full overnight staterooms. Requires a Superyacht Berth.",
 	},
 } :: { VehicleSpec }
 
@@ -415,6 +417,32 @@ Catalog.CARS = {
 		desc = "Compact German twin-turbo coupe famous for balanced handling and everyday usability.",
 	},
 
+	-- TIER B2: RVS & CAMPERS (Buyable & Sleepable Mobile Homes at Sunrise Street Autos + Phone Motors!)
+	{
+		id = "moocher", name = "'83 Moocher Camper", maker = "Brute", kind = "car", tier = "street_car", cat = "rvs",
+		class_label = "RV CAMPER", model = "0x071F190F26C024CC", price = 26500, atlas = "cars", tile = 24, -- vise-validate: model-hash
+		seats = 4, len_ft = 22, top_str = "88 MPH", stats = { 44, 42, 54, 72 }, rv = true, cabin_sleep = true,
+		desc = "Compact 1983 pop-top camper van with built-in sleeper bunk. Park anywhere across Leonida to sleep inside.",
+	},
+	{
+		id = "journey", name = "'78 Zirconium Journey", maker = "Zirconium", kind = "car", tier = "street_car", cat = "rvs",
+		class_label = "MOTORHOME RV", model = "0x21D5061307A28EDC", price = 32000, atlas = "cars", tile = 25, -- vise-validate: model-hash
+		seats = 6, len_ft = 28, top_str = "82 MPH", stats = { 40, 38, 46, 78 }, rv = true, cabin_sleep = true,
+		desc = "Classic Leonida highway motorhome with rear double bed and kitchenette — a self-contained mobile safehouse.",
+	},
+	{
+		id = "trotter", name = "'95 Trotter Overland", maker = "Brute", kind = "car", tier = "street_car", cat = "rvs",
+		class_label = "OVERLAND RV", model = "0x2559BA9E0E35B891", price = 48000, atlas = "cars", tile = 26, -- vise-validate: model-hash
+		seats = 4, len_ft = 26, top_str = "94 MPH", stats = { 48, 46, 52, 82 }, rv = true, cabin_sleep = true,
+		desc = "Rugged 1995 expedition RV built for Mount Kalaga dirt roads and Grassrivers camps with full sleeper cabin.",
+	},
+	{
+		id = "voyager", name = "Zirconium Voyager Coach", maker = "Zirconium", kind = "car", tier = "street_car", cat = "rvs",
+		class_label = "LUXURY RV COACH", model = "0x2D3AD15FD56BCBC0", price = 92000, atlas = "cars", tile = 27, -- vise-validate: model-hash
+		seats = 6, len_ft = 32, top_str = "102 MPH", stats = { 54, 52, 50, 88 }, rv = true, cabin_sleep = true,
+		desc = "Modern touring land-yacht motorhome featuring master sleeper suite, galley fridge and highway poise.",
+	},
+
 	-- TIER C: MOTORCYCLES & TRACK POWERSPORTS (Gellhorn Raceway Motorsports ONLY!)
 	{
 		id = "sanchez", name = "Maibatsu Sanchez", maker = "Maibatsu", kind = "car", tier = "moto", cat = "bikes",
@@ -464,7 +492,7 @@ Catalog.PROPERTIES = {
 	{
 		id = "4c4e5260", name = "10th Ave Apartment", area = "Vice City", tier = "starter", cat = "homes",
 		kind_label = "APARTMENT", price = 12000, tile = 0, has_yard = false,
-		specs = "Walk-Up Suite · Indoor Pets OK · Safehouse",
+		specs = "1 Parking Bay · Indoor Pets OK · Safehouse",
 		buy_how = "Set GPS -> Buy at Homestead For Sale Sign (F)",
 		stats = { 36, 40, 74, 52 }, x = -1002.2, y = 1070.2, z = 4.33,
 		desc = "Affordable starter apartment right in the city with private entry and full Homestead decorating.",
@@ -472,7 +500,7 @@ Catalog.PROPERTIES = {
 	{
 		id = "41b30a9c", name = "Waning Sands Trailer", area = "Kelly County", tier = "starter", cat = "homes",
 		kind_label = "TRAILER HOME", price = 20000, tile = 15, has_yard = true,
-		specs = "Rural Lot · Yard Enclosure Eligible · Driveway",
+		specs = "3 Parking Bays · Yard Enclosure Eligible",
 		buy_how = "Set GPS -> Buy at Homestead For Sale Sign (F)",
 		stats = { 30, 44, 50, 56 }, x = -913.1, y = 4021.2, z = 28.16,
 		desc = "Quiet backroads hideout with wide gravel lot, zero nosy neighbors and yard room for big animals.",
@@ -488,7 +516,7 @@ Catalog.PROPERTIES = {
 	{
 		id = "28f9b969", name = "Southside House", area = "Vice City South", tier = "starter", cat = "homes",
 		kind_label = "CITY HOUSE", price = 40000, tile = 12, has_yard = true,
-		specs = "Private Lot · Yard Enclosure Eligible · Skyline Views",
+		specs = "2 Parking Bays · Yard Enclosure Eligible",
 		buy_how = "Set GPS -> Buy at Homestead For Sale Sign (F)",
 		stats = { 50, 58, 76, 58 }, x = -1878.8, y = -2076.4, z = 4.05,
 		desc = "Classic turquoise Vice City bungalow with downtown skyline backdrop and quick airport access.",
@@ -496,7 +524,7 @@ Catalog.PROPERTIES = {
 	{
 		id = "fdbe4eb2", name = "9th Ave House", area = "Vice City", tier = "starter", cat = "homes",
 		kind_label = "SUBURBAN HOUSE", price = 55000, tile = 1, has_yard = true,
-		specs = "Fenced Lawn · Yard Enclosure Eligible · Central",
+		specs = "2 Parking Bays · Fenced Lawn · Yard Enclosure",
 		buy_how = "Set GPS -> Buy at Homestead For Sale Sign (F)",
 		stats = { 56, 62, 78, 64 }, x = -783.7, y = 1471.5, z = 2.52,
 		desc = "Well-kept central city home with gated front lawn and quick access to Vice Dock & shops.",
@@ -512,7 +540,7 @@ Catalog.PROPERTIES = {
 	{
 		id = "0ce641d5", name = "Salton House", area = "Vice City West", tier = "starter", cat = "homes",
 		kind_label = "SPANISH VILLA", price = 75000, tile = 7, has_yard = true,
-		specs = "Arched Porch · Yard Enclosure Eligible · Private Drive",
+		specs = "2 Parking Bays · Private Drive · Yard Enclosure",
 		buy_how = "Set GPS -> Buy at Homestead For Sale Sign (F)",
 		stats = { 62, 66, 72, 66 }, x = -1359.5, y = -722.3, z = 2.58,
 		desc = "Classic stucco courtyard home shaded by mature palms minutes from downtown.",
@@ -520,7 +548,7 @@ Catalog.PROPERTIES = {
 	{
 		id = "7260b9a4", name = "Lake Tallaloko Cabin", area = "Mount Kalaga", tier = "starter", cat = "homes",
 		kind_label = "LOG CABIN", price = 85000, tile = 9, has_yard = true,
-		specs = "Mountain Woods · Large Animal Acreage · Safehouse",
+		specs = "3 Parking Bays · Mountain Acreage · Safehouse",
 		buy_how = "Set GPS -> Buy at Homestead For Sale Sign (F)",
 		stats = { 68, 66, 64, 78 }, x = -1978.7, y = 7052.1, z = 40.95,
 		desc = "Hand-hewn northern timber retreat in Mount Kalaga pine country - ideal for bears & panthers.",
@@ -528,7 +556,7 @@ Catalog.PROPERTIES = {
 	{
 		id = "73d16432", name = "Belville House", area = "Belville", tier = "starter", cat = "homes",
 		kind_label = "FAMILY HOME", price = 110000, tile = 5, has_yard = true,
-		specs = "Manicured Yard · Yard Enclosure Eligible · Garage",
+		specs = "2 Parking Bays · Manicured Yard · Safehouse",
 		buy_how = "Set GPS -> Buy at Homestead For Sale Sign (F)",
 		stats = { 70, 72, 74, 72 }, x = -1439.7, y = 2981.9, z = 14.08,
 		desc = "Clean white suburban residence with wide lawn and attached garage.",
@@ -536,7 +564,7 @@ Catalog.PROPERTIES = {
 	{
 		id = "bf423ee1", name = "Kelly County House", area = "Kelly County", tier = "starter", cat = "homes",
 		kind_label = "RANCH HOME", price = 150000, tile = 11, has_yard = true,
-		specs = "Wide Acreage · Horse & Exotic Compound Ready",
+		specs = "2 Parking Bays · Horse & Exotic Compound Ready",
 		buy_how = "Set GPS -> Buy at Homestead For Sale Sign (F)",
 		stats = { 74, 78, 68, 76 }, x = -2592.6, y = 4235.0, z = 21.81,
 		desc = "Sprawling county ranch with palm-lined circular drive and abundant yard space for enclosures.",
@@ -545,7 +573,7 @@ Catalog.PROPERTIES = {
 	{
 		id = "3bd46e8b", name = "Watson Lake House", area = "Watson Lake", tier = "luxury", cat = "mansions",
 		kind_label = "LAKEFRONT HOUSE", price = 190000, tile = 10, has_yard = true,
-		specs = "Stilt Deck · 1 Boat Mooring · Gator Lagoon Eligible",
+		specs = "5 Parking Bays · 1 Boat Mooring · Gator Lagoon",
 		buy_how = "Set GPS -> Buy at Homestead For Sale Sign (F)",
 		stats = { 78, 76, 80, 76 }, x = -4568.3, y = -2949.0, z = 1.70,
 		desc = "Elevated waterfront retreat with wrap-around balcony, boat mooring and marshland yard.",
@@ -553,7 +581,7 @@ Catalog.PROPERTIES = {
 	{
 		id = "ffb7abc1", name = "Key Lento Stilt House", area = "Key Lento", tier = "luxury", cat = "mansions",
 		kind_label = "KEYS WATERFRONT", price = 220000, tile = 17, has_yard = true,
-		specs = "3 Boat Moorings · Gator Lagoon Eligible",
+		specs = "3 Parking Bays · 3 Boat Moorings · Gator Lagoon",
 		buy_how = "Set GPS -> Buy at Homestead For Sale Sign (F)",
 		stats = { 80, 74, 86, 74 }, x = -2342.0, y = -5541.1, z = 1.86,
 		desc = "Iconic Leonida Keys waterfront home featuring three direct deep-water boat slips.",
@@ -561,7 +589,7 @@ Catalog.PROPERTIES = {
 	{
 		id = "a3291a6f", name = "Lake Bonner House", area = "Lake Bonner", tier = "luxury", cat = "mansions",
 		kind_label = "MEDITERRANEAN HOME", price = 260000, tile = 6, has_yard = true,
-		specs = "2-Car Garage · Yard Enclosure Eligible · Lakeside",
+		specs = "2 Parking Bays · Yard Enclosure · Lakeside",
 		buy_how = "Set GPS -> Buy at Homestead For Sale Sign (F)",
 		stats = { 84, 80, 82, 82 }, x = -25.9, y = 3501.4, z = 2.71,
 		desc = "Upscale Spanish-tile residence with paver driveway and serene lakeside grounds.",
@@ -569,7 +597,7 @@ Catalog.PROPERTIES = {
 	{
 		id = "5cdf19a0", name = "Peacock Bay Houseboat", area = "Peacock Bay", tier = "luxury", cat = "mansions",
 		kind_label = "FLOATING HOME", price = 350000, tile = 14, has_yard = false,
-		specs = "Double-Deck Vessel · Private Harbor Slip",
+		specs = "2 Shore Bays · Double-Deck Floating Vessel",
 		buy_how = "Set GPS -> Buy at Homestead For Sale Sign (F)",
 		stats = { 88, 72, 92, 80 }, x = -792.9, y = -2003.2, z = 1.43,
 		desc = "Live directly on the water aboard a custom twin-deck floating residence in Peacock Bay.",
@@ -577,7 +605,7 @@ Catalog.PROPERTIES = {
 	{
 		id = "b577b050", name = "Leaf Links Mansion", area = "Leaf Links Island", tier = "luxury", cat = "mansions",
 		kind_label = "PALM ESTATE", price = 475000, tile = 4, has_yard = true,
-		specs = "Porte-Cochere · Private Estate Compound Eligible",
+		specs = "5 Parking Bays · Estate Compound Eligible",
 		buy_how = "Set GPS -> Buy at Homestead For Sale Sign (F)",
 		stats = { 92, 90, 94, 90 }, x = 538.8, y = 2288.1, z = 3.35,
 		desc = "Grand Mediterranean estate framed by royal palms on exclusive Leaf Links Island.",
@@ -585,7 +613,7 @@ Catalog.PROPERTIES = {
 	{
 		id = "7dbeff7e", name = "Capri Mansion", area = "Capri", tier = "luxury", cat = "mansions",
 		kind_label = "MODERN VILLA", price = 650000, tile = 2, has_yard = true,
-		specs = "Architectural Glass · Estate Compound Eligible",
+		specs = "3 Parking Bays · Estate Compound Eligible",
 		buy_how = "Set GPS -> Buy at Homestead For Sale Sign (F)",
 		stats = { 95, 92, 88, 92 }, x = -6671.8, y = -273.9, z = 3.41,
 		desc = "Ultra-modern multi-level glass mansion perched on Capri's prestigious western coast.",
@@ -593,7 +621,7 @@ Catalog.PROPERTIES = {
 	{
 		id = "7778f46e", name = "Vespucci Mansion", area = "Star / Vespucci", tier = "luxury", cat = "mansions",
 		kind_label = "POOL MANSION", price = 850000, tile = 13, has_yard = true,
-		specs = "Pool Deck · Yacht Mooring · Estate Compound Eligible",
+		specs = "4 Parking Bays · 1 Boat Mooring · Pool Deck",
 		buy_how = "Set GPS -> Buy at Homestead For Sale Sign (F)",
 		stats = { 97, 94, 96, 94 }, x = 512.8, y = 1223.4, z = 1.29,
 		desc = "Resort-grade bayfront mansion with infinity pool lounge and private yacht mooring.",
@@ -601,7 +629,7 @@ Catalog.PROPERTIES = {
 	{
 		id = "d320f240", name = "Star Island Mansion", area = "Star Island", tier = "luxury", cat = "mansions",
 		kind_label = "FLAGSHIP ESTATE", price = 1000000, tile = 3, has_yard = true,
-		specs = "5 Rooms · Resort Pool · 2 Yacht Moorings · Compound Ready",
+		specs = "7 Parking Bays · 2 Boat Moorings · 5 Rooms · Pool",
 		buy_how = "Set GPS -> Buy at Homestead For Sale Sign (F)",
 		stats = { 100, 100, 100, 98 }, x = 635.0, y = 410.7, z = 4.56,
 		desc = "Vice City's crown jewel - monumental Star Island estate with pool terrace and dual yacht berths.",
@@ -833,11 +861,12 @@ Catalog.SHOWROOMS = {
 		seller = { x = -1646.50, y = -1774.50, z = 4.47, h = 5.65 },
 		preview = { x = -1641.50, y = -1768.00, z = 4.47, h = 2.35 },
 		deliver = { x = -1638.50, y = -1774.50, z = 4.47, h = 2.35 },
-		prompt = "Speak with Rico (Muscle & Street Cars)",
-		greeting = "Yo, welcome to Sunrise Street Autos in Salton! Honest muscle and street coupes - no Pegassi Plaza markup.",
+		prompt = "Speak with Rico (Muscle, Street & RVs)",
+		greeting = "Yo, welcome to Sunrise Street Autos in Salton! Honest muscle, street coupes, and road-ready RV campers - no Pegassi Plaza markup.",
 		tabs = {
 			{ id = "muscle", label = "MUSCLE & SPORTS" },
 			{ id = "coupes", label = "STREET COUPES" },
+			{ id = "rvs", label = "RVS & CAMPERS" },
 			{ id = "storage", label = "MY GARAGES" },
 		},
 	},

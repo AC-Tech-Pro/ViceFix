@@ -8,6 +8,7 @@
 --   4. Property / Storage Purchase: architectural crane sweep leaving player physically at the doorstep/pier
 
 local Cinematics = {}
+local G = require("leonida_ui")
 
 local NO_ENTITY = string.rep("\0", 16)
 local CAMERA_TYPE = vise.joaat("DEFAULT_SCRIPTED_CAMERA")
@@ -97,6 +98,7 @@ function Cinematics.stop()
 	local c = active
 	if c == nil then return end
 	active = nil
+	G.ui_release("cinematic")
 	destroy_cam(c.cam, 550)
 	ncall("STREAMING::CLEAR_FOCUS", "->")
 	ncall("STREAMING::CLEAR_HD_AREA", "->")
@@ -113,6 +115,7 @@ local function create_hero_cam(cx: number, cy: number, cz: number, tx: number, t
 	local cam = ncall("CAMERA::CREATE_CAMERA_WITH_PARAMS", "u32,v3,v3,f32,b,i32->i32",
 		CAMERA_TYPE, cx, cy, cz, pitch, 0.0, yaw, fov, true, ROT_ZYX)
 	if type(cam) == "number" and cam ~= 0 then
+		G.ui_acquire("cinematic", "cinematic")
 		ncall("CAMERA::SET_CAM_ACTIVE", "i32,b->", cam, true)
 		ncall("CAMERA::RENDER_SCRIPT_CAMS", "b,b,i32,b,b,i32->", true, true, 450, true, false, 0)
 		return cam
@@ -210,8 +213,8 @@ function Cinematics.play_pet_adoption(pet_ped: string, is_domestic: boolean, on_
 	ncall("TASK::TASK_LOOK_AT_ENTITY", "h,h,i32,b,i32,u64->", player, pet_ped, 4000, false, 2, 0)
 
 	local pmod = tostring(ncall("ENTITY::GET_ENTITY_MODEL", "h->u64", player) or "")
-	local dict = if string.upper(pmod) == LUCIA_HASH then PAT_DICT_LUCIA else PAT_DICT_JASON
-	if string.upper(pmod) == JASON_HASH then dict = PAT_DICT_JASON end
+	local dict = if string.upper(pmod) == string.upper(LUCIA_HASH) then PAT_DICT_LUCIA else PAT_DICT_JASON
+	if string.upper(pmod) == string.upper(JASON_HASH) then dict = PAT_DICT_JASON end
 	ncall("STREAMING::REQUEST_ANIM_DICT", "u32->", dict)
 
 	local mx, my = (px + ax) * 0.5, (py + ay) * 0.5

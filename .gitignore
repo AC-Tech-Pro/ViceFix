@@ -13,7 +13,7 @@ out/
 *.dll
 *.asi
 *.exe
-src/plugins/classic_mode_vise/target/
+src/plugins/*/target/
 
 # Local runner / game / user save state
 .data/

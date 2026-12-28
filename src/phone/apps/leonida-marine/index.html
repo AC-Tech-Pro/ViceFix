@@ -1,0 +1,455 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Marine</title>
+<style>
+  /* Leonida Marine — Exact 1:1 Sunshine Native iFruit Phone Grammar (Boats, PWCs & Superyachts) */
+  :root {
+    --bg: #E8E6E2; --card: #F8F7F4; --line: #D3D0CA; --ink: #1A1922; --muted: #6C6973;
+    --navy: #1E1B3A; --sun: #FFB627; --orange: #F47B20; --pink: #E0457B; --teal: #22BFA0;
+    --focus: #F47B20; --radius: 14px;
+    --font: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+    color-scheme: light;
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body { margin: 0; height: auto; min-height: 100%; background: var(--bg); color: var(--ink);
+    font: 400 15px/1.3 var(--font); -webkit-font-smoothing: antialiased; overflow-x: hidden; overflow-y: visible;
+    scrollbar-width: none; user-select: none; }
+  html::-webkit-scrollbar { display: none; }
+  body {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' fill='none' stroke='%23000' stroke-opacity='.035' stroke-width='2'%3E%3Ccircle cx='28' cy='30' r='9'/%3E%3Cpath d='M28 14v-6M28 52v-6M12 30H6M50 30h-6M17 19l-4-4M43 45l-4-4M17 41l-4 4M43 15l-4 4'/%3E%3Cpath d='M86 112V80M86 80c-8-8-20-6-24-2M86 80c8-8 20-6 24-2M86 80c-4-10-14-14-20-12M86 80c4-10 14-14 20-12'/%3E%3C/svg%3E");
+  }
+  [hidden] { display: none !important; }
+  html { scroll-padding-top: 76px; scroll-padding-bottom: 14px; }
+  button, [tabindex] { scroll-margin-top: 76px; scroll-margin-bottom: 14px; }
+  button { all: unset; box-sizing: border-box; cursor: pointer; display: block; width: 100%; }
+  svg.i { width: 22px; height: 22px; display: block; fill: currentColor; flex: none; }
+
+  .bar { position: sticky; top: 0; z-index: 5; background: var(--navy); color: #fff; }
+  .bar-in { height: 54px; display: flex; align-items: center; gap: 10px; padding: 0 14px; }
+  .bar .logo { width: 30px; height: 30px; flex: none; display: grid; place-items: center; }
+  .bar .word { flex: 1; min-width: 0; }
+  .bar .name { font-size: 20px; font-weight: 800; letter-spacing: -0.01em; line-height: 22px; }
+  .bar .sub { font-size: 10px; font-weight: 600; letter-spacing: 0.18em; text-transform: uppercase; opacity: .7; }
+  .bar .title { flex: 1; font-size: 18px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pill { background: linear-gradient(90deg, #120F2A, #3A2F7A); border: 1px solid rgba(255,255,255,.18);
+    border-radius: 99px; padding: 4px 12px; font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .stripe { height: 9px; background: linear-gradient(var(--sun) 0 3px, var(--orange) 3px 6px, var(--teal) 6px 9px); }
+
+  main { padding: 6px 12px 18px; }
+  .section { font-size: 17px; font-weight: 700; margin: 14px 4px 8px; display: flex; align-items: center; gap: 6px; }
+  .section .count { font-weight: 500; color: var(--muted); font-size: 14px; }
+  .stack { display: flex; flex-direction: column; gap: 8px; }
+
+  .row { position: relative; display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 10px 14px 10px 10px;
+    background: var(--card); border: 1.5px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+  .row .ic { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; flex: none;
+    background: #E3E1DC; color: var(--navy); }
+  .row .ic.sun { background: linear-gradient(160deg, var(--sun), var(--orange)); color: #fff; }
+  .row .ic.teal { background: var(--teal); color: #fff; }
+  .row .ic.navy { background: var(--navy); color: var(--sun); }
+  .row .ic.pink { background: var(--pink); color: #fff; }
+  .row .tx { flex: 1; min-width: 0; }
+  .row .t { font-size: 16px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .d { font-size: 13.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+  .row .chev { color: var(--muted); flex: none; }
+  .row .chev svg { width: 18px; height: 18px; }
+  .row.static { border-style: dashed; background: transparent; }
+
+  .chip { flex: none; font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 99px; color: #fff; background: var(--muted); }
+  .chip.owned { background: var(--teal); }
+  .chip.price { background: var(--navy); }
+
+  .pk-focus { outline: 3px solid var(--focus); outline-offset: 1px; }
+  .row.pk-focus, .listing.pk-focus, .btn.pk-focus { border-color: transparent; }
+
+  .listing { display: block; background: var(--card); border: 1.5px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+  .listing .pic { width: 100%; height: 134px; object-fit: cover; display: block; background: linear-gradient(150deg, #12314A, #1E1B3A); }
+  .banner { text-align: center; font-weight: 800; font-size: 14px; padding: 4px 0; color: #10302A; background: var(--teal); }
+  .banner.sale { background: var(--sun); color: #3A2400; }
+  .listing .body { padding: 11px 14px 13px; }
+  .listing .big { font-size: 18px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .listing .meta { font-size: 13.5px; color: var(--muted); margin-top: 2px; }
+  .price { font-size: 20px; font-weight: 800; color: var(--pink); font-variant-numeric: tabular-nums; margin-top: 4px; }
+
+  .hero-img { width: 100%; height: 174px; object-fit: cover; border-radius: var(--radius); display: block; background: linear-gradient(150deg, #12314A, #1E1B3A); }
+  .h1 { font-size: 23px; font-weight: 800; margin: 12px 4px 0; line-height: 1.15; }
+  .h1 + .d { margin: 2px 4px 0; color: var(--muted); font-size: 14px; }
+  .facts { margin-top: 12px; }
+  .facts .line { display: flex; gap: 10px; align-items: center; padding: 10px 4px; border-top: 1px solid var(--line); font-size: 14.5px; }
+  .facts .line:last-child { border-bottom: 1px solid var(--line); }
+  .facts .v { margin-left: auto; font-weight: 700; text-align: right; }
+  .fine { font-size: 12.5px; line-height: 17px; color: var(--muted); margin: 10px 4px 0; }
+  .gap { height: 12px; }
+
+  .btn { text-align: center; font-weight: 700; font-size: 15.5px; padding: 12px 14px; border-radius: 99px; background: var(--navy); color: #fff; }
+  .btn.ghost { background: transparent; color: var(--ink); border: 1.5px solid var(--line); }
+  .btn.danger { background: transparent; color: #C62D3A; border: 1.5px solid #E3B3B8; }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+  .closed { text-align: center; padding: 60px 20px; }
+  .closed .h1 { margin: 8px 0 0; }
+  .closed .d { color: var(--muted); margin-top: 6px; }
+
+  dialog.sheet { margin: auto 0 0; width: 100%; max-width: none; border: 0; padding: 18px 16px 16px;
+    border-radius: 20px 20px 0 0; background: var(--card); color: var(--ink); box-shadow: 0 -10px 30px rgba(0,0,0,.25); }
+  dialog.sheet::backdrop { background: rgba(15, 12, 35, .55); }
+  .sheet .k { font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--orange); }
+  .sheet .t { font-size: 20px; font-weight: 800; margin-top: 2px; }
+  .sheet .d { font-size: 14px; color: var(--muted); margin-top: 6px; }
+  .sheet .amount { font-size: 28px; font-weight: 800; margin-top: 10px; font-variant-numeric: tabular-nums; }
+  .sheet .bal { font-size: 13px; color: var(--muted); }
+  .sheet .pair { margin-top: 14px; }
+
+  .toast { position: fixed; left: 12px; right: 12px; bottom: 14px; z-index: 9; background: var(--navy); color: #fff;
+    border-radius: 14px; padding: 11px 14px; font-size: 14px; font-weight: 600; box-shadow: 0 8px 24px rgba(0,0,0,.3); }
+  .toast.bad { background: #8E1F2C; }
+  .about { text-align: center; font-size: 12px; color: var(--muted); margin-top: 18px; }
+</style>
+</head>
+<body>
+
+<header class="bar">
+  <div class="bar-in">
+    <span class="logo" data-svg="logo"></span>
+    <div class="word" id="bar-word"><div class="name">Marine</div><div class="sub">Boats · PWCs · Yachts</div></div>
+    <div class="title" id="bar-title" hidden></div>
+    <span class="pill" id="bank" hidden></span>
+  </div>
+  <div class="stripe"></div>
+</header>
+
+<main>
+  <section class="screen closed" id="s-closed" hidden>
+    <div class="h1">Offline</div>
+    <div class="d">Load into Leonida free roam to browse boatworks &amp; yacht brokers.</div>
+  </section>
+
+  <section class="screen" id="s-home" hidden>
+    <div class="section">Boatworks &amp; Yachts</div>
+    <div class="stack">
+      <button class="row" id="to-small"><span class="ic teal" data-svg="boat"></span>
+        <div class="tx"><div class="t">Jet Skis &amp; Small Craft</div><div class="d">Kayaks, airboats, PWCs &amp; RIBs</div></div>
+        <span class="chev" data-svg="chev"></span></button>
+      <button class="row" id="to-sport"><span class="ic sun" data-svg="boat"></span>
+        <div class="tx"><div class="t">Speedboats &amp; Sportfishers</div><div class="d">Offshore consoles, racers &amp; cabin cruisers</div></div>
+        <span class="chev" data-svg="chev"></span></button>
+      <button class="row" id="to-yachts"><span class="ic navy" data-svg="boat"></span>
+        <div class="tx"><div class="t">Cruisers &amp; Superyachts</div><div class="d">Day yachts, catamarans &amp; sleeper superyachts</div></div>
+        <span class="chev" data-svg="chev"></span></button>
+      <button class="row" id="to-dealers"><span class="ic" data-svg="pin"></span>
+        <div class="tx"><div class="t">Marina Brokers</div><div class="d" id="cap-d">Pin GPS to Vice Dock &amp; Key Lento Boatworks</div></div>
+        <span class="chev" data-svg="chev"></span></button>
+    </div>
+
+    <div class="section">My Vessels <span class="count" id="fleet-count"></span></div>
+    <div class="stack" id="fleet-box"></div>
+    <div class="row static" id="fleet-empty"><span class="ic" data-svg="boat"></span>
+      <div class="tx"><div class="t">No moored vessels yet</div><div class="d">Order a watercraft above or visit a marina broker.</div></div></div>
+
+    <div class="about">Leonida Marine · Vice Dock &amp; Key Lento</div>
+  </section>
+
+  <section class="screen" id="s-list" hidden>
+    <div class="gap"></div>
+    <div class="stack" id="list-box"></div>
+  </section>
+
+  <section class="screen" id="s-detail" hidden>
+    <div class="gap"></div>
+    <img class="hero-img" id="det-img" alt="">
+    <div class="h1" id="det-title"></div>
+    <div class="d" id="det-sub"></div>
+    <div class="facts" id="det-facts"></div>
+    <div class="fine" id="det-desc"></div>
+    <div class="gap"></div>
+    <div class="stack" id="det-actions"></div>
+  </section>
+</main>
+
+<dialog class="sheet" id="sheet">
+  <div class="k" id="sh-k"></div>
+  <div class="t" id="sh-t"></div>
+  <div class="d" id="sh-d"></div>
+  <div class="amount" id="sh-amount"></div>
+  <div class="bal" id="sh-bal"></div>
+  <div class="pair">
+    <button class="btn ghost" id="sh-no">Cancel</button>
+    <button class="btn" id="sh-yes">Confirm</button>
+  </div>
+</dialog>
+<div class="toast" id="toast" hidden></div>
+
+<script>
+  const SVG = {
+    logo: '<svg viewBox="0 0 32 32" class="i" style="width:100%;height:100%"><circle cx="16" cy="16" r="15" fill="#22BFA0"/><path d="M16 6h2l7 10.5h-7V18h-2zM14.3 10.5v6h-5.3zM6.5 19.5h19l-2.8 4.4a2 2 0 0 1-1.7.9h-10a2 2 0 0 1-1.7-.9z" fill="#fff"/></svg>',
+    boat: '<svg viewBox="0 0 24 24" class="i"><path d="M11 2.5h1.6l6.2 9.3H12.6v1.4H11zM9.6 6.4v5.4H5.3zM2.5 14.6h19l-2.6 4.2a2 2 0 0 1-1.7.9H6.8a2 2 0 0 1-1.7-.9zM3 21.2c1.5 0 2.2-.8 4.5-.8s3 .8 4.5.8 2.2-.8 4.5-.8 3 .8 4.5.8v1.3c-1.5 0-2.2-.8-4.5-.8s-3 .8-4.5.8-2.2-.8-4.5-.8-3 .8-4.5.8z"/></svg>',
+    pin: '<svg viewBox="0 0 24 24" class="i"><path d="M12 2a7 7 0 0 1 7 7c0 5.2-7 13-7 13S5 14.2 5 9a7 7 0 0 1 7-7zm0 4.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6z"/></svg>',
+    chev: '<svg viewBox="0 0 24 24" class="i"><path d="M8.6 4.6 10 3.2 18.8 12 10 20.8l-1.4-1.4 7.4-7.4z"/></svg>',
+  };
+  const svgEl = (n) => { const t = document.createElement('template'); t.innerHTML = SVG[n] || ''; return t.content.firstChild; };
+  const hydrate = (root) => { for (const el of root.querySelectorAll('[data-svg]')) if (!el.firstChild) el.appendChild(svgEl(el.dataset.svg)); };
+  hydrate(document);
+
+  const $ = (id) => document.getElementById(id);
+  const dollars = (n) => '$' + Number(n || 0).toLocaleString('en-US');
+  const show = (el, on) => { if (el.hidden === !!on) el.hidden = !on; };
+  const setText = (el, t) => { t = t == null ? '' : String(t); if (el.textContent !== t) el.textContent = t; };
+  const list = (x) => Array.isArray(x) ? x : (x && typeof x === 'object' ? Object.values(x) : []);
+
+  let last = null, lastSig = '', focused = null, sheetDone = null, catData = {}, detData = null;
+
+  function route() {
+    const h = (location.hash || '#home').slice(1);
+    const [name, id] = h.split('/');
+    return { name: name || 'home', id: id || '' };
+  }
+  function go(to) { location.hash = '#' + to; }
+
+  document.addEventListener('focusin', (e) => {
+    if (focused) focused.classList.remove('pk-focus');
+    focused = e.target;
+    if (focused && focused.classList) focused.classList.add('pk-focus');
+  });
+
+  function confirmSheet({ k, t, d, amount, yes, danger }) {
+    setText($('sh-k'), k); setText($('sh-t'), t); setText($('sh-d'), d);
+    setText($('sh-amount'), amount != null ? dollars(amount) : ''); show($('sh-amount'), amount != null);
+    const bal = last ? (last.bank || 0) : 0;
+    setText($('sh-bal'), amount != null ? (bal >= amount ? `BuckMe ${dollars(bal)} · after ${dollars(bal - amount)}` : `BuckMe ${dollars(bal)} · not enough`) : '');
+    setText($('sh-yes'), yes || 'Confirm');
+    $('sh-yes').style.background = danger ? '#C62D3A' : '';
+    return new Promise((resolve) => {
+      const btn = danger ? $('sh-no') : $('sh-yes');
+      sheetDone = (ok) => { sheetDone = null; btn.removeAttribute('autofocus'); $('sheet').close(); resolve(ok); };
+      btn.setAttribute('autofocus', '');
+      $('sheet').showModal();
+    });
+  }
+  $('sh-yes').addEventListener('click', () => sheetDone && sheetDone(true));
+  $('sh-no').addEventListener('click', () => sheetDone && sheetDone(false));
+  $('sheet').addEventListener('close', () => sheetDone && sheetDone(false));
+
+  let toastT = null;
+  function toast(text, bad) {
+    setText($('toast'), text); $('toast').classList.toggle('bad', !!bad); show($('toast'), true);
+    clearTimeout(toastT); toastT = setTimeout(() => show($('toast'), false), 3200);
+  }
+  async function call(fn, ...args) { return phone.call(fn, ...args); }
+
+  function unpackStatus(s) {
+    if (!s) return null;
+    if (s.packed) {
+      for (const k of ['fleet', 'showrooms']) {
+        const v = s[k];
+        if (typeof v === 'string') s[k] = JSON.parse(v);
+        else if (v && typeof v === 'object') s[k] = JSON.parse(list(v).join(''));
+      }
+    }
+    s.fleet = list(s.fleet); s.showrooms = list(s.showrooms);
+    return s;
+  }
+  function unpackPieces(p) {
+    if (typeof p === 'string') return JSON.parse(p);
+    if (p && typeof p === 'object') return JSON.parse(list(p).join(''));
+    return [];
+  }
+  function addFact(box, label, val) {
+    const l = document.createElement('div'); l.className = 'line';
+    l.append(label);
+    const v = document.createElement('span'); v.className = 'v'; v.textContent = val;
+    l.append(v); box.append(l);
+  }
+  function makeBtn(label, cls, fn) {
+    const b = document.createElement('button');
+    b.className = 'btn' + (cls ? ' ' + cls : '');
+    b.textContent = label;
+    b.addEventListener('click', fn);
+    return b;
+  }
+
+  async function loadCatalog(group) {
+    try {
+      const pieces = await call('marine.catalog', group);
+      catData[group] = list(unpackPieces(pieces));
+      render(true);
+    } catch (e) { toast(String(e), true); }
+  }
+  async function loadDetail(id) {
+    try {
+      const res = await call('marine.detail', id);
+      detData = res && res.packed ? unpackPieces(res.data) : res;
+      render(true);
+    } catch (e) { toast(String(e), true); }
+  }
+
+  const TITLES = { small: 'Jet Skis & Small Craft', sport: 'Speedboats & Sportfishers', yachts: 'Cruisers & Superyachts' };
+
+  function render(force) {
+    const s = last;
+    const r = route();
+    const sig = !s ? 'closed' : `${r.name}/${r.id}|${s.bank}|${s.fleet.length}|${detData ? detData.id : ''}`;
+    if (!force && sig === lastSig) return;
+    lastSig = sig;
+
+    for (const sc of document.querySelectorAll('.screen')) show(sc, false);
+    if (!s) { show($('bank'), false); show($('bar-word'), true); show($('bar-title'), false); show($('s-closed'), true); return; }
+
+    setText($('bank'), dollars(s.bank)); show($('bank'), true);
+    const isHome = r.name === 'home';
+    show($('bar-word'), isHome); show($('bar-title'), !isHome);
+
+    if (isHome) {
+      show($('s-home'), true);
+      const cap = s.cap || { u: 0, t: 0 };
+      setText($('cap-d'), `Marina capacity: ${cap.u} / ${cap.t} slips used`);
+      setText($('fleet-count'), s.fleet.length ? String(s.fleet.length) : '');
+      show($('fleet-empty'), s.fleet.length === 0);
+      const fb = $('fleet-box'); fb.textContent = '';
+      for (const f of s.fleet) {
+        const el = document.createElement('button'); el.className = 'row';
+        el.innerHTML = `<span class="ic teal" data-svg="boat"></span><div class="tx"><div class="t"></div><div class="d"></div></div><span class="chev" data-svg="chev"></span>`;
+        setText(el.querySelector('.t'), f.name);
+        setText(el.querySelector('.d'), `${f.fac_name} · ${f.slot_label}`);
+        el.addEventListener('click', () => go('owned/' + f.uid));
+        hydrate(el);
+        fb.append(el);
+      }
+      return;
+    }
+
+    if (TITLES[r.name]) {
+      show($('s-list'), true);
+      setText($('bar-title'), TITLES[r.name]);
+      const items = catData[r.name];
+      const box = $('list-box'); box.textContent = '';
+      if (!items) { loadCatalog(r.name); return; }
+      for (const v of items) {
+        const card = document.createElement('button'); card.className = 'listing';
+        card.innerHTML = `<img class="pic" src="pics/${v.atlas}_${v.tile}.jpg" alt="" onerror="this.style.display='none'"><div class="banner ${v.owned ? '' : 'sale'}">${v.owned ? 'Moored in Fleet' : v.class_label}</div><div class="body"><div class="big"></div><div class="meta"></div><div class="price"></div></div>`;
+        setText(card.querySelector('.big'), v.name);
+        const extra = v.cabin_sleep ? ' · Sleeper Berth' : '';
+        setText(card.querySelector('.meta'), `${v.maker} · ${v.len_ft} ft · ${v.top_str}${extra}`);
+        setText(card.querySelector('.price'), dollars(v.price));
+        card.addEventListener('click', () => { detData = null; go('veh/' + v.id); });
+        box.append(card);
+      }
+      return;
+    }
+
+    if (r.name === 'dealers') {
+      show($('s-list'), true);
+      setText($('bar-title'), 'Marina Brokers');
+      const box = $('list-box'); box.textContent = '';
+      for (const sr of s.showrooms) {
+        const el = document.createElement('button'); el.className = 'row';
+        el.innerHTML = `<span class="ic teal" data-svg="pin"></span><div class="tx"><div class="t"></div><div class="d"></div></div><span class="chip price">GPS</span>`;
+        setText(el.querySelector('.t'), sr.name);
+        setText(el.querySelector('.d'), sr.sub);
+        el.addEventListener('click', async () => {
+          try { last = unpackStatus(await call('marine.gps_coord', sr.x, sr.y)); toast(`GPS set to ${sr.name}.`); } catch (e) { toast(String(e), true); }
+        });
+        hydrate(el);
+        box.append(el);
+      }
+      return;
+    }
+
+    if (r.name === 'veh') {
+      show($('s-detail'), true);
+      if (!detData || detData.id !== r.id) { loadDetail(r.id); return; }
+      const v = detData;
+      setText($('bar-title'), v.name);
+      const img = $('det-img');
+      img.style.display = 'block';
+      img.onerror = () => { img.style.display = 'none'; };
+      img.src = `pics/${v.atlas}_${v.tile}.jpg`;
+      setText($('det-title'), v.name);
+      setText($('det-sub'), `${v.maker} · ${v.class_label}`);
+      const facts = $('det-facts'); facts.textContent = '';
+      addFact(facts, 'Price', dollars(v.price));
+      addFact(facts, 'Top speed', v.top_str);
+      addFact(facts, 'Hull length', `${v.len_ft} ft · ${v.seats} seats`);
+      if (v.cabin_sleep) addFact(facts, 'Overnight cabin', 'Cabin berth (sleep aboard)');
+      const free = list(v.free_slots);
+      addFact(facts, 'Marina slip', free.length ? `${free[0].fac_name} (${free[0].slot_label})` : 'No compatible free slip');
+      setText($('det-desc'), free.length ? v.desc : `${v.desc} ${v.hint || ''}`);
+      const acts = $('det-actions'); acts.textContent = '';
+      for (const sl of free) {
+        acts.append(makeBtn(`Moor at ${sl.fac_name} · ${dollars(v.price)}`, '', async () => {
+          const ok = await confirmSheet({ k: 'Leonida Marine', t: `Purchase ${v.name}?`, d: `Delivered to ${sl.fac_name} (${sl.slot_label}).`, amount: v.price, yes: 'Pay & Moor' });
+          if (!ok) return;
+          try {
+            last = unpackStatus(await call('marine.buy', v.id, sl.fac_id, sl.slot_idx));
+            catData = {};
+            toast(`Moored ${v.name} at ${sl.fac_name}. GPS set!`);
+            go('home');
+          } catch (e) { toast(String(e), true); }
+        }));
+      }
+      return;
+    }
+
+    if (r.name === 'owned') {
+      const f = s.fleet.find((x) => x.uid === r.id);
+      if (!f) { go('home'); return; }
+      show($('s-detail'), true);
+      setText($('bar-title'), f.name);
+      const img = $('det-img');
+      img.style.display = 'block';
+      img.onerror = () => { img.style.display = 'none'; };
+      img.src = `pics/${f.atlas}_${f.tile}.jpg`;
+      setText($('det-title'), f.name);
+      setText($('det-sub'), `${f.fac_name} · ${f.slot_label}`);
+      const facts = $('det-facts'); facts.textContent = '';
+      const refund = Math.round((f.paid || 0) * 0.6);
+      addFact(facts, 'Moored at', f.fac_name);
+      addFact(facts, 'Slip', f.slot_label);
+      if (f.cabin_sleep) addFact(facts, 'Overnight cabin', 'Anchor to sleep aboard');
+      addFact(facts, 'Resale value', dollars(refund));
+      setText($('det-desc'), 'Moored physically at its dock. Set GPS to head straight to the pier.');
+      const acts = $('det-actions'); acts.textContent = '';
+      acts.append(makeBtn('Set GPS to Vessel', '', async () => {
+        try { last = unpackStatus(await call('marine.gps_vehicle', f.uid)); toast(`GPS pinned to ${f.name}.`); } catch (e) { toast(String(e), true); }
+      }));
+      acts.append(makeBtn('Move to Another Slip', 'ghost', async () => {
+        try { last = unpackStatus(await call('marine.move', f.uid)); toast(`Moved ${f.name}.`); render(true); } catch (e) { toast(String(e), true); }
+      }));
+      acts.append(makeBtn(`Sell Vessel · +${dollars(refund)}`, 'danger', async () => {
+        const ok = await confirmSheet({ k: 'Sell Vessel', t: `Sell ${f.name}?`, d: `Credits ${dollars(refund)} back to BuckMe Checking.`, yes: 'Sell', danger: true });
+        if (!ok) return;
+        try { last = unpackStatus(await call('marine.sell', f.uid)); catData = {}; toast(`Sold ${f.name} for ${dollars(refund)}.`); go('home'); } catch (e) { toast(String(e), true); }
+      }));
+    }
+  }
+
+  $('to-small').addEventListener('click', () => go('small'));
+  $('to-sport').addEventListener('click', () => go('sport'));
+  $('to-yachts').addEventListener('click', () => go('yachts'));
+  $('to-dealers').addEventListener('click', () => go('dealers'));
+  window.addEventListener('hashchange', () => { scrollTo(0, 0); render(true); });
+
+  const STICK_PX_S = 700;
+  let stickWant = 0, stickNow = 0, stickAt = 0, stickRaf = 0, stickLast = 0;
+  function stickFrame(t) {
+    const dt = Math.min(0.05, (t - (stickLast || t)) / 1000);
+    stickLast = t;
+    if (performance.now() - stickAt > 300) stickWant = 0;
+    stickNow += (stickWant - stickNow) * Math.min(1, dt * 12);
+    if (Math.abs(stickNow) < 0.01 && stickWant === 0) { stickNow = 0; stickRaf = 0; stickLast = 0; return; }
+    scrollBy(0, stickNow * STICK_PX_S * dt);
+    stickRaf = requestAnimationFrame(stickFrame);
+  }
+  phone.on('leonida.stick', (v) => {
+    if (typeof v !== 'number') return;
+    stickWant = Math.max(-1, Math.min(1, v)); stickAt = performance.now();
+    if (!stickRaf) stickRaf = requestAnimationFrame(stickFrame);
+  });
+
+  const poll = () => call('marine.status').then((s) => { last = unpackStatus(s); render(false); }, () => { last = null; render(false); });
+  setInterval(poll, 1800);
+  poll();
+</script>
+</body>
+</html>

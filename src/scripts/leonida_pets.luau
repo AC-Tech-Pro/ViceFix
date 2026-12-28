@@ -357,9 +357,18 @@ export type OwnedPet = {
 	home_prop_id: string,
 	hunger: number,
 	bond: number,
+	custom_name: string?,
+	coat_idx: number?,
+	starve_s: number?,
 }
 
-local cfg = { hunger_enabled = true, combat_enabled = true }
+local PET_NAMES: { string } = {
+	"Biscuit", "Rex", "Luna", "Chico", "Mango", "Shadow", "Ace", "Coco",
+	"Bella", "Zeus", "Rocco", "Cleo", "Duke", "Maya", "Diesel", "Sunny",
+	"Nova", "Spike", "Bear", "Lola", "Max", "Nala", "Bruno", "Ziggy",
+}
+
+local cfg = { hunger_enabled = true, combat_enabled = true, ride_in_vehicles = true }
 local owned_pets: { OwnedPet } = {}
 local built_enclosures: { [string]: boolean } = {}
 local food_kibble = 5
@@ -367,11 +376,20 @@ local food_meat = 3
 local active_pet_uid: string? = nil
 local pet_seq = 1
 
+local function pet_display_name(rec: OwnedPet, sp: PetSpec): string
+	if type(rec.custom_name) == "string" and rec.custom_name ~= "" then
+		return rec.custom_name
+	end
+	return sp.name
+end
+
 local function load_state()
 	local he = vise.storage.get("hunger_enabled")
 	if type(he) == "boolean" then cfg.hunger_enabled = he end
 	local ce = vise.storage.get("combat_enabled")
 	if type(ce) == "boolean" then cfg.combat_enabled = ce end
+	local rv = vise.storage.get("ride_in_vehicles")
+	if type(rv) == "boolean" then cfg.ride_in_vehicles = rv end
 	local fk = vise.storage.get("food_kibble")
 	if type(fk) == "number" then food_kibble = math.max(0, math.floor(fk)) end
 	local fm = vise.storage.get("food_meat")
@@ -392,6 +410,9 @@ local function load_state()
 					home_prop_id = tostring(rec.home_prop_id or "d320f240"),
 					hunger = math.clamp(tonumber(rec.hunger) or 100, 0, 100),
 					bond = math.clamp(tonumber(rec.bond) or 15, 0, 100),
+					custom_name = if type(rec.custom_name) == "string" and rec.custom_name ~= "" then rec.custom_name else nil,
+					coat_idx = if type(rec.coat_idx) == "number" then math.floor(rec.coat_idx) else nil,
+					starve_s = if type(rec.starve_s) == "number" then math.max(0, rec.starve_s) else 0,
 				})
 				pet_seq += 1
 			end
@@ -401,12 +422,14 @@ local function load_state()
 	if type(ap) == "string" and ap ~= "" then active_pet_uid = ap end
 	vise.storage.set("hunger_enabled", cfg.hunger_enabled)
 	vise.storage.set("combat_enabled", cfg.combat_enabled)
+	vise.storage.set("ride_in_vehicles", cfg.ride_in_vehicles)
 end
 load_state()
 
 local function save_state()
 	pcall(vise.storage.set, "hunger_enabled", cfg.hunger_enabled)
 	pcall(vise.storage.set, "combat_enabled", cfg.combat_enabled)
+	pcall(vise.storage.set, "ride_in_vehicles", cfg.ride_in_vehicles)
 	pcall(vise.storage.set, "food_kibble", food_kibble)
 	pcall(vise.storage.set, "food_meat", food_meat)
 	pcall(vise.storage.set, "enclosures", built_enclosures)
@@ -416,6 +439,16 @@ local function save_state()
 		pets = owned_pets, enclosures = built_enclosures,
 		kibble = food_kibble, meat = food_meat, active_uid = active_pet_uid,
 	})
+end
+
+local function remove_owned_pet_by_uid(uid: string)
+	for i = #owned_pets, 1, -1 do
+		if owned_pets[i].uid == uid then
+			table.remove(owned_pets, i)
+		end
+	end
+	if active_pet_uid == uid then active_pet_uid = nil end
+	save_state()
 end
 
 local function prop_by_id(pid: string): Catalog.PropertySpec?
@@ -449,8 +482,25 @@ local pet_mode = "follow" -- "follow" | "stay" | "guard"
 local pet_spawn_job: { rec: OwnedPet, spec: PetSpec, waited: number, phase: string, x: number, y: number, z: number }? = nil
 local rel_initialized = false
 local hunger_warned = false
+local hunger_crit_warned = false
+local pet_fleeing = false
+local pet_flee_start_x, pet_flee_start_y = 0.0, 0.0
+local pet_flee_t = 0.0
+local pet_trapped_starving = false
+local pet_riding_veh: string? = nil
+local stray_focus_ent: string? = nil
+local stray_focus_spec: PetSpec? = nil
+local stray_scan_t = 0.0
 local ai_t = 0.0
 local respawn_cd = 1.5
+
+-- Reverse hash lookup for adopting wild/stray domestic dogs & cats on the street!
+local DOMESTIC_MODEL_TO_SPEC: { [string]: PetSpec } = {}
+for _, pt in ipairs(PET_CATALOG) do
+	if NATIVE_PETTABLE_IDS[pt.id] then
+		DOMESTIC_MODEL_TO_SPEC[string.upper(pt.model)] = pt
+	end
+end
 
 -- Forward declarations for Focus actions
 local open_pet_care: () -> ()
@@ -488,7 +538,7 @@ local function configure_loyal_pet(h: string, spec: PetSpec, in_group: boolean)
 	ncall("ENTITY::SET_ENTITY_ALPHA", "h,i32,b->", h, 255, false)
 	ncall("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", h, true, true)
 	ncall("ENTITY::SET_ENTITY_MAX_HEALTH", "h,i32->", h, spec.hp)
-	ncall("ENTITY::SET_ENTITY_HEALTH", "h,i32,i32->", h, spec.hp, 0)
+	ncall("ENTITY::SET_ENTITY_HEALTH", "h,i32,h,b,b->", h, spec.hp, NO_ENTITY, false, false)
 	ncall("FLOCK::_ALLOW_ANIMAL_WILD_BEHAVIOUR", "h,i32->", h, 0)
 	if exists(player) then
 		ncall("PED::SET_PED_OWNS_ANIMAL", "h,h,i32->", player, h, 0)
@@ -537,7 +587,6 @@ local function do_pet_praise(rec: OwnedPet, sp: PetSpec, handle: string?)
 	rec.bond = math.min(100, rec.bond + 8)
 	save_state()
 	if exists(handle) then Talk.face_player(handle) end
-	hint(sp.name, string.format("%s loves the attention! (Bond: %d%%)", sp.name, math.floor(rec.bond)), 4)
 	play_snd("select")
 end
 
@@ -552,10 +601,20 @@ local function do_pet_feed(rec: OwnedPet, sp: PetSpec, handle: string?): boolean
 	if sp.food_kind == "meat" then food_meat -= 1 else food_kibble -= 1 end
 	rec.hunger = 100
 	rec.bond = math.min(100, rec.bond + 5)
+	rec.starve_s = 0
 	hunger_warned = false
-	if exists(handle) then ncall("ENTITY::SET_ENTITY_HEALTH", "h,i32,i32->", handle, sp.hp, 0) end
+	hunger_crit_warned = false
+	if exists(handle) then
+		if pet_fleeing or pet_trapped_starving then
+			pet_fleeing = false
+			pet_trapped_starving = false
+			pet_flee_t = 0
+			configure_loyal_pet(handle :: string, sp, true)
+		end
+		Talk.face_player(handle)
+		ncall("ENTITY::SET_ENTITY_HEALTH", "h,i32,h,b,b->", handle, sp.hp, NO_ENTITY, false, false)
+	end
 	save_state()
-	hint("Fed " .. sp.name, string.format("Hunger 100%% & full health restored (Bond %d%%).", math.floor(rec.bond)), 4)
 	play_snd("select")
 	return true
 end
@@ -597,7 +656,6 @@ local function register_active_pet_focus(rec: OwnedPet, sp: PetSpec, h: string)
 								if exists(pl) then command_follow(h, pl) end
 							end
 						end
-						hint(sp.name, "Behavior switched to " .. string.upper(pet_mode) .. ".", 4)
 						play_snd("select")
 					end,
 				},
@@ -1178,25 +1236,25 @@ local function build_pet_care_rows(): { UiRow }
 
 	local rows: { UiRow } = {
 		{
-			label = "Pet & Praise " .. sp.name,
+			label = "Pet & Praise " .. pet_display_name(rec, sp),
 			sub = string.format("Bond: %d%%", math.floor(rec.bond)),
 			right = "+BOND", right_col = G.GTA.mint,
 			desc = "Spend a moment praising your companion to strengthen loyalty.",
 			action = function()
 				do_pet_praise(rec, sp, pet_handle)
-				toast_msg = sp.name .. " loves the attention! (Bond: " .. tostring(math.floor(rec.bond)) .. "%)"
+				toast_msg = pet_display_name(rec, sp) .. " loves the attention! (Bond: " .. tostring(math.floor(rec.bond)) .. "%)"
 				toast_ttl = 4.0
 			end,
 		},
 		{
 			label = "Feed " .. food_name .. " (" .. tostring(food_have) .. " left)",
-			sub = string.format("Hunger: %d%%", math.floor(rec.hunger)),
+			sub = string.format("Hunger: %d%%  (Starving pets flee or die if unfed!)", math.floor(rec.hunger)),
 			right = if food_have > 0 then "FEED" else "EMPTY",
 			right_col = if food_have > 0 then G.GTA.amber else G.GTA.red,
-			desc = "Restores 100% hunger, heals combat injuries, and builds Bond.",
+			desc = "Restores 100% hunger, heals injuries, and prevents starvation escape or death.",
 			action = function()
 				if do_pet_feed(rec, sp, pet_handle) then
-					toast_msg = "Fed " .. sp.name .. "! Full hunger & health restored."
+					toast_msg = "Fed " .. pet_display_name(rec, sp) .. "! Full hunger & health restored."
 					toast_ttl = 4.5
 				else
 					toast_msg = "Out of " .. food_name .. "!"
@@ -1219,8 +1277,70 @@ local function build_pet_care_rows(): { UiRow }
 						if exists(p) then command_follow(pet_handle :: string, p) end
 					end
 				end
-				toast_msg = sp.name .. " mode: " .. string.upper(pet_mode)
+				toast_msg = pet_display_name(rec, sp) .. " mode: " .. string.upper(pet_mode)
 				toast_ttl = 3.5; play_snd("select")
+			end,
+		},
+		{
+			label = "Trick: Sit & Rest",
+			sub = "Commands companion to hold position calmly at your feet",
+			right = "SIT", right_col = G.GTA.teal,
+			desc = "Sets your companion to stay calmly seated beside you and strengthens Bond.",
+			action = function()
+				pet_mode = "stay"
+				if exists(pet_handle) then
+					ncall("TASK::CLEAR_PED_TASKS", "h->", pet_handle)
+					Talk.face_player(pet_handle)
+				end
+				rec.bond = math.min(100, rec.bond + 3)
+				save_state()
+				toast_msg = pet_display_name(rec, sp) .. " sits obediently."
+				toast_ttl = 3.2; play_snd("select")
+			end,
+		},
+		{
+			label = "Vehicle Ride-Along: " .. (if cfg.ride_in_vehicles then "ON" else "OFF"),
+			sub = "Small & medium pets hop into passenger seats when you drive",
+			right = if cfg.ride_in_vehicles then "ON" else "OFF",
+			right_col = if cfg.ride_in_vehicles then G.GTA.mint else G.GTA.off,
+			desc = "Automatically boards your car, SUV, truck, or RV passenger seat when you enter a vehicle.",
+			action = function()
+				cfg.ride_in_vehicles = not cfg.ride_in_vehicles
+				save_state()
+				toast_msg = "Vehicle Ride-Along: " .. (if cfg.ride_in_vehicles then "Enabled" else "Disabled")
+				toast_ttl = 3.2; play_snd("select")
+			end,
+		},
+		{
+			label = "Rename: " .. pet_display_name(rec, sp),
+			sub = "Cycle curated Leonida pet names",
+			right = "RENAME", right_col = G.GTA.amber,
+			desc = "Give your companion a custom name shown on Focus prompts, map blip, and menus.",
+			action = function()
+				local cur_i = 0
+				for i, nm in ipairs(PET_NAMES) do
+					if nm == rec.custom_name then cur_i = i; break end
+				end
+				rec.custom_name = PET_NAMES[(cur_i % #PET_NAMES) + 1]
+				save_state()
+				toast_msg = "Renamed companion to " .. tostring(rec.custom_name)
+				toast_ttl = 3.2; play_snd("select")
+			end,
+		},
+		{
+			label = "Cycle Coat / Appearance",
+			sub = "Switch coat & fur variation preset live",
+			right = "COAT", right_col = G.GTA.pink,
+			desc = "Cycles GTA VI's built-in animal coat & collar variation presets for this companion.",
+			action = function()
+				local next_c = ((rec.coat_idx or 0) + 1) % 6
+				rec.coat_idx = next_c
+				if exists(pet_handle) then
+					ncall("PED::_SET_PRESET_OUTFIT_FOR_PED", "h,u32->b", pet_handle, next_c)
+				end
+				save_state()
+				toast_msg = "Updated " .. pet_display_name(rec, sp) .. "'s coat preset."
+				toast_ttl = 3.0; play_snd("select")
 			end,
 		},
 	}
@@ -1269,6 +1389,8 @@ local hover_row_idx = -1
 local hover_tab_idx = -1
 
 local function open_shop(sh: PetShopDef, start_tab: number?)
+	if menu_mode ~= "" or Cinematics.is_active() or G.is_other_ui_active("leonida_pets") then return end
+	if not G.ui_acquire("leonida_pets", "menu") then return end
 	cur_shop = sh
 	menu_mode = "shop"
 	tab_idx = start_tab or 1
@@ -1289,6 +1411,8 @@ local function open_shop(sh: PetShopDef, start_tab: number?)
 end
 
 open_pet_care = function()
+	if menu_mode ~= "" or Cinematics.is_active() or G.is_other_ui_active("leonida_pets") then return end
+	if not G.ui_acquire("leonida_pets", "menu") then return end
 	menu_mode = "pet_care"
 	sel_idx, scroll_idx = 1, 1
 	hover_row_idx, hover_tab_idx = -1, -1
@@ -1329,6 +1453,7 @@ local function register_pet_shop_focus(s: PetShopDef, ped: string)
 						local active_rec = find_pet_rec(active_pet_uid)
 						local active_sp = if active_rec then PET_BY_ID[active_rec.spec_id] else nil
 						local story = Dialogue.next_story(s.id, {
+							protagonist = Talk.get_protagonist(),
 							hour = ch, raining = rain,
 							owned_pets = #owned_pets,
 							active_pet_name = if active_sp then active_sp.name else nil,
@@ -1571,6 +1696,35 @@ vise.events.on("leonida:build_enclosure_remote", function(p: any)
 	end
 end)
 
+-- Decay pet hunger when player sleeps so neglected pets realistically get hungry/starve!
+vise.events.on("leonida:slept", function(p: any)
+	if not cfg.hunger_enabled then return end
+	local hrs = if type(p) == "table" and type(p.hours) == "number" then p.hours else 8
+	local drop = math.max(1, hrs) * 4.5
+	local lost_names: { string } = {}
+	for i = #owned_pets, 1, -1 do
+		local rec = owned_pets[i]
+		local sp = PET_BY_ID[rec.spec_id]
+		rec.hunger = math.max(0, rec.hunger - drop)
+		if rec.hunger <= 0 then
+			rec.starve_s = (rec.starve_s or 0) + hrs * 18.0
+			-- If a home pet is left completely unfed for > 16h of sleep, trapped enclosed animals die & free pets run away!
+			if rec.uid ~= active_pet_uid and (rec.starve_s or 0) >= 180.0 then
+				if sp ~= nil then
+					local nm = pet_display_name(rec, sp)
+					local reason = if sp.enclosure_req ~= nil then (nm .. " starved in its enclosure") else (nm .. " ran away looking for food")
+					table.insert(lost_names, reason)
+				end
+				table.remove(owned_pets, i)
+			end
+		end
+	end
+	save_state()
+	if #lost_names > 0 then
+		hint("Unfed Companion Lost", table.concat(lost_names, "; ") .. ".", 8)
+	end
+end)
+
 vise.events.on("leonida:request_pets", function()
 	pcall(vise.events.emit, "leonida:pets_state", {
 		pets = owned_pets, enclosures = built_enclosures,
@@ -1666,54 +1820,175 @@ vise.on_tick(function(dt: number)
 		if ex and ncall("ENTITY::IS_ENTITY_DEAD", "h,b->b", pet_handle, false) == true then
 			local rec = find_pet_rec(active_pet_uid)
 			local sp = if rec then PET_BY_ID[rec.spec_id] else nil
+			local was_starving = (rec ~= nil and cfg.hunger_enabled and rec.hunger <= 0.1)
 			Focus.unregister("active_pet")
 			clear_pet_blip()
 			pet_handle = nil
-			active_pet_uid = nil
-			save_state()
-			if sp ~= nil then
-				hint(sp.name .. " Returned Home", sp.name .. " was injured and retreated safely to your residence.", 6)
+			pet_fleeing = false
+			pet_trapped_starving = false
+			pet_riding_veh = nil
+			if was_starving and rec ~= nil then
+				local nm = if sp then pet_display_name(rec, sp) else "Your pet"
+				remove_owned_pet_by_uid(rec.uid)
+				hint(nm .. " Died of Starvation", nm .. " was left unfed too long and did not survive.", 8)
+			else
+				active_pet_uid = nil
+				save_state()
+				if sp ~= nil and rec ~= nil then
+					local nm = pet_display_name(rec, sp)
+					hint(nm .. " Returned Home", nm .. " was injured and retreated safely to your residence.", 6)
+				end
 			end
 		elseif not ex then
+			local rec = find_pet_rec(active_pet_uid)
+			local sp = if rec then PET_BY_ID[rec.spec_id] else nil
 			Focus.unregister("active_pet")
 			clear_pet_blip()
 			pet_handle = nil
-			respawn_cd = 1.8
+			pet_riding_veh = nil
+			if pet_fleeing and rec ~= nil then
+				local nm = if sp then pet_display_name(rec, sp) else "Your pet"
+				pet_fleeing = false
+				pet_trapped_starving = false
+				remove_owned_pet_by_uid(rec.uid)
+				hint(nm .. " Ran Away!", nm .. " escaped into Leonida after being left unfed.", 8)
+			else
+				respawn_cd = 1.8
+			end
 		elseif px and py and pz then
 			local rec = find_pet_rec(active_pet_uid)
 			local sp = if rec then PET_BY_ID[rec.spec_id] else nil
 			if rec ~= nil and sp ~= nil then
+				local nm = pet_display_name(rec, sp)
+				-- Passive hunger decay across active + home pets
 				if cfg.hunger_enabled then
-					rec.hunger = math.max(0, rec.hunger - step * 0.020)
+					rec.hunger = math.max(0, rec.hunger - step * 0.025)
+					for _, other in ipairs(owned_pets) do
+						if other.uid ~= rec.uid then
+							other.hunger = math.max(0, other.hunger - step * 0.010)
+						end
+					end
 					if rec.hunger < 25 and not hunger_warned then
 						hunger_warned = true
-						hint(sp.name .. " is Hungry", "Focus on " .. sp.name .. " (LT / Right-Click) to feed!", 6)
+						hint(nm .. " is Hungry", "Focus on " .. nm .. " (LT / Right-Click) to feed before it starves!", 6)
+					elseif rec.hunger < 8 and not hunger_crit_warned then
+						hunger_crit_warned = true
+						hint(nm .. " is Starving!", "Feed " .. nm .. " immediately or it will flee or die!", 7)
+					end
+
+					-- STARVATION CONSEQUENCE: Flee if physically free to escape, or die if trapped!
+					if rec.hunger <= 0 then
+						local ax, ay, az = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", pet_handle, true)
+						local int_id = ncall("INTERIOR::GET_INTERIOR_FROM_ENTITY", "h->i32", pet_handle) or 0
+						local trapped_now = (type(int_id) == "number" and int_id ~= 0)
+
+						if not pet_fleeing and not pet_trapped_starving then
+							if trapped_now then
+								pet_trapped_starving = true
+								hint(nm .. " is Trapped & Starving!", nm .. " cannot escape and is losing health fast!", 7)
+							else
+								-- Untether & make animal actively try to run away from player!
+								pet_fleeing = true
+								pet_flee_t = 0.0
+								pet_flee_start_x, pet_flee_start_y = ax or px, ay or py
+								ncall("PED::REMOVE_PED_FROM_GROUP", "h->", pet_handle)
+								ncall("PED::SET_PED_CONFIG_FLAG", "h,i32,b->", pet_handle, 222, false)
+								ncall("FLOCK::_ALLOW_ANIMAL_WILD_BEHAVIOUR", "h,i32->", pet_handle, 1)
+								ncall("TASK::TASK_FLEE_PED", "h,h,i32,u64->", pet_handle, player, 0, 0)
+								hint(nm .. " is Running Away!", "Left unfed too long! Catch up and feed " .. nm .. " before it escapes!", 8)
+							end
+						elseif pet_fleeing and ax and ay then
+							pet_flee_t += step
+							local d_from_player = dist2d(px, py, ax, ay)
+							local moved_d = dist2d(pet_flee_start_x, pet_flee_start_y, ax, ay)
+							if d_from_player >= 85.0 then
+								-- Permanently escaped into Leonida!
+								Focus.unregister("active_pet")
+								clear_pet_blip()
+								ncall("ENTITY::SET_ENTITY_AS_NO_LONGER_NEEDED", "buf->", buffer.fromstring(pet_handle :: string))
+								pet_handle = nil
+								pet_fleeing = false
+								remove_owned_pet_by_uid(rec.uid)
+								hint(nm .. " Escaped!", nm .. " ran away into Leonida because it was never fed.", 8)
+							elseif pet_flee_t > 18.0 and moved_d < 4.0 then
+								-- Physically boxed in / stuck behind fence or closed door -> starves to death!
+								pet_fleeing = false
+								pet_trapped_starving = true
+								hint(nm .. " Cannot Escape!", nm .. " is trapped and dying of starvation!", 7)
+							end
+						end
+
+						if pet_trapped_starving and exists(pet_handle) then
+							rec.starve_s = (rec.starve_s or 0) + step
+							if rec.starve_s >= 1.0 then
+								rec.starve_s -= 1.0
+								local cur_hp = ncall("ENTITY::GET_ENTITY_HEALTH", "h->i32", pet_handle) or 100
+								local next_hp = math.max(0, (if type(cur_hp) == "number" then cur_hp else 100) - 18)
+								ncall("ENTITY::SET_ENTITY_HEALTH", "h,i32,h,b,b->", pet_handle, next_hp, NO_ENTITY, false, false)
+							end
+						end
 					end
 				end
+
+				-- Vehicle Ride-Along for Small & Medium Companions (when not fleeing/starving!)
+				if pet_handle ~= nil and exists(pet_handle) and not pet_fleeing and not pet_trapped_starving and cfg.ride_in_vehicles and sp.size ~= "big" then
+					local p_in_veh = ncall("PED::IS_PED_IN_ANY_VEHICLE", "h,b->b", player, false) == true
+					local p_veh: string? = if p_in_veh then ncall("PED::GET_VEHICLE_PED_IS_USING", "h,b->h", player, false) else nil
+					if p_in_veh and exists(p_veh) then
+						local pet_in = ncall("PED::IS_PED_IN_ANY_VEHICLE", "h,b->b", pet_handle, false) == true
+						if not pet_in and pet_mode == "follow" then
+							local max_p = ncall("VEHICLE::GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS", "h->i32", p_veh) or 0
+							if type(max_p) == "number" and max_p >= 1 then
+								for seat = 0, math.min(max_p - 1, 3) do
+									if ncall("VEHICLE::IS_VEHICLE_SEAT_FREE", "h,i32->b", p_veh, seat) == true then
+										ncall("PED::SET_PED_INTO_VEHICLE", "h,h,i32->", pet_handle, p_veh, seat)
+										pet_riding_veh = p_veh
+										break
+									end
+								end
+							end
+						end
+					elseif pet_riding_veh ~= nil then
+						-- Player exited vehicle -> hop pet out beside player smoothly!
+						local pet_in = ncall("PED::IS_PED_IN_ANY_VEHICLE", "h,b->b", pet_handle, false) == true
+						if pet_in then
+							local ph = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", player) or 0.0
+							ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->",
+								pet_handle, px - math.sin(ph) * 1.8, py + math.cos(ph) * 1.8, pz + 0.15, false, false, false, 0)
+							command_follow(pet_handle :: string, player)
+						end
+						pet_riding_veh = nil
+					end
+				end
+
 				ai_t -= step
-				if ai_t <= 0 then
+				if ai_t <= 0 and pet_handle ~= nil and exists(pet_handle) then
 					ai_t = 1.25
 					register_active_pet_focus(rec, sp, pet_handle :: string)
 					local ax, ay, az = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", pet_handle, true)
 					if ax and ay and az then
 						clear_pet_blip()
-						pet_blip = Icons.add_blip("pet_active", ax, ay, az, "Pet: " .. sp.name)
-						local d = dist2d(px, py, ax, ay)
-						local fighting = false
-						if cfg.combat_enabled and sp.can_fight and rec.hunger > 10 then
-							local foe = find_nearest_hostile(px, py, pz, player)
-							if foe ~= nil then
-								command_attack(pet_handle :: string, sp, foe)
-								fighting = true
+						pet_blip = Icons.add_blip("pet_active", ax, ay, az, "Pet: " .. nm)
+						if pet_fleeing then
+							ncall("TASK::TASK_FLEE_PED", "h,h,i32,u64->", pet_handle, player, 0, 0)
+						elseif not pet_trapped_starving and pet_riding_veh == nil then
+							local d = dist2d(px, py, ax, ay)
+							local fighting = false
+							if cfg.combat_enabled and sp.can_fight and rec.hunger > 10 then
+								local foe = find_nearest_hostile(px, py, pz, player)
+								if foe ~= nil then
+									command_attack(pet_handle :: string, sp, foe)
+									fighting = true
+								end
 							end
-						end
-						if not fighting and pet_mode == "follow" then
-							if d > 55.0 then
-								local ph = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", player) or 0.0
-								ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", pet_handle, px - math.sin(ph) * 2.5, py + math.cos(ph) * 2.5, pz + 0.3, false, false, false, 0)
-								command_follow(pet_handle :: string, player)
-							elseif d > 4.5 then
-								command_follow(pet_handle :: string, player)
+							if not fighting and pet_mode == "follow" then
+								if d > 55.0 then
+									local ph = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", player) or 0.0
+									ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", pet_handle, px - math.sin(ph) * 2.5, py + math.cos(ph) * 2.5, pz + 0.3, false, false, false, 0)
+									command_follow(pet_handle :: string, player)
+								elseif d > 4.5 then
+									command_follow(pet_handle :: string, player)
+								end
 							end
 						end
 					end
@@ -1734,6 +2009,89 @@ vise.on_tick(function(dt: number)
 				end
 			else
 				respawn_cd = 1.5
+			end
+		end
+	end
+
+	-- 2b. Wild / Stray Domestic Dog & Cat Adoption via Native Focus (LT / RMB + 1x Kibble!)
+	if menu_mode == "" and px and py and pz then
+		stray_scan_t -= step
+		if stray_scan_t <= 0 then
+			stray_scan_t = 1.0
+			local best_s: string? = nil
+			local best_sp: PetSpec? = nil
+			local best_d2 = 6.5 * 6.5
+			for _, ph_e in ipairs(World.get_all_peds(90)) do
+				if exists(ph_e) and ph_e ~= player and ph_e ~= pet_handle and ph_e ~= pet_prev_ent then
+					local is_home = false
+					for _, hh in pairs(home_pet_handles) do if hh == ph_e then is_home = true; break end end
+					if not is_home and ncall("ENTITY::IS_ENTITY_DEAD", "h,b->b", ph_e, false) ~= true then
+						local mdl = tostring(ncall("ENTITY::GET_ENTITY_MODEL", "h->u64", ph_e) or "")
+						local sp = DOMESTIC_MODEL_TO_SPEC[string.upper(mdl)]
+						if sp ~= nil then
+							local sx, sy, sz = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ph_e, true)
+							if sx and sy and sz and math.abs(sz - pz) < 3.0 then
+								local d2 = (sx - px) * (sx - px) + (sy - py) * (sy - py)
+								if d2 < best_d2 then best_d2 = d2; best_s = ph_e; best_sp = sp end
+							end
+						end
+					end
+				end
+			end
+			if best_s ~= nil and best_sp ~= nil then
+				stray_focus_ent = best_s
+				stray_focus_spec = best_sp
+				local stray_h = best_s :: string
+				local stray_sp = best_sp :: PetSpec
+				Focus.register({
+					id = "stray_pet",
+					entity = stray_h,
+					name = "Stray " .. stray_sp.name,
+					role = "Wild Stray",
+					max_dist = 6.0,
+					min_dot = 0.90,
+					is_animal = true,
+					keep_native_pet = true,
+					actions = function()
+						return {
+							{
+								label = if food_kibble > 0 then string.format("Adopt Stray (%d Kibble)", food_kibble) else "Need Kibble to Adopt",
+								enabled = food_kibble > 0,
+								on_press = function()
+									if food_kibble <= 0 or not exists(stray_h) then return end
+									food_kibble -= 1
+									Focus.unregister("stray_pet")
+									stray_focus_ent = nil
+									local rec: OwnedPet = {
+										uid = "p" .. tostring(pet_seq),
+										spec_id = stray_sp.id,
+										home_prop_id = "d320f240",
+										hunger = 100,
+										bond = 35,
+										custom_name = PET_NAMES[(pet_seq % #PET_NAMES) + 1],
+									}
+									pet_seq += 1
+									table.insert(owned_pets, rec)
+									despawn_active_pet()
+									active_pet_uid = rec.uid
+									pet_handle = stray_h
+									pet_mode = "follow"
+									configure_loyal_pet(stray_h, stray_sp, true)
+									register_active_pet_focus(rec, stray_sp, stray_h)
+									local pl = ncall("PLAYER::PLAYER_PED_ID", "->h")
+									if exists(pl) then command_follow(stray_h, pl) end
+									save_state()
+									play_snd("select")
+									hint("Stray Adopted!", tostring(rec.custom_name) .. " (" .. stray_sp.name .. ") is now your loyal companion!", 6)
+								end,
+							},
+						}
+					end,
+				})
+			elseif stray_focus_ent ~= nil then
+				Focus.unregister("stray_pet")
+				stray_focus_ent = nil
+				stray_focus_spec = nil
 			end
 		end
 	end

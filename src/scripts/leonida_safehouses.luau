@@ -1,21 +1,27 @@
 --!strict
--- Leonida Safehouses: Guaranteed Garage/Parking, Bed & Kitchen Food on ALL 18 Bought Homes (`scripts/leonida_safehouses.luau`)
+-- Leonida Safehouses v6.0: Multi-Garage & Multi-Spot Estates, Waterfront Moorings, Beds & Kitchens (`scripts/leonida_safehouses.luau`)
 --
--- Guarantees every single one of the 18 buyable Homestead properties delivers the COMPLETE
--- native GTA VI safehouse experience (R10):
---   1. GARAGE / PARKING SPOT: Persistent save, park, repair/wash & retrieve right at your home's
---      parking spot — specifically adding a full persistent parking bay for `10th Ave Apartment`
---      (which had 0 bays in Homestead!) plus instant garage features across all 18 homes!
---   2. WORKING BED: Guaranteed `Sleep in Safehouse Bed` prompt inside every bought home (fixing
---      Star Island Mansion's built-in bed quirk & unfurnished homes) using `leonida_sleep`'s native ListMenu.
---   3. KITCHEN / FRIDGE FOOD ACCESS: Native `Safehouse Kitchen & Fridge` prompt inside every bought
---      home opening GTA VI's real `ListMenu` with free stocked drinks & hot meals playing real
---      GTA VI eat/drink animations (`0xA399EA23` / `0x68AA60CB` / `0x03440D83`) & restoring health/stamina!
+-- Guarantees every single bought Homestead residence & standalone garage delivers the complete GTA VI experience:
+--   1. MULTI-GARAGE & MULTI-SPOT STORAGE: Imports ALL 61 surveyed Homestead car parking bays (`parking.tsv`)
+--      PLUS ALL 7 waterfront boat moorings (`moorings.tsv`) PLUS dedicated bay for 10th Ave Apartment!
+--      * Star Island Mansion: 7 Car Bays + 2 Waterfront Boat Moorings!
+--      * Leaf Links Mansion: 5 Car Bays!
+--      * Watson Lake House: 5 Car Bays + 1 Boat Mooring!
+--      * Vespucci Mansion: 4 Car Bays + 1 Boat Mooring!
+--      * Capri / Key Lento (+3 Boat Moorings) / Tallaloko / Waning Sands: 3 Car Bays each!
+--      * 7 Mid-Size Homes & Bigger Standalone Garages (`05ed16a9`, `42185437`): 2 Car Bays each!
+--      Every bay persists independently and streams its saved vehicle physically when you approach!
+--   2. WORKING BED: Guaranteed `Sleep in Safehouse Bed` prompt inside every bought home.
+--   3. PHYSICAL KITCHEN / FRIDGE FOOD ACCESS: Anchors directly onto real kitchen fridge/counter props inside
+--      each home (scanned live via verified GTA VI fridge/appliance hashes) with real eat/drink animations
+--      and smooth native GTA VI health/stamina HUD bar refill!
 
 local UI = require("ui_kit")
 local Draw: any = UI.draw
 local Look: any = UI.look
+local Parts: any = UI.parts
 local World = require("world_helpers")
+local G = require("leonida_ui")
 
 local ok_gui, GameUI = pcall(function()
 	return require("game_ui")
@@ -24,162 +30,293 @@ end)
 local INP_DPAD_RIGHT = vise.joaat("INPUT_FRONTEND_RIGHT")
 local INP_CTX = vise.joaat("INPUT_CONTEXT")
 local VK_G = 0x47
-local veh_bay_prompt_home: HomeDef? = nil
-local veh_bay_prompt_veh: string? = nil
-local veh_key_was_down = false
+local DEG2RAD = math.pi / 180.0
 
 local NO_ENTITY = string.rep("\0", 16)
 local SCEN_EAT_SANDWICH = 0xA399EA23
 local SCEN_DRINK_BOTTLE = 0x68AA60CB
 local SCEN_DRINK_COFFEE = 0x03440D83
 
+-- All 35 verified GTA VI 1.0.2.1 Refrigerator, Bar Fridge, Microwave & Water Cooler props (from Homestead designs.tsv)
+-- Anchors "Safehouse Fridge & Kitchen" directly onto the REAL physical appliance inside owned homes!
+local KITCHEN_PROP_HASHES: { string } = {
+	-- Full Refrigerators
+	"0x4AB6E467100191DC", "0x132342C7EEB5D4E3", "0xC101B6CEC6215DFC", -- vise-validate: model-hash
+	"0x61F4C7DB5F802A50", "0xE9BF4E579399B71E", "0x3F7048F8AD6E49BF", -- vise-validate: model-hash
+	"0xAE3E9A3FFF82F498", "0x51F7E5E643E47695", "0x93F2E042F4F0257E", -- vise-validate: model-hash
+	"0xEE64DA95FB64DDB0", -- vise-validate: model-hash
+	-- Bar Fridges & Mini-Fridges
+	"0x31902FAE0A65CAE2", "0xE033F57265F4ED29", "0x8C9270807ED3983F", -- vise-validate: model-hash
+	"0xF18483AAE926B136", "0x6BA4D6AC1E394A7E", "0x1867364B73ECF974", -- vise-validate: model-hash
+	"0x3D341A2DCE257316", "0x6B808B5F3A73ED86", "0x469D4F75B05392A1", -- vise-validate: model-hash
+	"0xEC902161AD12FE27", "0xCBE4CB832A38E00C", "0xE30D6F666148E5DF", -- vise-validate: model-hash
+	"0x531E7B9EF7713EBB", "0x7635609F69C9025B", "0x64E64543A6F51B8A", -- vise-validate: model-hash
+	"0xFF8572E17A6FABB7", "0x08B98704C39E37A7", -- vise-validate: model-hash
+	-- Microwaves & Water Coolers
+	"0x60D3FE6D38D5B246", "0x532B410D06463303", "0xD14643BB5E36039F", -- vise-validate: model-hash
+	"0x180F20091BACE24D", "0x47C5E156D8B4B17B", "0x083AC99469C83C00", -- vise-validate: model-hash
+	"0x77447AAFE4F63593", "0xFEE89C02DFC7562F", -- vise-validate: model-hash
+}
+
+export type BayDef = {
+	x: number, y: number, z: number, h: number,
+	kind: string, -- "car" | "boat"
+	label: string,
+}
+
 export type HomeDef = {
 	id: string,
 	name: string,
-	interior: { x: number, y: number, z: number }, -- walk-in room center
-	kitchen: { x: number, y: number, z: number },  -- food/fridge spot inside home
-	park: { x: number, y: number, z: number, h: number }, -- guaranteed parking/garage spot outside
-	radius: number, -- interior detection radius
-	has_homestead_bay: boolean,
+	interior: { x: number, y: number, z: number }?, -- nil for standalone garages
+	kitchen: { x: number, y: number, z: number }?,
+	radius: number,
+	bays: { BayDef },
 }
 
--- All 18 Homestead Residences (coordinates verified against Homestead `listings.tsv`, `lots.tsv`, `parking.tsv`)
+local function car_bay(x: number, y: number, z: number, deg: number, idx: number, tot: number): BayDef
+	local lbl = if tot > 1 then string.format("Garage Bay %d / %d", idx, tot) else "Garage Bay"
+	return { x = x, y = y, z = z, h = deg * DEG2RAD, kind = "car", label = lbl }
+end
+
+local function boat_bay(x: number, y: number, z: number, deg: number, idx: number, tot: number): BayDef
+	local lbl = if tot > 1 then string.format("Boat Mooring %d / %d", idx, tot) else "Boat Mooring"
+	return { x = x, y = y, z = z, h = deg * DEG2RAD, kind = "boat", label = lbl }
+end
+
+-- All 18 Homestead Residences + 9 Standalone Homestead Garages with ALL 61 car bays & 7 boat moorings!
 local HOMES: { HomeDef } = {
 	{
 		id = "4c4e5260", name = "10th Ave Apartment",
 		interior = { x = -998.4, y = 1075.3, z = 6.1 },
 		kitchen  = { x = -999.6, y = 1074.0, z = 6.1 },
-		park     = { x = -1005.5, y = 1063.4, z = 4.35, h = 1.57 }, -- Dedicated persistent curb garage bay!
-		radius = 9.0, has_homestead_bay = false,
+		radius = 9.0,
+		bays = { car_bay(-1005.5, 1063.4, 4.35, 90.0, 1, 1) },
 	},
 	{
 		id = "fdbe4eb2", name = "9th Ave House",
 		interior = { x = -780.4, y = 1476.9, z = 4.0 },
 		kitchen  = { x = -779.2, y = 1475.4, z = 4.0 },
-		park     = { x = -788.13, y = 1476.78, z = 3.7, h = 5.44 },
-		radius = 10.0, has_homestead_bay = true,
+		radius = 10.0,
+		bays = {
+			car_bay(-788.13, 1476.78, 3.7, 311.8, 1, 2),
+			car_bay(-782.61, 1481.30, 3.6, 310.0, 2, 2),
+		},
 	},
 	{
 		id = "7dbeff7e", name = "Capri Mansion",
 		interior = { x = -6661.0, y = -263.7, z = 5.7 },
 		kitchen  = { x = -6659.5, y = -262.0, z = 5.7 },
-		park     = { x = -6666.2, y = -264.2, z = 5.7, h = 1.57 },
-		radius = 15.0, has_homestead_bay = true,
+		radius = 15.0,
+		bays = {
+			car_bay(-6666.2, -264.2, 5.7, 90.0, 1, 3),
+			car_bay(-6668.6, -266.0, 5.7, 90.0, 2, 3),
+			car_bay(-6659.0, -271.2, 5.7, 90.0, 3, 3),
+		},
 	},
 	{
 		id = "d320f240", name = "Star Island Mansion",
 		interior = { x = 592.2, y = 393.2, z = 7.8 },
 		kitchen  = { x = 602.3, y = 372.5, z = 3.8 },
-		park     = { x = 603.95, y = 370.97, z = 4.8, h = 2.09 },
-		radius = 22.0, has_homestead_bay = true,
+		radius = 32.0,
+		bays = {
+			car_bay(603.95, 370.97, 4.8, 120.0, 1, 7),
+			car_bay(600.58, 373.31, 4.8, 135.0, 2, 7),
+			car_bay(603.12, 375.57, 4.8, 105.0, 3, 7),
+			car_bay(617.17, 378.94, 4.7, 209.0, 4, 7),
+			car_bay(620.60, 387.29, 4.7, 298.0, 5, 7),
+			car_bay(613.36, 399.99, 4.8,  30.0, 6, 7),
+			car_bay(603.16, 393.76, 4.8,  30.0, 7, 7),
+			boat_bay(510.7, 391.0, 0.3, 15.0, 1, 2),
+			boat_bay(522.8, 394.2, 0.3, 15.0, 2, 2),
+		},
 	},
 	{
 		id = "b577b050", name = "Leaf Links Mansion",
 		interior = { x = 537.4, y = 2288.2, z = 4.3 },
 		kitchen  = { x = 536.0, y = 2286.8, z = 4.3 },
-		park     = { x = 519.82, y = 2260.84, z = 3.9, h = 4.68 },
-		radius = 16.0, has_homestead_bay = true,
+		radius = 24.0,
+		bays = {
+			car_bay(519.82, 2260.84, 3.9, 268.0, 1, 5),
+			car_bay(556.26, 2262.77, 3.9, 181.0, 2, 5),
+			car_bay(545.95, 2257.16, 3.9,  92.0, 3, 5),
+			car_bay(531.00, 2256.56, 3.9,  93.0, 4, 5),
+			car_bay(512.27, 2258.99, 3.9,   2.0, 5, 5),
+		},
 	},
 	{
 		id = "73d16432", name = "Belville House",
 		interior = { x = -1444.0, y = 2986.4, z = 15.2 },
 		kitchen  = { x = -1442.5, y = 2985.5, z = 15.2 },
-		park     = { x = -1435.3, y = 2992.1, z = 15.3, h = 0.0 },
-		radius = 12.0, has_homestead_bay = true,
+		radius = 12.0,
+		bays = {
+			car_bay(-1435.30, 2992.10, 15.3, 0.0, 1, 2),
+			car_bay(-1433.35, 2982.35, 15.1, 0.0, 2, 2),
+		},
 	},
 	{
 		id = "a3291a6f", name = "Lake Bonner House",
 		interior = { x = -15.9, y = 3507.9, z = 3.7 },
 		kitchen  = { x = -14.8, y = 3506.5, z = 3.7 },
-		park     = { x = -22.2, y = 3505.4, z = 3.7, h = 0.0 },
-		radius = 12.0, has_homestead_bay = true,
+		radius = 12.0,
+		bays = {
+			car_bay(-22.2, 3505.4, 3.7, 0.0, 1, 2),
+			car_bay(-18.8, 3511.9, 3.7, 0.0, 2, 2),
+		},
 	},
 	{
 		id = "0ce641d5", name = "Salton House",
 		interior = { x = -1356.46, y = -726.73, z = 4.48 },
 		kitchen  = { x = -1355.2, y = -727.7, z = 3.6 },
-		park     = { x = -1351.41, y = -723.15, z = 3.5, h = 3.56 },
-		radius = 10.0, has_homestead_bay = true,
+		radius = 10.0,
+		bays = {
+			car_bay(-1351.41, -723.15, 3.5, 204.0, 1, 2),
+			car_bay(-1353.71, -718.25, 3.5, 206.0, 2, 2),
+		},
 	},
 	{
 		id = "d12694f8", name = "Hamlet Cottage",
 		interior = { x = -2668.8, y = -3226.7, z = 6.7 },
 		kitchen  = { x = -2667.5, y = -3225.4, z = 6.7 },
-		park     = { x = -2662.5, y = -3212.8, z = 6.8, h = 0.0 },
-		radius = 10.0, has_homestead_bay = true,
+		radius = 10.0,
+		bays = { car_bay(-2662.5, -3212.8, 6.8, 0.0, 1, 1) },
 	},
 	{
 		id = "7260b9a4", name = "Lake Tallaloko Cabin",
 		interior = { x = -1958.5, y = 7047.4, z = 44.8 },
 		kitchen  = { x = -1957.2, y = 7046.0, z = 44.8 },
-		park     = { x = -1970.8, y = 7034.9, z = 43.5, h = 0.0 },
-		radius = 12.0, has_homestead_bay = true,
+		radius = 12.0,
+		bays = {
+			car_bay(-1970.8, 7034.9, 43.5, 0.0, 1, 3),
+			car_bay(-1971.8, 7040.0, 43.2, 0.0, 2, 3),
+			car_bay(-1978.0, 7034.1, 43.4, 0.0, 3, 3),
+		},
 	},
 	{
 		id = "3bd46e8b", name = "Watson Lake House",
 		interior = { x = -4578.9, y = -2939.8, z = 6.3 },
 		kitchen  = { x = -4577.5, y = -2941.2, z = 6.3 },
-		park     = { x = -4570.3, y = -2958.1, z = 3.0, h = 0.0 },
-		radius = 14.0, has_homestead_bay = true,
+		radius = 14.0,
+		bays = {
+			car_bay(-4585.5, -2933.8, 2.5, 0.0, 1, 5),
+			car_bay(-4561.1, -2936.1, 2.7, 0.0, 2, 5),
+			car_bay(-4570.3, -2958.1, 3.0, 0.0, 3, 5),
+			car_bay(-4577.7, -2945.0, 2.4, 0.0, 4, 5),
+			car_bay(-4577.2, -2956.0, 2.8, 0.0, 5, 5),
+			boat_bay(-4639.5, -2883.2, 0.3, 57.0, 1, 1),
+		},
 	},
 	{
 		id = "bf423ee1", name = "Kelly County House",
 		interior = { x = -2585.3, y = 4244.0, z = 23.2 },
 		kitchen  = { x = -2584.0, y = 4242.8, z = 23.2 },
-		park     = { x = -2580.2, y = 4234.7, z = 23.2, h = 5.27 },
-		radius = 12.0, has_homestead_bay = true,
+		radius = 12.0,
+		bays = {
+			car_bay(-2580.20, 4234.70, 23.2, 302.0, 1, 2),
+			car_bay(-2588.62, 4227.36, 23.0, 303.0, 2, 2),
+		},
 	},
 	{
 		id = "28f9b969", name = "Southside House",
 		interior = { x = -1874.5, y = -2074.7, z = 5.8 },
 		kitchen  = { x = -1873.3, y = -2073.5, z = 5.8 },
-		park     = { x = -1865.07, y = -2079.67, z = 4.9, h = 5.79 },
-		radius = 11.0, has_homestead_bay = true,
+		radius = 11.0,
+		bays = {
+			car_bay(-1865.07, -2079.67, 4.9, 332.0, 1, 2),
+			car_bay(-1861.37, -2072.82, 4.8, 331.0, 2, 2),
+		},
 	},
 	{
 		id = "7778f46e", name = "Vespucci Mansion",
 		interior = { x = 481.9, y = 1210.6, z = 2.9 },
 		kitchen  = { x = 483.2, y = 1212.0, z = 2.9 },
-		park     = { x = 504.96, y = 1211.95, z = 2.9, h = 3.42 },
-		radius = 16.0, has_homestead_bay = true,
+		radius = 24.0,
+		bays = {
+			car_bay(504.96, 1211.95, 2.9, 196.0, 1, 4),
+			car_bay(501.90, 1211.70, 2.9, 195.0, 2, 4),
+			car_bay(496.71, 1226.34, 2.9, 159.0, 3, 4),
+			car_bay(500.78, 1229.89, 2.8,  94.0, 4, 4),
+			boat_bay(451.5, 1200.0, 0.3, 17.0, 1, 1),
+		},
 	},
 	{
 		id = "5cdf19a0", name = "Peacock Bay Houseboat",
 		interior = { x = -783.8, y = -1978.5, z = 2.3 },
 		kitchen  = { x = -782.4, y = -1977.4, z = 2.3 },
-		park     = { x = -861.52, y = -1990.60, z = 2.6, h = 5.78 },
-		radius = 11.0, has_homestead_bay = true,
+		radius = 11.0,
+		bays = {
+			car_bay(-861.52, -1990.60, 2.6, 331.0, 1, 2),
+			car_bay(-858.62, -1992.19, 2.6, 331.0, 2, 2),
+		},
 	},
 	{
 		id = "41b30a9c", name = "Waning Sands Trailer",
 		interior = { x = -920.9, y = 4021.0, z = 29.9 },
 		kitchen  = { x = -919.6, y = 4020.2, z = 29.9 },
-		park     = { x = -915.67, y = 4016.42, z = 29.06, h = 1.85 },
-		radius = 9.0, has_homestead_bay = true,
+		radius = 9.0,
+		bays = {
+			car_bay(-915.67, 4016.42, 29.06, 106.0, 1, 3),
+			car_bay(-913.37, 4023.95, 29.30,  43.0, 2, 3),
+			car_bay(-912.68, 4034.35, 29.20,  53.0, 3, 3),
+		},
 	},
 	{
 		id = "255caea2", name = "Ocean Beach Condo",
 		interior = { x = 1480.1, y = 1172.7, z = 16.1 },
 		kitchen  = { x = 1481.4, y = 1171.6, z = 16.1 },
-		park     = { x = 1461.73, y = 1146.64, z = 3.6, h = 0.0 },
-		radius = 9.0, has_homestead_bay = true,
+		radius = 9.0,
+		bays = { car_bay(1461.73, 1146.64, 3.6, 0.0, 1, 1) },
 	},
 	{
 		id = "ffb7abc1", name = "Key Lento Stilt House",
 		interior = { x = -2351.63, y = -5522.83, z = 8.42 },
 		kitchen  = { x = -2350.2, y = -5523.8, z = 8.42 },
-		park     = { x = -2350.37, y = -5532.45, z = 2.9, h = 0.08 },
-		radius = 12.0, has_homestead_bay = true,
+		radius = 12.0,
+		bays = {
+			car_bay(-2350.37, -5532.45, 2.9,   5.0, 1, 3),
+			car_bay(-2338.74, -5529.79, 3.0, 359.0, 2, 3),
+			car_bay(-2338.70, -5537.76, 2.9,   2.0, 3, 3),
+			boat_bay(-2368.7, -5509.1, 0.3, 101.0, 1, 3),
+			boat_bay(-2389.0, -5521.0, 0.3,  20.0, 2, 3),
+			boat_bay(-2374.0, -5528.0, 0.3, 350.0, 3, 3),
+		},
 	},
+	-- Standalone Homestead Garages (multi-spot bays for bigger lock-ups!)
+	{
+		id = "05ed16a9", name = "Ocean Beach Double Garage", radius = 0.0,
+		bays = {
+			car_bay(1659.90, 446.06, 2.92, 77.3, 1, 2),
+			car_bay(1658.38, 439.09, 2.92, 77.3, 2, 2),
+		},
+	},
+	{
+		id = "42185437", name = "North Canal Double Garage", radius = 0.0,
+		bays = {
+			car_bay(-348.79, 1708.18, 3.74, 60.7, 1, 2),
+			car_bay(-345.67, 1714.32, 3.74, 60.7, 2, 2),
+		},
+	},
+	{ id = "0c91daf5", name = "Marsh Bend Garage", radius = 0.0, bays = { car_bay(-2345.03, -3426.89, 9.47, 90.9, 1, 1) } },
+	{ id = "299521c5", name = "Crosstown Garage",  radius = 0.0, bays = { car_bay(-1369.25, -379.58, 3.90, 294.1, 1, 1) } },
+	{ id = "5eebe2fe", name = "Underpass Garage",  radius = 0.0, bays = { car_bay(-673.32, 1382.46, 3.39, 321.0, 1, 1) } },
+	{ id = "c00677c7", name = "Kelly County Garage", radius = 0.0, bays = { car_bay(-2924.00, 4213.85, 23.52, 117.5, 1, 1) } },
+	{ id = "db6118b4", name = "Ocean Strip Garage", radius = 0.0, bays = { car_bay(1947.08, 862.62, 4.53, 263.2, 1, 1) } },
+	{ id = "f4b14cd5", name = "Key Lento Garage",  radius = 0.0, bays = { car_bay(-2325.73, -5705.73, 4.16, 20.1, 1, 1) } },
+	{ id = "f9a969e8", name = "Palm Key Garage",   radius = 0.0, bays = { car_bay(-3989.46, -3001.86, 5.27, 188.7, 1, 1) } },
 }
 
-type KitchenItem = { label: string, heal: number, scen: number, msg: string }
+type KitchenItem = { label: string, heal: number, scen: number }
 local KITCHEN_MENU: { KitchenItem } = {
-	{ label = "Brew Fresh Coffee",          heal = 35,  scen = SCEN_DRINK_COFFEE, msg = "Fresh safehouse coffee — stamina restored." },
-	{ label = "Grab Cold Drink",            heal = 30,  scen = SCEN_DRINK_BOTTLE, msg = "Cold drink from your fridge — refreshed." },
-	{ label = "Make Deli Sandwich",         heal = 70,  scen = SCEN_EAT_SANDWICH, msg = "Made a fresh sandwich — health restored." },
-	{ label = "Eat Home-Cooked Meal",       heal = 100, scen = SCEN_EAT_SANDWICH, msg = "Full hot meal — health & stamina 100%!" },
+	{ label = "Brew Fresh Coffee",    heal = 35,  scen = SCEN_DRINK_COFFEE },
+	{ label = "Grab Cold Drink",      heal = 30,  scen = SCEN_DRINK_BOTTLE },
+	{ label = "Make Deli Sandwich",   heal = 70,  scen = SCEN_EAT_SANDWICH },
+	{ label = "Eat Home-Cooked Meal", heal = 100, scen = SCEN_EAT_SANDWICH },
 }
+
+local veh_bay_prompt_home: HomeDef? = nil
+local veh_bay_prompt_bay: BayDef? = nil
+local veh_bay_prompt_idx: number = 1
+local veh_bay_prompt_veh: string? = nil
+local veh_key_was_down = false
 
 local function ncall(name: string, sig: string, ...: any): any
 	local ok, r = pcall(vise.native.call, name, sig, ...)
@@ -212,7 +349,7 @@ local function hint(title: string, body: string, sec: number?)
 end
 
 -- ---------------------------------------------------------------------------
--- Ownership + Persistent Safehouse Garage Bay Storage (`vise.storage`)
+-- Ownership + Multi-Bay Persistent Safehouse Storage (`vise.storage`)
 -- ---------------------------------------------------------------------------
 export type ParkedRec = {
 	model: string,
@@ -222,8 +359,12 @@ export type ParkedRec = {
 }
 
 local owned_homes: { [string]: boolean } = {}
-local parked_cars: { [string]: ParkedRec } = {} -- home_id -> saved vehicle in home's guaranteed garage bay!
-local spawned_cars: { [string]: string } = {}   -- home_id -> live vehicle handle
+local parked_bays: { [string]: ParkedRec } = {} -- "<home_id>:<bay_idx>" -> saved vehicle
+local spawned_bays: { [string]: string } = {}   -- "<home_id>:<bay_idx>" -> live vehicle handle
+
+local function bay_key(home_id: string, bay_idx: number): string
+	return home_id .. ":" .. tostring(bay_idx)
+end
 
 do
 	local oh = vise.storage.get("owned_homes")
@@ -232,11 +373,12 @@ do
 			if type(k) == "string" and v == true then owned_homes[k] = true end
 		end
 	end
-	local pc = vise.storage.get("parked_cars")
-	if type(pc) == "table" then
-		for k, v in pairs(pc) do
+	-- Load multi-bay storage (and migrate legacy single-bay `parked_cars[home_id]` -> `:1` cleanly!)
+	local pb = vise.storage.get("parked_bays")
+	if type(pb) == "table" then
+		for k, v in pairs(pb) do
 			if type(k) == "string" and type(v) == "table" and type(v.model) == "string" then
-				parked_cars[k] = {
+				parked_bays[k] = {
 					model = v.model,
 					name = tostring(v.name or "Saved Vehicle"),
 					pcol = tonumber(v.pcol) or 0,
@@ -245,14 +387,29 @@ do
 			end
 		end
 	end
+	local legacy = vise.storage.get("parked_cars")
+	if type(legacy) == "table" then
+		for k, v in pairs(legacy) do
+			if type(k) == "string" and type(v) == "table" and type(v.model) == "string" then
+				local bk = bay_key(k, 1)
+				if parked_bays[bk] == nil then
+					parked_bays[bk] = {
+						model = v.model,
+						name = tostring(v.name or "Saved Vehicle"),
+						pcol = tonumber(v.pcol) or 0,
+						scol = tonumber(v.scol) or 0,
+					}
+				end
+			end
+		end
+	end
 end
 
 local function save_safehouses()
 	pcall(vise.storage.set, "owned_homes", owned_homes)
-	pcall(vise.storage.set, "parked_cars", parked_cars)
+	pcall(vise.storage.set, "parked_bays", parked_bays)
 end
 
--- Receive Homestead ownership sync from mod_manager_bridge.asi (replayed from homestead-ledger.tsv)
 vise.events.on("leonida:homestead_owned", function(p: any)
 	if type(p) ~= "table" or type(p.ids) ~= "table" then return end
 	local changed = false
@@ -276,8 +433,8 @@ end)
 local near_bed_from_sleep = false
 vise.events.on("leonida:near_bed", function(v: any) near_bed_from_sleep = (v == true) end)
 
--- Spawn/retrieve a saved vehicle cleanly into a home's guaranteed parking bay
-type BaySpawnJob = { home: HomeDef, rec: ParkedRec, waited: number, phase: string }
+-- Async per-bay vehicle streaming queue (streams multiple cars & boats smoothly across all occupied bays!)
+type BaySpawnJob = { key: string, bay: BayDef, rec: ParkedRec, waited: number, phase: string }
 local bay_job: BaySpawnJob? = nil
 
 local function find_veh_near(x: number, y: number, z: number, model: string): string?
@@ -299,14 +456,15 @@ local function find_veh_near(x: number, y: number, z: number, model: string): st
 	return best
 end
 
-local function find_any_veh_in_bay(x: number, y: number, z: number): string?
+local function find_any_veh_in_bay(bay: BayDef): string?
 	local best: string? = nil
-	local best_d2 = 6.5 * 6.5
+	local rad = if bay.kind == "boat" then 11.0 else 4.2
+	local best_d2 = rad * rad
 	for _, h in ipairs(World.get_all_vehicles()) do
 		if exists(h) then
 			local vx, vy, vz = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", h, true)
-			if vx and vy and vz and math.abs(vz - z) < 3.0 then
-				local d2 = (vx - x) * (vx - x) + (vy - y) * (vy - y)
+			if vx and vy and vz and math.abs(vz - bay.z) < 3.5 then
+				local d2 = (vx - bay.x) * (vx - bay.x) + (vy - bay.y) * (vy - bay.y)
 				if d2 < best_d2 then best_d2 = d2; best = h end
 			end
 		end
@@ -314,42 +472,52 @@ local function find_any_veh_in_bay(x: number, y: number, z: number): string?
 	return best
 end
 
--- Crisp native GTA VI bottom-right prompt when seated inside a car parked on your safehouse garage bay
--- (avoids conflicting with E/Y Exit Vehicle while matching Real Garages VI's [G]/[D-Pad Right] convention!)
+-- 1:1 native GTA VI bottom-right hint when seated inside a car/boat parked on an estate bay/mooring
 local _bay_hud = UI.hud(function()
 	local bh = veh_bay_prompt_home
-	if bh == nil or (ok_gui and type(GameUI) == "table" and type(GameUI.is_menu_open) == "function" and GameUI.is_menu_open() == true) then return end
-	local W = Draw.width()
-	local H = Draw.height()
-	local u = Look.u
-	local rx = W - u(38)
-	local by = H - u(36)
-	local label = "SAFEHOUSE GARAGE SPOT"
-	local ksz = u(24)
-	local kx = rx - ksz
-	local ky = by - ksz * 0.5
+	local bb = veh_bay_prompt_bay
+	if bh == nil or bb == nil or G.is_other_ui_active("safehouse_bay") or (ok_gui and type(GameUI) == "table" and type(GameUI.is_menu_open) == "function" and GameUI.is_menu_open() == true) then
+		return
+	end
+	local H = Look.hints
+	local right = Draw.width() - H.right
+	local lbl = string.upper(bb.label)
+	if G.input_mode == "xbox" or G.input_mode == "ps" then
+		Parts.hints({ { "right", bb.label } }, right, H.cap_top)
+		return
+	end
+	local btn_d = H.button
+	local by = H.button_top
+	local ring = Look.u(2)
+	local kx = right - btn_d
 	Draw.set_alpha(1.0)
-	-- Match native GTA VI white rounded KBM keycap [G] right-aligned like BACK [Ctrl]
-	Draw.rect(kx, ky, ksz, ksz, { 242, 242, 246, 0.96 })
-	Draw.text("G", kx + ksz * 0.5, ky + ksz * 0.52, {
-		size = Draw.cap_size(u(14), "condensed"), face = "condensed",
-		color = { 18, 18, 24, 1.0 }, align = "center", capline = true,
+	Draw.round_rect(kx, by, btn_d, btn_d, Look.u(5), { 28, 28, 33, 0.96 })
+	Draw.round_rect(kx + ring, by + ring, btn_d - ring * 2, btn_d - ring * 2, Look.u(3.5), Look.colors.text)
+	Draw.text("G", kx + btn_d * 0.5, by + btn_d * 0.22, {
+		size = Draw.cap_size(H.cap * 0.92, "heavy"), face = "heavy",
+		color = { 28, 28, 33, 1.0 }, align = "center", capline = true,
 	})
-	Draw.text(label, kx - u(10), by + u(1), {
-		size = Draw.cap_size(u(17), "condensed"), face = "condensed",
-		color = { 246, 246, 250, 0.98 }, align = "right", capline = true,
+	local o = H.outline
+	local tx = kx - H.word_gap
+	local sz = Draw.cap_size(H.cap, "heavy")
+	for _, d in ipairs({ { -o, -o }, { o, -o }, { -o, o }, { o, o } }) do
+		Draw.text(lbl, tx + d[1], H.cap_top + d[2], {
+			size = sz, face = "heavy", color = Look.colors.outline, align = "right", capline = true, tracking = H.tracking,
+		})
+	end
+	Draw.text(lbl, tx, H.cap_top, {
+		size = sz, face = "heavy", color = Look.colors.text, align = "right", capline = true, tracking = H.tracking,
 	})
 end)
 
-local function start_bay_spawn(h: HomeDef, rec: ParkedRec)
+local function start_bay_spawn(bk: string, bay: BayDef, rec: ParkedRec)
 	if bay_job ~= nil then return end
-	bay_job = { home = h, rec = rec, waited = 0, phase = "load" }
+	bay_job = { key = bk, bay = bay, rec = rec, waited = 0, phase = "load" }
 	ncall("STREAMING::REQUEST_MODEL", "u64->", rec.model)
 end
 
--- Active Native ListMenu via GameUI.menu (driven cleanly by GameUI.update() — zero double-poll!)
 local function ensure_gameplay_cam()
-	if ncall("CAMERA::IS_CINEMATIC_CAM_RENDERING", "->b") == true then
+	if ncall("CAMERA::IS_CINEMATIC_IDLE_CAM_RENDERING", "->b") == true then
 		ncall("CAMERA::_TRIGGER_CINEMATIC_CAM_EXIT", "->")
 	end
 end
@@ -362,12 +530,14 @@ local function close_list()
 	if ok_gui and type(GameUI) == "table" and type(GameUI.close_menu) == "function" then
 		pcall(GameUI.close_menu)
 	end
+	G.ui_release("safehouse_menu")
 end
 
-local function open_kitchen_menu(h: HomeDef)
-	if is_list_open() then return end
+local function open_kitchen_menu(_h: HomeDef)
+	if is_list_open() or G.is_other_ui_active("safehouse_menu") then return end
 	if not (ok_gui and type(GameUI) == "table" and type(GameUI.menu) == "function") then return end
 	ensure_gameplay_cam()
+	if not G.ui_acquire("safehouse_menu", "list") then return end
 	local labels: { any } = {}
 	local acts: { () -> () } = {}
 	for _, item in ipairs(KITCHEN_MENU) do
@@ -377,14 +547,8 @@ local function open_kitchen_menu(h: HomeDef)
 			if exists(ped) then
 				ncall("TASK::TASK_START_SCENARIO_IN_PLACE_HASH", "h,u32,i32,b,u32,f32,b->",
 					ped, item.scen, 4000, true, 0, -1.0, false)
-				local cur_hp = ncall("ENTITY::GET_ENTITY_HEALTH", "h->i32", ped) or 100
-				local max_hp = ncall("ENTITY::GET_ENTITY_MAX_HEALTH", "h->i32", ped) or 200
-				if type(cur_hp) == "number" and type(max_hp) == "number" then
-					ncall("ENTITY::SET_ENTITY_HEALTH", "h,i32,i32->", ped, math.min(max_hp, cur_hp + item.heal), 0)
-				end
-				ncall("PED::_RESET_PED_STAMINA", "h->", ped)
+				G.start_bar_refill(item.heal, true, 1.3)
 			end
-			hint(h.name .. " Kitchen", item.msg, 4)
 			play_snd("select")
 		end)
 	end
@@ -392,99 +556,124 @@ local function open_kitchen_menu(h: HomeDef)
 		highlight = 1,
 		stay_open = false,
 		on_select = function(idx: number)
+			G.ui_release("safehouse_menu")
 			local fn = acts[idx]
 			if fn ~= nil then fn() end
 		end,
 		on_cancel = function()
+			G.ui_release("safehouse_menu")
 			play_snd("back")
 		end,
 	})
-	if okm then play_snd("select") end
+	if okm then play_snd("select") else G.ui_release("safehouse_menu") end
 end
 
-local function open_garage_spot_menu(h: HomeDef, cur_veh: string?)
-	if is_list_open() then return end
+local function open_garage_spot_menu(h: HomeDef, bay: BayDef, bay_idx: number, cur_veh: string?)
+	if is_list_open() or G.is_other_ui_active("safehouse_menu") then return end
 	if not (ok_gui and type(GameUI) == "table" and type(GameUI.menu) == "function") then return end
 	ensure_gameplay_cam()
+	local bk = bay_key(h.id, bay_idx)
 	local labels: { any } = {}
 	local acts: { () -> () } = {}
-	local saved = parked_cars[h.id]
+	local saved = parked_bays[bk]
 
 	if exists(cur_veh) then
 		local v = cur_veh :: string
-		table.insert(labels, "Park & Save This Vehicle Here")
+		table.insert(labels, if bay.kind == "boat" then "Moor & Save Vessel Here" else "Park & Save Vehicle in " .. bay.label)
 		table.insert(acts, function()
 			local mdl = tostring(ncall("ENTITY::GET_ENTITY_MODEL", "h->u64", v) or "")
 			if mdl == "" then return end
 			ncall("VEHICLE::SET_VEHICLE_FIXED", "h->", v)
 			ncall("VEHICLE::SET_VEHICLE_DIRT_LEVEL", "h,f32->", v, 0.0)
 			ncall("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", v, true, true)
-			parked_cars[h.id] = { model = mdl, name = "Saved Vehicle", pcol = 0, scol = 0 }
-			spawned_cars[h.id] = v
+			parked_bays[bk] = { model = mdl, name = "Saved Vehicle", pcol = 0, scol = 0 }
+			spawned_bays[bk] = v
 			save_safehouses()
-			hint(h.name .. " Garage", "Vehicle repaired, washed & saved permanently in your home parking bay!", 6)
 			play_snd("select")
 		end)
-		table.insert(labels, "Repair & Wash Vehicle")
+		table.insert(labels, "Repair & Wash")
 		table.insert(acts, function()
 			ncall("VEHICLE::SET_VEHICLE_FIXED", "h->", v)
 			ncall("VEHICLE::SET_VEHICLE_DIRT_LEVEL", "h,f32->", v, 0.0)
-			hint(h.name .. " Garage", "Vehicle repaired and detailed.", 4)
 			play_snd("select")
 		end)
 	end
 
 	if saved ~= nil then
-		table.insert(labels, "Retrieve Saved Vehicle to Spot")
+		table.insert(labels, "Retrieve Saved Vehicle to " .. bay.label)
 		table.insert(acts, function()
-			local old = spawned_cars[h.id]
+			local old = spawned_bays[bk]
 			if exists(old) then
-				ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", old, h.park.x, h.park.y, h.park.z + 0.4, false, false, false, 0)
-				ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", old, h.park.h)
+				local z_off = if bay.kind == "boat" then 0.25 else 0.40
+				ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", old, bay.x, bay.y, bay.z + z_off, false, false, false, 0)
+				ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", old, bay.h)
 				ncall("VEHICLE::SET_VEHICLE_FIXED", "h->", old)
-				ncall("VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY", "h,b,i32,b->b", old, true, 0, true)
-				hint(h.name .. " Garage", "Your saved vehicle is ready in the bay!", 5)
+				if bay.kind ~= "boat" then
+					ncall("VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY", "h,b,i32,b->b", old, true, 0, true)
+				end
 			else
-				start_bay_spawn(h, saved)
-				hint(h.name .. " Garage", "Bringing your saved vehicle out to the parking bay...", 4)
+				start_bay_spawn(bk, bay, saved)
 			end
 			play_snd("select")
 		end)
-		table.insert(labels, "Clear Saved Parking Slot")
+		table.insert(labels, "Clear Saved Slot")
 		table.insert(acts, function()
-			parked_cars[h.id] = nil
-			spawned_cars[h.id] = nil
+			parked_bays[bk] = nil
+			spawned_bays[bk] = nil
 			save_safehouses()
-			hint(h.name .. " Garage", "Parking bay cleared.", 4)
 			play_snd("back")
 		end)
 	end
 
 	if #labels == 0 then
-		hint(h.name .. " Garage", "Drive any car or bike onto this parking spot to save, repair, and store it here!", 5)
+		hint(h.name .. " · " .. bay.label, "Drive or sail into this bay to save, repair, and store a vehicle here.", 5)
 		return
 	end
+	if not G.ui_acquire("safehouse_menu", "list") then return end
 	local okm = GameUI.menu(labels, {
 		highlight = 1,
 		stay_open = false,
 		on_select = function(idx: number)
+			G.ui_release("safehouse_menu")
 			local fn = acts[idx]
 			if fn ~= nil then fn() end
 		end,
 		on_cancel = function()
+			G.ui_release("safehouse_menu")
 			play_snd("back")
 		end,
 	})
-	if okm then play_snd("select") end
+	if okm then play_snd("select") else G.ui_release("safehouse_menu") end
 end
 
--- Native World Prompts (Kitchen, Guaranteed Bed, Guaranteed Garage Bay)
 local kitchen_prompt: any = nil
 local kitchen_hid = ""
 local bed_prompt: any = nil
 local bed_hid = ""
 local park_prompt: any = nil
 local park_hid = ""
+
+local fridge_scan_t = 0.0
+local cached_fridge: { x: number, y: number, z: number }? = nil
+
+local function find_nearby_kitchen_prop(px: number, py: number, pz: number): { x: number, y: number, z: number }?
+	local best: { x: number, y: number, z: number }? = nil
+	local best_d2 = 2.8 * 2.8
+	for _, h in ipairs(KITCHEN_PROP_HASHES) do
+		local obj = ncall("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "v3,f32,u64,b,b,b->h", px, py, pz, 2.8, h, false, false, false)
+		if exists(obj) then
+			local ox, oy, oz = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", obj, true)
+			if ox and oy and oz and math.abs(oz - pz) < 2.0 then
+				local d2 = (ox - px) * (ox - px) + (oy - py) * (oy - py)
+				if d2 < best_d2 then
+					best_d2 = d2
+					best = { x = ox, y = oy, z = oz }
+				end
+			end
+		end
+	end
+	return best
+end
 
 local function clear_prompt(which: string)
 	if which == "kitchen" and kitchen_prompt ~= nil then
@@ -496,7 +685,6 @@ local function clear_prompt(which: string)
 	end
 end
 
--- Check whether any nearby prop is a built-in fridge; if home lacks one inside, we still offer Kitchen Access!
 local boot_s = 0.0
 local world_t = 0.0
 
@@ -508,14 +696,16 @@ vise.on_tick(function(dt: number)
 	if ok_gui and type(GameUI) == "table" and type(GameUI.update) == "function" then
 		pcall(GameUI.update)
 	end
+	G.tick_bar_refill(step)
 
-	-- Advance async bay vehicle spawn job
+	-- Advance async per-bay spawn job
 	if bay_job ~= nil then
 		local j = bay_job
 		j.waited += step
 		if j.phase == "load" then
 			if ncall("STREAMING::HAS_MODEL_LOADED", "u64->b", j.rec.model) == true then
-				if ncall("VISE::_CREATE_VEHICLE", "u64,v3,f32->i32", j.rec.model, j.home.park.x, j.home.park.y, j.home.park.z + 0.35, j.home.park.h) == 1 then
+				local z_off = if j.bay.kind == "boat" then 0.25 else 0.35
+				if ncall("VISE::_CREATE_VEHICLE", "u64,v3,f32->i32", j.rec.model, j.bay.x, j.bay.y, j.bay.z + z_off, j.bay.h) == 1 then
 					j.phase = "find"; j.waited = 0
 				else
 					ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", j.rec.model)
@@ -526,13 +716,15 @@ vise.on_tick(function(dt: number)
 				bay_job = nil
 			end
 		elseif j.phase == "find" then
-			local found = find_veh_near(j.home.park.x, j.home.park.y, j.home.park.z, j.rec.model)
+			local found = find_veh_near(j.bay.x, j.bay.y, j.bay.z, j.rec.model)
 			if found ~= nil then
 				ncall("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", found, true, true)
 				ncall("VEHICLE::SET_VEHICLE_FIXED", "h->", found)
 				ncall("VEHICLE::SET_VEHICLE_DIRT_LEVEL", "h,f32->", found, 0.0)
-				ncall("VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY", "h,b,i32,b->b", found, true, 0, true)
-				spawned_cars[j.home.id] = found
+				if j.bay.kind ~= "boat" then
+					ncall("VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY", "h,b,i32,b->b", found, true, 0, true)
+				end
+				spawned_bays[j.key] = found
 				ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", j.rec.model)
 				bay_job = nil
 			elseif j.waited > 3.5 then
@@ -553,84 +745,119 @@ vise.on_tick(function(dt: number)
 	local in_veh = ncall("PED::IS_PED_IN_ANY_VEHICLE", "h,b->b", ped, false) == true
 	local cur_veh: string? = if in_veh then ncall("PED::GET_VEHICLE_PED_IS_USING", "h,b->h", ped, false) else nil
 
-	-- Periodic background check: auto-detect entered bought homes & stream saved bay cars within 65m
+	-- Periodic background check: auto-detect entered bought homes & stream ALL saved vehicles across all bays!
 	world_t -= step
 	if world_t <= 0 then
-		world_t = 1.0
+		world_t = 0.9
 		local int_id = ncall("INTERIOR::GET_INTERIOR_FROM_ENTITY", "h->i32", ped) or 0
 		for _, h in ipairs(HOMES) do
-			local d_int = dist2d(px, py, h.interior.x, h.interior.y)
-			-- Walking inside a Homestead MLO interior (doors are only unlocked when owned!) auto-marks owned
-			if type(int_id) == "number" and int_id ~= 0 and d_int < h.radius and math.abs(pz - h.interior.z) < 4.5 then
-				if not owned_homes[h.id] then
-					owned_homes[h.id] = true
-					save_safehouses()
+			if h.interior ~= nil then
+				local d_int = dist2d(px, py, h.interior.x, h.interior.y)
+				if type(int_id) == "number" and int_id ~= 0 and d_int < h.radius and math.abs(pz - h.interior.z) < 4.5 then
+					if not owned_homes[h.id] then
+						owned_homes[h.id] = true
+						save_safehouses()
+					end
 				end
 			end
-			-- Stream saved home vehicle into its parking spot when approaching within 65m!
-			local saved = parked_cars[h.id]
-			if saved ~= nil and owned_homes[h.id] then
-				local d_p = dist2d(px, py, h.park.x, h.park.y)
-				if d_p < 65.0 and not exists(spawned_cars[h.id]) and bay_job == nil then
-					start_bay_spawn(h, saved)
+			if owned_homes[h.id] and bay_job == nil then
+				for bidx, bay in ipairs(h.bays) do
+					local bk = bay_key(h.id, bidx)
+					local saved = parked_bays[bk]
+					if saved ~= nil and not exists(spawned_bays[bk]) then
+						if dist2d(px, py, bay.x, bay.y) < 75.0 then
+							start_bay_spawn(bk, bay, saved)
+							break
+						end
+					end
 				end
 			end
 		end
 	end
 
-	if is_list_open() then
+	if is_list_open() or G.is_other_ui_active("safehouse_menu") then
 		clear_prompt("kitchen"); clear_prompt("bed"); clear_prompt("park")
-		veh_bay_prompt_home = nil; veh_bay_prompt_veh = nil
+		veh_bay_prompt_home = nil; veh_bay_prompt_bay = nil; veh_bay_prompt_veh = nil
 		UI.tick(step)
 		return
 	end
 
-	-- Find active owned home for Interior (Kitchen + Bed) and Exterior (Garage Parking Spot)
+	-- Find active owned home interior and closest parking bay / boat mooring!
 	local inside_home: HomeDef? = nil
 	local park_home: HomeDef? = nil
+	local park_bay: BayDef? = nil
+	local park_idx = 1
+	local best_bay_d = 999.0
+
 	for _, h in ipairs(HOMES) do
 		if owned_homes[h.id] then
-			if not in_veh and dist2d(px, py, h.interior.x, h.interior.y) < h.radius and math.abs(pz - h.interior.z) < 4.8 then
+			if not in_veh and h.interior ~= nil and dist2d(px, py, h.interior.x, h.interior.y) < h.radius and math.abs(pz - h.interior.z) < 4.8 then
 				inside_home = h
 			end
-			if dist2d(px, py, h.park.x, h.park.y) < 5.5 and math.abs(pz - h.park.z) < 3.0 then
-				park_home = h
+			for bidx, bay in ipairs(h.bays) do
+				local trigger_r = if bay.kind == "boat" then 10.5 else 3.8
+				local d = dist2d(px, py, bay.x, bay.y)
+				if d < trigger_r and math.abs(pz - bay.z) < 3.5 and d < best_bay_d then
+					best_bay_d = d
+					park_home = h
+					park_bay = bay
+					park_idx = bidx
+				end
 			end
 		end
 	end
 
-	-- 1. Interior Safehouse Kitchen / Food Access + Guaranteed Bed
-	if inside_home ~= nil then
+	-- 1. Interior Safehouse Kitchen / Physical Fridge Access + Guaranteed Bed
+	if inside_home ~= nil and inside_home.interior ~= nil and inside_home.kitchen ~= nil then
 		local ih = inside_home
-		local d_kit = dist2d(px, py, ih.kitchen.x, ih.kitchen.y)
-		if d_kit < 3.5 then
-			if kitchen_hid ~= ih.id or (kitchen_prompt ~= nil and not kitchen_prompt:exists()) then
+		local kit = inside_home.kitchen
+		local intr = inside_home.interior
+
+		fridge_scan_t -= step
+		if fridge_scan_t <= 0 then
+			fridge_scan_t = 0.35
+			cached_fridge = find_nearby_kitchen_prop(px, py, pz)
+		end
+
+		local anchor = cached_fridge
+		local show_kitchen = false
+		local ax, ay, az = kit.x, kit.y, kit.z
+		if anchor ~= nil and dist2d(px, py, anchor.x, anchor.y) < 2.6 then
+			show_kitchen = true
+			ax, ay, az = anchor.x, anchor.y, anchor.z
+		elseif dist2d(px, py, kit.x, kit.y) < 2.8 and math.abs(pz - kit.z) < 2.2 then
+			show_kitchen = true
+		end
+
+		local d_kit = dist2d(px, py, ax, ay)
+		if show_kitchen then
+			local want_kid = string.format("%s:%.1f:%.1f", ih.id, ax, ay)
+			if kitchen_hid ~= want_kid or (kitchen_prompt ~= nil and not kitchen_prompt:exists()) then
 				clear_prompt("kitchen")
 				if ok_gui and type(GameUI) == "table" and type(GameUI.prompt) == "function" then
 					local okp, ph = pcall(GameUI.prompt, {
-						text = "Safehouse Kitchen & Food",
-						at = { x = ih.kitchen.x, y = ih.kitchen.y, z = ih.kitchen.z + 0.8 },
+						text = if anchor ~= nil then "Safehouse Fridge & Food" else "Safehouse Kitchen & Food",
+						at = { x = ax, y = ay, z = az + 0.92 },
 						on_press = function() open_kitchen_menu(ih) end,
 					})
-					if okp and ph ~= nil then kitchen_prompt = ph; kitchen_hid = ih.id end
+					if okp and ph ~= nil then kitchen_prompt = ph; kitchen_hid = want_kid end
 				end
 			end
 		else
 			clear_prompt("kitchen")
 		end
 
-		-- Guaranteed Bed (especially for Star Island Mansion & unfurnished homes when leonida_sleep sees no bed prop)
-		if not near_bed_from_sleep and d_kit >= 2.6 and dist2d(px, py, ih.interior.x, ih.interior.y) < 4.5 then
+		if not near_bed_from_sleep and not show_kitchen and d_kit >= 2.4 and dist2d(px, py, intr.x, intr.y) < 4.5 then
 			if bed_hid ~= ih.id or (bed_prompt ~= nil and not bed_prompt:exists()) then
 				clear_prompt("bed")
 				if ok_gui and type(GameUI) == "table" and type(GameUI.prompt) == "function" then
 					local okp, ph = pcall(GameUI.prompt, {
 						text = "Sleep in Safehouse Bed",
-						at = { x = ih.interior.x, y = ih.interior.y, z = ih.interior.z + 0.8 },
+						at = { x = intr.x, y = intr.y, z = intr.z + 0.8 },
 						on_press = function()
 							vise.events.emit("leonida:trigger_sleep", {
 								title = ih.name,
-								x = ih.interior.x, y = ih.interior.y, z = ih.interior.z, h = 0.0,
+								x = intr.x, y = intr.y, z = intr.z, h = 0.0,
 							})
 						end,
 					})
@@ -645,24 +872,27 @@ vise.on_tick(function(dt: number)
 		clear_prompt("bed")
 	end
 
-	-- 2. Guaranteed Safehouse Garage / Parking Spot (always active on 10th Ave Apartment + all owned homes!)
-	-- 2. Guaranteed Safehouse Garage / Parking Spot (always active on 10th Ave Apartment + all owned homes!)
-	-- Works BOTH while seated in your car (press [G] or [D-Pad Right]) AND on foot beside your parked car ([E])!
+	-- 2. Multi-Bay Safehouse Garage Spots & Waterfront Boat Moorings
 	veh_bay_prompt_home = nil
+	veh_bay_prompt_bay = nil
 	veh_bay_prompt_veh = nil
-	if park_home ~= nil then
+	if park_home ~= nil and park_bay ~= nil then
 		local ph_home = park_home
+		local ph_bay = park_bay
+		local ph_idx = park_idx
 		if in_veh and exists(cur_veh) then
 			clear_prompt("park")
 			local spd = ncall("ENTITY::GET_ENTITY_SPEED", "h->f32", cur_veh) or 0.0
-			if type(spd) == "number" and spd < 2.2 then
+			if type(spd) == "number" and spd < 2.5 then
 				veh_bay_prompt_home = ph_home
+				veh_bay_prompt_bay = ph_bay
+				veh_bay_prompt_idx = ph_idx
 				veh_bay_prompt_veh = cur_veh
 				local down = (vise.input.is_key_down(VK_G) == true)
 					or (ncall("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, INP_DPAD_RIGHT) == true)
 					or (ncall("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, INP_CTX) == true)
 				if down and not veh_key_was_down then
-					open_garage_spot_menu(ph_home, cur_veh)
+					open_garage_spot_menu(ph_home, ph_bay, ph_idx, cur_veh)
 				end
 				veh_key_was_down = down
 			else
@@ -670,18 +900,18 @@ vise.on_tick(function(dt: number)
 			end
 		else
 			veh_key_was_down = false
-			local bay_v = find_any_veh_in_bay(ph_home.park.x, ph_home.park.y, ph_home.park.z)
-			local want_txt = if bay_v ~= nil then "Safehouse Garage Spot" else "Retrieve / Manage Bay"
-			local p_key = ph_home.id .. ":" .. want_txt .. ":" .. (if bay_v ~= nil then "v" else "e")
+			local bay_v = find_any_veh_in_bay(ph_bay)
+			local want_txt = if bay_v ~= nil then ph_bay.label else ("Manage " .. ph_bay.label)
+			local p_key = ph_home.id .. ":" .. tostring(ph_idx) .. ":" .. (if bay_v ~= nil then "v" else "e")
 			if park_hid ~= p_key or (park_prompt ~= nil and not park_prompt:exists()) then
 				clear_prompt("park")
 				if ok_gui and type(GameUI) == "table" and type(GameUI.prompt) == "function" then
 					local okp, pr = pcall(GameUI.prompt, {
 						text = want_txt,
-						at = { x = ph_home.park.x, y = ph_home.park.y, z = ph_home.park.z + 0.9 },
+						at = { x = ph_bay.x, y = ph_bay.y, z = ph_bay.z + 0.9 },
 						on_press = function()
-							local live_v = find_any_veh_in_bay(ph_home.park.x, ph_home.park.y, ph_home.park.z)
-							open_garage_spot_menu(ph_home, live_v)
+							local live_v = find_any_veh_in_bay(ph_bay)
+							open_garage_spot_menu(ph_home, ph_bay, ph_idx, live_v)
 						end,
 					})
 					if okp and pr ~= nil then park_prompt = pr; park_hid = p_key end
@@ -699,6 +929,7 @@ end)
 vise.on_unload(function(reason: string)
 	if reason == "shutdown" then return end
 	if is_list_open() then close_list() end
+	G.ui_release("safehouse_menu")
 	clear_prompt("kitchen"); clear_prompt("bed"); clear_prompt("park")
 	if _bay_hud ~= nil then pcall(function() _bay_hud:remove() end) end
 end)

@@ -1,10 +1,13 @@
 --!strict
--- Leonida 3D Phone Apps Backend (`scripts/leonida_phone_apps.luau`) v4.0
+-- Leonida 3D Phone Apps Backend (`scripts/leonida_phone_apps.luau`) v6.0
 --
--- Powers the two real Chromium WebView2 3D Phone Apps hosted via `rgvi-phone`
--- (matching Real Garages VI's Sunshine app architecture 1:1):
---   * `real_garages_phone/apps/leonida_realty/` ("Realty"): Homes, Storage, Hotels, Pet Enclosures & Interactive Map
---   * `real_garages_phone/apps/leonida_motors/` ("Motors"): Cars, Boats, Aircraft, My Fleet & Dealership Map
+-- Powers the exact 4 ViceFix Chromium WebView2 3D Phone Apps hosted alongside Sunshine via `rgvi-phone`
+-- (matching Real Garages VI's Sunshine alabaster iFruit app architecture 1:1):
+--   1. `sunshine`         ("Sunshine"): Garages, Mega-Lots, Marinas & Stored Vehicles (Real Garages VI v0.23.0 + patch)
+--   2. `leonida-realty`   ("Realty"):   Homes, Mansions, Hotels & Yard Enclosures
+--   3. `leonida-motors`   ("Motors"):   Cars, Trucks, Motorcycles & Buyable/Sleepable RVs
+--   4. `leonida-marine`   ("Marine"):   Boats, PWCs & Cabin Superyachts
+--   5. `leonida-aviation` ("Aviation"): Private Jets, Prop/Seaplanes & Helicopters
 --
 -- Features:
 --   * Zero duplicate tiles: automatically detects `rgvi-phone` host via `rgvi_phone.host` / `rgvi_phone.call`
@@ -222,20 +225,27 @@ local function build_realty_status(): any
 	}
 end
 
-local function build_motors_status(): any
+local function build_domain_status(domain: string): any
+	-- domain: "motors" (cars/bikes/rvs) | "marine" (boats/yachts) | "aviation" (planes/helis)
 	local px, py = player_xy()
-	local cu, ct = Storage.capacity_summary("car")
-	local bu, bt = Storage.capacity_summary("boat")
-	local au, at = Storage.capacity_summary("aircraft")
+	local cap_kind = if domain == "marine" then "boat" elseif domain == "aviation" then "aircraft" else "car"
+	local u, t = Storage.capacity_summary(cap_kind)
+
+	local function matches_veh(v: Catalog.VehicleSpec): boolean
+		if domain == "marine" then return v.kind == "boat"
+		elseif domain == "aviation" then return v.kind == "plane" or v.kind == "heli"
+		else return v.kind == "car" end
+	end
 
 	local fleet: { any } = {}
 	for _, rec in ipairs(Storage.get_vehicles()) do
 		local v = Catalog.vehicle_by_id(rec.spec_id)
 		local fac = Storage.facility_by_id(rec.facility_id)
 		local sl = if fac then fac.slots[rec.slot_idx] else nil
-		if v ~= nil then
+		if v ~= nil and matches_veh(v) then
 			table.insert(fleet, {
-				uid = rec.uid, spec_id = rec.spec_id, name = v.name, kind = v.kind,
+				uid = rec.uid, spec_id = rec.spec_id, name = v.name, kind = v.kind, cat = v.cat,
+				rv = v.rv == true, cabin_sleep = v.cabin_sleep == true,
 				atlas = v.atlas, tile = v.tile,
 				fac_id = rec.facility_id, fac_name = if fac then fac.name else rec.facility_id,
 				slot_label = if sl then sl.label else ("Slot " .. tostring(rec.slot_idx)),
@@ -244,47 +254,72 @@ local function build_motors_status(): any
 		end
 	end
 
+	local want_sr = if domain == "marine" then "boats" elseif domain == "aviation" then "aircraft" else "cars"
 	local srs: { any } = {}
 	for _, sr in ipairs(Catalog.SHOWROOMS) do
-		if sr.kind ~= "realty" then
+		if sr.kind == want_sr then
 			table.insert(srs, {
-				id = sr.id, name = sr.short, sub = "Dealer · " .. sr.npc_name,
+				id = sr.id, name = sr.short, sub = "Broker · " .. sr.npc_name,
 				kind = sr.kind, x = sr.seller.x, y = sr.seller.y,
 			})
 		end
 	end
 	for _, f in ipairs(Storage.get_owned_facilities()) do
-		if f.kind ~= "holding" then
+		local ok_f = (domain == "marine" and f.kind == "marina")
+			or (domain == "aviation" and (f.kind == "hangar" or f.kind == "helipad"))
+			or (domain == "motors" and f.kind == "garage")
+		if ok_f then
 			table.insert(srs, {
 				id = "fac_" .. f.id, name = "Storage: " .. f.name, sub = f.area .. " · " .. tostring(#f.slots) .. " Slots",
-				kind = if f.kind == "boat" then "boats" elseif f.kind == "aircraft" then "aircraft" else "cars",
-				x = f.x, y = f.y,
+				kind = want_sr, x = f.x, y = f.y,
 			})
 		end
 	end
 
 	return {
 		bank = get_money(BUCKME), cash = get_money(WALLET), px = px, py = py, packed = true,
-		cap = { cu = cu, ct = ct, bu = bu, bt = bt, au = au, at = at },
+		cap = { u = u, t = t },
 		fleet = pack(fleet), showrooms = pack(srs),
 	}
 end
 
-local function build_motors_catalog(kind: string): { string }
-	local src = if kind == "boats" then Catalog.BOATS elseif kind == "air" then Catalog.AIRCRAFT else Catalog.CARS
+local function build_domain_catalog(domain: string, group: string): { string }
+	local src = if domain == "marine" then Catalog.BOATS elseif domain == "aviation" then Catalog.AIRCRAFT else Catalog.CARS
 	local out: { any } = {}
 	for _, v in ipairs(src) do
-		table.insert(out, {
-			id = v.id, name = v.name, maker = v.maker, kind = v.kind, class_label = v.class_label,
-			price = eff_price(v.price), atlas = v.atlas, tile = v.tile,
-			seats = v.seats, top_str = v.top_str, owned = Storage.owns_model(v.id),
-		})
+		local keep = false
+		if domain == "motors" then
+			if group == "luxury" then keep = (v.tier == "luxury_car")
+			elseif group == "street" then keep = (v.tier == "street_car" and v.cat ~= "rvs")
+			elseif group == "bikes" then keep = (v.tier == "moto")
+			elseif group == "rvs" then keep = (v.cat == "rvs" or v.rv == true)
+			else keep = true end
+		elseif domain == "marine" then
+			if group == "small" then keep = (v.cat == "small")
+			elseif group == "sport" then keep = (v.cat == "sport")
+			elseif group == "yachts" then keep = (v.cat == "cruisers" or v.cat == "yachts")
+			else keep = true end
+		elseif domain == "aviation" then
+			if group == "jets" then keep = (v.cat == "jets")
+			elseif group == "prop" then keep = (v.cat == "prop")
+			elseif group == "heli" then keep = (v.cat == "heli" or v.kind == "heli")
+			else keep = true end
+		end
+		if keep then
+			table.insert(out, {
+				id = v.id, name = v.name, maker = v.maker, kind = v.kind, cat = v.cat,
+				class_label = v.class_label, price = eff_price(v.price), atlas = v.atlas, tile = v.tile,
+				seats = v.seats, len_ft = v.len_ft, span_ft = v.span_ft, top_str = v.top_str,
+				rv = v.rv == true, cabin_sleep = v.cabin_sleep == true,
+				owned = Storage.owns_model(v.id),
+			})
+		end
 	end
 	table.sort(out, function(a, b) return a.price < b.price end)
 	return pack(out)
 end
 
-local function build_motors_detail(id: string): any
+local function build_vehicle_detail(id: string): any
 	local v = Catalog.vehicle_by_id(id)
 	if v == nil then error("Vehicle not found.") end
 	local free: { any } = {}
@@ -305,6 +340,7 @@ local function build_motors_detail(id: string): any
 			id = v.id, name = v.name, maker = v.maker, kind = v.kind, class_label = v.class_label,
 			price = eff_price(v.price), atlas = v.atlas, tile = v.tile,
 			seats = v.seats, len_ft = v.len_ft, span_ft = v.span_ft, top_str = v.top_str,
+			rv = v.rv == true, cabin_sleep = v.cabin_sleep == true,
 			stats = v.stats, desc = v.desc, free_slots = free,
 			hint = Storage.recommended_facility_hint(v),
 		}),
@@ -332,11 +368,11 @@ local function handle_call(c: any): (boolean, any)
 
 	if fn == "realty.status" then
 		return true, build_realty_status()
-	elseif fn == "realty.gps_coord" or fn == "motors.gps_coord" then
+	elseif fn == "realty.gps_coord" then
 		local x, y = tonumber(args[1]), tonumber(args[2])
 		if x == nil or y == nil then return false, "Invalid coordinates." end
 		ncall("HUD::_SET_NEW_WAYPOINT_AT_COORD", "f32,f32->", x, y)
-		return true, if fn == "realty.gps_coord" then build_realty_status() else build_motors_status()
+		return true, build_realty_status()
 	elseif fn == "realty.buy_facility" then
 		local fid = tostring(args[1] or "")
 		local fac = Storage.facility_by_id(fid)
@@ -381,87 +417,106 @@ local function handle_call(c: any): (boolean, any)
 		pcall(ev.emit, "leonida:build_enclosure_remote", { enc_id = eid })
 		built_enclosures["d320f240:" .. eid] = true
 		return true, build_realty_status()
-	elseif fn == "motors.status" then
-		return true, build_motors_status()
-	elseif fn == "motors.catalog" then
-		return true, build_motors_catalog(tostring(args[1] or "cars"))
-	elseif fn == "motors.detail" then
-		return true, build_motors_detail(tostring(args[1] or ""))
-	elseif fn == "motors.buy" then
-		local vid = tostring(args[1] or "")
-		local fid = tostring(args[2] or "")
-		local sidx = tonumber(args[3]) or 1
-		local v = Catalog.vehicle_by_id(vid)
-		if v == nil then return false, "Vehicle not found." end
-		local fac = Storage.facility_by_id(fid)
-		if fac == nil or not Storage.owns_facility(fid) then return false, "Storage facility not owned." end
-		if Storage.is_slot_occupied(fid, sidx) ~= nil then return false, "That slot is already occupied." end
-		local cost = eff_price(v.price)
-		if not charge_money(cost) then return false, "Need " .. Catalog.fmt_money(cost) .. " in BuckMe." end
-		local rec = Storage.store_new(v, fid, sidx, cost)
-		if rec == nil then add_money(cost); return false, "Could not assign storage slot." end
-		local sl = fac.slots[sidx]
-		if sl ~= nil then ncall("HUD::_SET_NEW_WAYPOINT_AT_COORD", "f32,f32->", sl.x, sl.y) end
-		hint("Leonida Motors", v.name .. " delivered to " .. fac.name .. ". GPS pinned!")
-		return true, build_motors_status()
-	elseif fn == "motors.gps_vehicle" then
-		local uid = tostring(args[1] or "")
-		for _, rec in ipairs(Storage.get_vehicles()) do
-			if rec.uid == uid then
-				local fac = Storage.facility_by_id(rec.facility_id)
-				local sl = if fac then fac.slots[rec.slot_idx] else nil
-				if sl ~= nil then
-					ncall("HUD::_SET_NEW_WAYPOINT_AT_COORD", "f32,f32->", sl.x, sl.y)
-					return true, build_motors_status()
-				end
-			end
-		end
-		return false, "Vehicle location unavailable."
-	elseif fn == "motors.move" then
-		local uid = tostring(args[1] or "")
-		for _, rec in ipairs(Storage.get_vehicles()) do
-			if rec.uid == uid then
-				local v = Catalog.vehicle_by_id(rec.spec_id)
-				if v == nil then return false, "Unknown vehicle." end
-				local chosen = nil
-				for _, fopt in ipairs(Storage.find_free_slots(v)) do
-					if fopt.facility.id ~= rec.facility_id or fopt.slot_idx ~= rec.slot_idx then
-						chosen = fopt
-						if fopt.facility.id ~= rec.facility_id then break end
+	end
+
+	-- Unified Vehicle App Handlers (`motors.*`, `marine.*`, `aviation.*`)
+	local dot = string.find(fn, ".", 1, true)
+	if dot ~= nil then
+		local dom = string.sub(fn, 1, dot - 1)
+		local act = string.sub(fn, dot + 1)
+		if dom == "motors" or dom == "marine" or dom == "aviation" then
+			local app_title = if dom == "marine" then "Leonida Marine" elseif dom == "aviation" then "Leonida Aviation" else "Leonida Motors"
+			if act == "status" then
+				return true, build_domain_status(dom)
+			elseif act == "catalog" then
+				return true, build_domain_catalog(dom, tostring(args[1] or ""))
+			elseif act == "detail" then
+				return true, build_vehicle_detail(tostring(args[1] or ""))
+			elseif act == "gps_coord" then
+				local x, y = tonumber(args[1]), tonumber(args[2])
+				if x == nil or y == nil then return false, "Invalid coordinates." end
+				ncall("HUD::_SET_NEW_WAYPOINT_AT_COORD", "f32,f32->", x, y)
+				return true, build_domain_status(dom)
+			elseif act == "buy" then
+				local vid = tostring(args[1] or "")
+				local fid = tostring(args[2] or "")
+				local sidx = tonumber(args[3]) or 1
+				local v = Catalog.vehicle_by_id(vid)
+				if v == nil then return false, "Vehicle not found." end
+				local fac = Storage.facility_by_id(fid)
+				if fac == nil or not Storage.owns_facility(fid) then return false, "Storage facility not owned." end
+				if Storage.is_slot_occupied(fid, sidx) ~= nil then return false, "That slot is already occupied." end
+				local cost = eff_price(v.price)
+				if not charge_money(cost) then return false, "Need " .. Catalog.fmt_money(cost) .. " in BuckMe." end
+				local rec = Storage.store_new(v, fid, sidx, cost)
+				if rec == nil then add_money(cost); return false, "Could not assign storage slot." end
+				local sl = fac.slots[sidx]
+				if sl ~= nil then ncall("HUD::_SET_NEW_WAYPOINT_AT_COORD", "f32,f32->", sl.x, sl.y) end
+				hint(app_title, v.name .. " delivered to " .. fac.name .. ". GPS pinned!")
+				return true, build_domain_status(dom)
+			elseif act == "gps_vehicle" then
+				local uid = tostring(args[1] or "")
+				for _, rec in ipairs(Storage.get_vehicles()) do
+					if rec.uid == uid then
+						local fac = Storage.facility_by_id(rec.facility_id)
+						local sl = if fac then fac.slots[rec.slot_idx] else nil
+						if sl ~= nil then
+							ncall("HUD::_SET_NEW_WAYPOINT_AT_COORD", "f32,f32->", sl.x, sl.y)
+							return true, build_domain_status(dom)
+						end
 					end
 				end
-				if chosen == nil then return false, "No other compatible free storage slot owned." end
-				if Storage.move_vehicle(rec.uid, chosen.facility.id, chosen.slot_idx) then
-					return true, build_motors_status()
+				return false, "Vehicle location unavailable."
+			elseif act == "move" then
+				local uid = tostring(args[1] or "")
+				for _, rec in ipairs(Storage.get_vehicles()) do
+					if rec.uid == uid then
+						local v = Catalog.vehicle_by_id(rec.spec_id)
+						if v == nil then return false, "Unknown vehicle." end
+						local chosen = nil
+						for _, fopt in ipairs(Storage.find_free_slots(v)) do
+							if fopt.facility.id ~= rec.facility_id or fopt.slot_idx ~= rec.slot_idx then
+								chosen = fopt
+								if fopt.facility.id ~= rec.facility_id then break end
+							end
+						end
+						if chosen == nil then return false, "No other compatible free storage slot owned." end
+						if Storage.move_vehicle(rec.uid, chosen.facility.id, chosen.slot_idx) then
+							return true, build_domain_status(dom)
+						end
+						return false, "Could not move vehicle."
+					end
 				end
-				return false, "Could not move vehicle."
+				return false, "Vehicle not found."
+			elseif act == "sell" then
+				local uid = tostring(args[1] or "")
+				for _, rec in ipairs(Storage.get_vehicles()) do
+					if rec.uid == uid then
+						local v = Catalog.vehicle_by_id(rec.spec_id)
+						local base = if rec.paid > 0 then rec.paid elseif v then v.price else 0
+						local refund = math.floor(base * 0.60 + 0.5)
+						Storage.despawn_uid(rec.uid)
+						Storage.remove_vehicle(rec.uid)
+						add_money(refund)
+						hint("Vehicle Sold", "Credited " .. Catalog.fmt_money(refund) .. " to BuckMe Checking.")
+						return true, build_domain_status(dom)
+					end
+				end
+				return false, "Vehicle not found."
 			end
 		end
-		return false, "Vehicle not found."
-	elseif fn == "motors.sell" then
-		local uid = tostring(args[1] or "")
-		for _, rec in ipairs(Storage.get_vehicles()) do
-			if rec.uid == uid then
-				local v = Catalog.vehicle_by_id(rec.spec_id)
-				local base = if rec.paid > 0 then rec.paid elseif v then v.price else 0
-				local refund = math.floor(base * 0.60 + 0.5)
-				Storage.despawn_uid(rec.uid)
-				Storage.remove_vehicle(rec.uid)
-				add_money(refund)
-				hint("Vehicle Sold", "Credited " .. Catalog.fmt_money(refund) .. " to BuckMe Checking.")
-				return true, build_motors_status()
-			end
-		end
-		return false, "Vehicle not found."
 	end
 	return false, "Unknown call: " .. fn
 end
 
 ev.on("rgvi_phone.call", function(c: any)
 	if type(c) ~= "table" or type(c.fn) ~= "string" then return end
-	local is_realty = ((c.app == "leonida-realty" or c.app == "leonida_realty") and (string.sub(c.fn, 1, 7) == "realty." or c.fn == "notify"))
-	local is_motors = ((c.app == "leonida-motors" or c.app == "leonida_motors") and (string.sub(c.fn, 1, 7) == "motors." or c.fn == "notify"))
-	if not (is_realty or is_motors) then return end
+	local app = tostring(c.app or "")
+	local is_realty = ((app == "leonida-realty" or app == "leonida_realty") and (string.sub(c.fn, 1, 7) == "realty." or c.fn == "notify"))
+	local is_motors = ((app == "leonida-motors" or app == "leonida_motors") and (string.sub(c.fn, 1, 7) == "motors." or c.fn == "notify"))
+	local is_marine = ((app == "leonida-marine" or app == "leonida_marine") and (string.sub(c.fn, 1, 7) == "marine." or c.fn == "notify"))
+	local is_air    = ((app == "leonida-aviation" or app == "leonida_aviation") and (string.sub(c.fn, 1, 9) == "aviation." or c.fn == "notify"))
+	if not (is_realty or is_motors or is_marine or is_air) then return end
 	table.insert(queued, c)
 end)
 

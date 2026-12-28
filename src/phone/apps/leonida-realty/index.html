@@ -24,6 +24,7 @@
   html { scroll-padding-top: 76px; scroll-padding-bottom: 14px; }
   button, [tabindex] { scroll-margin-top: 76px; scroll-margin-bottom: 14px; }
   button { all: unset; box-sizing: border-box; cursor: pointer; display: block; width: 100%; }
+  svg.i { width: 22px; height: 22px; display: block; fill: currentColor; flex: none; }
 
   /* Sticky Navy Header + 9px Sunset Stripe (identical to Sunshine) */
   .bar { position: sticky; top: 0; z-index: 5; background: var(--navy); color: #fff; }
@@ -54,6 +55,7 @@
   .row .t { font-size: 16px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .row .d { font-size: 13.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
   .row .chev { color: var(--muted); flex: none; }
+  .row .chev svg { width: 18px; height: 18px; }
   .row.static { border-style: dashed; background: transparent; }
 
   .chip { flex: none; font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 99px; color: #fff; background: var(--muted); }
@@ -137,20 +139,20 @@
     <div class="stack">
       <button class="row" id="to-homes"><span class="ic sun">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg></span>
-        <div class="tx"><div class="t">Homes &amp; Mansions</div><div class="d" id="homes-d">18 walk-in residences with garage, bed &amp; kitchen</div></div>
-        <span class="chev">›</span></button>
+        <div class="tx"><div class="t">Homes &amp; Mansions</div><div class="d" id="homes-d">18 walk-in residences with multi-bay garages</div></div>
+        <span class="chev" data-svg="chev"></span></button>
       <button class="row" id="to-storage"><span class="ic teal">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M20 6h-8l-2-2H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2z"/></svg></span>
         <div class="tx"><div class="t">Marinas, Hangars &amp; Garages</div><div class="d" id="storage-d">Slips, airfields &amp; private collector vaults</div></div>
-        <span class="chev">›</span></button>
+        <span class="chev" data-svg="chev"></span></button>
       <button class="row" id="to-hotels"><span class="ic pink">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M7 13c1.66 0 3-1.34 3-3S8.66 7 7 7s-3 1.34-3 3 1.34 3 3 3zm12-6h-8v7H3V5H1v15h2v-3h18v3h2v-9c0-2.21-1.79-4-4-4z"/></svg></span>
         <div class="tx"><div class="t">Walk-In Hotels &amp; Motels</div><div class="d" id="hotels-d">Book real rooms with bed &amp; room service food</div></div>
-        <span class="chev">›</span></button>
+        <span class="chev" data-svg="chev"></span></button>
       <button class="row" id="to-enc"><span class="ic navy">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M4.5 9.5a2.5 2.5 0 1 1 5 0 2.5 2.5 0 0 1-5 0zm10 0a2.5 2.5 0 1 1 5 0 2.5 2.5 0 0 1-5 0zM9 5a2 2 0 1 1 6 0 2 2 0 0 1-6 0zm-3 11c0-2.5 3-4.5 6-4.5s6 2 6 4.5c0 1.6-1.5 3-3 3H9c-1.5 0-3-1.4-3-3z"/></svg></span>
         <div class="tx"><div class="t">Yard Animal Enclosures</div><div class="d" id="enc-d">Habitats for panthers, tigers, gators &amp; horses</div></div>
-        <span class="chev">›</span></button>
+        <span class="chev" data-svg="chev"></span></button>
     </div>
 
     <div class="section" id="stays-hdr" hidden>Active Stays</div>
@@ -192,6 +194,15 @@
 <div class="toast" id="toast" hidden></div>
 
 <script>
+  const SVG = {
+    chev: '<svg viewBox="0 0 24 24" class="i"><path d="M8.6 4.6 10 3.2 18.8 12 10 20.8l-1.4-1.4 7.4-7.4z"/></svg>',
+    bed: '<svg viewBox="0 0 24 24" class="i"><path d="M7 13c1.66 0 3-1.34 3-3S8.66 7 7 7s-3 1.34-3 3 1.34 3 3 3zm12-6h-8v7H3V5H1v15h2v-3h18v3h2v-9c0-2.21-1.79-4-4-4z"/></svg>',
+    paw: '<svg viewBox="0 0 24 24" class="i"><path d="M4.5 9.5a2.5 2.5 0 1 1 5 0 2.5 2.5 0 0 1-5 0zm10 0a2.5 2.5 0 1 1 5 0 2.5 2.5 0 0 1-5 0zM9 5a2 2 0 1 1 6 0 2 2 0 0 1-6 0zm-3 11c0-2.5 3-4.5 6-4.5s6 2 6 4.5c0 1.6-1.5 3-3 3H9c-1.5 0-3-1.4-3-3z"/></svg>',
+  };
+  const svgEl = (n) => { const t = document.createElement('template'); t.innerHTML = SVG[n] || ''; return t.content.firstChild; };
+  const hydrate = (root) => { for (const el of root.querySelectorAll('[data-svg]')) if (!el.firstChild) el.appendChild(svgEl(el.dataset.svg)); };
+  hydrate(document);
+
   const $ = (id) => document.getElementById(id);
   const dollars = (n) => '$' + Number(n || 0).toLocaleString('en-US');
   const show = (el, on) => { if (el.hidden === !!on) el.hidden = !on; };
@@ -309,11 +320,12 @@
       const sb = $('active-stays'); sb.textContent = '';
       for (const h of activeHots) {
         const el = document.createElement('button'); el.className = 'row';
-        el.innerHTML = `<span class="ic pink">★</span><div class="tx"><div class="t"></div><div class="d"></div></div><span class="chip active"></span>`;
+        el.innerHTML = `<span class="ic pink" data-svg="bed"></span><div class="tx"><div class="t"></div><div class="d"></div></div><span class="chip active"></span>`;
         setText(el.querySelector('.t'), h.name);
         setText(el.querySelector('.d'), h.area);
         setText(el.querySelector('.chip'), `${h.nights}d left`);
         el.addEventListener('click', () => go('hotel/' + h.id));
+        hydrate(el);
         sb.append(el);
       }
       return;
@@ -347,21 +359,23 @@
       } else if (r.name === 'hotels') {
         for (const h of s.hotels) {
           const el = document.createElement('button'); el.className = 'row';
-          el.innerHTML = `<span class="ic ${h.nights > 0 ? 'teal' : 'sun'}">H</span><div class="tx"><div class="t"></div><div class="d"></div></div><span class="chip ${h.nights > 0 ? 'owned' : 'price'}"></span>`;
+          el.innerHTML = `<span class="ic ${h.nights > 0 ? 'teal' : 'sun'}" data-svg="bed"></span><div class="tx"><div class="t"></div><div class="d"></div></div><span class="chip ${h.nights > 0 ? 'owned' : 'price'}"></span>`;
           setText(el.querySelector('.t'), h.name);
           setText(el.querySelector('.d'), `${h.area} · ${distStr(s, h.x, h.y)}`);
           setText(el.querySelector('.chip'), h.nights > 0 ? `${h.nights}d active` : `${dollars(h.rate)}/d`);
           el.addEventListener('click', () => go('hotel/' + h.id));
+          hydrate(el);
           box.append(el);
         }
       } else {
         for (const e of s.enclosures) {
           const el = document.createElement('button'); el.className = 'row';
-          el.innerHTML = `<span class="ic ${e.built ? 'teal' : 'navy'}">P</span><div class="tx"><div class="t"></div><div class="d"></div></div><span class="chip ${e.built ? 'owned' : 'price'}"></span>`;
+          el.innerHTML = `<span class="ic ${e.built ? 'teal' : 'navy'}" data-svg="paw"></span><div class="tx"><div class="t"></div><div class="d"></div></div><span class="chip ${e.built ? 'owned' : 'price'}"></span>`;
           setText(el.querySelector('.t'), e.name);
           setText(el.querySelector('.d'), e.desc);
           setText(el.querySelector('.chip'), e.built ? 'Built' : dollars(e.price));
           el.addEventListener('click', () => go('encdetail/' + e.id));
+          hydrate(el);
           box.append(el);
         }
       }
@@ -381,7 +395,7 @@
       setText($('det-title'), p.name); setText($('det-sub'), `${p.area} · ${p.kind_label}`);
       addFact(facts, 'List price', dollars(p.price));
       addFact(facts, 'Distance', distStr(s, p.x, p.y));
-      addFact(facts, 'Safehouse features', 'Garage, bed & kitchen');
+      addFact(facts, 'Parking & specs', p.specs || 'Garage, bed & kitchen');
       addFact(facts, 'Yard enclosures', p.has_yard ? 'Eligible' : 'Indoor pets only');
       setText($('det-desc'), `${p.desc} Visit the For Sale sign on site to close the deed.`);
       acts.append(makeBtn('Set GPS to Property', '', async () => {

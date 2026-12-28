@@ -10,21 +10,18 @@ os.makedirs(OUT_DIR, exist_ok=True)
 S = 512  # 4x supersample
 
 
-def make_badge(bg_rgb, ring_rgb, draw_glyph_fn):
-    img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+def make_badge(bg_rgb, _ring_rgb, draw_glyph_fn):
+    # Clean GTA VI native map-blip plate: solid matte ground + crisp centered white glyph.
+    # Framed dynamically at runtime by VISE `GameUI.map.sprite(..., shape="circle", rim=6, rim_color=0xFFFFFF)`
+    # so proportions, rim width, and sharpness match Rockstar's stock map icons 1:1!
+    img = Image.new("RGBA", (S, S), (*bg_rgb, 255))
     d = ImageDraw.Draw(img)
-    # Soft outer shadow
-    d.ellipse((18, 22, S - 18, S - 14), fill=(0, 0, 0, 125))
-    # Main dark obsidian disc with subtle rim
-    d.ellipse((24, 24, S - 24, S - 24), fill=(*bg_rgb, 255), outline=(*ring_rgb, 255), width=22)
-    # Subtle inner hairline
-    d.ellipse((50, 50, S - 50, S - 50), outline=(255, 255, 255, 45), width=6)
     draw_glyph_fn(d)
     return img.resize((128, 128), Image.Resampling.LANCZOS)
 
 
-W = (248, 250, 255, 255)
-DARK = (16, 20, 30, 255)
+W = (255, 255, 255, 255)
+DARK = (26, 28, 36, 255)
 
 
 def glyph_luxury_car(d):
@@ -160,20 +157,20 @@ def glyph_exotic(d):
 
 
 ICONS = {
-    "luxury_car": ((24, 18, 32), (255, 92, 138), glyph_luxury_car),
-    "street_car": ((28, 22, 20), (232, 122, 93), glyph_street_car),
-    "moto":       ((26, 18, 30), (255, 92, 138), glyph_moto),
-    "yacht":      ((14, 28, 40), (46, 204, 232), glyph_yacht),
-    "boat":       ((14, 30, 38), (46, 204, 232), glyph_boat),
-    "plane":      ((32, 26, 14), (245, 182, 66), glyph_plane),
-    "airfield":   ((30, 26, 16), (245, 182, 66), glyph_airfield),
-    "realty_lux": ((14, 32, 26), (56, 214, 154), glyph_realty_lux),
-    "realty":     ((16, 30, 24), (56, 214, 154), glyph_realty),
-    "hotel":      ((24, 30, 48), (156, 136, 255), glyph_hotel),
-    "pet_shop":   ((28, 22, 18), (245, 182, 66), glyph_pet),
-    "pet_exotic": ((34, 18, 18), (236, 98, 72), glyph_exotic),
-    "garage":     ((20, 24, 34), (168, 186, 214), glyph_garage),
-    "pet_active": ((18, 34, 28), (56, 214, 154), glyph_pet),
+    "luxury_car": ((32, 30, 44), (255, 255, 255), glyph_luxury_car),
+    "street_car": ((34, 32, 38), (255, 255, 255), glyph_street_car),
+    "moto":       ((32, 30, 44), (255, 255, 255), glyph_moto),
+    "yacht":      ((22, 42, 58), (255, 255, 255), glyph_yacht),
+    "boat":       ((22, 46, 56), (255, 255, 255), glyph_boat),
+    "plane":      ((40, 36, 28), (255, 255, 255), glyph_plane),
+    "airfield":   ((38, 36, 30), (255, 255, 255), glyph_airfield),
+    "realty_lux": ((22, 46, 38), (255, 255, 255), glyph_realty_lux),
+    "realty":     ((24, 44, 36), (255, 255, 255), glyph_realty),
+    "hotel":      ((32, 36, 56), (255, 255, 255), glyph_hotel),
+    "pet_shop":   ((42, 34, 28), (255, 255, 255), glyph_pet),
+    "pet_exotic": ((46, 28, 26), (255, 255, 255), glyph_exotic),
+    "garage":     ((28, 32, 44), (255, 255, 255), glyph_garage),
+    "pet_active": ((24, 52, 42), (255, 255, 255), glyph_pet),
 }
 
 for name, (bg, ring, fn) in ICONS.items():

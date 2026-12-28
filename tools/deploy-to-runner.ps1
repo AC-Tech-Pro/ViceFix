@@ -42,22 +42,36 @@ if (Test-Path $builtPlugins) {
 }
 
 # 2. Luau scripts & shared libs
+$luauMain = Get-ChildItem (Join-Path $RepoRoot 'src\scripts\*.luau')
+$luauLib  = Get-ChildItem (Join-Path $RepoRoot 'src\scripts\lib\*.luau')
 Copy-Item (Join-Path $RepoRoot 'src\scripts\*.luau') $scriptsDst -Force
 Copy-Item (Join-Path $RepoRoot 'src\scripts\lib\*.luau') $libDst -Force
-Write-Host "[Deploy] Synced 17 Luau scripts & libraries."
+# Retire legacy duplicate Boat Hoes phone tile (Marine + unified Sunshine cover all boats & marinas cleanly!)
+$disScripts = Join-Path $scriptsDst '.disabled'
+foreach ($dup in @('vicegarageboats_hoes.luau')) {
+  $p = Join-Path $scriptsDst $dup
+  if (Test-Path $p) {
+    New-Item -ItemType Directory -Force -Path $disScripts | Out-Null
+    Move-Item $p (Join-Path $disScripts $dup) -Force
+  }
+}
+Write-Host "[Deploy] Synced $($luauMain.Count + $luauLib.Count) Luau scripts & libraries."
 
-# 3. 3D Phone apps (Motors, Realty, and Sunshine Mega-Lots patch)
-foreach ($app in @('leonida-motors', 'leonida-realty')) {
+# 3. Exact 5 Sunshine-Grammar 3D Phone Apps (Sunshine + Realty + Motors + Marine + Aviation)
+foreach ($app in @('leonida-realty', 'leonida-motors', 'leonida-marine', 'leonida-aviation')) {
   $srcApp = Join-Path $RepoRoot "src\phone\apps\$app"
   $dstApp = Join-Path $appsDst $app
-  New-Item -ItemType Directory -Force -Path (Join-Path $dstApp 'pics') | Out-Null
+  $dstPics = Join-Path $dstApp 'pics'
+  New-Item -ItemType Directory -Force -Path $dstPics | Out-Null
+  # Clear stale split pics inside runner destination so Motors doesn't keep old boat/plane JPGs
+  Get-ChildItem $dstPics -Filter '*.jpg' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
   Copy-Item (Join-Path $srcApp 'app.json'), (Join-Path $srcApp 'icon.png'), (Join-Path $srcApp 'index.html') $dstApp -Force
-  Copy-Item (Join-Path $srcApp 'pics\*.jpg') (Join-Path $dstApp 'pics') -Force
+  Copy-Item (Join-Path $srcApp 'pics\*.jpg') $dstPics -Force -ErrorAction SilentlyContinue
 }
 $sunshineDir = Join-Path $appsDst 'sunshine'
 if (Test-Path $sunshineDir) {
   Copy-Item (Join-Path $RepoRoot 'src\phone\apps\sunshine-patch\index.html') (Join-Path $sunshineDir 'index.html') -Force
-  Write-Host "[Deploy] Applied unified Sunshine Mega-Lots & Marinas bridge patch."
+  Write-Host "[Deploy] Applied unified Sunshine v0.23.0 + Mega-Lots bridge and 4 Sunshine-clone apps (Realty, Motors, Marine, Aviation)."
 }
 
 # 4. Custom map icons & fallback studio voices
@@ -65,13 +79,17 @@ Copy-Item (Join-Path $RepoRoot 'src\assets\icons\*') $iconsDst -Force
 Copy-Item (Join-Path $RepoRoot 'src\assets\voices\*') $voicesDst -Force
 Write-Host "[Deploy] Synced custom icons and studio fallback voices."
 
-# 5. Default INI templates (preserve existing user settings unless -OverwriteConfigs)
+# 5. Default INI templates (preserve existing user settings unless -OverwriteConfigs) + approved mod catalog
 Get-ChildItem (Join-Path $RepoRoot 'src\configs\*.ini') | ForEach-Object {
   $target = Join-Path $pluginsDst $_.Name
   if ($OverwriteConfigs -or -not (Test-Path $target)) {
     Copy-Item $_.FullName $target -Force
     Write-Host "[Deploy] Config: $($_.Name)"
   }
+}
+Get-ChildItem (Join-Path $RepoRoot 'src\configs\*.json') -ErrorAction SilentlyContinue | ForEach-Object {
+  Copy-Item $_.FullName (Join-Path $pluginsDst $_.Name) -Force
+  Write-Host "[Deploy] Catalog: $($_.Name)"
 }
 
 Write-Host "[ViceFix] Deployment to $RunnerDir complete."

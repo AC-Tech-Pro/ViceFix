@@ -23,8 +23,10 @@ $jsResult = python -c @"
 import os, re, subprocess, tempfile, sys
 root = r'$RepoRoot'
 apps = [
-    os.path.join(root, 'src', 'phone', 'apps', 'leonida-motors', 'index.html'),
     os.path.join(root, 'src', 'phone', 'apps', 'leonida-realty', 'index.html'),
+    os.path.join(root, 'src', 'phone', 'apps', 'leonida-motors', 'index.html'),
+    os.path.join(root, 'src', 'phone', 'apps', 'leonida-marine', 'index.html'),
+    os.path.join(root, 'src', 'phone', 'apps', 'leonida-aviation', 'index.html'),
     os.path.join(root, 'src', 'phone', 'apps', 'sunshine-patch', 'index.html'),
 ]
 bad = 0
@@ -54,6 +56,7 @@ import glob, json, os, sys
 root = r'$RepoRoot'
 targets = (
     glob.glob(os.path.join(root, 'src', 'phone', 'apps', '*', 'app.json')) +
+    glob.glob(os.path.join(root, 'src', 'configs', '*.json')) +
     glob.glob(os.path.join(root, 'docs', '**', '*.json'), recursive=True)
 )
 bad = 0
@@ -79,7 +82,7 @@ except ImportError:
 root = r'$RepoRoot'
 bad = 0
 total = 0
-for app in ('leonida-motors', 'leonida-realty'):
+for app in ('leonida-realty', 'leonida-motors', 'leonida-marine', 'leonida-aviation'):
     fs = sorted(glob.glob(os.path.join(root, 'src', 'phone', 'apps', app, 'pics', '*.jpg')))
     for f in fs:
         total += 1

@@ -10,23 +10,26 @@ ViceFix expands Grand Theft Auto VI (`1.0.2.1` via VISE `1.2.0`) with deeply int
 
 ## Highlights
 
-- **True Native GTA VI UI & Genuine Icons**
-  - `Pause > Mods` powered by GTA VI's real Scaleform Settings screen (`INSTALLED MODS`, `GAMEPLAY`, `WORLD & LIFE`) with right-column explanations and live apply.
-  - Edge-aligned ultrawide `F11` Mod Manager Hub and Pay 'n' Spray-style 3D showroom side panels.
-  - Real Xbox Series X button icons extracted live from `scaleform_platform_xbsx.rpf` (`input_icons.gfx`), plus pixel-matched KBM keycaps and DualSense support.
-  - Single native Focus UI (`LT` / `RMB`) on every NPC and companion—zero duplicate popups or overlapping prompts.
-- **Physical Walk-In Hotels & Motels (Zero Teleports)**
-  - 7 verified real MLO hotels & motels (including **Y Hotel Ocean Beach** adopting Rockstar's actual front-desk receptionist behind the emerald Art Deco counter).
-  - Native `ListMenu` check-in unlocks physical doors and lobby elevators (Floor 7 Suite 701) for the purchased in-game day duration, with buyable in-room Minibar food/drinks (real animations) and working suite beds.
-- **Full Safehouse Amenities Across All 18 Homes**
-  - Guarantees every bought Homestead residence (including `10th Ave Apartment`'s dedicated curb parking bay) has a persistent **Garage / Parking Spot** (`[G]` in-car / `[E]` on-foot), working **Bed** with native sleep time-lapse, and stocked **Kitchen & Fridge** food `ListMenu`.
-- **Live 3D Dealerships, Real Estate & Post-Purchase Cinematics**
-  - 9 physical showrooms & realty pavilions with grounded in-world booths, multi-beat storytelling NPCs, native GTA VI ambient speech + gestures, live 3D vehicle/pet/remote-property browsing, and unobstructed post-purchase cinematics leaving you physically in the driver's seat or at your property.
-- **Unified Alabaster 3D Phone Apps + 82 Native HD Photos**
-  - Unified `ViceGarage` & `ViceGarageBoats` directly inside `Sunshine > Mega-Lots & Marinas` (zero duplicate garage apps).
-  - Rebuilt **Leonida Motors** (58 native `960×540` HD vehicle photos) and **Leonida Realty** (24 native `960×540` HD property photos) matching Sunshine's clean design language.
+- **True Native GTA VI Pause Screens, Ultrawide Fix & 1:1 Icons**
+  - `Pause > Graphics` — 6-tab native Scaleform Settings screen (`DISPLAY`, `HDR`, `UPSCALING`, `LIGHTING & RT`, `TEXTURES`, `WORLD & BENCH`) covering all 133 port `F10` video settings with descriptions, Quality Presets, **Cross-Port Video Settings Copier** (LMB, Vodka, LARP, Epoch3), and a **Locked 4-Scene Graphics Benchmark** with DX12 QPC profiling and a native Rockstar Results Sheet.
+  - `Pause > Achievements` — 4-tab native Scaleform tracker for all **54 official GTA VI achievements (`1,000 G`)** + 8 ViceFix milestones, cross-port merge, and native GTA VI unlock banners overriding port-specific overlays.
+  - `Pause > Mods & Saves` — 5-tab native Scaleform hub (`INSTALLED MODS`, `MOD BROWSER` with allowlisted SHA-256 auto-installer & safe uninstaller, `CONFIGS & 1P` universal dynamic `.ini` configurator, `SAVE MANAGER` for multi-port save sync/backups/imports, and `GAMEPLAY`).
+  - `Pause > Quit Game` — native GTA VI full-screen `EXIT GAME?` confirmation (`Save and Quit` / `Quit Without Saving` / `Cancel`, integrated from `NativeQuit`).
+  - **Ultrawide Loading Screen & Alert Modal Fix** — fixes 21:9/32:9 loading art over-zoom and modal clipping cleanly at the Scaleform layer.
+  - Real Xbox Series X button icons extracted live from `scaleform_platform_xbsx.rpf` (`input_icons.gfx`), exact 1:1 proportions, pixel-matched KBM keycaps, DualSense support, and a global UI mutex preventing any overlapping menus.
+- **Total First Person (`NativeFirstPerson` Extended)**
+  - Instant conflict-free KBM (`F6`) and controller (`LB + View`) 1P toggles, independent on-foot / driving / aiming / cover FOVs (`70°–150°`), per-context toggles, and automatic third-person in cover—all live-configurable inside `Pause > Mods & Saves > Configs & 1P`.
+- **Exact 5-App Alabaster 3D Phone Suite + 86 Native HD Photos**
+  - Rebuilt all 5 apps on **Real Garages VI `v0.23.0` Sunshine**'s exact warm-alabaster design grammar: **Sunshine** (unified Garages + ViceGarage Mega-Lots & Marinas), **Realty** (24 HD photos), **Motors** (land vehicles + 4 buyable/sleepable RVs, 28 HD photos), **Marine** (boats & cabin superyachts, 21 HD photos), and **Aviation** (jets, prop/seaplanes & helicopters, 13 HD photos).
+- **Physical Walk-In Hotels, Tallaloko Resort VIP & Full Multi-Bay Safehouses**
+  - 7 verified real MLO hotels & motels (including **Y Hotel Ocean Beach** adopting Rockstar's actual front-desk receptionist behind the Art Deco counter, zero clones, zero teleports) plus **Tallaloko Lakeside Resort** lifetime VIP membership.
+  - All 18 buyable Homestead homes wired with **multi-bay garages & private boat moorings** on larger estates (all 61 car bays + 7 boat moorings), physical fridge/minibar prop anchoring, native eat/drink/sleep animations, and authentic HUD bar refills with zero post-action bottom banner spam.
+- **Buyable & Sleepable RVs + Cabin Yachts**
+  - Buy and live out of all 4 RVs (`Moocher`, `Journey`, `Trotter`, `Voyager`) and 9 cabin superyachts: park anywhere to access the native `GameUI.menu` cabin (`[H]` / `D-Pad Right`) for real sleep, kitchenette meals, and outfit freshening.
+- **Living World, Companions, Lucia/Jason Two-Way Voices & Stock-Aligned Map Icons**
+  - 9 physical showrooms & realty pavilions with grounded in-world booths, protagonist-aware **Lucia & Jason spoken replies**, native GTA VI ambient speech + gestures, live 3D browsing, unobstructed post-purchase cinematics, stock-aligned map icons with zero extra map filter categories, and living pets with ride-along, sit/stay, coats/names, adoptable strays, and realistic starvation flee/death consequences.
 - **Freedom, Criminal Profile Lock & Smooth Camera**
-  - Permanently locks Criminal Profile to `Professional` (configurable), unlocks drawing/firing weapons anywhere and shooting any NPC with automatic active-mission protection (`mission_exception = 1`), and permanently fixes the 30-second AFK Idle Camera without disturbing normal camera control.
+  - Permanently locks Criminal Profile to `Professional` (configurable), unlocks drawing/firing weapons anywhere and shooting any NPC with active-mission protection (`mission_exception = 1`), and fixes the 30-second AFK Idle Camera without disturbing normal camera control.
 
 ---
 
@@ -34,12 +37,14 @@ ViceFix expands Grand Theft Auto VI (`1.0.2.1` via VISE `1.2.0`) with deeply int
 
 | Action | Keyboard & Mouse (`larp.exe`) | Xbox / DualSense |
 | --- | --- | --- |
-| Open Mod Manager | `Pause > Mods` or `F11` | `Pause > Mods` |
+| Graphics / Achievements / Mods & Saves / Quit | `Pause Menu` (`Esc`) | `Pause Menu` (`Start`) |
+| Quick Mod Manager Hub | `F11` | `Pause > Mods & Saves` |
+| Total First Person Toggle | `F6` (configurable) | `LB + View` / Camera Menu `Y` |
 | Focus NPC / Companion | Hold `RMB` | Hold `LT` / `L2` |
 | Primary Action / Select | `Space` / `LMB` | `A` / `×` |
 | Talk / Story Dialogue | `F` | `X` / `□` |
-| World Interact (Bed / Kitchen / Minibar / On-Foot Bay) | `E` | `Y` / `△` |
-| In-Vehicle Safehouse Garage Bay | `G` | `D-Pad Right` |
+| World Interact (Bed / Fridge / Minibar / RV / On-Foot Bay) | `E` | `Y` / `△` |
+| In-Vehicle Safehouse Garage Bay / RV Cabin | `G` (Bay) / `H` (RV Cabin) | `D-Pad Right` |
 | Back / Cancel | `Ctrl` / `Esc` | `B` / `○` |
 | Switch Menu Tabs | `Q` / `Tab` | `LB` / `RB` (`L1` / `R1`) |
 
@@ -47,11 +52,12 @@ ViceFix expands Grand Theft Auto VI (`1.0.2.1` via VISE `1.2.0`) with deeply int
 
 ## Prerequisites & Upstream Stack
 
-ViceFix runs on **GTA VI `1.0.2.1`** via **VISE `1.2.0` (ABI `1.1`)** alongside:
+ViceFix runs on **GTA VI `1.0.2.1`** via **VISE `1.2.0` (ABI `1.11`)** alongside:
 - [VISE](https://github.com/letilav0/vise) `1.2.0` (MIT)
-- [Real Garages VI](https://github.com/korpsicle/real-garages-vi) `0.22.0` (`rgvi-phone` + `Sunshine` host)
+- [Real Garages VI](https://github.com/korpsicle/real-garages-vi) `0.23.0` (`rgvi-phone` + `Sunshine` host)
 - [Homestead](https://github.com/korpsicle/homestead) `0.5.2` (18 buyable residential MLOs)
 - [ViceGarage](https://github.com/korpsicle/vicegarage) `0.5.1` & ViceGarageBoats `0.3.0` (unified inside Sunshine)
+- [NativeFirstPerson](https://github.com/0xAuro/NativeFirstPerson) `0.7.0+vicefix` & [NativeQuit](https://github.com/0xAuro/NativeQuit) `0.5.0` (GPL-3.0, vendored & built from source)
 
 ---
 

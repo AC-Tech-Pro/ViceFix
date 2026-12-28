@@ -199,9 +199,16 @@ public:
     void set_scripts_dir(const std::filesystem::path& dir) { scripts_dir_ = dir; }
 
     // Supplies genuine GTA VI button sprites extracted from `scaleform_platform_xbsx.rpf` (`input_icons.gfx`).
+    // Normalizes every icon's drawn dimensions against `btn_a`'s exact opaque pixel height (matching `ui_kit_draw.luau`
+    // `Draw.button_size`: `bw = icon.w * (30*k) / btn_a.h`, `bh = icon.h * (30*k) / btn_a.h` -> 1:1 proportions!).
     void set_native_icons(const std::unordered_map<std::string, NativeIconRgba>& icons) {
         if (icons.empty()) return;
         native_icons_rgba_ = icons;
+        ref_btn_a_h_ = 0.0f;
+        auto ait = native_icons_rgba_.find("btn_a");
+        if (ait != native_icons_rgba_.end() && ait->second.h > 4u) {
+            ref_btn_a_h_ = static_cast<float>(ait->second.h);
+        }
         for (auto& kv : native_icons_d2d_) {
             if (kv.second) kv.second->Release();
         }
@@ -440,8 +447,9 @@ public:
         out_x.clear(); out_w.clear();
         if (tabs.empty() || !ensure_init()) return;
         const float u = L.u;
+        const float k = L.sh / 1041.0f;
         const bool multi = tabs.size() > 1;
-        float cx = L.list_x + (multi ? (46.0f * u) : 0.0f);
+        float cx = L.list_x + (multi ? (46.0f * k) : 0.0f);
         const float tab_px = 19.5f * u;
         for (const auto& t : tabs) {
             float tw = measure_text(to_upper_w(t), cond_family_, tab_px, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STRETCH_CONDENSED) + 32.0f * u;
@@ -469,6 +477,7 @@ private:
     std::unordered_map<std::string, ID2D1Bitmap*> d2d_cache_;
     std::unordered_map<std::string, NativeIconRgba> native_icons_rgba_;
     std::unordered_map<std::string, ID2D1Bitmap*> native_icons_d2d_;
+    float ref_btn_a_h_ = 0.0f;
 
     std::wstring cond_family_ = L"Arial Nova Cond";
     std::wstring body_family_ = L"Arial Nova";
@@ -665,14 +674,36 @@ private:
         return bmp;
     }
 
-    bool draw_native_xbox_icon(const std::string& name, float cx, float cy, float target_h, float alpha, float* out_w = nullptr) {
+    // Draws a genuine GTA VI icon at 1:1 game-measured proportions (`ui_kit_draw.luau`: `Draw.button_size`).
+    // When `use_ref_a` is true (default), sizes every icon proportionally to `btn_a` == `ref_h` (e.g. `30*k`),
+    // so circular face buttons render at `30*k x 30*k` and LB/RB shoulder pills render at `30*k x 17*k`!
+    bool draw_native_xbox_icon(const std::string& name, float cx, float cy, float ref_h, float alpha,
+                               float* out_w = nullptr, float* out_h = nullptr, bool clamp_pill = false) {
         ID2D1Bitmap* bmp = get_native_icon_bitmap(name);
         if (!bmp) return false;
         D2D1_SIZE_F sz = bmp->GetSize();
-        if (sz.height < 1.0f) return false;
-        float dw = target_h * (sz.width / sz.height);
+        if (sz.width < 1.0f || sz.height < 1.0f) return false;
+        float dw = 0.0f, dh = 0.0f;
+        if (clamp_pill) {
+            // Exact `ui_kit_look.luau` Look.page pill_w = u(30), pill_h = u(17)
+            const float target_w = ref_h;
+            const float target_h = ref_h * (17.0f / 30.0f);
+            float sx = target_w / sz.width;
+            float sy = target_h / sz.height;
+            float sc = std::min(sx, sy);
+            dw = sz.width * sc;
+            dh = sz.height * sc;
+        } else if (ref_btn_a_h_ > 4.0f) {
+            float sc = ref_h / ref_btn_a_h_;
+            dw = sz.width * sc;
+            dh = sz.height * sc;
+        } else {
+            dh = ref_h;
+            dw = ref_h * (sz.width / sz.height);
+        }
         if (out_w) *out_w = dw;
-        rt_->DrawBitmap(bmp, D2D1::RectF(cx - dw * 0.5f, cy - target_h * 0.5f, cx + dw * 0.5f, cy + target_h * 0.5f),
+        if (out_h) *out_h = dh;
+        rt_->DrawBitmap(bmp, D2D1::RectF(cx - dw * 0.5f, cy - dh * 0.5f, cx + dw * 0.5f, cy + dh * 0.5f),
                         alpha, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
         return true;
     }
@@ -874,39 +905,45 @@ private:
         geo->Release();
     }
 
-    void draw_key_pill(float x, float y, float w, float h, const std::wstring& sym, float u, float alpha) {
-        D2D1_ROUNDED_RECT outer = D2D1::RoundedRect(D2D1::RectF(x - 1.5f, y - 1.5f, x + w + 1.5f, y + h + 1.5f), 5.0f * u, 5.0f * u);
-        brush_->SetColor(col_f(10, 10, 14, 0.90f * alpha));
+    void draw_key_pill(float x, float y, float w, float h, const std::wstring& sym, float k, float alpha) {
+        // Exact GTA VI 1.0.2.1 dark-ringed white keycap / shoulder pill (`ring = 1.5*k`..`2.0*k`)
+        const float ring = std::max(1.5f, 1.85f * k);
+        const float r_in = std::min(4.2f * k, h * 0.28f);
+        D2D1_ROUNDED_RECT outer = D2D1::RoundedRect(D2D1::RectF(x, y, x + w, y + h), r_in + ring * 0.45f, r_in + ring * 0.45f);
+        brush_->SetColor(col_f(22, 22, 28, 0.96f * alpha));
         rt_->FillRoundedRectangle(outer, brush_);
-        D2D1_ROUNDED_RECT inner = D2D1::RoundedRect(D2D1::RectF(x, y, x + w, y + h), 4.0f * u, 4.0f * u);
+        D2D1_ROUNDED_RECT inner = D2D1::RoundedRect(D2D1::RectF(x + ring, y + ring, x + w - ring, y + h - ring), r_in, r_in);
         brush_->SetColor(col_f(249, 249, 249, alpha));
         rt_->FillRoundedRectangle(inner, brush_);
-        float fpx = 13.5f * u;
-        draw_text_cond(sym, x + w * 0.5f, y + (h - fpx * 1.15f) * 0.5f, fpx, DWRITE_FONT_WEIGHT_BOLD,
-                       col_f(26, 26, 36, alpha), w, DWRITE_TEXT_ALIGNMENT_CENTER);
+        float fpx = std::clamp(h * 0.56f, 10.5f * k, 15.0f * k);
+        draw_text_cond(sym, x + w * 0.5f, y + (h - fpx * 1.18f) * 0.5f, fpx, DWRITE_FONT_WEIGHT_BOLD,
+                       col_f(28, 28, 33, alpha), w - ring * 2.0f, DWRITE_TEXT_ALIGNMENT_CENTER);
     }
 
     void draw_tabs(const UiLayout& L, const std::vector<std::string>& tabs, int active, int hover,
                    const std::string& input_mode, float ea) {
+        // Exact `ui_kit_look.luau` Look.page scale (`REF_H = 1041`): pill_w = 30*k, pill_h = 17*k
         const float u = L.u;
+        const float k = L.sh / 1041.0f;
         const float y = L.tab_y;
         const float h = L.tab_h;
-        const float skew = 5.5f * u;
+        const float skew = 3.2f * k;
         const bool multi = tabs.size() > 1;
         float cx = L.list_x;
 
         if (multi) {
-            float pw = 32.0f * u, ph = 22.0f * u;
+            const float pw = 30.0f * k;
+            const float ph = 17.0f * k;
             bool drawn = false;
             if (input_mode == "xbox") {
-                float iw = pw;
-                drawn = draw_native_xbox_icon("btn_lb", cx + pw * 0.5f, y + h * 0.5f, 25.0f * u, ea, &iw);
+                float iw = pw, ih = ph;
+                drawn = draw_native_xbox_icon("btn_lb", cx + pw * 0.5f, y + h * 0.5f, 30.0f * k, ea, &iw, &ih, true);
             }
             if (!drawn) {
                 std::wstring lb = (input_mode == "ps") ? L"L1" : ((input_mode == "xbox") ? L"LB" : L"Q");
-                draw_key_pill(cx, y + (h - ph) * 0.5f, pw, ph, lb, u, ea);
+                draw_key_pill(cx, y + (h - ph) * 0.5f, pw, ph, lb, k, ea);
             }
-            cx += pw + 14.0f * u;
+            cx += pw + 16.0f * k;
         }
 
         const float tab_px = 19.5f * u;
@@ -930,16 +967,17 @@ private:
         }
 
         if (multi) {
-            cx += 14.0f * u;
-            float pw = 32.0f * u, ph = 22.0f * u;
+            cx += 13.0f * k;
+            const float pw = 30.0f * k;
+            const float ph = 17.0f * k;
             bool drawn = false;
             if (input_mode == "xbox") {
-                float iw = pw;
-                drawn = draw_native_xbox_icon("btn_rb", cx + pw * 0.5f, y + h * 0.5f, 25.0f * u, ea, &iw);
+                float iw = pw, ih = ph;
+                drawn = draw_native_xbox_icon("btn_rb", cx + pw * 0.5f, y + h * 0.5f, 30.0f * k, ea, &iw, &ih, true);
             }
             if (!drawn) {
                 std::wstring rb = (input_mode == "ps") ? L"R1" : ((input_mode == "xbox") ? L"RB" : L"E");
-                draw_key_pill(cx, y + (h - ph) * 0.5f, pw, ph, rb, u, ea);
+                draw_key_pill(cx, y + (h - ph) * 0.5f, pw, ph, rb, k, ea);
             }
         }
     }
@@ -1367,81 +1405,86 @@ private:
         }
     }
 
-    // Authentic GTA VI button hints:
-    //   * Xbox: REAL extracted `scaleform_platform_xbsx.rpf` (`input_icons.gfx`) sprites!
-    //   * PlayStation DualSense: authentic GTA VI colored face symbols inside crisp dark-rimmed rings!
-    //   * KBM: exact `larp.exe` white rounded keycaps with bold condensed black glyph!
+    // Authentic 1:1 GTA VI button hints (`ui_kit_look.luau` Look.hints @ REF_H = 1041):
+    //   * `right = sw - 39*k`, `button = 30*k` (`26px` white disc in `2px` dark ring), `cap = 17*k`,
+    //     `word_gap = 10.5*k`, `pair_gap = 17*k`, `outline = 1.5*k`!
+    //   * Xbox: REAL tightly-cropped `scaleform_platform_xbsx.rpf` (`input_icons.gfx`) sprites scaled 1:1 to `30*k`!
+    //   * DualSense: exact `30*k` Rockstar white disc in `2*k` dark ring with crisp dark PS symbol (1:1 proportion & texture harmony)!
+    //   * KBM: exact `26*k`..`30*k` GTA VI white rounded keycap in `2*k` dark ring with bold condensed dark glyph!
     void draw_hints(const UiLayout& L, const std::vector<UiHint>& hints, const std::string& input_mode, float ea) {
-        const float u = L.u;
-        float hx = L.hints_right;
-        float mid_y = L.sh - 44.0f * u;
+        const float k = L.sh / 1041.0f;
+        float hx = L.sw - 39.0f * k;
+        const float btn_d = 30.0f * k;
+        const float mid_y = 999.5f * k; // Look.hints.button_top (985) + 15 = 1000 @ REF_H=1041
+        const float cap_top = 991.0f * k;
+        const float hpx = 23.0f * k;    // cap height = 17*k in Arial Nova Cond Bold
+        const float word_gap = 10.5f * k;
+        const float pair_gap = 17.0f * k;
         const bool is_ps = (input_mode == "ps");
         const bool is_xb = (input_mode == "xbox");
 
         for (int i = static_cast<int>(hints.size()) - 1; i >= 0; --i) {
             const auto& h = hints[i];
             float ha = h.disabled ? (0.45f * ea) : ea;
-            D2D1_COLOR_F fg = col_f(249, 249, 249, ha);
+            D2D1_COLOR_F fg = h.disabled ? col_f(103, 103, 103, ea) : col_f(249, 249, 249, ea);
 
             if (is_xb) {
                 std::string icon_key = (h.action == "back") ? "btn_b"
                     : ((h.action == "alt" || h.action == "restore") ? "btn_x"
                     : ((h.action == "extra") ? "btn_y" : "btn_a"));
-                float d = 28.0f * u;
-                float drawn_w = d;
-                if (draw_native_xbox_icon(icon_key, hx - d * 0.5f, mid_y, d, ha, &drawn_w)) {
-                    hx -= std::max(d, drawn_w) + 11.0f * u;
+                float drawn_w = btn_d, drawn_h = btn_d;
+                if (draw_native_xbox_icon(icon_key, hx - btn_d * 0.5f, mid_y, btn_d, ha, &drawn_w, &drawn_h, false)) {
+                    hx -= drawn_w + word_gap;
                 } else {
-                    float cx = hx - d * 0.5f;
-                    brush_->SetColor(col_f(4, 4, 8, 0.94f * ha));
-                    rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, mid_y), d * 0.5f + 1.8f, d * 0.5f + 1.8f), brush_);
-                    brush_->SetColor(col_f(249, 249, 249, ha));
-                    rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, mid_y), d * 0.5f, d * 0.5f), brush_);
+                    const float r_out = btn_d * 0.5f;
+                    const float ring = 2.0f * k;
+                    const float cx = hx - r_out;
+                    brush_->SetColor(col_f(28, 28, 33, 0.96f * ha));
+                    rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, mid_y), r_out, r_out), brush_);
+                    brush_->SetColor(h.disabled ? col_f(103, 103, 103, ea) : col_f(249, 249, 249, ha));
+                    rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, mid_y), r_out - ring, r_out - ring), brush_);
                     std::wstring sym = (h.action == "back") ? L"B" : ((h.action == "alt" || h.action == "restore") ? L"X" : (h.action == "extra" ? L"Y" : L"A"));
-                    float spx = 15.0f * u;
-                    draw_text_cond(sym, cx, mid_y - spx * 0.60f, spx, DWRITE_FONT_WEIGHT_BOLD, col_f(26, 26, 36, ha), d, DWRITE_TEXT_ALIGNMENT_CENTER);
-                    hx -= d + 11.0f * u;
+                    float spx = 18.0f * k;
+                    draw_text_cond(sym, cx, mid_y - spx * 0.60f, spx, DWRITE_FONT_WEIGHT_BOLD, col_f(28, 28, 33, ha), btn_d, DWRITE_TEXT_ALIGNMENT_CENTER);
+                    hx -= btn_d + word_gap;
                 }
             } else if (is_ps) {
-                float d = 27.0f * u;
-                float cx = hx - d * 0.5f;
-                brush_->SetColor(col_f(8, 8, 12, 0.95f * ha));
-                rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, mid_y), d * 0.5f + 1.6f, d * 0.5f + 1.6f), brush_);
-                brush_->SetColor(col_f(32, 32, 44, 0.96f * ha));
-                rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, mid_y), d * 0.5f, d * 0.5f), brush_);
-                brush_->SetColor(col_f(249, 249, 249, 0.78f * ha));
-                rt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, mid_y), d * 0.5f - 0.5f, d * 0.5f - 0.5f), brush_, 1.2f * u);
-                float r = d * 0.25f;
-                if (h.action == "back") { // Coral-red Circle ○
-                    brush_->SetColor(col_f(255, 108, 108, ha));
-                    rt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, mid_y), r, r), brush_, 2.1f * u);
-                } else if (h.action == "alt" || h.action == "restore") { // Pink Square □
-                    brush_->SetColor(col_f(232, 138, 218, ha));
-                    rt_->DrawRectangle(D2D1::RectF(cx - r * 0.88f, mid_y - r * 0.88f, cx + r * 0.88f, mid_y + r * 0.88f), brush_, 2.1f * u);
-                } else if (h.action == "extra") { // Mint-teal Triangle △
-                    brush_->SetColor(col_f(86, 218, 162, ha));
-                    rt_->DrawLine(D2D1::Point2F(cx, mid_y - r), D2D1::Point2F(cx + r, mid_y + r * 0.85f), brush_, 2.1f * u);
-                    rt_->DrawLine(D2D1::Point2F(cx + r, mid_y + r * 0.85f), D2D1::Point2F(cx - r, mid_y + r * 0.85f), brush_, 2.1f * u);
-                    rt_->DrawLine(D2D1::Point2F(cx - r, mid_y + r * 0.85f), D2D1::Point2F(cx, mid_y - r), brush_, 2.1f * u);
-                } else { // Sky-blue Cross ×
-                    brush_->SetColor(col_f(126, 182, 255, ha));
-                    rt_->DrawLine(D2D1::Point2F(cx - r * 0.85f, mid_y - r * 0.85f), D2D1::Point2F(cx + r * 0.85f, mid_y + r * 0.85f), brush_, 2.2f * u);
-                    rt_->DrawLine(D2D1::Point2F(cx + r * 0.85f, mid_y - r * 0.85f), D2D1::Point2F(cx - r * 0.85f, mid_y + r * 0.85f), brush_, 2.2f * u);
+                // Exact 1:1 `30*k` white disc in `2*k` dark ring matching GTA VI's native button icon proportions & texture
+                const float r_out = btn_d * 0.5f;
+                const float ring = 2.0f * k;
+                const float cx = hx - r_out;
+                brush_->SetColor(col_f(28, 28, 33, 0.96f * ha));
+                rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, mid_y), r_out, r_out), brush_);
+                brush_->SetColor(h.disabled ? col_f(103, 103, 103, ea) : col_f(249, 249, 249, ha));
+                rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, mid_y), r_out - ring, r_out - ring), brush_);
+                const float r = btn_d * 0.24f;
+                const float sw_st = 2.2f * k;
+                brush_->SetColor(col_f(28, 28, 33, ha));
+                if (h.action == "back") { // Circle
+                    rt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, mid_y), r, r), brush_, sw_st);
+                } else if (h.action == "alt" || h.action == "restore") { // Square
+                    rt_->DrawRectangle(D2D1::RectF(cx - r * 0.88f, mid_y - r * 0.88f, cx + r * 0.88f, mid_y + r * 0.88f), brush_, sw_st);
+                } else if (h.action == "extra") { // Triangle
+                    rt_->DrawLine(D2D1::Point2F(cx, mid_y - r), D2D1::Point2F(cx + r, mid_y + r * 0.85f), brush_, sw_st);
+                    rt_->DrawLine(D2D1::Point2F(cx + r, mid_y + r * 0.85f), D2D1::Point2F(cx - r, mid_y + r * 0.85f), brush_, sw_st);
+                    rt_->DrawLine(D2D1::Point2F(cx - r, mid_y + r * 0.85f), D2D1::Point2F(cx, mid_y - r), brush_, sw_st);
+                } else { // Cross
+                    rt_->DrawLine(D2D1::Point2F(cx - r * 0.85f, mid_y - r * 0.85f), D2D1::Point2F(cx + r * 0.85f, mid_y + r * 0.85f), brush_, sw_st);
+                    rt_->DrawLine(D2D1::Point2F(cx + r * 0.85f, mid_y - r * 0.85f), D2D1::Point2F(cx - r * 0.85f, mid_y + r * 0.85f), brush_, sw_st);
                 }
-                hx -= d + 11.0f * u;
+                hx -= btn_d + word_gap;
             } else {
                 std::wstring sym = (h.action == "back") ? L"CTRL" : (h.action == "alt" ? L"T" : (h.action == "extra" ? L"F" : (h.action == "restore" ? L"R" : L"ENTER")));
-                float sw_k = std::max(27.0f * u, measure_text(sym, cond_family_, 13.5f * u, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STRETCH_CONDENSED) + 14.0f * u);
-                float sh_k = 24.0f * u;
-                draw_key_pill(hx - sw_k, mid_y - sh_k * 0.5f, sw_k, sh_k, sym, u, ha);
-                hx -= sw_k + 11.0f * u;
+                const float sh_k = 28.0f * k;
+                float sw_k = std::max(btn_d, measure_text(sym, cond_family_, 14.5f * k, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STRETCH_CONDENSED) + 15.0f * k);
+                draw_key_pill(hx - sw_k, mid_y - sh_k * 0.5f, sw_k, sh_k, sym, k, ha);
+                hx -= sw_k + word_gap;
             }
 
             std::wstring word = to_upper_w(h.label);
-            float hpx = 18.5f * u;
             float ww = measure_text(word, cond_family_, hpx, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STRETCH_CONDENSED);
-            draw_text_outlined_cond(word, hx, mid_y - hpx * 0.60f, hpx, fg, ww + 12.0f * u, DWRITE_TEXT_ALIGNMENT_TRAILING);
-            hx -= ww + 24.0f * u;
+            draw_text_outlined_cond(word, hx, cap_top - 3.5f * k, hpx, fg, ww + 12.0f * k, DWRITE_TEXT_ALIGNMENT_TRAILING);
+            hx -= ww + pair_gap;
         }
     }
 

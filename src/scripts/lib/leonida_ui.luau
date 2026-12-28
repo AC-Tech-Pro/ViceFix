@@ -275,6 +275,133 @@ if vise and vise.events and vise.events.on then
 			G.set_bridge_viewport(p.vp_w, p.vp_h)
 		end
 	end)
+	vise.events.on("modmgr:ui_lock_state", function(p: any)
+		if type(p) ~= "table" then return end
+		G.ui_lock.busy = (p.busy == true)
+		G.ui_lock.engine_busy = (p.engine_busy == true)
+		G.ui_lock.owner = if type(p.owner) == "string" then p.owner else ""
+	end)
+end
+
+-- ---------------------------------------------------------------------------
+-- Centralized Global UI Overlap Mutex + Native HUD Health/Stamina Bar Refill
+-- Guarantees NO two menus, prompts, or hotkeys ever stack on top of each other.
+-- ---------------------------------------------------------------------------
+G.ui_lock = {
+	busy = false,
+	engine_busy = false,
+	owner = "",
+	local_owner = "",
+}
+
+function G.is_other_ui_active(self_owner: string?): boolean
+	local me = self_owner or ""
+	if G.ui_lock.engine_busy then return true end
+	if G.ui_lock.busy and G.ui_lock.owner ~= "" and G.ui_lock.owner ~= me then
+		return true
+	end
+	if G.ui_lock.local_owner ~= "" and G.ui_lock.local_owner ~= me then
+		return true
+	end
+	return false
+end
+
+function G.ui_acquire(owner: string, kind: string?): boolean
+	if G.is_other_ui_active(owner) then return false end
+	G.ui_lock.local_owner = owner
+	G.ui_lock.busy = true
+	G.ui_lock.owner = owner
+	if vise and vise.events and vise.events.emit then
+		pcall(vise.events.emit, "modmgr:ui_lock", { owner = owner, open = true, kind = kind or "menu" })
+	end
+	return true
+end
+
+function G.ui_heartbeat(owner: string)
+	if G.ui_lock.local_owner == owner and vise and vise.events and vise.events.emit then
+		pcall(vise.events.emit, "modmgr:ui_lock", { owner = owner, open = true, kind = "heartbeat" })
+	end
+end
+
+function G.ui_release(owner: string)
+	if G.ui_lock.local_owner == owner or owner == "" then
+		G.ui_lock.local_owner = ""
+	end
+	if G.ui_lock.owner == owner then
+		G.ui_lock.busy = false
+		G.ui_lock.owner = ""
+	end
+	if vise and vise.events and vise.events.emit then
+		pcall(vise.events.emit, "modmgr:ui_lock", { owner = owner, open = false })
+	end
+end
+
+-- Smooth native GTA VI HUD health & stamina bar refill animation (zero bottom hint spam!)
+type BarRefillJob = {
+	start_hp: number,
+	target_hp: number,
+	stamina: boolean,
+	elapsed: number,
+	dur: number,
+	last_step_hp: number,
+}
+local bar_refill: BarRefillJob? = nil
+
+function G.start_bar_refill(heal_amount: number?, restore_stamina: boolean?, duration_s: number?)
+	if not (vise and vise.native and vise.native.available and vise.native.available()) then return end
+	local okp, ped = pcall(vise.native.call, "PLAYER::PLAYER_PED_ID", "->h")
+	if not okp or type(ped) ~= "string" or #ped ~= 16 then return end
+	local okc, cur_hp = pcall(vise.native.call, "ENTITY::GET_ENTITY_HEALTH", "h->i32", ped)
+	local okm, max_hp = pcall(vise.native.call, "ENTITY::GET_ENTITY_MAX_HEALTH", "h->i32", ped)
+	local ch = if okc and type(cur_hp) == "number" then cur_hp else 100
+	local mh = if okm and type(max_hp) == "number" and max_hp > 100 then max_hp else 200
+	local target = if heal_amount == nil or heal_amount <= 0 then mh else math.min(mh, ch + math.floor(heal_amount))
+	bar_refill = {
+		start_hp = ch,
+		target_hp = math.max(ch, target),
+		stamina = (restore_stamina ~= false),
+		elapsed = 0.0,
+		dur = math.clamp(duration_s or 1.15, 0.35, 2.5),
+		last_step_hp = ch,
+	}
+	if restore_stamina ~= false then
+		pcall(vise.native.call, "HUD::_SIGNAL_STAMINA_HUD_METER", "->")
+	end
+end
+
+function G.tick_bar_refill(dt: number)
+	local job = bar_refill
+	if job == nil then return end
+	if not (vise and vise.native and vise.native.available and vise.native.available()) then
+		bar_refill = nil
+		return
+	end
+	local okp, ped = pcall(vise.native.call, "PLAYER::PLAYER_PED_ID", "->h")
+	if not okp or type(ped) ~= "string" or #ped ~= 16 then
+		bar_refill = nil
+		return
+	end
+	job.elapsed += math.max(0.0, math.min(dt, 0.25))
+	local t = math.clamp(job.elapsed / job.dur, 0.0, 1.0)
+	local ease = 1.0 - (1.0 - t) * (1.0 - t)
+	local hp = math.floor(job.start_hp + (job.target_hp - job.start_hp) * ease + 0.5)
+	if hp > job.last_step_hp or t >= 1.0 then
+		job.last_step_hp = hp
+		local zero_ent = string.rep("\0", 16)
+		pcall(vise.native.call, "ENTITY::SET_ENTITY_HEALTH", "h,i32,h,b,b->", ped, hp, zero_ent, false, false)
+	end
+	if job.stamina then
+		pcall(vise.native.call, "PED::CHANGE_PED_STAMINA", "h,f32->b", ped, 25.0 * dt / job.dur * 4.0)
+		pcall(vise.native.call, "HUD::_SIGNAL_STAMINA_HUD_METER", "->")
+	end
+	if t >= 1.0 then
+		if job.stamina then
+			pcall(vise.native.call, "PED::_RESTORE_PED_STAMINA", "h,f32->", ped, 100.0)
+			pcall(vise.native.call, "PED::_RESET_PED_STAMINA", "h->", ped)
+			pcall(vise.native.call, "HUD::_SIGNAL_STAMINA_HUD_METER", "->")
+		end
+		bar_refill = nil
+	end
 end
 
 function G.step_mouse()
@@ -468,6 +595,8 @@ end
 
 -- Submits a `UiDoc` table to `mod_manager_bridge.asi` v4.0 (`leonida_ui:render`), ONLY emitting when changed!
 function G.submit_doc(owner: string, doc: { [string]: any })
+	if G.is_other_ui_active(owner) then return end
+	G.ui_acquire(owner, "menu")
 	doc.owner = owner
 	doc.input_mode = G.input_mode
 	local parts: { string } = {}
@@ -486,6 +615,7 @@ function G.close_doc(owner: string)
 		last_doc_owner = ""
 		last_doc_sig = ""
 	end
+	G.ui_release(owner)
 	if vise and vise.events and vise.events.emit then
 		pcall(vise.events.emit, "leonida_ui:close", { owner = owner })
 	end

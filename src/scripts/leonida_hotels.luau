@@ -26,6 +26,7 @@ local Talk = require("leonida_npc_talk")
 local Dialogue = require("leonida_dialogue")
 local Focus = require("leonida_npc_focus")
 local Cinematics = require("leonida_cinematics")
+local G = require("leonida_ui")
 
 local ok_gui, GameUI = pcall(function()
 	return require("game_ui")
@@ -434,7 +435,7 @@ end
 type MenuAction = { label: string, fn: () -> () }
 
 local function ensure_gameplay_cam()
-	if ncall("CAMERA::IS_CINEMATIC_CAM_RENDERING", "->b") == true then
+	if ncall("CAMERA::IS_CINEMATIC_IDLE_CAM_RENDERING", "->b") == true then
 		ncall("CAMERA::_TRIGGER_CINEMATIC_CAM_EXIT", "->")
 	end
 end
@@ -447,6 +448,7 @@ local function close_list()
 	if ok_gui and type(GameUI) == "table" and type(GameUI.close_menu) == "function" then
 		pcall(GameUI.close_menu)
 	end
+	G.ui_release("hotel_menu")
 end
 
 local function complete_booking(h: HotelDef, days: number, mult: number)
@@ -460,6 +462,7 @@ local function complete_booking(h: HotelDef, days: number, mult: number)
 	stays_hours[h.id] = (stays_hours[h.id] or 0) + days * 24.0
 	save_stays()
 	set_hotel_access(h, true, true)
+	pcall(vise.events.emit, "leonida:hotel_checked_in", { id = h.id, name = h.name, days = days })
 
 	local total_days = math.max(1, math.ceil((stays_hours[h.id] or 24) / 24.0))
 	local msg_body = string.format("%s unlocked (%d day%s · %s). Walk right in — bed & room food inside!",
@@ -488,9 +491,10 @@ local function complete_booking(h: HotelDef, days: number, mult: number)
 end
 
 local function open_native_desk_menu(h: HotelDef)
-	if is_list_open() or Cinematics.is_active() then return end
+	if is_list_open() or Cinematics.is_active() or G.is_other_ui_active("hotel_menu") then return end
 	if not (ok_gui and type(GameUI) == "table" and type(GameUI.menu) == "function") then return end
 	ensure_gameplay_cam()
+	if not G.ui_acquire("hotel_menu", "list") then return end
 	local hrs = stays_hours[h.id] or 0
 	local actions: { MenuAction } = {}
 
@@ -551,16 +555,20 @@ local function open_native_desk_menu(h: HotelDef)
 		highlight = 1,
 		stay_open = false,
 		on_select = function(idx: number)
+			G.ui_release("hotel_menu")
 			local act = actions[idx]
 			if act ~= nil then act.fn() end
 		end,
 		on_cancel = function()
+			G.ui_release("hotel_menu")
 			play_snd("back")
 		end,
 	})
 	if okm then
 		Talk.speak(nil, h.npc_name, h.voice_pack, "greet", h.greeting, 4200)
 		play_snd("select")
+	else
+		G.ui_release("hotel_menu")
 	end
 end
 
@@ -574,21 +582,17 @@ local function consume_room_food(item: FoodItem)
 	if exists(ped) then
 		ncall("TASK::TASK_START_SCENARIO_IN_PLACE_HASH", "h,u32,i32,b,u32,f32,b->",
 			ped, item.scen, 4200, true, 0, -1.0, false)
-		local cur_hp = ncall("ENTITY::GET_ENTITY_HEALTH", "h->i32", ped) or 100
-		local max_hp = ncall("ENTITY::GET_ENTITY_MAX_HEALTH", "h->i32", ped) or 200
-		if type(cur_hp) == "number" and type(max_hp) == "number" then
-			ncall("ENTITY::SET_ENTITY_HEALTH", "h,i32,i32->", ped, math.min(max_hp, cur_hp + item.heal), 0)
-		end
-		ncall("PED::_RESET_PED_STAMINA", "h->", ped)
+		-- Native GTA VI health & stamina bar refill animation (ZERO unnecessary bottom hint!)
+		G.start_bar_refill(item.heal, true, 1.3)
 	end
-	hint("Room Minibar", item.msg, 5)
 	play_snd("select")
 end
 
 local function open_native_minibar_menu(h: HotelDef)
-	if is_list_open() or Cinematics.is_active() then return end
+	if is_list_open() or Cinematics.is_active() or G.is_other_ui_active("hotel_menu") then return end
 	if not (ok_gui and type(GameUI) == "table" and type(GameUI.menu) == "function") then return end
 	ensure_gameplay_cam()
+	if not G.ui_acquire("hotel_menu", "list") then return end
 	local actions: { MenuAction } = {}
 	local labels: { any } = {}
 	for _, item in ipairs(ROOM_MENU) do
@@ -602,15 +606,19 @@ local function open_native_minibar_menu(h: HotelDef)
 		highlight = 1,
 		stay_open = false,
 		on_select = function(idx: number)
+			G.ui_release("hotel_menu")
 			local act = actions[idx]
 			if act ~= nil then act.fn() end
 		end,
 		on_cancel = function()
+			G.ui_release("hotel_menu")
 			play_snd("back")
 		end,
 	})
 	if okm then
 		play_snd("select")
+	else
+		G.ui_release("hotel_menu")
 	end
 end
 
@@ -664,6 +672,7 @@ local function register_hotel_focus(h: HotelDef, ped: string)
 						local ch = ncall("CLOCK::GET_CLOCK_HOURS", "->i32") or 12
 						local rain = (ncall("MISC::GET_RAIN_LEVEL", "->f32") or 0) > 0.15
 						local story = Dialogue.next_story(h.id, {
+							protagonist = Talk.get_protagonist(),
 							hour = ch,
 							raining = rain,
 							hotel_nights = if hrs > 0 then math.ceil(hrs / 24.0) else 0,
@@ -760,6 +769,7 @@ vise.on_tick(function(dt: number)
 	if ok_gui and type(GameUI) == "table" and type(GameUI.update) == "function" then
 		pcall(GameUI.update)
 	end
+	G.tick_bar_refill(step)
 
 	-- Advance real in-game paid stay duration clock (even across sleep jumps!)
 	local ch = ncall("CLOCK::GET_CLOCK_HOURS", "->i32")
@@ -901,18 +911,24 @@ vise.on_tick(function(dt: number)
 		end
 	end
 
-	-- Native In-Room Prompts: Minibar/Room Service Food + Guaranteed Suite Bed!
-	if active_room_h ~= nil and not is_list_open() and not Cinematics.is_active() and px and py and pz then
+	-- Native In-Room Prompts: Minibar/Room Service Food (anchored directly onto the physical prop!) + Guaranteed Suite Bed!
+	if active_room_h ~= nil and not is_list_open() and not Cinematics.is_active() and not G.is_other_ui_active("hotel_menu") and px and py and pz then
 		local rh = active_room_h
-		-- 1. Buyable Room Minibar / Food prompt near minibar prop
-		local d_mb = dist2d(px, py, rh.minibar.x, rh.minibar.y)
-		if d_mb < 3.4 then
+		local mbx, mby, mbz = rh.minibar.x, rh.minibar.y, rh.minibar.z
+		local mb_ent = minibar_props[rh.id]
+		if exists(mb_ent) then
+			local ex, ey, ez = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", mb_ent, true)
+			if ex and ey and ez then mbx, mby, mbz = ex, ey, ez end
+		end
+		-- 1. Buyable Room Minibar / Food prompt anchored directly at physical minibar prop
+		local d_mb = dist2d(px, py, mbx, mby)
+		if d_mb < 3.0 then
 			if room_minibar_hid ~= rh.id or (room_minibar_prompt ~= nil and not room_minibar_prompt:exists()) then
 				if room_minibar_prompt ~= nil then pcall(function() room_minibar_prompt:remove() end) end
 				if ok_gui and type(GameUI) == "table" and type(GameUI.prompt) == "function" then
 					local okp, ph = pcall(GameUI.prompt, {
 						text = "Room Minibar & Food",
-						at = { x = rh.minibar.x, y = rh.minibar.y, z = rh.minibar.z + 0.85 },
+						at = { x = mbx, y = mby, z = mbz + 0.85 },
 						on_press = function() open_native_minibar_menu(rh) end,
 					})
 					if okp and ph ~= nil then
@@ -964,6 +980,7 @@ end)
 vise.on_unload(function(reason: string)
 	if reason == "shutdown" then return end
 	if is_list_open() then close_list() end
+	G.ui_release("hotel_menu")
 	Cinematics.stop()
 	Talk.stop()
 	clear_room_prompts()

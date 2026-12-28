@@ -12,7 +12,7 @@
 
 local UI = require("ui_kit")
 local Draw: any = UI.draw
-local Look: any = UI.look
+local G = require("leonida_ui")
 
 local ok_gui, GameUI = pcall(function()
 	return require("game_ui")
@@ -138,24 +138,26 @@ end
 local function begin_sleep(opt: SleepOpt)
 	local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
 	if not exists(ped) then return end
-	local px, py = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, true)
+	G.ui_acquire("sleep_seq", "sleep")
+	local px, py, pz = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, true)
 	local wh, wm, slept = compute_wake_time(opt)
 	local label = menu_title
 	local bed = menu_bed_pos
 
-	if bed ~= nil and px and py then
+	if bed ~= nil and px and py and pz then
 		local hdg = math.atan2(-(bed.x - px), bed.y - py)
 		ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", ped, hdg)
 	end
+	-- Play GTA VI's native lie-down sleep scenario visibly before fading to black
 	ncall("TASK::TASK_START_SCENARIO_IN_PLACE_HASH", "h,u32,i32,b,u32,f32,b->",
-		ped, SCEN_SLEEP_LIE, 3500, true, 0, -1.0, false)
+		ped, SCEN_SLEEP_LIE, 4200, true, 0, -1.0, false)
 
 	local ch = ncall("CLOCK::GET_CLOCK_HOURS", "->i32")
 	local cm = ncall("CLOCK::GET_CLOCK_MINUTES", "->i32")
 	sleep_seq = {
 		phase = "lie",
 		timer = 0.0,
-		dur = 0.85,
+		dur = 1.25,
 		fade = 0.0,
 		start_h = if type(ch) == "number" then ch else cur_clock_h,
 		start_m = if type(cm) == "number" then cm else cur_clock_m,
@@ -174,14 +176,16 @@ local function close_list()
 	if ok_gui and type(GameUI) == "table" and type(GameUI.close_menu) == "function" then
 		pcall(GameUI.close_menu)
 	end
+	G.ui_release("sleep_menu")
 end
 
 local function open_sleep_menu(title: string, bx: number, by: number, bz: number, bh: number)
-	if is_list_open() or sleep_seq ~= nil then return end
+	if is_list_open() or sleep_seq ~= nil or G.is_other_ui_active("sleep_menu") then return end
 	if not (ok_gui and type(GameUI) == "table" and type(GameUI.menu) == "function") then return end
-	if ncall("CAMERA::IS_CINEMATIC_CAM_RENDERING", "->b") == true then
+	if ncall("CAMERA::IS_CINEMATIC_IDLE_CAM_RENDERING", "->b") == true then
 		ncall("CAMERA::_TRIGGER_CINEMATIC_CAM_EXIT", "->")
 	end
+	if not G.ui_acquire("sleep_menu", "list") then return end
 	menu_title = title
 	menu_bed_pos = { x = bx, y = by, z = bz, h = bh }
 	local rows: { any } = {}
@@ -192,6 +196,7 @@ local function open_sleep_menu(title: string, bx: number, by: number, bz: number
 		highlight = 2,
 		stay_open = false,
 		on_select = function(picked_row: number)
+			G.ui_release("sleep_menu")
 			local opt = SLEEP_OPTS[picked_row]
 			if opt ~= nil then
 				play_snd("select")
@@ -199,23 +204,26 @@ local function open_sleep_menu(title: string, bx: number, by: number, bz: number
 			end
 		end,
 		on_cancel = function()
+			G.ui_release("sleep_menu")
 			play_snd("back")
 		end,
 	})
 	if okm then
 		play_snd("select")
+	else
+		G.ui_release("sleep_menu")
 	end
 end
 
 vise.events.on("leonida:trigger_sleep", function(p: any)
 	if type(p) ~= "table" then return end
 	open_sleep_menu(
-		tostring(p.title or "HOTEL SUITE BED"),
+		tostring(p.title or "BED"),
 		tonumber(p.x) or 0, tonumber(p.y) or 0, tonumber(p.z) or 0, tonumber(p.h) or 0
 	)
 end)
 
--- 100% Native GTA VI Game-Sprite Fade during active sleep time-lapse (ZERO ImGui!)
+-- Pure native GTA VI black screen fade during sleep time advance (ZERO custom text or bottom banner!)
 local _fade_hud = UI.hud(function()
 	local sq = sleep_seq
 	if sq == nil then return end
@@ -223,28 +231,8 @@ local _fade_hud = UI.hud(function()
 	if a <= 0.01 then return end
 	local W = Draw.width()
 	local H = Draw.height()
-	local u = Look.u
 	Draw.set_alpha(1.0)
-	Draw.rect(0, 0, W, H, { 8, 8, 14, a })
-	if a > 0.35 then
-		local ta = math.clamp((a - 0.35) / 0.65, 0, 1)
-		Draw.set_alpha(ta)
-		Draw.text("RESTING  ·  " .. string.upper(sq.bed_label), W * 0.5, H * 0.5 - u(54), {
-			size = Draw.cap_size(u(18), "condensed"), face = "condensed",
-			color = { 253, 138, 180, 1.0 }, align = "center", capline = true,
-		})
-		Draw.text(string.format("%02d:%02d   ->   %02d:%02d", sq.start_h, sq.start_m, sq.target_h, sq.target_m),
-			W * 0.5, H * 0.5 - u(12), {
-				size = Draw.cap_size(u(34), "condensed"), face = "condensed",
-				color = { 249, 249, 249, 1.0 }, align = "center", capline = true,
-			})
-		Draw.text(string.format("Advancing %d hours — recovering health & stamina", sq.slept_h),
-			W * 0.5, H * 0.5 + u(38), {
-				size = Draw.cap_size(u(16), "plain"), face = "plain",
-				color = { 205, 205, 218, 0.92 }, align = "center", capline = true,
-			})
-	end
-	Draw.set_alpha(1.0)
+	Draw.rect(0, 0, W, H, { 0, 0, 0, a })
 end)
 
 -- World Bed Scanner (runs every 0.35s, zero FPS overhead!)
@@ -306,6 +294,7 @@ vise.on_tick(function(dt: number)
 	if ok_gui and type(GameUI) == "table" and type(GameUI.update) == "function" then
 		pcall(GameUI.update)
 	end
+	G.tick_bar_refill(step)
 
 	local ch = ncall("CLOCK::GET_CLOCK_HOURS", "->i32")
 	local cm = ncall("CLOCK::GET_CLOCK_MINUTES", "->i32")
@@ -315,6 +304,7 @@ vise.on_tick(function(dt: number)
 	-- Advance active sleep transition cleanly
 	if sleep_seq ~= nil then
 		clear_bed_prompt()
+		G.ui_heartbeat("sleep_seq")
 		local sq = sleep_seq
 		sq.timer += step
 		if sq.phase == "lie" then
@@ -333,17 +323,10 @@ vise.on_tick(function(dt: number)
 				local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
 				if exists(ped) then
 					ncall("TASK::CLEAR_PED_TASKS", "h->", ped)
-					if cfg.restore_health then
-						local max_hp = ncall("ENTITY::GET_ENTITY_MAX_HEALTH", "h->i32", ped)
-						if type(max_hp) == "number" and max_hp > 100 then
-							ncall("ENTITY::SET_ENTITY_HEALTH", "h,i32,i32->", ped, max_hp, 0)
-						end
-						ncall("PED::_RESET_PED_STAMINA", "h->", ped)
-					end
 				end
 				sq.phase = "rest"
 				sq.timer = 0.0
-				sq.dur = 0.85
+				sq.dur = 0.70
 				sq.fade = 1.0
 			end
 		elseif sq.phase == "rest" then
@@ -361,19 +344,20 @@ vise.on_tick(function(dt: number)
 					ncall("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", ped, false)
 					ncall("TASK::CLEAR_PED_TASKS", "h->", ped)
 				end
-				hint(
-					"Well Rested",
-					string.format("Slept %d hours at %s — Woke at %02d:%02d.", sq.slept_h, sq.bed_label, sq.target_h, sq.target_m),
-					6
-				)
+				-- Smooth native GTA VI HUD health & stamina bar refill animation (ZERO unnecessary bottom hint!)
+				if cfg.restore_health then
+					G.start_bar_refill(nil, true, 1.25)
+				end
+				pcall(vise.events.emit, "leonida:slept", { hours = sq.slept_h, label = sq.bed_label })
 				sleep_seq = nil
+				G.ui_release("sleep_seq")
 			end
 		end
 		UI.tick(step)
 		return
 	end
 
-	if not cfg.enabled or is_list_open() then
+	if not cfg.enabled or is_list_open() or G.is_other_ui_active("sleep_menu") then
 		clear_bed_prompt()
 		UI.tick(step)
 		return
@@ -426,6 +410,8 @@ end)
 vise.on_unload(function(reason: string)
 	if reason == "shutdown" then return end
 	pcall(clear_bed_prompt)
+	G.ui_release("sleep_menu")
+	G.ui_release("sleep_seq")
 	if vise.native.available() then
 		pcall(close_list)
 	end
