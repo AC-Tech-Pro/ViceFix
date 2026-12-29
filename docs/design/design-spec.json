@@ -2,12 +2,12 @@
   "$schema": "https://ac-tech.dev/schemas/project-design-spec.schema.json",
   "schema_version": "0.1",
   "status": "draft",
-  "updated_at": "2026-12-28",
-  "owner_approval": "pending",
+  "updated_at": "2026-12-29",
+  "owner_approval": "approved_charter",
   "product": {
     "name": "ViceFix",
     "app_id": "vicefix",
-    "description": "Free open-source GTA VI gameplay, immersion, world-life, and native UI ultra-mod engine by AC Tech, architected for future SixM custom multiplayer servers."
+    "description": "Free open-source GTA VI gameplay, zero-invented-UI immersion, reverse-engineered world-life, and native engine expansion by AC Tech, architected for future SixM custom multiplayer servers."
   },
   "audience": {
     "primary_users": [
@@ -77,13 +77,12 @@
     { "name": "ultrawide_right_gutter", "value": "70 * u (editorial) / 38 * u (hints)", "notes": "Right-anchored to match native GTA VI Scaleform" }
   ],
   "components": [
+    "Zero-Invented-UI Physical World & Universal LT/RMB Focus (docs/design/immersion-and-re-charter.md)",
     "Scaleform Pause > Mods Settings Page (3 tabs)",
-    "Direct2D Edge-Aligned F11 Mod Manager Hub",
-    "Direct2D Edge-Aligned 3D Showroom Side Panel",
-    "Native GTA VI ListMenu (Hotels, Minibar, Safehouse Kitchen/Garage, Sleep)",
-    "Single Native NPC & Pet Focus Stack (LT/RMB)",
+    "Native GTA VI ListMenu & Native Prompts (Zero Custom Overlays)",
     "Unified Sunshine 3D Phone App (+ Mega-Lots & Marinas)",
-    "Leonida Realty & Leonida Motors 3D Phone Apps (82 HD 960x540 photos)"
+    "5-App Sunshine-Cloned Phone Ecosystem (Sunshine, Realty, Motors, Marine, Aviation — 86 HD 960x540 photos)",
+    "Vice City Casino Enclosed 7-Room Prototype (v2 Rockstar-Parity Overhaul Scheduled)"
   ],
   "accessibility": {
     "contrast_target": "WCAG AA (>= 4.5:1 body, >= 7:1 primary headings)",
