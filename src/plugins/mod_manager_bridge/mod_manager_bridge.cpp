@@ -49,7 +49,7 @@
 #include "vicefix_saves.hpp"
 #include "vicefix_benchmark.hpp"
 #include "vicefix_mod_installer.hpp"
-#include "vicefix_casino_renderer.hpp"
+#include "vicefix_casino_diegetic.hpp"
 
 namespace fs = std::filesystem;
 
@@ -928,8 +928,13 @@ struct FocusTargetSpec {
     uint64_t ent_lo = 0, ent_hi = 0;
     float max_dist = 8.0f;
     float min_dot = 0.84f;
+    float z_offset = 0.50f;       // vertical aim center offset above entity/point origin
     bool is_animal = false;       // true for pets
     bool keep_native_pet = false; // true for domestic dogs/cats -> reserve INPUT_CONTEXT_A for native "Pet"!
+    bool is_object = false;       // true for 3D Casino tables, slot machines, safes, vault panels, ATMs, etc.
+    bool allow_armed = false;     // allow LT focus even when holding a firearm (e.g. heist objects)
+    bool has_pos = false;         // optional fixed world coordinates for built-in architectural fixtures
+    float fx = 0.0f, fy = 0.0f, fz = 0.0f;
     std::vector<FocusActionSpec> actions;
 };
 
@@ -1014,7 +1019,9 @@ static void focus_hide_all_prompts() {
 static void tick_focus_coordinator() {
     if (!g_host || !g_host->invoke_native) return;
 
-    bool suppressed = g_pause_page_open.load(std::memory_order_acquire) || g_menu.open;
+    bool suppressed = g_pause_page_open.load(std::memory_order_acquire) ||
+                      g_casino_ui_open.load(std::memory_order_acquire) ||
+                      g_menu.open;
     uint64_t now_ms = GetTickCount64();
     if (!suppressed) {
         std::lock_guard<std::mutex> ulk(g_ui_lock.mtx);
@@ -1089,13 +1096,13 @@ static void tick_focus_coordinator() {
         return;
     }
 
-    // Don't hijack aiming a drawn firearm unless engine itself entered interactive focus
+    // Check whether player has a drawn firearm (heist objects with allow_armed can still focus!)
+    bool player_armed = false;
     if (!nat_focus) {
         vise_native_ctx_v1 cw{}; cw.size = sizeof(cw); cw.arg_count = 3; cw.args[0] = me_lo; cw.args[1] = me_hi; cw.args[2] = 0;
         if (g_host->invoke_native(g_host->ctx, H_GET_CUR_WEAP_ENT, &cw) == VISE_OK && cw.return_count >= 2 &&
             native_ent_exists(cw.returns[0], cw.returns[1])) {
-            if (!g_focus.prompts.empty()) focus_hide_all_prompts();
-            return;
+            player_armed = true;
         }
     }
 
@@ -1104,6 +1111,18 @@ static void tick_focus_coordinator() {
         if (!g_focus.prompts.empty()) focus_hide_all_prompts();
         return;
     }
+
+    auto resolve_pos = [&](const FocusTargetSpec& t, float& out_x, float& out_y, float& out_z) -> bool {
+        if ((t.ent_lo || t.ent_hi) && native_ent_exists(t.ent_lo, t.ent_hi) &&
+            native_ent_coords(t.ent_lo, t.ent_hi, out_x, out_y, out_z)) {
+            return true;
+        }
+        if (t.has_pos) {
+            out_x = t.fx; out_y = t.fy; out_z = t.fz;
+            return true;
+        }
+        return false;
+    };
 
     // Priority 1..4: Query GTA VI's real native focus/target/prompt/interaction entities
     struct EntPair { uint64_t lo, hi; };
@@ -1133,9 +1152,10 @@ static void tick_focus_coordinator() {
     const FocusTargetSpec* winner = nullptr;
     for (const auto& nh : native_hits) {
         for (const auto& t : snap) {
-            if (t.ent_lo == nh.lo && t.ent_hi == nh.hi && native_ent_exists(t.ent_lo, t.ent_hi)) {
+            if (player_armed && !t.allow_armed) continue;
+            if ((t.ent_lo || t.ent_hi) && t.ent_lo == nh.lo && t.ent_hi == nh.hi) {
                 float ex = 0, ey = 0, ez = 0;
-                if (native_ent_coords(t.ent_lo, t.ent_hi, ex, ey, ez)) {
+                if (resolve_pos(t, ex, ey, ez)) {
                     float d = std::sqrt((ex - px)*(ex - px) + (ey - py)*(ey - py) + (ez - pz)*(ez - pz));
                     if (d <= t.max_dist) { winner = &t; break; }
                 }
@@ -1144,7 +1164,7 @@ static void tick_focus_coordinator() {
         if (winner) break;
     }
 
-    // Priority 4: Tight camera look-cone fallback (if engine didn't populate focus target yet)
+    // Priority 4: Tight camera look-cone fallback (works seamlessly on all 3D Casino tables, machines, safes & NPCs!)
     if (!winner) {
         float cx = 0, cy = 0, cz = 0, rx = 0, rz = 0;
         bool cam_ok = false;
@@ -1164,17 +1184,17 @@ static void tick_focus_coordinator() {
             float fz =  std::sin(rx);
             float best_score = 0.0f;
             for (const auto& t : snap) {
-                if (!native_ent_exists(t.ent_lo, t.ent_hi)) continue;
+                if (player_armed && !t.allow_armed) continue;
                 float ex = 0, ey = 0, ez = 0;
-                if (!native_ent_coords(t.ent_lo, t.ent_hi, ex, ey, ez)) continue;
+                if (!resolve_pos(t, ex, ey, ez)) continue;
                 float pdist = std::sqrt((ex - px)*(ex - px) + (ey - py)*(ey - py) + (ez - pz)*(ez - pz));
                 if (pdist > t.max_dist) continue;
-                float z_off = t.is_animal ? 0.25f : 0.50f;
+                float z_off = t.z_offset;
                 float dx = ex - cx, dy = ey - cy, dz = (ez + z_off) - cz;
                 float clen = std::sqrt(dx*dx + dy*dy + dz*dz);
-                if (clen > 0.25f) {
+                if (clen > 0.20f) {
                     float dot = (dx*fx + dy*fy + dz*fz) / clen;
-                    float score = dot - (pdist / std::max(1.0f, t.max_dist)) * 0.04f + (t.is_animal ? 0.0f : 0.015f);
+                    float score = dot - (pdist / std::max(1.0f, t.max_dist)) * 0.05f + (t.is_animal ? 0.0f : 0.015f);
                     if (dot >= t.min_dot && score > best_score) {
                         best_score = score;
                         winner = &t;
@@ -1189,8 +1209,8 @@ static void tick_focus_coordinator() {
         return;
     }
 
-    // Natural eye contact while focused
-    {
+    // Natural eye contact while focused on living NPCs / pets (skip for 3D inanimate objects!)
+    if (!winner->is_object && (winner->ent_lo || winner->ent_hi) && native_ent_exists(winner->ent_lo, winner->ent_hi)) {
         vise_native_ctx_v1 lk{}; lk.size = sizeof(lk); lk.arg_count = 8;
         lk.args[0] = winner->ent_lo; lk.args[1] = winner->ent_hi;
         lk.args[2] = me_lo; lk.args[3] = me_hi;
@@ -2139,14 +2159,36 @@ static void tick_ui_lock_broadcast() {
     }
 }
 
+static std::vector<ActiveNativePrompt> g_casino_prompts;
+static uint64_t g_casino_prompts_sig = 0;
+
+static void casino_hide_all_prompts() {
+    if (gui_has(g_gui.prompt_hide, offsetof(vise_gameui_api_v1, prompt_hide))) {
+        for (const auto& pr : g_casino_prompts) {
+            if (pr.id != 0) g_gui.prompt_hide(g_gui.ctx, pr.id);
+        }
+    }
+    g_casino_prompts.clear();
+    g_casino_prompts_sig = 0;
+}
+
 static void tick_casino_bridge() {
     if (!g_host || !g_host->emit_event) return;
     std::vector<vicefix_casino::PokerEventOut> npc_ev;
     vicefix_casino::CasinoSessionResult res{};
+    std::vector<vicefix_casino::DiegeticPromptSpec> want_prompts;
+    std::string scene_json;
     bool active_now = false;
     {
         std::lock_guard<std::mutex> lk(g_casino_mtx);
+        if (g_casino_ui.active != vicefix_casino::ActiveGame::None) {
+            g_casino_ui.xinput_fn = g_xinput_get_state;
+            g_casino_ui.tick(find_game_hwnd(), scene_json);
+        }
         active_now = (g_casino_ui.active != vicefix_casino::ActiveGame::None);
+        if (active_now) {
+            want_prompts = g_casino_ui.current_prompts();
+        }
         if (!g_casino_ui.pending_npc_events.empty()) {
             npc_ev.swap(g_casino_ui.pending_npc_events);
         }
@@ -2157,13 +2199,63 @@ static void tick_casino_bridge() {
     }
     g_casino_ui_open.store(active_now, std::memory_order_release);
 
-    if (active_now && g_host->invoke_native) {
-        static constexpr uint32_t BLOCK_CASINO[] = { 0x07CE1E61u, 0xB2F377E8u, 0xD9D0E1C0u, 0xCEFD9220u };
-        for (uint32_t ba : BLOCK_CASINO) {
-            vise_native_ctx_v1 cd{}; cd.size = sizeof(cd); cd.arg_count = 3;
-            cd.args[0] = 0; cd.args[1] = ba; cd.args[2] = 0;
-            g_host->invoke_native(g_host->ctx, H_DISABLE_CTRL_ACTION, &cd);
+    if (!scene_json.empty()) {
+        g_host->emit_event(g_host->ctx, sv("vicefix:casino_scene"), sv(scene_json), VISE_EVENT_EMIT_NONE);
+    }
+
+    if (active_now) {
+        if (g_host->invoke_native) {
+            // Suppress punch/attack/jump while seated at a 3D casino table
+            static constexpr uint32_t BLOCK_CASINO[] = { 0x07CE1E61u, 0xB2F377E8u, 0xD9D0E1C0u, 0xCEFD9220u };
+            for (uint32_t ba : BLOCK_CASINO) {
+                vise_native_ctx_v1 cd{}; cd.size = sizeof(cd); cd.arg_count = 3;
+                cd.args[0] = 0; cd.args[1] = ba; cd.args[2] = 0;
+                g_host->invoke_native(g_host->ctx, H_DISABLE_CTRL_ACTION, &cd);
+            }
         }
+        // Drive GTA VI's real native bottom-right button prompts (`HUD::_UI_PROMPT_*`)!
+        std::string psig;
+        for (const auto& wp : want_prompts) {
+            psig += std::to_string(wp.action) + ":" + wp.label + "|";
+        }
+        uint64_t sig_h = fnv1a_64(psig);
+        bool need_rebuild = (sig_h != g_casino_prompts_sig || g_casino_prompts.size() != want_prompts.size());
+        if (!need_rebuild && gui_has(g_gui.prompt_shown, offsetof(vise_gameui_api_v1, prompt_shown))) {
+            for (const auto& pr : g_casino_prompts) {
+                int32_t shown = 0;
+                if (g_gui.prompt_shown(g_gui.ctx, pr.id, &shown) != VISE_OK || shown == 0) {
+                    need_rebuild = true;
+                    break;
+                }
+            }
+        }
+        if (need_rebuild) {
+            casino_hide_all_prompts();
+            if (gui_has(g_gui.prompt_show_for, offsetof(vise_gameui_api_v1, prompt_show_for))) {
+                for (size_t i = 0; i < want_prompts.size(); ++i) {
+                    uint32_t pid = 0;
+                    if (g_gui.prompt_show_for(g_gui.ctx, want_prompts[i].label.c_str(), want_prompts[i].action, &pid) == VISE_OK && pid != 0) {
+                        g_casino_prompts.push_back({pid, static_cast<int>(i + 1), want_prompts[i].action, want_prompts[i].label});
+                    }
+                }
+                g_casino_prompts_sig = sig_h;
+            }
+        }
+        if (gui_has(g_gui.prompt_pressed, offsetof(vise_gameui_api_v1, prompt_pressed))) {
+            for (const auto& pr : g_casino_prompts) {
+                int32_t pressed = 0;
+                if (g_gui.prompt_pressed(g_gui.ctx, pr.id, &pressed) == VISE_OK && pressed != 0) {
+                    uint32_t act = pr.action;
+                    std::lock_guard<std::mutex> lk(g_casino_mtx);
+                    if (g_casino_ui.active != vicefix_casino::ActiveGame::None) {
+                        g_casino_ui.trigger_prompt_action(act);
+                    }
+                    break;
+                }
+            }
+        }
+    } else if (!g_casino_prompts.empty()) {
+        casino_hide_all_prompts();
     }
 
     for (const auto& e : npc_ev) {
@@ -2177,7 +2269,7 @@ static void tick_casino_bridge() {
     }
 
     if (res.dirty) {
-        g_mouse_active.store(false, std::memory_order_release);
+        casino_hide_all_prompts();
         if (res.poker_billionaire_win || res.hit_jackpot) {
             g_ach.unlock_milestone(109); // ViceFix milestone: Sovereign High Roller
         }
@@ -2189,10 +2281,7 @@ static void tick_casino_bridge() {
            << ",\"hit_jackpot\":" << (res.hit_jackpot ? "true" : "false")
            << ",\"poker_billionaire_win\":" << (res.poker_billionaire_win ? "true" : "false")
            << ",\"pool_won\":" << (res.pool_won ? "true" : "false")
-           << ",\"heist_success\":" << (res.heist_success ? "true" : "false")
-           << ",\"heist_alarm\":" << (res.heist_alarm ? "true" : "false")
-           << ",\"heist_target\":\"" << json_escape(res.heist_target)
-           << "\",\"session_closed\":" << (res.session_closed ? "true" : "false") << "}";
+           << ",\"session_closed\":" << (res.session_closed ? "true" : "false") << "}";
         g_host->emit_event(g_host->ctx, sv("vicefix:casino_result"), sv(ss.str()), VISE_EVENT_EMIT_NONE);
     }
 }
@@ -5599,14 +5688,12 @@ static void VISE_CALL on_pause_hud_draw(void* /*user*/, const vise_draw_api_v1* 
         return;
     }
 
-    // 4b. Transparent 60 FPS Diegetic Vice City Casino & Heist Minigame Overlay (zero overlap!)
+    // 4b. Whisper-clean RDR2 bottom-left Pot/Chips/Turn ticker ONLY (ZERO modal box, 98.5% open 3D world!)
     if (g_casino_ui_open.load(std::memory_order_acquire) && !g_pause_page_open.load(std::memory_order_acquire)) {
-        ensure_mouse_hook();
         bool still_open = false;
         {
             std::lock_guard<std::mutex> clk(g_casino_mtx);
-            g_casino_ui.xinput_fn = g_xinput_get_state;
-            g_casino_ui.draw_overlay(d, find_game_hwnd());
+            g_casino_ui.draw_whisper_hud(d);
             still_open = (g_casino_ui.active != vicefix_casino::ActiveGame::None);
         }
         if (!still_open) g_casino_ui_open.store(false, std::memory_order_release);
@@ -6009,6 +6096,16 @@ static void VISE_CALL on_focus_reg_event(void* /*user*/, vise_str_view_t /*name*
     if (const auto* mv  = root.get("min_dot"))  spec.min_dot  = static_cast<float>(mv->as_num(0.84));
     if (const auto* av  = root.get("is_animal")) spec.is_animal = av->as_bool(false);
     if (const auto* kv  = root.get("keep_native_pet")) spec.keep_native_pet = kv->as_bool(false);
+    if (const auto* ov  = root.get("is_object")) spec.is_object = ov->as_bool(false);
+    if (const auto* awv = root.get("allow_armed")) spec.allow_armed = awv->as_bool(false);
+    if (const auto* zv  = root.get("z_offset")) spec.z_offset = static_cast<float>(zv->as_num(spec.is_animal ? 0.25 : 0.50));
+    else spec.z_offset = spec.is_animal ? 0.25f : (spec.is_object ? 0.85f : 0.50f);
+    if (const auto* pv  = root.get("pos"); pv && pv->kind == gta6ui::JVal::JOBJ) {
+        spec.has_pos = true;
+        if (const auto* vx = pv->get("x")) spec.fx = static_cast<float>(vx->as_num(0.0));
+        if (const auto* vy = pv->get("y")) spec.fy = static_cast<float>(vy->as_num(0.0));
+        if (const auto* vz = pv->get("z")) spec.fz = static_cast<float>(vz->as_num(0.0));
+    }
     if (const auto* acts = root.get("actions"); acts && acts->kind == gta6ui::JVal::JARR) {
         for (const auto& ao : acts->arr) {
             if (ao.kind != gta6ui::JVal::JOBJ) continue;
@@ -6124,17 +6221,12 @@ static void VISE_CALL on_casino_open_event(void* /*user*/, vise_str_view_t /*nam
     } else if (game == "pool") {
         g_casino_ui.pool.init(tid, gs("opp_name", "Rico 'Eight-Ball' Navarro"), gf("opp_skill", 0.78f), min_bet, max_bet, chips, seed);
         g_casino_ui.active = vicefix_casino::ActiveGame::Pool;
-    } else if (game == "heist") {
-        int hmode = static_cast<int>(gi64("heist_mode", 0));
-        g_casino_ui.heist.init(hmode, gs("heist_target", "safe"), gs("heist_title", "CASINO SECURITY"), seed);
-        g_casino_ui.active = vicefix_casino::ActiveGame::HeistMini;
     } else {
         return;
     }
 
     g_casino_ui.mark_opened();
     g_casino_ui_open.store(true, std::memory_order_release);
-    g_mouse_active.store(true, std::memory_order_release);
 }
 
 static void VISE_CALL on_casino_close_event(void* /*user*/, vise_str_view_t /*name*/, vise_str_view_t /*payload*/) {

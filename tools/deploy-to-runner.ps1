@@ -143,4 +143,20 @@ if ($dlss5Src) {
   }
 }
 
+# 7. Compiled Vice City Casino 3D Architecture, Doorway & BC7 Texture Stream Assets (if built)
+$casStreamSrc = Join-Path $RepoRoot 'build\casino_stream'
+if (Test-Path (Join-Path $casStreamSrc 'stream\addon')) {
+  $dstAddon = Join-Path $RunnerDir 'mods\stream\addon'
+  $dstCas   = Join-Path $RunnerDir 'mods\stream\vicefix_casino'
+  $dstTex   = Join-Path $RunnerDir 'mods\textures\vicefix_casino'
+  New-Item -ItemType Directory -Force -Path $dstAddon, $dstCas, $dstTex | Out-Null
+  Get-ChildItem $dstAddon -Filter 'vf_cas_*' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+  Get-ChildItem $dstCas   -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+  Get-ChildItem $dstTex   -Filter '*.dgtex' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+  Copy-Item (Join-Path $casStreamSrc 'stream\addon\vf_cas_*') $dstAddon -Force
+  Copy-Item (Join-Path $casStreamSrc 'stream\vicefix_casino\*') $dstCas -Force
+  Copy-Item (Join-Path $casStreamSrc 'textures\vicefix_casino\*.dgtex') $dstTex -Force
+  Write-Host "[Deploy] Synced Vice City Casino 3D architecture, doorways & 12 BC7 textures -> $RunnerDir\mods\"
+}
+
 Write-Host "[ViceFix] Deployment to $RunnerDir complete."
