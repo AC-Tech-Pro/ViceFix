@@ -35,6 +35,7 @@ local ICON_SPECS: { [string]: IconSpec } = {
 	realty     = { file = nil, sprite_color = 0xFFFFFF, frame_color = 0x2E8B57, scale = 0.92 },
 	realty_lux = { file = nil, sprite_color = 0xFFD966, frame_color = 0x1E2433, scale = 0.96 },
 	resort     = { file = nil, sprite_color = 0xFFFFFF, frame_color = 0x1E8C7A, scale = 0.95 },
+	casino     = { file = nil, sprite_color = 0xFFD966, frame_color = 0x5A2478, scale = 0.98 },
 
 	-- Minimal bespoke silhouettes baked into GTA VI's native rimmed circular map plate (1:1 proportions!)
 	luxury_car = { file = "leonida_icons/luxury_car.png", rim_color = 0xFFFFFF, scale = 0.88 },

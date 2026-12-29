@@ -169,6 +169,81 @@ local STRINGS: { [string]: { [string]: string } } = {
 		es = "Cambiar atuendo", pt = "Trocar de Roupa", pl = "Zmień strój", ru = "Сменить одежду",
 		ko = "의상 변경", ja = "服装を変える", zh = "更换服装", tr = "Kıyafet Değiştir",
 	},
+	casino_name = {
+		en = "Vice City Casino", fr = "Casino de Vice City", de = "Vice City Casino", it = "Casinò di Vice City",
+		es = "Casino de Vice City", pt = "Cassino de Vice City", pl = "Kasyno Vice City", ru = "Казино Вайс-Сити",
+		ko = "바이스 시티 카지노", ja = "バイスシティ・カジノ", zh = "罪恶都市赌场", tr = "Vice City Kumarhanesi",
+	},
+	casino_play_poker = {
+		en = "Play Texas Hold'em Poker", fr = "Jouer au Texas Hold'em", de = "Texas Hold'em Poker spielen", it = "Gioca a Texas Hold'em",
+		es = "Jugar al póker Texas Hold'em", pt = "Jogar Poker Texas Hold'em", pl = "Zagraj w pokera Texas Hold'em", ru = "Сыграть в Техасский Холдем",
+		ko = "텍사스 홀덤 포커 플레이", ja = "テキサスホールデムをプレイ", zh = "玩德州扑克", tr = "Texas Hold'em Poker Oyna",
+	},
+	casino_play_bj = {
+		en = "Play Blackjack", fr = "Jouer au Blackjack", de = "Blackjack spielen", it = "Gioca a Blackjack",
+		es = "Jugar al Blackjack", pt = "Jogar Blackjack", pl = "Zagraj w Blackjacka", ru = "Сыграть в Блэкджек",
+		ko = "블랙잭 플레이", ja = "ブラックジャックをプレイ", zh = "玩二十一点", tr = "Blackjack Oyna",
+	},
+	casino_play_roulette = {
+		en = "Play Roulette", fr = "Jouer à la Roulette", de = "Roulette spielen", it = "Gioca alla Roulette",
+		es = "Jugar a la Ruleta", pt = "Jogar Roleta", pl = "Zagraj w Ruletkę", ru = "Сыграть в Рулетку",
+		ko = "룰렛 플레이", ja = "ルーレットをプレイ", zh = "玩轮盘", tr = "Rulet Oyna",
+	},
+	casino_play_slots = {
+		en = "Play Slot Machine", fr = "Jouer à la machine à sous", de = "Spielautomat spielen", it = "Gioca alla Slot Machine",
+		es = "Jugar a la tragaperras", pt = "Jogar Caça-Níquel", pl = "Zagraj na automacie", ru = "Сыграть в слоты",
+		ko = "슬롯머신 플레이", ja = "スロットマシンをプレイ", zh = "玩老虎机", tr = "Slot Makinesi Oyna",
+	},
+	casino_play_craps = {
+		en = "Play Craps", fr = "Jouer au Craps", de = "Craps spielen", it = "Gioca a Craps",
+		es = "Jugar a los dados (Craps)", pt = "Jogar Craps", pl = "Zagraj w kości (Craps)", ru = "Сыграть в Крэпс",
+		ko = "크랩스 플레이", ja = "クラップスをプレイ", zh = "玩花旗骰", tr = "Craps Oyna",
+	},
+	casino_play_baccarat = {
+		en = "Play Baccarat", fr = "Jouer au Baccara", de = "Baccarat spielen", it = "Gioca a Baccarat",
+		es = "Jugar al Baccarat", pt = "Jogar Baccarat", pl = "Zagraj w Bakarata", ru = "Сыграть в Баккару",
+		ko = "바카라 플레이", ja = "バカラをプレイ", zh = "玩百家乐", tr = "Bakara Oyna",
+	},
+	casino_play_pool = {
+		en = "Play Wagered 8-Ball Pool", fr = "Jouer au billard (pari)", de = "Billard um Geld spielen", it = "Gioca a Biliardo con puntata",
+		es = "Jugar billar con apuesta", pt = "Jogar Sinuca Apostada", pl = "Zagraj w bilard na stawki", ru = "Сыграть в бильярд на деньги",
+		ko = "내기 포켓볼 플레이", ja = "賭けビリヤードをプレイ", zh = "玩赌注八球台球", tr = "Bahisli Bilardo Oyna",
+	},
+	casino_bar = {
+		en = "Order at Casino Bar", fr = "Commander au bar du casino", de = "An der Casino-Bar bestellen", it = "Ordina al bar del casinò",
+		es = "Pedir en el bar del casino", pt = "Pedir no Bar do Cassino", pl = "Zamów przy barze kasyna", ru = "Заказать в баре казино",
+		ko = "카지노 바에서 주문", ja = "カジノバーで注文", zh = "在赌场酒吧点酒", tr = "Kumarhane Barından Sipariş Ver",
+	},
+	casino_cashier = {
+		en = "Cashier Cage (Chips & Exchange)", fr = "Caisse (Jetons et change)", de = "Kasse (Chips & Wechsel)", it = "Cassa (Fiches e cambio)",
+		es = "Caja (Fichas y cambio)", pt = "Caixa (Fichas e Câmbio)", pl = "Kasa (Żetony i wymiana)", ru = "Касса (Фишки и обмен)",
+		ko = "캐셔 창구 (칩 교환)", ja = "キャッシャー（チップ交換）", zh = "收银台（筹码兑换）", tr = "Kasa (Fiş ve Döviz)",
+	},
+	casino_atm = {
+		en = "Casino ATM", fr = "Distributeur du casino", de = "Casino-Geldautomat", it = "Bancomat del casinò",
+		es = "Cajero del casino", pt = "Caixa Eletrônico do Cassino", pl = "Bankomat kasyna", ru = "Банкомат казино",
+		ko = "카지노 ATM", ja = "カジノATM", zh = "赌场自动取款机", tr = "Kumarhane ATM'si",
+	},
+	casino_security = {
+		en = "Security & Alarm Terminal", fr = "Terminal sécurité et alarme", de = "Sicherheits- & Alarmterminal", it = "Terminale sicurezza e allarme",
+		es = "Terminal de seguridad y alarma", pt = "Terminal de Segurança e Alarme", pl = "Terminal ochrony i alarmu", ru = "Терминал охраны и сигнализации",
+		ko = "보안 및 경보 터미널", ja = "セキュリティ＆警報端末", zh = "安保与警报终端", tr = "Güvenlik ve Alarm Terminali",
+	},
+	casino_safe = {
+		en = "Crack Reinforced Safe", fr = "Forcer le coffre renforcé", de = "Panzerschrank knacken", it = "Scassina la cassaforte",
+		es = "Forzar caja fuerte reforzada", pt = "Arrombar Cofre Reforçado", pl = "Włam się do sejfu", ru = "Взломать усиленный сейф",
+		ko = "강화 금고 털기", ja = "強化金庫を破る", zh = "撬开加固保险箱", tr = "Güçlendirilmiş Kasayı Aç",
+	},
+	casino_vault = {
+		en = "Breach Casino Armored Vault", fr = "Forcer le coffre-fort blindé", de = "Casino-Tresor knacken", it = "Forza il caveau blindato",
+		es = "Asaltar la bóveda blindada", pt = "Invadir Cofre Blindado do Cassino", pl = "Włam się do skarbca kasyna", ru = "Взломать хранилище казино",
+		ko = "카지노 대형 금고 돌파", ja = "カジノ大型金庫を突破", zh = "突破赌场装甲金库", tr = "Kumarhane Kasasını Patlat",
+	},
+	casino_truck = {
+		en = "Breach Armored Cash Truck", fr = "Forcer le fourgon blindé", de = "Geldtransporter knacken", it = "Forza il furgone blindato",
+		es = "Asaltar furgón blindado", pt = "Assaltar Carro-Forte", pl = "Włam się do opancerzonej furgonetki", ru = "Вскрыть броневик с деньгами",
+		ko = "현금 수송 장갑차 탈취", ja = "現金輸送車を襲撃", zh = "劫持武装运钞车", tr = "Zırhlı Para Aracını Soy",
+	},
 }
 
 function I18n.get_lang(): string

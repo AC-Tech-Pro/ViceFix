@@ -49,6 +49,7 @@
 #include "vicefix_saves.hpp"
 #include "vicefix_benchmark.hpp"
 #include "vicefix_mod_installer.hpp"
+#include "vicefix_casino_renderer.hpp"
 
 namespace fs = std::filesystem;
 
@@ -63,6 +64,8 @@ static vise_handle_t g_sub_focus_suppress{0, 0};
 static vise_handle_t g_sub_ui_lock{0, 0};
 static vise_handle_t g_sub_ach_unlock{0, 0};
 static vise_handle_t g_sub_bench_cmd{0, 0};
+static vise_handle_t g_sub_casino_open{0, 0};
+static vise_handle_t g_sub_casino_close{0, 0};
 static vise_handle_t g_tick_handle{0, 0};
 static vise_handle_t g_hud_handle{0, 0};
 static vise_handle_t g_pause_entry{0, 0};
@@ -76,7 +79,10 @@ static std::atomic<bool> g_bench_ui_open{false};
 static std::atomic<bool> g_bench_ui_from_pause{false};
 static std::atomic<bool> g_gfx_ui_open{false};
 static std::atomic<bool> g_saves_ui_open{false};
+static std::atomic<bool> g_casino_ui_open{false};
 static std::atomic<bool> g_mouse_active{false};
+static std::mutex g_casino_mtx;
+static vicefix_casino::CasinoUiController g_casino_ui;
 static std::atomic<int> g_wheel_accum{0};
 static std::atomic<uint64_t> g_pause_open_ms{0};
 static std::atomic<bool> g_bench_launch_requested{false};
@@ -2073,6 +2079,7 @@ static void tick_ui_lock_broadcast() {
                        g_bench_ui_open.load(std::memory_order_acquire) ||
                        g_gfx_ui_open.load(std::memory_order_acquire) ||
                        g_saves_ui_open.load(std::memory_order_acquire) ||
+                       g_casino_ui_open.load(std::memory_order_acquire) ||
                        is_any_native_settings_page_open();
     if (!engine_busy && g_host->invoke_native) {
         vise_native_ctx_v1 cp{}; cp.size = sizeof(cp); cp.arg_count = 0;
@@ -2132,11 +2139,70 @@ static void tick_ui_lock_broadcast() {
     }
 }
 
+static void tick_casino_bridge() {
+    if (!g_host || !g_host->emit_event) return;
+    std::vector<vicefix_casino::PokerEventOut> npc_ev;
+    vicefix_casino::CasinoSessionResult res{};
+    bool active_now = false;
+    {
+        std::lock_guard<std::mutex> lk(g_casino_mtx);
+        active_now = (g_casino_ui.active != vicefix_casino::ActiveGame::None);
+        if (!g_casino_ui.pending_npc_events.empty()) {
+            npc_ev.swap(g_casino_ui.pending_npc_events);
+        }
+        if (g_casino_ui.pending_result.dirty) {
+            res = g_casino_ui.pending_result;
+            g_casino_ui.pending_result.dirty = false;
+        }
+    }
+    g_casino_ui_open.store(active_now, std::memory_order_release);
+
+    if (active_now && g_host->invoke_native) {
+        static constexpr uint32_t BLOCK_CASINO[] = { 0x07CE1E61u, 0xB2F377E8u, 0xD9D0E1C0u, 0xCEFD9220u };
+        for (uint32_t ba : BLOCK_CASINO) {
+            vise_native_ctx_v1 cd{}; cd.size = sizeof(cd); cd.arg_count = 3;
+            cd.args[0] = 0; cd.args[1] = ba; cd.args[2] = 0;
+            g_host->invoke_native(g_host->ctx, H_DISABLE_CTRL_ACTION, &cd);
+        }
+    }
+
+    for (const auto& e : npc_ev) {
+        std::ostringstream ss;
+        ss << "{\"kind\":\"" << json_escape(e.kind)
+           << "\",\"seat_id\":\"" << json_escape(e.seat_id)
+           << "\",\"mood\":\"" << json_escape(e.mood)
+           << "\",\"line\":\"" << json_escape(e.line)
+           << "\",\"chip_delta\":" << e.chip_delta << "}";
+        g_host->emit_event(g_host->ctx, sv("vicefix:casino_npc_event"), sv(ss.str()), VISE_EVENT_EMIT_NONE);
+    }
+
+    if (res.dirty) {
+        g_mouse_active.store(false, std::memory_order_release);
+        if (res.poker_billionaire_win || res.hit_jackpot) {
+            g_ach.unlock_milestone(109); // ViceFix milestone: Sovereign High Roller
+        }
+        std::ostringstream ss;
+        ss << "{\"game\":\"" << json_escape(res.game)
+           << "\",\"table_id\":\"" << json_escape(res.table_id)
+           << "\",\"chip_delta\":" << res.chip_delta
+           << ",\"jackpot_pool\":" << res.jackpot_pool
+           << ",\"hit_jackpot\":" << (res.hit_jackpot ? "true" : "false")
+           << ",\"poker_billionaire_win\":" << (res.poker_billionaire_win ? "true" : "false")
+           << ",\"pool_won\":" << (res.pool_won ? "true" : "false")
+           << ",\"heist_success\":" << (res.heist_success ? "true" : "false")
+           << ",\"heist_alarm\":" << (res.heist_alarm ? "true" : "false")
+           << ",\"heist_target\":\"" << json_escape(res.heist_target)
+           << "\",\"session_closed\":" << (res.session_closed ? "true" : "false") << "}";
+        g_host->emit_event(g_host->ctx, sv("vicefix:casino_result"), sv(ss.str()), VISE_EVENT_EMIT_NONE);
+    }
+}
+
 static void VISE_CALL on_bridge_tick(void* /*user*/, double /*dt*/) {
     if (!g_host) return;
     xbsx_icons::tick_extract_once();
     poll_all_native_settings_pages();
     tick_achievements_and_saves_and_notices();
+    tick_casino_bridge();
     tick_ui_lock_broadcast();
     poll_homestead_ledger();
     tick_disable_idle_camera();
@@ -2210,6 +2276,10 @@ static ModMeta lookup_meta(const std::string& file_lo, const std::string& kind) 
         return {"RV Campers & Cabin Yachts", "Immersion", "Buyable & sleepable RVs (Moocher, Journey, Trotter, Voyager) and cabin superyachts with bed rest, galley snacks & wardrobe.", "Stop in any RV or cabin yacht to access Living Quarters.", "world", "leonida_icons/card_dealers.png", false};
     if (file_lo == "leonida_world_life.luau")
         return {"Tallaloko Resort VIP", "World", "Tallaloko Lakeside Resort $100,000 lifetime VIP membership with concierge rest, resort dining & VIP valet.", "Focus on the Tallaloko Resort concierge NPC.", "world", "leonida_icons/card_hotels.png", false};
+    if (file_lo == "leonida_casino.luau")
+        return {"Vice City Casino & Games", "Casino", "Full walk-in Vice City Casino with RDR2-grade Billionaire Texas Hold'em Poker, Blackjack, Roulette, Slots, Craps, Baccarat, 8-Ball Pool & VIP Bar.", "Walk into the Vice City Casino west concourse or upper VIP promenade.", "world", "leonida_icons/card_hotels.png", false};
+    if (file_lo == "leonida_casino_heist.luau")
+        return {"Casino Vault & Armored Route", "Casino", "Live CCTV cameras, disableable alarm, Cashier/ATM/Safe/Vault robberies & scheduled Armored Truck convoy route.", "Scope CCTV, breach the NW Security Office, or intercept the Armored Truck.", "world", "leonida_icons/card_dealers.png", false};
     if (file_lo == "leonida_benchmark.luau")
         return {"Graphics Benchmark Engine", "System", "Locked 4-scene 60-second benchmark tour with live DX12 Avg FPS, 1% Low, 0.1% Low & JSON report logging.", "Launch from Pause > Graphics > Run Graphics Benchmark.", "system", "", true};
     if (file_lo == "leonida_achievements.luau")
@@ -5529,6 +5599,21 @@ static void VISE_CALL on_pause_hud_draw(void* /*user*/, const vise_draw_api_v1* 
         return;
     }
 
+    // 4b. Transparent 60 FPS Diegetic Vice City Casino & Heist Minigame Overlay (zero overlap!)
+    if (g_casino_ui_open.load(std::memory_order_acquire) && !g_pause_page_open.load(std::memory_order_acquire)) {
+        ensure_mouse_hook();
+        bool still_open = false;
+        {
+            std::lock_guard<std::mutex> clk(g_casino_mtx);
+            g_casino_ui.xinput_fn = g_xinput_get_state;
+            g_casino_ui.draw_overlay(d, find_game_hwnd());
+            still_open = (g_casino_ui.active != vicefix_casino::ActiveGame::None);
+        }
+        if (!still_open) g_casino_ui_open.store(false, std::memory_order_release);
+        draw_active_ach_popup(d);
+        return;
+    }
+
     // 5. Native Custom 64x64 Pause Menu Icons (`Mods` cube & `Achievements` trophy)
     // Drawn strictly on frames when GTA VI renders the root Pause Menu list (0 ms lag, exact focus color)!
     if (!g_pause_page_open.load(std::memory_order_acquire) && !is_any_native_settings_page_open()) {
@@ -5964,6 +6049,102 @@ static void VISE_CALL on_ach_unlock_event(void* /*user*/, vise_str_view_t /*name
     if (id > 0) g_ach.unlock_milestone(id);
 }
 
+static void VISE_CALL on_casino_open_event(void* /*user*/, vise_str_view_t /*name*/, vise_str_view_t payload) {
+    std::string_view j(payload.data ? payload.data : "", payload.len);
+    gta6ui::JVal root;
+    gta6ui::JParser p(j);
+    if (!p.parse(root) || root.kind != gta6ui::JVal::JOBJ) return;
+
+    auto gs = [&](const char* k, const std::string& def = {}) -> std::string {
+        const auto* v = root.get(k); return v ? v->as_str(def) : def;
+    };
+    auto gi64 = [&](const char* k, int64_t def = 0) -> int64_t {
+        const auto* v = root.get(k); return v ? static_cast<int64_t>(std::llround(v->as_num(static_cast<double>(def)))) : def;
+    };
+    auto gf = [&](const char* k, float def = 0.75f) -> float {
+        const auto* v = root.get(k); return v ? static_cast<float>(v->as_num(def)) : def;
+    };
+
+    std::string game = to_lower(gs("game"));
+    std::string tid  = gs("table_id", "table");
+    std::string lbl  = gs("label", "Vice City Casino");
+    std::string tier = gs("tier", "public");
+    int64_t chips    = gi64("chips", 5000);
+    int64_t min_bet  = gi64("min_bet", 50);
+    int64_t max_bet  = gi64("max_bet", 50000);
+    uint64_t seed    = GetTickCount64() ^ fnv1a_64(tid + "|" + lbl);
+
+    std::lock_guard<std::mutex> lk(g_casino_mtx);
+    g_casino_ui.pending_npc_events.clear();
+    g_casino_ui.pending_result = vicefix_casino::CasinoSessionResult{};
+    g_casino_ui.xinput_fn = g_xinput_get_state;
+
+    if (game == "poker") {
+        std::vector<vicefix_casino::PokerSeat> rivals;
+        if (const auto* arr = root.get("opponents"); arr && arr->kind == gta6ui::JVal::JARR) {
+            for (const auto& o : arr->arr) {
+                if (o.kind != gta6ui::JVal::JOBJ) continue;
+                vicefix_casino::PokerSeat s{};
+                if (const auto* v = o.get("id"))         s.id = v->as_str();
+                if (const auto* v = o.get("name"))       s.name = v->as_str();
+                if (const auto* v = o.get("title"))      s.title = v->as_str();
+                if (const auto* v = o.get("stack"))      s.stack = static_cast<int64_t>(std::llround(v->as_num(50000.0)));
+                if (const auto* v = o.get("aggression")) s.aggression = static_cast<float>(v->as_num(0.6));
+                if (const auto* v = o.get("bluff_rate")) s.bluff_rate = static_cast<float>(v->as_num(0.25));
+                if (const auto* v = o.get("tightness"))  s.tightness = static_cast<float>(v->as_num(0.55));
+                if (const auto* v = o.get("tell"))       s.tell = v->as_str();
+                if (const auto* v = o.get("quip_win"))   s.quip_win = v->as_str();
+                if (const auto* v = o.get("quip_lose"))  s.quip_lose = v->as_str();
+                if (const auto* v = o.get("quip_bluff")) s.quip_bluff = v->as_str();
+                rivals.push_back(std::move(s));
+            }
+        }
+        g_casino_ui.poker.init_table(
+            tid, lbl, tier,
+            gi64("sb", 50), gi64("bb", 100),
+            gi64("min_buyin", 2500), gi64("max_buyin", 25000),
+            gs("player_name", "Jason"), chips, rivals, seed);
+        g_casino_ui.active = vicefix_casino::ActiveGame::Poker;
+    } else if (game == "blackjack") {
+        g_casino_ui.bj.init(tid, lbl, tier, min_bet, max_bet, chips, seed);
+        g_casino_ui.active = vicefix_casino::ActiveGame::Blackjack;
+    } else if (game == "roulette") {
+        bool is_am = (gs("variant", "european") == "american");
+        g_casino_ui.roulette.init(tid, lbl, tier, is_am, min_bet, max_bet, chips, seed);
+        g_casino_ui.active = vicefix_casino::ActiveGame::Roulette;
+    } else if (game == "slots") {
+        g_casino_ui.slots.init(tid, lbl, gs("theme", "sunset777"), min_bet, max_bet, chips, gi64("jackpot", 1250000), seed);
+        g_casino_ui.active = vicefix_casino::ActiveGame::Slots;
+    } else if (game == "craps") {
+        g_casino_ui.craps.init(tid, lbl, tier, min_bet, max_bet, chips, seed);
+        g_casino_ui.active = vicefix_casino::ActiveGame::Craps;
+    } else if (game == "baccarat") {
+        g_casino_ui.baccarat.init(tid, lbl, tier, min_bet, max_bet, chips, seed);
+        g_casino_ui.active = vicefix_casino::ActiveGame::Baccarat;
+    } else if (game == "pool") {
+        g_casino_ui.pool.init(tid, gs("opp_name", "Rico 'Eight-Ball' Navarro"), gf("opp_skill", 0.78f), min_bet, max_bet, chips, seed);
+        g_casino_ui.active = vicefix_casino::ActiveGame::Pool;
+    } else if (game == "heist") {
+        int hmode = static_cast<int>(gi64("heist_mode", 0));
+        g_casino_ui.heist.init(hmode, gs("heist_target", "safe"), gs("heist_title", "CASINO SECURITY"), seed);
+        g_casino_ui.active = vicefix_casino::ActiveGame::HeistMini;
+    } else {
+        return;
+    }
+
+    g_casino_ui.mark_opened();
+    g_casino_ui_open.store(true, std::memory_order_release);
+    g_mouse_active.store(true, std::memory_order_release);
+}
+
+static void VISE_CALL on_casino_close_event(void* /*user*/, vise_str_view_t /*name*/, vise_str_view_t /*payload*/) {
+    std::lock_guard<std::mutex> lk(g_casino_mtx);
+    if (g_casino_ui.active != vicefix_casino::ActiveGame::None) {
+        g_casino_ui.close_and_commit();
+    }
+    g_casino_ui_open.store(false, std::memory_order_release);
+}
+
 static void VISE_CALL on_bench_cmd_event(void* /*user*/, vise_str_view_t /*name*/, vise_str_view_t payload) {
     std::string_view j(payload.data ? payload.data : "", payload.len);
     std::string op;
@@ -6210,6 +6391,8 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
         host->subscribe_event(host->ctx, sv("modmgr:ui_lock"), on_ui_lock_event, nullptr, &g_sub_ui_lock);
         host->subscribe_event(host->ctx, sv("vicefix:ach_unlock"), on_ach_unlock_event, nullptr, &g_sub_ach_unlock);
         host->subscribe_event(host->ctx, sv("vicefix:bench_cmd"), on_bench_cmd_event, nullptr, &g_sub_bench_cmd);
+        host->subscribe_event(host->ctx, sv("vicefix:casino_open"), on_casino_open_event, nullptr, &g_sub_casino_open);
+        host->subscribe_event(host->ctx, sv("vicefix:casino_close"), on_casino_close_event, nullptr, &g_sub_casino_close);
     }
     if (host->register_tick) host->register_tick(host->ctx, on_bridge_tick, nullptr, &g_tick_handle);
     if (host->abi_minor >= 4 && host->register_hud) host->register_hud(host->ctx, on_pause_hud_draw, nullptr, &g_hud_handle);
@@ -6254,6 +6437,11 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host) {
     g_bench_ui_open.store(false, std::memory_order_release);
     g_gfx_ui_open.store(false, std::memory_order_release);
     g_saves_ui_open.store(false, std::memory_order_release);
+    g_casino_ui_open.store(false, std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> clk(g_casino_mtx);
+        g_casino_ui.shutdown();
+    }
     stop_bg_maintenance_thread();
     g_bench.cancel();
     vicefix_pm::shutdown(host);
@@ -6274,6 +6462,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host) {
             unsub(g_sub_cmd); unsub(g_sub_ui_render); unsub(g_sub_ui_close);
             unsub(g_sub_focus_reg); unsub(g_sub_focus_unreg); unsub(g_sub_focus_suppress); unsub(g_sub_ui_lock);
             unsub(g_sub_ach_unlock); unsub(g_sub_bench_cmd);
+            unsub(g_sub_casino_open); unsub(g_sub_casino_close);
         }
     }
     g_host = nullptr;

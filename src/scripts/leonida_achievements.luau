@@ -77,6 +77,12 @@ vise.events.on("leonida:resort_member", function(p: any)
 	end
 end)
 
+vise.events.on("vicefix:casino_milestone", function(p: any)
+	if type(p) == "table" and type(p.id) == "number" then
+		trigger_milestone(p.id)
+	end
+end)
+
 vise.on_tick(function(dt: number)
 	local step = if dt > 0 and dt < 0.5 then dt else 1 / 60
 	check_timer += step

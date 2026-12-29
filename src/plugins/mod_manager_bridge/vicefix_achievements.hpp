@@ -138,6 +138,8 @@ inline const std::vector<AchievementDef>& catalog() {
         { 106, "Marina Captain",             "Own a boat or superyacht and dock it at a Leonida marina.",                     0,   TrophyGrade::ViceFix, false, true, "ViceFix" },
         { 107, "Benchmarked",                "Complete a full 4-scene standardized Graphics Benchmark.",                      0,   TrophyGrade::ViceFix, false, true, "ViceFix" },
         { 108, "Resort VIP",                 "Purchase a lifetime membership at Tallaloko Lakeside Resort.",                  0,   TrophyGrade::ViceFix, false, true, "ViceFix" },
+        { 109, "Sovereign High Roller",      "Win a hand at the Sovereign Billionaires' Poker Table or hit a Casino Jackpot.", 0, TrophyGrade::ViceFix, false, true, "ViceFix" },
+        { 110, "Breaking the Bank",          "Crack the Vice City Casino Safe, Armored Vault, or Armored Cash Truck.",        0, TrophyGrade::ViceFix, false, true, "ViceFix" },
     };
     return kCat;
 }
@@ -164,7 +166,7 @@ struct StatsBreakdown {
     int gold_got = 0, gold_tot = 2;
     int silver_got = 0, silver_tot = 6;
     int bronze_got = 0, bronze_tot = 46;
-    int vf_got = 0, vf_tot = 8;
+    int vf_got = 0, vf_tot = 10;
 };
 
 struct Manager {
