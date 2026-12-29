@@ -51,15 +51,23 @@ if (-not $cfg.ContainsKey("mcpServers")) { $cfg["mcpServers"] = @{} }
 $pyExe = (Get-Command python).Source
 $serverPy = Join-Path $RepoRoot "tools\vicefix_mcp\server.py"
 
+$ghidraHome = if ($env:GHIDRA_HOME) { $env:GHIDRA_HOME } else {
+    Get-ChildItem "C:\tools\ghidra" -Directory -Filter "ghidra_*_PUBLIC" -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
+}
+
+$envMap = @{
+    VICEFIX_ROOT       = $RepoRoot
+    VICEFIX_WORKBENCH  = $WorkbenchDir
+    VICEFIX_RUNNER_DIR = $RunnerDir
+    VICEFIX_GAME_DIR   = $GameDir
+}
+if ($ghidraHome) { $envMap["GHIDRA_HOME"] = $ghidraHome }
+
 $cfg["mcpServers"]["vicefix-engine"] = @{
     command = $pyExe
     args    = @($serverPy)
-    env     = @{
-        VICEFIX_ROOT       = $RepoRoot
-        VICEFIX_WORKBENCH  = $WorkbenchDir
-        VICEFIX_RUNNER_DIR = $RunnerDir
-        VICEFIX_GAME_DIR   = $GameDir
-    }
+    env     = $envMap
 }
 
 if (Test-Path $vicerpf) {

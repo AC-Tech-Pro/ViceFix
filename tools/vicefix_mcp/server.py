@@ -522,6 +522,99 @@ def gtavi_rizin_cmd(cmd: str, target_rva: str = "", file_path: str = "") -> str:
     )
 
 
+def _find_ghidra_headless() -> pathlib.Path | None:
+    env_home = os.environ.get("GHIDRA_HOME")
+    cands: list[pathlib.Path] = []
+    if env_home:
+        cands.append(pathlib.Path(env_home) / "support" / "analyzeHeadless.bat")
+    gh_root = pathlib.Path(r"C:\tools\ghidra")
+    if gh_root.is_dir():
+        for d in sorted(gh_root.glob("ghidra_*_PUBLIC"), reverse=True):
+            cands.append(d / "support" / "analyzeHeadless.bat")
+    for c in cands:
+        if c.is_file():
+            return c
+    return None
+
+
+@mcp.tool()
+def gtavi_ghidra_decompile(target: str, file_path: str = "", run_full_analysis: bool = False) -> str:
+    """Decompile a GTA VI 1.0.2.1 native handler or hex RVA straight to C pseudo-code using headless Ghidra (persistent project cached in %LOCALAPPDATA%/ViceFix-Workbench/ghidra_proj)."""
+    headless = _find_ghidra_headless()
+    if headless is None:
+        return json.dumps({"error": "Ghidra analyzeHeadless.bat not found. Set GHIDRA_HOME or install into C:\\tools\\ghidra."})
+
+    t = target.strip()
+    rva: int | None = None
+    if re.fullmatch(r"(0[xX])?[0-9a-fA-F]{4,10}", t):
+        rva = int(t, 16)
+    else:
+        con = _get_db()
+        try:
+            row = con.execute(
+                "SELECT full_name, rva_int FROM natives WHERE UPPER(full_name) = UPPER(?) OR UPPER(name) = UPPER(?) LIMIT 1",
+                (t, t),
+            ).fetchone()
+            if row:
+                rva = int(row["rva_int"])
+        finally:
+            con.close()
+    if rva is None or rva <= 0:
+        return json.dumps({"error": f"Could not resolve target '{target}' to a valid RVA."})
+
+    bin_path = pathlib.Path(file_path) if file_path else GAME_EXE
+    if not bin_path.is_file():
+        return json.dumps({"error": f"Target binary not found: {bin_path}"})
+
+    proj_dir = WORKBENCH_DIR / "ghidra_proj"
+    proj_dir.mkdir(parents=True, exist_ok=True)
+    proj_name = "vicefix_re"
+    prog_name = bin_path.name
+    gpr = proj_dir / f"{proj_name}.gpr"
+    rep_dir = proj_dir / f"{proj_name}.rep"
+    already_imported = gpr.is_file() and rep_dir.is_dir() and any(rep_dir.rglob("*.prp"))
+
+    out_c = proj_dir / f"decomp_{rva:08X}_{uuid.uuid4().hex[:6]}.c"
+    argv = [str(headless), str(proj_dir), proj_name]
+    if already_imported:
+        argv += ["-process", prog_name, "-noanalysis"]
+    else:
+        argv += ["-import", str(bin_path)]
+        if not run_full_analysis:
+            argv.append("-noanalysis")
+    argv += [
+        "-scriptPath", str(HERE),
+        "-postScript", "GhidraDecompile.java", f"0x{rva:X}", str(out_c),
+    ]
+
+    env = os.environ.copy()
+    if "JAVA_HOME" not in env:
+        for jdk in sorted(pathlib.Path(r"C:\Program Files\Microsoft").glob("jdk-21*"), reverse=True):
+            env["JAVA_HOME"] = str(jdk)
+            break
+
+    r = subprocess.run(argv, capture_output=True, text=True, timeout=300, env=env)
+    code_c = ""
+    if out_c.is_file():
+        code_c = out_c.read_text(encoding="utf-8", errors="ignore")
+        try:
+            out_c.unlink()
+        except OSError:
+            pass
+
+    return json.dumps(
+        {
+            "ok": bool(code_c) and r.returncode == 0,
+            "rva": f"0x{rva:08X}",
+            "target": target,
+            "c_code": code_c,
+            "exit_code": r.returncode,
+            "stderr_tail": r.stderr[-1000:] if not code_c else "",
+        },
+        indent=2,
+    )
+
+
 @mcp.tool()
 def vicefix_build_validate(
     build_plugins: bool = True,
