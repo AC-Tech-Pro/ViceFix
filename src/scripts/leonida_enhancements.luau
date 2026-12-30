@@ -87,6 +87,7 @@ local ATTR_FOCUS      = 21
 local PRICE_ANABOLICS_STR = 4500
 local PRICE_ANABOLICS_RES = 4500
 local PRICE_ADDERALL      = 2800
+local PRICE_VYVANSE       = 2800
 
 -- 10 verified real GTA VI Gyms (from `americascommon/gym_gameshapes/all.zmt.xml`)
 type GymDef = {
@@ -379,7 +380,7 @@ local function finish_cinematic()
 		ncall("TASK::CLEAR_PED_TASKS", "h->", ped)
 		apply_5_of_5_effects(ped, c.who, true)
 		G.start_bar_refill(nil, true, 1.35)
-		if c.kind == "adderall" then
+		if c.kind == "adderall" or c.kind == "vyvanse" then
 			ncall("PLAYER::_SET_PLAYER_SPECIAL_ABILITY_METER", "i32,f32->", 0, 100.0)
 		end
 	end
@@ -396,14 +397,17 @@ local function start_enhancement_cinematic(kind: string, npc: string?, npc_name:
 
 	local who = current_protagonist()
 	local st = state[who]
+	local is_focus_rx = (kind == "adderall" or kind == "vyvanse")
+	local rx_name = if kind == "vyvanse" then "Vyvanse" else "Adderall"
 	local price = if kind == "adderall" then PRICE_ADDERALL
+		elseif kind == "vyvanse" then PRICE_VYVANSE
 		elseif kind == "anabolics_res" then PRICE_ANABOLICS_RES
 		else PRICE_ANABOLICS_STR
 
 	if not charge_player(price) then
 		Talk.speak(npc, npc_name, "street_auto", "bye",
-			if kind == "adderall"
-				then "Cash or BuckMe only — come back when you've got $" .. tostring(price) .. "."
+			if is_focus_rx
+				then "Cash or BuckMe only — come back when you've got $" .. tostring(price) .. " for the " .. rx_name .. "."
 				else "Good gear isn't cheap. Come back when you've got $" .. tostring(price) .. ".",
 			3600)
 		play_snd("back")
@@ -458,13 +462,17 @@ local function start_enhancement_cinematic(kind: string, npc: string?, npc_name:
 	ncall("STREAMING::REQUEST_ANIM_DICT", "u32->", dict)
 
 	local props: { string } = {}
-	if kind == "adderall" then
+	if is_focus_rx then
 		local b = spawn_cin_prop(PROP_MED_BOTTLE, mx, my, pz + 0.95)
 		if b ~= nil then table.insert(props, b) end
 		Talk.speak(npc, npc_name, "local_realty", "buy",
-			if who == "lucia"
-				then "Here — pharmaceutical-grade focus tabs. Keep it under your hat and stay hydrated."
-				else "Top-shelf prescription focus. One bottle takes your clarity past anything natural.",
+			if kind == "vyvanse"
+				then (if who == "lucia"
+					then "Here's your Vyvanse — smooth extended-release focus past 4/4. Keep it quiet and drink water."
+					else "Pharmaceutical Vyvanse, straight from the locked cabinet. Takes your clarity cleanly past natural limits.")
+				else (if who == "lucia"
+					then "Here — pharmaceutical-grade Adderall tabs. Keep it under your hat and stay hydrated."
+					else "Top-shelf prescription Adderall. One bottle takes your clarity past anything natural."),
 			4200)
 	else
 		local bag = spawn_cin_prop(PROP_STEROID_BAG, mx, my, pz + 0.95)
@@ -612,12 +620,12 @@ local function register_pharmacy_focus(fid: string, shop_name: string, clerk_ped
 						elseif foc4 then
 							Talk.speak(clerk_ped, "Pharmacist", "local_realty", "greet",
 								if who == "lucia"
-									then "Since your natural focus is already at 4/4, I keep pharmaceutical Adderall behind the counter for $2,800."
-									else "You've maxed out natural focus at 4/4. I've got real Adderall behind the counter if you want level 5.",
+									then "Since your natural focus is already at 4/4, I keep pharmaceutical Adderall and Vyvanse behind the counter for $2,800."
+									else "You've maxed out natural focus at 4/4. I've got real Adderall or Vyvanse behind the counter if you want level 5.",
 								4500)
 						else
 							Talk.speak(clerk_ped, "Pharmacist", "local_realty", "greet",
-								"Over-the-counter painkillers are on the rack. The strong Adderall only works safely once your natural Focus hits 4/4.", 4400)
+								"Over-the-counter painkillers are on the rack. Prescription Adderall and Vyvanse only work safely once your natural Focus hits 4/4.", 4400)
 						end
 					end,
 				},
@@ -633,6 +641,17 @@ local function register_pharmacy_focus(fid: string, shop_name: string, clerk_ped
 							return
 						end
 						start_enhancement_cinematic("adderall", clerk_ped, "Pharmacist")
+					end,
+				})
+				table.insert(acts, {
+					label = if foc4 then string.format("Buy Vyvanse ($%d)", PRICE_VYVANSE) else "Buy Vyvanse (Needs 4/4 Focus)",
+					enabled = foc4,
+					on_press = function()
+						if not foc4 then
+							Talk.speak(clerk_ped, "Pharmacist", "local_realty", "bye", "Build your natural Focus to 4/4 first, then come back for Vyvanse.", 3800)
+							return
+						end
+						start_enhancement_cinematic("vyvanse", clerk_ped, "Pharmacist")
 					end,
 				})
 			end
@@ -690,8 +709,8 @@ local function scan_dynamic_medicine_shop(px: number, py: number, pz: number)
 			Discovery.trigger({
 				id = "vicefix_pharmacy_adderall",
 				kicker = "FIRST DISCOVERY  ·  PHARMACY",
-				title = "BEHIND-THE-COUNTER ADDERALL",
-				body = "Anywhere medicine is sold across Leonida, focus on the clerk with LT / RMB. Once your Focus reaches 4/4 naturally, you can buy Adderall to push Focus permanently to 5/5.",
+				title = "ADDERALL & VYVANSE (5/5 FOCUS)",
+				body = "Anywhere medicine is sold across Leonida, focus on the clerk with LT / RMB. Once your Focus reaches 4/4 naturally, you can buy Adderall or Vyvanse to push Focus permanently to 5/5.",
 				footer = "UNLOCKS AT 4/4 FOCUS  ·  $2,800",
 				look_at = { x = px, y = py, z = pz },
 			})
@@ -771,6 +790,8 @@ vise.on_tick(function(dt: number)
 						else "Lucia's Strength is now permanently upgraded to 5/5.")
 			elseif c.kind == "anabolics_res" then
 				notice("RESISTANCE 5 / 5 UNLOCKED", "Max health, damage resistance, and stamina recovery permanently boosted to 5/5.")
+			elseif c.kind == "vyvanse" then
+				notice("FOCUS 5 / 5 UNLOCKED", "Vyvanse activated — Focus capacity, steady duration, and recharge permanently upgraded to 5/5.")
 			else
 				notice("FOCUS 5 / 5 UNLOCKED", "Adderall activated — Focus capacity, duration, and recharge permanently upgraded to 5/5.")
 			end

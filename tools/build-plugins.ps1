@@ -58,6 +58,12 @@ if (-not $SkipCpp) {
   Write-Host "[ViceFix] Building boat-dealer-helper.asi..."
   & cmd.exe /c $cmdHelper
   if ($LASTEXITCODE -ne 0) { throw "boat-dealer-helper.asi build failed (exit $LASTEXITCODE)" }
+
+  $coopSrc = Join-Path $RepoRoot 'src\plugins\vicefix_coop'
+  $cmdCoop = "call `"$vcvars`" >nul && cl /nologo /LD /O2 /EHsc /std:c++20 /I`"$ViseSdk\include`" `"$coopSrc\vicefix_coop.cpp`" /Fe:`"$OutDir\vicefix_coop.asi`" /Fo:`"$ObjDir\\`" ws2_32.lib winmm.lib user32.lib"
+  Write-Host "[ViceFix] Building vicefix_coop.asi..."
+  & cmd.exe /c $cmdCoop
+  if ($LASTEXITCODE -ne 0) { throw "vicefix_coop.asi build failed (exit $LASTEXITCODE)" }
 }
 
 if (-not $SkipRust) {

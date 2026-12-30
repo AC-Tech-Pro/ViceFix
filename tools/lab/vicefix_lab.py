@@ -17,6 +17,7 @@ import ctypes
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -159,6 +160,7 @@ def start_background_game(background: bool = True, mute: bool = True, wait_s: fl
     if sl_dir.is_dir():
         env["LARP_STREAMLINE_DIR"] = str(sl_dir)
     env["LARP_UNFOCUSED_FPS"] = "60"
+    env["LARP_DLSS_FG"] = "0"  # Prevent intermittent unfocused background DLSS-FG swapchain stall
     env["LARP_SKIP_INTRO"] = "1"
     env["LARP_SKIP_BINK"] = "1"
     env["LARP_NO_MESSAGEBOX"] = "1"
@@ -182,10 +184,24 @@ def start_background_game(background: bool = True, mute: bool = True, wait_s: fl
     si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
     si.wShowWindow = 4  # SW_SHOWNOACTIVATE — never steals focus on startup!
 
+    # Generate a temporary Lab-only copy of lmb.toml with Frame Generation disabled so
+    # unfocused background DX12 sessions never hit the NGX DLSS-FG swapchain stall.
+    # The user's real lmb.toml is NEVER modified.
+    lab_toml = WORKBENCH / "lab_lmb.toml"
+    src_toml = RUNNER_ROOT / "lmb.toml"
+    if src_toml.is_file():
+        t_txt = src_toml.read_text(encoding="utf-8", errors="ignore")
+        t_txt = re.sub(r'(?m)^\s*fg_backend\s*=.*$', 'fg_backend = "off"', t_txt)
+        t_txt = re.sub(r'(?m)^\s*fg_multiplier\s*=.*$', 'fg_multiplier = "off"', t_txt)
+        t_txt = re.sub(r'(?m)^\s*background_fps\s*=.*$', 'background_fps = 60', t_txt)
+        lab_toml.write_text(t_txt, encoding="utf-8")
+    else:
+        lab_toml = src_toml
+
     larp_log_f = open(WORKBENCH / "lab_larp.log", "wb")
     boot_t0 = time.time()
     proc = subprocess.Popen(
-        [str(larp), "run", "--execute", "--config", str(RUNNER_ROOT / "lmb.toml"), str(GAME_EXE)],
+        [str(larp), "run", "--execute", "--config", str(lab_toml), str(GAME_EXE)],
         cwd=str(RUNNER_DIR),
         env=env,
         startupinfo=si,
@@ -265,7 +281,7 @@ def stop_background_game() -> dict[str, Any]:
         timeout=10,
     )
     _restore_vise_ini_from_lab()
-    for p in (LAB_CFG, LAB_AGENT_DST, WORKBENCH / "lab_boot_input.txt"):
+    for p in (LAB_CFG, LAB_AGENT_DST, WORKBENCH / "lab_boot_input.txt", WORKBENCH / "lab_lmb.toml"):
         try:
             if p.exists():
                 p.unlink()
@@ -283,6 +299,8 @@ def run_all_suite(suite_name: str = "list4", background: bool = True, mute: bool
     try:
         if suite_name == "list4":
             suite = run_suite_list4()
+        elif suite_name == "list5":
+            suite = run_suite_list5()
         else:
             suite = {"ok": False, "error": f"unknown_suite: {suite_name}"}
         return {"ok": bool(suite.get("ok")), "boot": boot, "suite": suite}
@@ -417,6 +435,91 @@ def run_suite_list4() -> dict[str, Any]:
     return report
 
 
+def run_suite_list5() -> dict[str, Any]:
+    """Unattended zero-focus end-to-end live verification of ALL List 5 systems in running GTA VI."""
+    cap_dir = WORKBENCH / "captures" / "lab_list5"
+    cap_dir.mkdir(parents=True, exist_ok=True)
+    checks: list[dict[str, Any]] = []
+    captures: list[str] = []
+
+    def rec(name: str, passed: bool, detail: Any):
+        checks.append({"name": name, "passed": bool(passed), "detail": detail})
+
+    def snap(fname: str) -> str:
+        out = str(cap_dir / fname)
+        r = pipe_rpc({"cmd": "capture", "path": out}, timeout_s=6.0)
+        if r.get("ok"):
+            captures.append(out)
+        return out if r.get("ok") else ""
+
+    def wait_focus(pred, timeout_s: float = 8.0) -> list[dict[str, Any]]:
+        end_t = time.time() + timeout_s
+        while time.time() < end_t:
+            fl = pipe_rpc({"cmd": "focus", "op": "list"})
+            matches = [t for t in (fl.get("targets") or []) if pred(t)]
+            if matches:
+                return matches
+            time.sleep(0.45)
+        return []
+
+    p0 = pipe_rpc({"cmd": "ping"})
+    rec("lab_pipe_alive", p0.get("ok", False), p0)
+    if not p0.get("ok"):
+        return {"ok": False, "checks": checks, "captures": captures}
+
+    pipe_rpc({"cmd": "world", "op": "set_env", "hour": 13, "minute": 0, "weather": "EXTRASUNNY"})
+
+    # 1. Native C++20 6-Player Co-Op Loopback UDP Handshake + Persistent Char Ledger + u-Law Voice Codec
+    coop_st = pipe_rpc({"cmd": "world", "op": "coop_selftest", "timeout_ms": 4000}, timeout_s=6.0)
+    rec("coop_udp_and_voice_selftest", coop_st.get("ok") is True, coop_st)
+
+    # 2. RDR2+ Equestrian Hub & Vice City Grandstand Paddock (-168.5, 2992.4, 2.65 — right in starting North Midtown!)
+    pipe_rpc({"cmd": "world", "op": "teleport", "x": -168.5, "y": 2986.5, "z": 3.2, "heading": 0.0})
+    horse_targets = wait_focus(lambda t: "horse" in str(t.get("id", "")).lower() or "stable" in str(t.get("id", "")).lower(), 8.5)
+    horse_cap = snap("01_horses_vice_grandstand.png")
+    pipe_rpc({"cmd": "discovery", "op": "hide"})
+    rec("horses_grandstand_paddock_focusable", len(horse_targets) > 0 and bool(horse_cap), horse_targets[:4])
+
+    # 3. Vice City General Hospital (ER Doctor & EMS Ambulance Bay: -1078.37, 967.21, 7.69)
+    pipe_rpc({"cmd": "world", "op": "teleport", "x": -1082.0, "y": 962.0, "z": 8.2, "heading": 0.0})
+    hsp_targets = wait_focus(lambda t: "job_hub_hub_doctor" in str(t.get("id", "")).lower() or "job_hub_hub_ems" in str(t.get("id", "")).lower(), 8.5)
+    hsp_cap = snap("02_jobs_hospital_doctor_ems.png")
+    rec("jobs_hospital_doctor_ems_focusable", len(hsp_targets) > 0 and bool(hsp_cap), hsp_targets[:4])
+
+    # 4. Street Drug Dealer Connect (T-Bone / Tyrone's Crew at Little Cuba: -798.40, -542.60, 3.40)
+    pipe_rpc({"cmd": "world", "op": "teleport", "x": -798.40, "y": -547.20, "z": 3.65, "heading": 0.0})
+    drug_targets = wait_focus(lambda t: "drug" in str(t.get("id", "")).lower() or "plug" in str(t.get("id", "")).lower(), 8.5)
+    drug_cap = snap("03_drugs_street_plug.png")
+    rec("drugs_plug_spawned_and_focusable", len(drug_targets) > 0 and bool(drug_cap), drug_targets[:3])
+
+    # 5. Vyvanse + Adderall Pharmacy Counter & Cashier Shift (Ocean Beach Pharmacy: 1802.1, 45.2, 3.5)
+    pipe_rpc({"cmd": "world", "op": "set_stats", "focus": 100.0})
+    pipe_rpc({"cmd": "world", "op": "teleport", "x": 1802.10, "y": 41.80, "z": 3.60, "heading": 0.0})
+    med_targets = wait_focus(lambda t: "enh_med_" in str(t.get("id", "")).lower(), 8.5)
+    med_cap = snap("04_vyvanse_pharmacy_and_cashier.png")
+    rec("vyvanse_pharmacy_and_cashier_hub", len(med_targets) > 0 and bool(med_cap), med_targets[:4])
+
+    # 6. Interactive Jobs Hub (Ocean Beach Cab Stand & RydeMe Lounge: 1852.4, 346.2, 4.15)
+    pipe_rpc({"cmd": "world", "op": "teleport", "x": 1852.4, "y": 340.5, "z": 4.4, "heading": 0.0})
+    job_targets = wait_focus(lambda t: "job_hub_hub_taxi" in str(t.get("id", "")).lower() or "job_hub_hub_rydeme" in str(t.get("id", "")).lower(), 8.5)
+    job_cap = snap("05_jobs_taxi_and_rydeme_hub.png")
+    rec("jobs_dispatch_hub_focusable", len(job_targets) > 0 and bool(job_cap), job_targets[:4])
+
+    # 7. Surfing & Skateboarding Shop Hub (Ocean Beach Surf & Wax: 1994.50, 448.20, 4.20)
+    pipe_rpc({"cmd": "world", "op": "teleport", "x": 1994.50, "y": 443.20, "z": 4.45, "heading": 0.0})
+    board_targets = wait_focus(lambda t: "board_" in str(t.get("id", "")).lower() or "surf" in str(t.get("id", "")).lower(), 8.5)
+    board_cap = snap("06_surf_and_skate_shop.png")
+    pipe_rpc({"cmd": "discovery", "op": "hide"})
+    rec("surf_skate_shop_focusable", len(board_targets) > 0 and bool(board_cap), board_targets[:4])
+
+    pipe_rpc({"cmd": "world", "op": "cleanup"})
+    passed = sum(1 for c in checks if c["passed"])
+    failed = len(checks) - passed
+    report = {"ok": failed == 0, "passed": passed, "failed": failed, "checks": checks, "captures": captures}
+    (cap_dir / "suite_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    return report
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="ViceFix Autonomous Headless & Background Engine Lab")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -435,10 +538,10 @@ def main() -> int:
     p_r.add_argument("--timeout", type=float, default=8.0)
 
     p_u = sub.add_parser("suite", help="Run declarative unattended verification suite against running GTA VI")
-    p_u.add_argument("name", choices=["list4"])
+    p_u.add_argument("name", choices=["list4", "list5"])
 
     p_a = sub.add_parser("run-all", help="Unattended single-process silent boot -> suite -> guaranteed clean stop")
-    p_a.add_argument("--suite", default="list4", choices=["list4"])
+    p_a.add_argument("--suite", default="list4", choices=["list4", "list5"])
     p_a.add_argument("--visible", action="store_true")
     p_a.add_argument("--audio", action="store_true")
     p_a.add_argument("--wait", type=float, default=120.0)
@@ -453,7 +556,7 @@ def main() -> int:
     elif args.cmd == "rpc":
         res = pipe_rpc(json.loads(args.json_payload), timeout_s=args.timeout)
     elif args.cmd == "suite":
-        res = run_suite_list4()
+        res = run_suite_list4() if args.name == "list4" else run_suite_list5()
     elif args.cmd == "run-all":
         res = run_all_suite(suite_name=args.suite, background=not args.visible, mute=not args.audio, wait_s=args.wait)
     else:

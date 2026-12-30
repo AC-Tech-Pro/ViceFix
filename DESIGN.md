@@ -12,8 +12,11 @@
 
 ViceFix is **not a traditional mod menu or trainer** — it is designed as an **official-caliber GTA VI game expansion and further development**. Every single feature blends naturally into Leonida with zero seams:
 
-- **World-First Physical Interactions:** Everything happens in the physical world through native GTA VI animations, real props, contextual NPCs, and tight proximity prompts (`<= 2.2m` for fridges/minibars/beds, `<= 3.8m` for vehicles/RVs/bays) using the exact same layout and input grammar as the base game.
-- **100% Native 1:1 In-Game UI:** Whenever a menu is required, it uses GTA VI's exact native Scaleform screens, native Stats/Settings/ListMenu/Focus schemas, genuine game fonts, 1:1 native icons, and Rockstar proportions — with small extensions only where strictly necessary.
+- **World-First Physical Interactions:** Everything happens in the physical world through native GTA VI animations, real props, contextual NPCs, physically traveling to locations, and tight proximity `LT`/`RMB` Focus prompts (`<= 2.2m` for fridges/minibars/beds/bags, `<= 3.8m` for vehicles/RVs/horses/bays) using the exact same layout and input grammar as the base game.
+- **Living NPCs, Routines & Audio Priority:** NPCs are realistic inhabitants with real jobs, schedules, appropriate locations, contextual conversations, lip-synced speech, and full animations — never static mannequins. Always prioritize authentic existing in-game Rockstar voice lines, sound effects, animations, and assets first; use Suno AI / ElevenLabs generated audio strictly as a last-resort fallback.
+- **100% Native 1:1 In-Game UI:** Whenever a menu or bar is required, it uses GTA VI's exact native Scaleform/DX12 surfaces, native Stats/Settings/ListMenu/Focus schemas, genuine game fonts, 1:1 native icons, and Rockstar proportions — with zero invented overlays or trainer windows.
+- **Surpass Every Reference Bar:** Research community mods and servers to learn proven mechanics, but never treat external mod quality as the ceiling — every ViceFix system aims for higher physics depth, fuller animations, cleaner native integration, and seamless SixM multiplayer architecture.
+- **Autonomous Zero-Focus Verification Standard:** All UI and live engine verification runs through ViceFix's 2-Tier Autonomous Testing Lab ([docs/design/autonomous-testing-lab.md](docs/design/autonomous-testing-lab.md)) — instant headless UI rendering (`vicefix_headless_lab.exe`) plus silent, zero-focus-steal background GTA VI pipe automation (`\\.\pipe\ViceFixLab`).
 - **Unified Pause Menu Architecture (Exact 9-Item Order):**
   1. `Map`
   2. `Game` *(includes unified Multi-Port Save Manager — zero duplicate Save menus)*

@@ -24,6 +24,7 @@ local pending_veh_job: {
 	t: number,
 	req_handle: number?,
 }? = nil
+local pending_coop_req_id: string? = nil
 
 local function ncall(name: string, sig: string, ...: any): any
 	local ok, r = pcall(vise.native.call, name, sig, ...)
@@ -195,6 +196,9 @@ local function handle_action(p: any)
 			req_id = req_id, model = mdl, x = sx, y = sy, z = sz, h = sh,
 			seat_player = (p.seat_player ~= false), t = 0.0, req_handle = nil,
 		}
+	elseif op == "coop_selftest" then
+		pending_coop_req_id = req_id
+		pcall(vise.events.emit, "vicefix_coop:cmd", { op = "loopback_selftest" })
 	elseif op == "clear_tasks" then
 		if exists(ped) then
 			ncall("TASK::CLEAR_PED_TASKS_IMMEDIATELY", "h->", ped)
@@ -211,6 +215,17 @@ end
 vise.events.on("vicefix:lab_action", function(p: any)
 	if type(p) ~= "table" then return end
 	table.insert(pending_actions, p)
+end)
+
+vise.events.on("vicefix_coop:selftest_res", function(res: any)
+	if pending_coop_req_id == nil then return end
+	local rid = pending_coop_req_id
+	pending_coop_req_id = nil
+	if type(res) == "table" then
+		reply(rid, { ok = res.ok == true, rtt_ms = res.rtt_ms, detail = res.detail })
+	else
+		reply(rid, { ok = false, error = "bad_selftest_payload" })
+	end
 end)
 
 vise.on_tick(function(dt: number)

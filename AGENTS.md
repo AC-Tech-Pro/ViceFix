@@ -32,18 +32,20 @@ Every single feature, enhancement, refactor, and bug fix in ViceFix MUST obey th
 4. **Living Context-Aware NPCs & Smart Multi-Step Action Chains:**
    - Adopt existing Rockstar ambient/scenario staff whenever a venue already has a staffed counter (e.g., Y Hotel Ocean Beach front desk, with `>= 2.4s` interior stream wait so no clone spawns).
    - Every NPC MUST behave logically for **who they are, where they are, and who they are talking to**:
-     - Prioritize **native GTA VI ambient speech + viseme lip-sync + speech gestures** (`PED::_PED_APPLY_SPEECH_GESTURES`) with distinct lines for **Lucia vs. Jason**; use studio fallback WAVs only when native speech cannot play.
-     - NPCs follow **complex, smart action chains** (patrolling, serving, tending tables, reacting to time of day, weather, player ownership, weapons drawn, trespassing, and crimes).
+     - Prioritize **native GTA VI ambient speech + viseme lip-sync + speech gestures** (`PED::_PED_APPLY_SPEECH_GESTURES`) with distinct lines for **Lucia vs. Jason**; use **Suno AI / ElevenLabs** studio fallback WAVs strictly as a **last resort** only when no authentic in-game native voice line or SFX exists.
+     - NPCs NEVER merely stand idle as mannequins — they hold **real jobs, daily routines, appropriate locations, and complex multi-step action chains** (patrolling, serving, tending tables/stables/registers, reacting to time of day, weather, player ownership, weapons drawn, trespassing, and crimes).
      - Security & bank-grade guards NEVER cower during crimes or robberies — showing a weapon or stealing inside high-security venues immediately triggers authentic violent lethal guard engagement, panicked civilians/staff, native site alarm, and real VCPD wanted escalation without synthetic warning popups.
-5. **High Complexity & Craftsmanship Bar (Tracked Baseline Upgrade):**
-   - Never ship low-complexity approximations as "finished". See [docs/design/immersion-and-re-charter.md](docs/design/immersion-and-re-charter.md) for the formal charter and the explicit **Vice City Casino v2 Major Overhaul** mandate (upgrading our initial `b255b54` prototype to eliminate even the minimal 2-line bottom-left game ticker, replace procedural box geometry with real extracted Rockstar luxury MLO/furniture assets & lighting, integrate native GTA VI pool/robbery engine internals, and build living multi-step NPC action chains).
+5. **High Complexity & Craftsmanship Bar (Surpass Every Reference):**
+   - Never ship low-complexity approximations as "finished". Research existing community mods to learn good ideas, **never take their quality level as our ceiling — always aim significantly higher** with deeper physics, fuller animations, living routines, and 1:1 Rockstar polish. See [docs/design/immersion-and-re-charter.md](docs/design/immersion-and-re-charter.md) for the formal charter and tracked overhaul mandates.
 6. **Multi-Port, Multi-Input & Rock-Steady Engine Hygiene:**
    - Every interaction MUST work seamlessly across **Mouse + Keyboard, Xbox Series X/S, and DualSense controllers**, scaling cleanly on **16:9** and **21:9 ultrawide** displays, with zero hardcoded workstation paths in repo code.
    - **NEVER** call `CAMERA::_TRIGGER_CINEMATIC_CAM_EXIT` periodically (it cycles cinematic angles!). Only exit idle cam if `IS_CINEMATIC_IDLE_CAM_RENDERING` is literally `true` (rate-limited), or once before opening a `GameUI.menu` if `IS_CINEMATIC_CAM_RENDERING` is `true`.
    - **NEVER** call `STREAMING::SET_HD_AREA` during cross-map remote previews or leave interiors pinned indefinitely. Always clean up spawned entities with banish + `_DELETE_ENTITY_DEFERRED` + `SET_MODEL_AS_NO_LONGER_NEEDED`.
    - **NEVER** spawn MLO-only room meshes (`int_*_vault_*`) via `CREATE_OBJECT_TRACKED` or create zero-area degenerate collision triangles / off-origin `phBoundBox` bounds (causes `0x80000003` at `+0xcb5a5b`).
-7. **Design Every New Feature for Future SixM Multiplayer Portability:**
-   - Keep **data definitions / catalogs** (`lib/leonida_*_catalog.luau`, `lib/leonida_dialogue.luau`), **business state / economy / ownership** (`lib/leonida_storage.luau`, `lib/leonida_casino_state.luau`), and **client presentation / natives** (`lib/leonida_ui.luau`, `lib/leonida_cinematics.luau`, `lib/leonida_npc_focus.luau`) cleanly decoupled per [docs/sixm-multiplayer-architecture.md](docs/sixm-multiplayer-architecture.md).
+8. **MANDATORY DEFAULT Testing & Interaction Workflow — Autonomous Headless & Silent Background Lab:**
+   - **ALL agentic testing, rendering, input automation, world staging, and live visual verification MUST default to our 2-Tier Autonomous Testing Lab** ([docs/design/autonomous-testing-lab.md](docs/design/autonomous-testing-lab.md)) — **NEVER** resort to slow, focus-stealing manual OS keyboard/mouse `SendInput` loops or asking the user to keep GTA VI focused!
+   - **Tier 1 (Zero-GTA-VI Headless UI & Subsystem Lab — `~1.5s`):** Use `vicefix_lab_headless` / `python .\tools\lab\vicefix_lab.py headless` for all UI/layout/hardware/settings/achievements/mods verification before launching the game.
+   - **Tier 2 (Silent, Zero-Focus Background Engine Lab — `\\.\pipe\ViceFixLab`):** Use `vicefix_lab_session` / `vicefix_lab_rpc` / `python .\tools\lab\vicefix_lab.py run-all` for all 3D world, NPC, animation, camera, physics, vehicle, horse, surf/skate, job, and co-op verification (`SW_SHOWNOACTIVATE` + `HWND_BOTTOM`, per-process WASAPI mute, `LARP_INPUT_SCRIPT` virtual gamepad boot, `PAD::SET_CONTROL_VALUE_NEXT_FRAME` control injection, virtual Focus Coordinator, and unfocused `PrintWindow(PW_RENDERFULLCONTENT)` PNG capture).
 
 ---
 
@@ -100,9 +102,10 @@ Use these tools **FIRST** whenever investigating GTA VI `1.0.2.1`, designing a n
    ```powershell
    pwsh -ExecutionPolicy Bypass -File .\tools\deploy-to-runner.ps1
    ```
-5. **Live In-Game Visual Verification:**
-   - Every visual, NPC, interior, animation, camera, and interaction change MUST be verified live in GTA VI `1.0.2.1` with actual screenshots.
-   - Always back up and restore the user's story save before/after destructive gameplay test runs, and clear temporary test purchases/chips from `.data/` while preserving user settings.
+5. **Autonomous Zero-Focus Visual Verification (Mandatory Default):**
+   - Run **Tier 1 Headless Lab** (`python .\tools\lab\vicefix_lab.py headless`) for instant `~1.5s` 16:9 + 21:9 UI/layout/subsystem verification.
+   - Run **Tier 2 Silent Background Engine Lab** (`python .\tools\lab\vicefix_lab.py run-all --suite <suite>`) to verify every visual, NPC, interior, animation, camera, physics, and interaction change live in GTA VI `1.0.2.1` with actual unfocused DX12 screenshots — zero OS keystrokes, zero focus steal, zero audio disruption.
+   - Always back up and restore the user's story save before/after destructive gameplay test runs, verify `vise.ini` is restored, and keep dev lab markers (`lab_mode.json`, `_vicefix_lab_agent.luau`) strictly out of player installs.
 6. **Security & Privacy Boundaries:**
    - **NEVER** commit API keys, `.env` files, personal paths, user story saves (`SARC*`, `Player~*`), compiled `.asi`/`.dll`/`.exe` binaries, generated `.zdr`/`.ztyp`/`.dgtex` streams, SQLite workbench indexes, or proprietary Rockstar game archives/executables.
    - Keep `.githooks` active (`git config core.hooksPath .githooks`) on every checkout.
