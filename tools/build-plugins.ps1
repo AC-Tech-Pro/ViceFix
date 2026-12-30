@@ -64,6 +64,12 @@ if (-not $SkipCpp) {
   Write-Host "[ViceFix] Building vicefix_coop.asi..."
   & cmd.exe /c $cmdCoop
   if ($LASTEXITCODE -ne 0) { throw "vicefix_coop.asi build failed (exit $LASTEXITCODE)" }
+
+  $phoneSrc = Join-Path $RepoRoot 'src\plugins\vicefix_phone'
+  $cmdPhone = "call `"$vcvars`" >nul && cl /nologo /LD /O2 /EHsc /std:c++20 /I`"$ViseSdk\include`" `"$phoneSrc\vicefix_phone.cpp`" /Fe:`"$OutDir\vicefix_phone.asi`" /Fo:`"$ObjDir\\`" user32.lib xinput.lib"
+  Write-Host "[ViceFix] Building vicefix_phone.asi..."
+  & cmd.exe /c $cmdPhone
+  if ($LASTEXITCODE -ne 0) { throw "vicefix_phone.asi build failed (exit $LASTEXITCODE)" }
 }
 
 if (-not $SkipRust) {
@@ -81,7 +87,16 @@ if (-not $SkipRust) {
     if ($LASTEXITCODE -ne 0) { throw "$($rp.Out) Cargo build failed (exit $LASTEXITCODE)" }
     Copy-Item (Join-Path $crateDir "target\release\$($rp.Dll)") (Join-Path $OutDir $rp.Out) -Force
   }
+
+  $hubDir = Join-Path $RepoRoot 'apps\vicefix_hub'
+  if (Test-Path (Join-Path $hubDir 'crates\vicefix-phone-host\Cargo.toml')) {
+    Write-Host "[ViceFix] Building vicefix_phone_host.exe (Cargo release)..."
+    $cmdPhoneHost = "call `"$vcvars`" >nul && cd /d `"$hubDir`" && cargo build --release -p vicefix_phone_host"
+    & cmd.exe /c $cmdPhoneHost
+    if ($LASTEXITCODE -ne 0) { throw "vicefix_phone_host.exe Cargo build failed (exit $LASTEXITCODE)" }
+    Copy-Item (Join-Path $hubDir 'target\release\vicefix_phone_host.exe') (Join-Path $OutDir 'vicefix_phone_host.exe') -Force
+  }
 }
 
 Write-Host "[ViceFix] Build complete! Artifacts in ${OutDir}:"
-Get-ChildItem $OutDir -Filter '*.asi' | Select-Object Name, Length, LastWriteTime | Format-Table -AutoSize
+Get-ChildItem $OutDir | Where-Object { $_.Extension -in @('.asi', '.exe') } | Select-Object Name, Length, LastWriteTime | Format-Table -AutoSize

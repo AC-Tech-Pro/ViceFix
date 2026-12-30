@@ -1,0 +1,202 @@
+name: ViceFix Release (Windows x64)
+
+# Free-tier friendly: runs ONLY on version tags (`v*`) or manual dispatch.
+# Once AC-Tech-Pro/ViceFix is switched to Public, GitHub Actions on windows-latest is unlimited & $0.
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version without leading v (e.g. 4.0.0)'
+        required: false
+        default: ''
+      draft:
+        description: 'Create GitHub Release as draft'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  build-and-pack:
+    name: Build Plugins, Hub & Release Bundle
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+      is_draft: ${{ steps.ver.outputs.is_draft }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release version
+        id: ver
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" }
+                 elseif ("${{ inputs.version }}" -ne "") { "v${{ inputs.version }}" }
+                 else { "v4.0.0-dev.$($env:GITHUB_RUN_NUMBER)" }
+          $ver = $tag.TrimStart('v', 'V')
+          $draft = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.draft }}" } else { "true" }
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "is_draft=$draft" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Building ViceFix $ver ($tag)"
+
+      - name: Setup Rust stable (MSVC)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            apps/vicefix_hub/target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Setup Node.js & Python
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Pillow for asset validation
+        shell: pwsh
+        run: python -m pip install --upgrade pip pillow
+
+      - name: Build all native C++20 & Rust plugins + phone host
+        shell: pwsh
+        run: pwsh -ExecutionPolicy Bypass -File .\tools\build-plugins.ps1
+
+      - name: Run ViceFix 5-gate validation suite
+        shell: pwsh
+        run: pwsh -ExecutionPolicy Bypass -File .\tools\validate.ps1
+
+      - name: Run vicefix-core integration tests & build ViceFixHub.exe + vicefix-ctl.exe
+        shell: pwsh
+        run: |
+          Set-Location apps\vicefix_hub
+          cargo test --workspace
+          cargo build --release --workspace
+
+      - name: Pack reproducible release bundle, manifest & SHA256SUMS
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.ver.outputs.version }}"
+          $out = Join-Path $PWD 'release_out'
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          Copy-Item 'apps\vicefix_hub\target\release\ViceFixHub.exe' (Join-Path $out 'ViceFixHub.exe') -Force
+          Copy-Item 'apps\vicefix_hub\target\release\vicefix-ctl.exe' (Join-Path $out 'vicefix-ctl.exe') -Force
+          & 'apps\vicefix_hub\target\release\vicefix-ctl.exe' pack-release --repo "$PWD" --out "$out" --version "$ver"
+          Get-ChildItem $out | Format-Table Name, Length -AutoSize
+
+      - name: Upload unsigned Windows x64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vicefix-unsigned-windows-x64
+          path: release_out/*
+          if-no-files-found: error
+
+      - name: Attest build provenance (SLSA / GitHub Artifact Attestations)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            release_out/ViceFixHub.exe
+            release_out/vicefix-ctl.exe
+            release_out/ViceFix-*.zip
+
+  # Activates automatically once repository is Public and SignPath Foundation OSS secrets are added.
+  signpath-sign:
+    name: SignPath Foundation OSS Code Signing
+    needs: build-and-pack
+    if: ${{ secrets.SIGNPATH_API_TOKEN != '' && secrets.SIGNPATH_ORG_ID != '' }}
+    runs-on: windows-latest
+    steps:
+      - name: Submit Windows binaries to SignPath Foundation HSM
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORG_ID }}
+          project-slug: vicefix
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: vicefix-windows-release
+          github-artifact-name: vicefix-unsigned-windows-x64
+          wait-for-completion: true
+          output-artifact-directory: signed_out
+
+      - name: Recompute SHA256SUMS for signed release artifacts
+        shell: pwsh
+        run: |
+          $lines = @()
+          foreach ($f in (Get-ChildItem signed_out -File | Where-Object { $_.Name -ne 'SHA256SUMS.txt' } | Sort-Object Name)) {
+            $h = (Get-FileHash -Path $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            $lines += "$h  $($f.Name)"
+          }
+          $lines -join "`n" | Set-Content -Path 'signed_out\SHA256SUMS.txt' -NoNewline
+
+      - name: Upload signed Windows x64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vicefix-signed-windows-x64
+          path: signed_out/*
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-and-pack, signpath-sign]
+    if: ${{ always() && needs.build-and-pack.result == 'success' && (needs.signpath-sign.result == 'success' || needs.signpath-sign.result == 'skipped') }}
+    runs-on: windows-latest
+    steps:
+      - name: Download signed artifact (if SignPath ran)
+        if: ${{ needs.signpath-sign.result == 'success' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: vicefix-signed-windows-x64
+          path: final_release
+
+      - name: Download unsigned artifact (pre-SignPath / private testing)
+        if: ${{ needs.signpath-sign.result != 'success' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: vicefix-unsigned-windows-x64
+          path: final_release
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $tag = "${{ needs.build-and-pack.outputs.tag }}"
+          $ver = "${{ needs.build-and-pack.outputs.version }}"
+          $signed = "${{ needs.signpath-sign.result }}" -eq "success"
+          $sigNote = if ($signed) { "Signed via SignPath Foundation OSS Authenticode." } else { "Unsigned pre-public test build (GitHub Build Provenance Attested)." }
+          $notes = @"
+          # ViceFix v$ver
+
+          Unified GTA VI `1.0.2.1` Gameplay, Immersion & World Engine.
+
+          - **Installer & Hub:** Run `ViceFixHub.exe` (1-Click Express or 5-Step Custom Setup, Zero Game-Folder Mutation, 100% Save-Safe Uninstaller).
+          - **Headless CLI:** `vicefix-ctl.exe`
+          - **Engine Archive:** `ViceFix-$ver-windows-x64.zip` + `release-manifest.json` + `SHA256SUMS.txt`
+          - **Verification:** $sigNote
+          "@
+          $draftFlag = if ("${{ needs.build-and-pack.outputs.is_draft }}" -eq "true" -or -not $signed) { "--draft" } else { "" }
+          $files = (Get-ChildItem final_release -File).FullName
+          if ($draftFlag) {
+            gh release create $tag $files --title "ViceFix v$ver" --notes $notes --draft
+          } else {
+            gh release create $tag $files --title "ViceFix v$ver" --notes $notes
+          }

@@ -23,6 +23,7 @@ $jsResult = python -c @"
 import os, re, subprocess, tempfile, sys
 root = r'$RepoRoot'
 apps = [
+    os.path.join(root, 'src', 'phone', 'apps', 'sunshine', 'index.html'),
     os.path.join(root, 'src', 'phone', 'apps', 'leonida-realty', 'index.html'),
     os.path.join(root, 'src', 'phone', 'apps', 'leonida-motors', 'index.html'),
     os.path.join(root, 'src', 'phone', 'apps', 'leonida-marine', 'index.html'),
@@ -45,6 +46,13 @@ for p in apps:
             print('  OK:', os.path.relpath(p, root))
     finally:
         os.unlink(tf.name)
+hub_js = os.path.join(root, 'apps', 'vicefix_hub', 'ui', 'app.js')
+if os.path.isfile(hub_js):
+    r = subprocess.run(['node', '--check', hub_js], capture_output=True, text=True)
+    if r.returncode != 0:
+        print('FAIL:', hub_js, r.stderr); bad += 1
+    else:
+        print('  OK:', os.path.relpath(hub_js, root))
 sys.exit(bad)
 "@
 Write-Host $jsResult
@@ -82,7 +90,7 @@ except ImportError:
 root = r'$RepoRoot'
 bad = 0
 total = 0
-for app in ('leonida-realty', 'leonida-motors', 'leonida-marine', 'leonida-aviation'):
+for app in ('sunshine', 'leonida-realty', 'leonida-motors', 'leonida-marine', 'leonida-aviation'):
     fs = sorted(glob.glob(os.path.join(root, 'src', 'phone', 'apps', app, 'pics', '*.jpg')))
     for f in fs:
         total += 1

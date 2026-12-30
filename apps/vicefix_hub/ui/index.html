@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>ViceFix Hub</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="app-shell">
+  <div class="sunset-bar"></div>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">V</div>
+      <div>
+        <div class="brand-name">ViceFix Hub</div>
+        <div class="brand-sub">GTA VI Gameplay, Immersion &amp; World Engine</div>
+      </div>
+    </div>
+    <div class="top-meta">
+      <span class="pill" id="top-version">v4.0.0</span>
+      <span class="pill" id="top-gpu">Scanning GPU...</span>
+      <button class="btn sm" id="btn-rescan">Rescan</button>
+    </div>
+  </header>
+
+  <!-- MODE 1: FIRST-RUN GUIDED SETUP (WELCOME + 5-STEP CUSTOM WIZARD) -->
+  <main class="main-scroll" id="view-setup" hidden>
+    <!-- Welcome screen -->
+    <section id="setup-welcome">
+      <div class="kicker">Zero Game-Folder Mutation · 100% Save-Safe</div>
+      <h1>Welcome to ViceFix</h1>
+      <p class="lead">
+        ViceFix installs centrally into your user AppData store and attaches cleanly into every GTA VI PC port
+        (LMB, Vodka, VIctory, LARP) via instant NTFS hardlinks. Your <code>Game\</code> folder and story saves are never altered.
+      </p>
+
+      <div class="grid-3" id="welcome-scan-cards" style="margin-bottom: 18px;"></div>
+
+      <div class="grid-2">
+        <div class="card highlight stack">
+          <div>
+            <div class="kicker">Recommended · 1 Click</div>
+            <h2>Express Default Install</h2>
+            <p class="muted">
+              Installs the full ViceFix engine, auto-verifies/fetches VISE &ge; 1.2.0, applies GPU-calibrated
+              graphics &amp; verified DLSS 5 FP16, backs up your story saves, and attaches all detected ports automatically.
+            </p>
+          </div>
+          <div class="btn-row" style="margin-top: auto;">
+            <button class="btn primary" id="btn-express">Install ViceFix (Recommended)</button>
+          </div>
+        </div>
+
+        <div class="card stack">
+          <div>
+            <div class="kicker">Step-by-Step · Full Control</div>
+            <h2>Custom Setup Wizard</h2>
+            <p class="muted">
+              Walk cleanly through 5 focused sections — Game &amp; Ports, Gameplay Modules, Display &amp; Graphics Preset,
+              Controls &amp; 12 Languages, and Final Review — without getting overwhelmed.
+            </p>
+          </div>
+          <div class="btn-row" style="margin-top: auto;">
+            <button class="btn" id="btn-custom-start">Start 5-Step Custom Setup &rarr;</button>
+          </div>
+        </div>
+      </div>
+
+      <div style="margin-top: 16px;" class="btn-row">
+        <button class="btn sm" id="btn-pick-game-welcome">Locate GTA VI Game\ Folder...</button>
+        <button class="btn sm" id="btn-add-port-welcome">Add Custom Port Folder...</button>
+        <button class="btn sm" id="btn-jump-dashboard" hidden>Open Hub Dashboard</button>
+      </div>
+    </section>
+
+    <!-- 5-Step Custom Wizard -->
+    <section id="setup-wizard" hidden>
+      <div class="stepper" id="wizard-stepper"></div>
+      <div id="wizard-body"></div>
+      <div class="wizard-footer">
+        <button class="btn" id="wiz-back">&larr; Back</button>
+        <div class="btn-row">
+          <button class="btn primary" id="wiz-next">Next &rarr;</button>
+          <button class="btn primary" id="wiz-install" hidden>Install ViceFix Now</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Live Install Progress -->
+    <section id="setup-progress" hidden>
+      <div class="card" style="max-width: 680px; margin: 36px auto;">
+        <div class="kicker">Transactional Setup Engine</div>
+        <h2 id="prog-title">Preparing ViceFix...</h2>
+        <p class="muted" id="prog-detail">Checking files and creating pre-install save backups.</p>
+        <div class="progress-bar-track"><div class="progress-bar-fill" id="prog-fill"></div></div>
+        <div class="muted" id="prog-step-label">Step 1 of 5</div>
+      </div>
+    </section>
+  </main>
+
+  <!-- MODE 2: ONGOING UNIFIED HUB DASHBOARD -->
+  <div class="hub-layout" id="view-dashboard" hidden>
+    <aside class="sidebar">
+      <button class="nav-btn active" data-tab="overview">Overview &amp; Ports</button>
+      <button class="nav-btn" data-tab="modules">Modules &amp; Config</button>
+      <button class="nav-btn" data-tab="saves">Saves &amp; Sync</button>
+      <button class="nav-btn" data-tab="updates">Updates &amp; Rollback</button>
+      <button class="nav-btn" data-tab="sixm">SixM Multiplayer <span class="badge-soon">SOON</span></button>
+      <button class="nav-btn danger-nav" data-tab="uninstall">Clean Uninstall</button>
+    </aside>
+
+    <main class="main-scroll">
+      <section id="tab-overview"></section>
+      <section id="tab-modules" hidden></section>
+      <section id="tab-saves" hidden></section>
+      <section id="tab-updates" hidden></section>
+      <section id="tab-sixm" hidden></section>
+      <section id="tab-uninstall" hidden></section>
+    </main>
+  </div>
+
+  <!-- MODE 3: DIRECT WINDOWS UNINSTALL SCREEN (`ViceFixHub.exe --uninstall`) -->
+  <main class="main-scroll" id="view-direct-uninstall" hidden>
+    <div style="max-width: 720px; margin: 16px auto;" id="direct-uninstall-body"></div>
+  </main>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>

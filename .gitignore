@@ -14,6 +14,9 @@ out/
 *.asi
 *.exe
 src/plugins/*/target/
+apps/vicefix_hub/target/
+apps/vicefix_hub/src-tauri/target/
+apps/vicefix_hub/src-tauri/gen/
 
 # Local runner / game / user save state
 .data/

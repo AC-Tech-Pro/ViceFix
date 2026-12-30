@@ -30,12 +30,12 @@ $appsDst    = Join-Path $scriptsDst 'real_garages_phone\apps'
 
 New-Item -ItemType Directory -Force -Path $pluginsDst, $scriptsDst, $libDst, $iconsDst, $voicesDst, $appsDst | Out-Null
 
-# 1. Compiled ASI plugins (if built)
+# 1. Compiled ASI plugins & standalone phone host (if built)
 $builtPlugins = Join-Path $RepoRoot 'build\plugins'
 if (Test-Path $builtPlugins) {
-  Get-ChildItem $builtPlugins -Filter '*.asi' | ForEach-Object {
+  Get-ChildItem $builtPlugins | Where-Object { $_.Extension -in @('.asi', '.exe') } | ForEach-Object {
     Copy-Item $_.FullName (Join-Path $pluginsDst $_.Name) -Force
-    Write-Host "[Deploy] Plugin: $($_.Name)"
+    Write-Host "[Deploy] Plugin/Host: $($_.Name)"
   }
 } else {
   Write-Warning "No built plugins in $builtPlugins (run tools\build-plugins.ps1 first if deploying native C++/Rust changes)."
@@ -75,12 +75,20 @@ foreach ($app in @('leonida-motors', 'leonida-marine', 'leonida-aviation')) {
   Copy-Item (Join-Path $srcApp 'pics\*.jpg') $dstPics -Force -ErrorAction SilentlyContinue
 }
 $sunshineDir = Join-Path $appsDst 'sunshine'
-if (Test-Path $sunshineDir) {
-  $sunPics = Join-Path $sunshineDir 'pics'
-  New-Item -ItemType Directory -Force -Path $sunPics | Out-Null
+$sunPics = Join-Path $sunshineDir 'pics'
+New-Item -ItemType Directory -Force -Path $sunPics | Out-Null
+$hasRgvi = (Test-Path (Join-Path $pluginsDst 'rgvi-phone.asi')) -or (Test-Path (Join-Path $pluginsDst 'rgvi-phone\rgvi-phone.asi'))
+if ($hasRgvi -and (Test-Path (Join-Path $sunshineDir 'marv.png'))) {
+  # Real Garages VI installed alongside ViceFix: keep coexistence patch!
   Copy-Item (Join-Path $RepoRoot 'src\phone\apps\leonida-realty\pics\*.jpg') $sunPics -Force -ErrorAction SilentlyContinue
   Copy-Item (Join-Path $RepoRoot 'src\phone\apps\sunshine-patch\index.html') (Join-Path $sunshineDir 'index.html') -Force
-  Write-Host "[Deploy] Applied unified 4-app Sunshine suite (Sunshine [Homes+Garages], Motors, Marine, Aviation — zero duplicate tiles)."
+  Write-Host "[Deploy] Applied unified 4-app Sunshine suite (Real Garages VI coexistence mode)."
+} else {
+  # 100% Standalone ViceFix Sunshine app (zero third-party mod dependencies!)
+  $srcSun = Join-Path $RepoRoot 'src\phone\apps\sunshine'
+  Copy-Item (Join-Path $srcSun 'app.json'), (Join-Path $srcSun 'icon.png'), (Join-Path $srcSun 'index.html') $sunshineDir -Force
+  Copy-Item (Join-Path $srcSun 'pics\*.jpg') $sunPics -Force -ErrorAction SilentlyContinue
+  Write-Host "[Deploy] Applied standalone 4-app ViceFix Sunshine suite (Sunshine, Motors, Marine, Aviation)."
 }
 
 # 4. Custom map icons & fallback studio voices
