@@ -66,11 +66,12 @@ local function build_vg_snapshot(): any
 	return { sections = list, count = #list }
 end
 
--- Intercept ONLY `ssr.vg_state` and `ssr.vg_press` calls targeting Sunshine (zero conflict with real_garages_app!)
+-- Intercept `ssr.vg_state` / `ssr.vg_press` for Sunshine AND `marine.vg_boats` / `marine.vg_press` for Leonida Marine
 ev.on("rgvi_phone.call", function(c: any)
 	if type(c) ~= "table" or type(c.fn) ~= "string" then return end
-	if c.app ~= "sunshine" then return end
-	if c.fn == "ssr.vg_state" or c.fn == "ssr.vg_press" then
+	if c.app == "sunshine" and (c.fn == "ssr.vg_state" or c.fn == "ssr.vg_press") then
+		table.insert(queued, c)
+	elseif (c.app == "leonida-marine" or c.app == "leonida_marine") and (c.fn == "marine.vg_boats" or c.fn == "marine.vg_press") then
 		table.insert(queued, c)
 	end
 end)
@@ -99,10 +100,22 @@ vise.on_tick(function(dt: number)
 
 	local c = table.remove(queued, 1)
 	if c ~= nil then
-		if c.fn == "ssr.vg_state" then
+		if c.fn == "ssr.vg_state" or c.fn == "marine.vg_boats" then
 			request_sections()
-			pcall(ev.emit, "rgvi_phone.reply", { id = c.id, ok = true, v = build_vg_snapshot() })
-		elseif c.fn == "ssr.vg_press" then
+			local snap = build_vg_snapshot()
+			if c.fn == "marine.vg_boats" then
+				local boat_only: { any } = {}
+				for _, sec in ipairs(snap.sections) do
+					if string.find(string.lower(tostring(sec.mod or "")), "boat", 1, true) ~= nil
+						or string.find(string.lower(tostring(sec.title or "")), "boat", 1, true) ~= nil
+						or string.find(string.lower(tostring(sec.title or "")), "marina", 1, true) ~= nil then
+						table.insert(boat_only, sec)
+					end
+				end
+				snap = { sections = boat_only, count = #boat_only }
+			end
+			pcall(ev.emit, "rgvi_phone.reply", { id = c.id, ok = true, v = snap })
+		elseif c.fn == "ssr.vg_press" or c.fn == "marine.vg_press" then
 			local args = if type(c.args) == "table" then c.args else {}
 			local mod_name = tostring(args[1] or "")
 			local row0 = math.floor(tonumber(args[2]) or 0)

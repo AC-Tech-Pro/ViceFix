@@ -98,6 +98,7 @@ function Cinematics.stop()
 	local c = active
 	if c == nil then return end
 	active = nil
+	G.end_safe_scene("cinematic")
 	G.ui_release("cinematic")
 	destroy_cam(c.cam, 550)
 	ncall("STREAMING::CLEAR_FOCUS", "->")
@@ -116,6 +117,7 @@ local function create_hero_cam(cx: number, cy: number, cz: number, tx: number, t
 		CAMERA_TYPE, cx, cy, cz, pitch, 0.0, yaw, fov, true, ROT_ZYX)
 	if type(cam) == "number" and cam ~= 0 then
 		G.ui_acquire("cinematic", "cinematic")
+		G.begin_safe_scene("cinematic", "scene")
 		ncall("CAMERA::SET_CAM_ACTIVE", "i32,b->", cam, true)
 		ncall("CAMERA::RENDER_SCRIPT_CAMS", "b,b,i32,b,b,i32->", true, true, 450, true, false, 0)
 		return cam

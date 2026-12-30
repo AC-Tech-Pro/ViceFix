@@ -743,20 +743,35 @@ unsafe fn draw_footer_prompt(d: &DrawView, p: &FooterPromptSpec<'_>) -> (f32, f3
             FooterBadgeStyle::Keycap => (false, false),
             FooterBadgeStyle::Circle { ps_symbols } => (true, ps_symbols),
         };
-        let cap_h = (24.0 * p.s).round();
+        let cap_h = (28.0 * p.s).round();
         let cap_w = if is_circle_badge {
-            cap_h
+            (30.0 * p.s).round()
         } else {
-            p.keycap_w.round()
+            p.keycap_w.round().max((30.0 * p.s).round())
         };
         let cap_x = (p.right_x - cap_w).round();
         let cap_y = (p.y + (p.h - cap_h) * 0.5).round();
         let radius = if is_circle_badge {
             cap_h * 0.5
         } else {
-            4.0 * p.s
+            4.2 * p.s
         };
-        let label_x = cap_x - 8.0 * p.s;
+        let label_x = cap_x - 10.0 * p.s;
+        // Global unified shadowed uppercase prompt typography (List 4 Items 15 & 27)
+        let sh_off = (1.5 * p.s).max(1.0);
+        draw_crisp_text(
+            d,
+            label_x + sh_off,
+            label_y + sh_off,
+            view_of(p.label),
+            label_size,
+            VISE_FONT_BOLD,
+            0.01,
+            0.01,
+            0.02,
+            0.94 * p.alpha,
+            VISE_TEXT_ALIGN_RIGHT,
+        );
         draw_crisp_text(
             d,
             label_x,
@@ -765,38 +780,36 @@ unsafe fn draw_footer_prompt(d: &DrawView, p: &FooterPromptSpec<'_>) -> (f32, f3
             label_size,
             VISE_FONT_BOLD,
             0.98,
-            0.97,
-            1.0,
-            (if p.hovered { 1.0 } else { 0.92 }) * p.alpha,
+            0.98,
+            0.98,
+            (if p.hovered { 1.0 } else { 0.96 }) * p.alpha,
             VISE_TEXT_ALIGN_RIGHT,
         );
-        if is_circle_badge || p.hovered {
-            d.draw_rect(
-                cap_x,
-                cap_y,
-                cap_w,
-                cap_h,
-                0.98,
-                0.97,
-                1.0,
-                0.96 * p.alpha,
-                radius,
-            );
-        } else {
-            d.draw_rect_outline(
-                cap_x,
-                cap_y,
-                cap_w,
-                cap_h,
-                0.96,
-                0.95,
-                0.99,
-                0.80 * p.alpha,
-                radius,
-                (1.3 * p.s).max(1.0),
-            );
-        }
-        let dark_glyph = is_circle_badge || p.hovered;
+        // Global unified dark-ringed `#F9F9F9` button/keycap schema (`ring = 2*s`)
+        let ring = (2.0 * p.s).max(1.5).round();
+        d.draw_rect(
+            cap_x,
+            cap_y,
+            cap_w,
+            cap_h,
+            0.11,
+            0.11,
+            0.13,
+            0.96 * p.alpha,
+            radius,
+        );
+        d.draw_rect(
+            cap_x + ring,
+            cap_y + ring,
+            (cap_w - ring * 2.0).max(2.0),
+            (cap_h - ring * 2.0).max(2.0),
+            0.976,
+            0.976,
+            0.976,
+            0.98 * p.alpha,
+            (radius - ring * 0.4).max(1.0),
+        );
+        let dark_glyph = true;
         let (kr, kg, kb) = if dark_glyph {
             (0.10, 0.08, 0.14)
         } else {

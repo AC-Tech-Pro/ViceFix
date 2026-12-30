@@ -174,14 +174,47 @@ fn find_target_image() -> Option<usize> {
     None
 }
 
+fn is_online_passthrough_requested() -> bool {
+    let Ok(local) = std::env::var("LOCALAPPDATA") else {
+        return false;
+    };
+    let p = PathBuf::from(local).join("ViceFix").join("runtime_mode.ini");
+    let Ok(txt) = std::fs::read_to_string(p) else {
+        return false;
+    };
+    for line in txt.lines() {
+        let t = line.trim();
+        if let Some(rest) = t.strip_prefix("disable_sp_hooks") {
+            if let Some(val) = rest.split('=').nth(1) {
+                let v = val.trim();
+                if v == "1" || v.eq_ignore_ascii_case("true") {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 fn apply_config(cfg: config::Config) {
-    classic_mode::FREE_COMBAT_ON.store(cfg.free_combat, Ordering::Release);
-    classic_mode::STEAL_ANY_CAR_ON.store(cfg.steal_any_car, Ordering::Release);
-    classic_mode::KILL_ESSENTIAL.store(cfg.kill_essential, Ordering::Release);
-    classic_mode::KILL_ALLIES.store(cfg.kill_allies, Ordering::Release);
-    classic_mode::MISSION_EXCEPTION.store(cfg.mission_exception, Ordering::Release);
-    classic_mode::LOCK_PROFILE_PROFESSIONAL.store(cfg.lock_profile_professional, Ordering::Release);
-    classic_mode::FREE_KARMA_ON.store(cfg.free_karma, Ordering::Release);
+    let online_safe = is_online_passthrough_requested();
+    if online_safe {
+        classic_mode::FREE_COMBAT_ON.store(false, Ordering::Release);
+        classic_mode::STEAL_ANY_CAR_ON.store(false, Ordering::Release);
+        classic_mode::KILL_ESSENTIAL.store(false, Ordering::Release);
+        classic_mode::KILL_ALLIES.store(false, Ordering::Release);
+        classic_mode::MISSION_EXCEPTION.store(true, Ordering::Release);
+        classic_mode::LOCK_PROFILE_PROFESSIONAL.store(false, Ordering::Release);
+        classic_mode::FREE_KARMA_ON.store(false, Ordering::Release);
+    } else {
+        classic_mode::FREE_COMBAT_ON.store(cfg.free_combat, Ordering::Release);
+        classic_mode::STEAL_ANY_CAR_ON.store(cfg.steal_any_car, Ordering::Release);
+        classic_mode::KILL_ESSENTIAL.store(cfg.kill_essential, Ordering::Release);
+        classic_mode::KILL_ALLIES.store(cfg.kill_allies, Ordering::Release);
+        classic_mode::MISSION_EXCEPTION.store(cfg.mission_exception, Ordering::Release);
+        classic_mode::LOCK_PROFILE_PROFESSIONAL.store(cfg.lock_profile_professional, Ordering::Release);
+        classic_mode::FREE_KARMA_ON.store(cfg.free_karma, Ordering::Release);
+    }
     classic_mode::apply_patches_public();
 }
 
@@ -225,32 +258,43 @@ fn init_thread() {
     // Wait briefly so early synchronous hooks settle on slower shader-compile runners
     thread::sleep(Duration::from_millis(1200));
 
+    let mut active_cfg = cfg;
+    let mut last_online_safe = is_online_passthrough_requested();
+
     // Apply initial config values before installing hooks so patches match the ini immediately.
     classic_mode::install_with_config(
         base,
-        cfg.free_combat,
-        cfg.steal_any_car,
-        cfg.kill_essential,
-        cfg.kill_allies,
-        cfg.mission_exception,
-        cfg.lock_profile_professional,
-        cfg.free_karma,
+        if last_online_safe { false } else { active_cfg.free_combat },
+        if last_online_safe { false } else { active_cfg.steal_any_car },
+        if last_online_safe { false } else { active_cfg.kill_essential },
+        if last_online_safe { false } else { active_cfg.kill_allies },
+        if last_online_safe { true } else { active_cfg.mission_exception },
+        if last_online_safe { false } else { active_cfg.lock_profile_professional },
+        if last_online_safe { false } else { active_cfg.free_karma },
     );
-    info!("classic_mode_vise initialized");
+    info!("classic_mode_vise initialized (online_passthrough={last_online_safe})");
 
     loop {
         thread::sleep(Duration::from_secs(1));
-        if let Some(new_cfg) = config::load_if_changed(&dir, &mut last_mtime) {
-            apply_config(new_cfg);
+        let now_online_safe = is_online_passthrough_requested();
+        let cfg_changed = if let Some(new_cfg) = config::load_if_changed(&dir, &mut last_mtime) {
+            active_cfg = new_cfg;
+            true
+        } else {
+            false
+        };
+        if cfg_changed || now_online_safe != last_online_safe {
+            last_online_safe = now_online_safe;
+            apply_config(active_cfg);
             info!(
-                "config reloaded: free_combat={} steal_any_car={} kill_essential={} kill_allies={} mission_exception={} lock_profile_professional={} free_karma={}",
-                new_cfg.free_combat,
-                new_cfg.steal_any_car,
-                new_cfg.kill_essential,
-                new_cfg.kill_allies,
-                new_cfg.mission_exception,
-                new_cfg.lock_profile_professional,
-                new_cfg.free_karma
+                "config reloaded (online_passthrough={now_online_safe}): free_combat={} steal_any_car={} kill_essential={} kill_allies={} mission_exception={} lock_profile_professional={} free_karma={}",
+                active_cfg.free_combat,
+                active_cfg.steal_any_car,
+                active_cfg.kill_essential,
+                active_cfg.kill_allies,
+                active_cfg.mission_exception,
+                active_cfg.lock_profile_professional,
+                active_cfg.free_karma
             );
         }
     }

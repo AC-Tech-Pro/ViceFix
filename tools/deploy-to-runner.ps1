@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Deploys ViceFix scripts, phone apps, assets, and compiled ASI plugins to a local VISE runner directory.
 .PARAMETER RunnerDir
@@ -46,9 +46,9 @@ $luauMain = Get-ChildItem (Join-Path $RepoRoot 'src\scripts\*.luau')
 $luauLib  = Get-ChildItem (Join-Path $RepoRoot 'src\scripts\lib\*.luau')
 Copy-Item (Join-Path $RepoRoot 'src\scripts\*.luau') $scriptsDst -Force
 Copy-Item (Join-Path $RepoRoot 'src\scripts\lib\*.luau') $libDst -Force
-# Retire legacy duplicate Boat Hoes phone tile (Marine + unified Sunshine cover all boats & marinas cleanly!)
+# Retire legacy duplicate Boat phone scripts & tiles (unified cleanly inside Marine & Sunshine!)
 $disScripts = Join-Path $scriptsDst '.disabled'
-foreach ($dup in @('vicegarageboats_hoes.luau')) {
+foreach ($dup in @('vicegarageboats_hoes.luau', 'vicegarageboats_shop.luau')) {
   $p = Join-Path $scriptsDst $dup
   if (Test-Path $p) {
     New-Item -ItemType Directory -Force -Path $disScripts | Out-Null
@@ -57,21 +57,30 @@ foreach ($dup in @('vicegarageboats_hoes.luau')) {
 }
 Write-Host "[Deploy] Synced $($luauMain.Count + $luauLib.Count) Luau scripts & libraries."
 
-# 3. Exact 5 Sunshine-Grammar 3D Phone Apps (Sunshine + Realty + Motors + Marine + Aviation)
-foreach ($app in @('leonida-realty', 'leonida-motors', 'leonida-marine', 'leonida-aviation')) {
+# 3. Exact 4 Unified Sunshine-Grammar 3D Phone Apps (Sunshine [Homes+Garages] + Motors + Marine + Aviation)
+# Remove retired/duplicate tiles (`leonida-realty`, `vicegarageboats_hoes`, `vicegarageboats_shop`) cleanly!
+foreach ($staleApp in @('leonida-realty', 'vicegarageboats_hoes', 'vicegarageboats_shop')) {
+  $stalePath = Join-Path $appsDst $staleApp
+  if (Test-Path $stalePath) {
+    Remove-Item $stalePath -Recurse -Force -ErrorAction SilentlyContinue
+  }
+}
+foreach ($app in @('leonida-motors', 'leonida-marine', 'leonida-aviation')) {
   $srcApp = Join-Path $RepoRoot "src\phone\apps\$app"
   $dstApp = Join-Path $appsDst $app
   $dstPics = Join-Path $dstApp 'pics'
   New-Item -ItemType Directory -Force -Path $dstPics | Out-Null
-  # Clear stale split pics inside runner destination so Motors doesn't keep old boat/plane JPGs
   Get-ChildItem $dstPics -Filter '*.jpg' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
   Copy-Item (Join-Path $srcApp 'app.json'), (Join-Path $srcApp 'icon.png'), (Join-Path $srcApp 'index.html') $dstApp -Force
   Copy-Item (Join-Path $srcApp 'pics\*.jpg') $dstPics -Force -ErrorAction SilentlyContinue
 }
 $sunshineDir = Join-Path $appsDst 'sunshine'
 if (Test-Path $sunshineDir) {
+  $sunPics = Join-Path $sunshineDir 'pics'
+  New-Item -ItemType Directory -Force -Path $sunPics | Out-Null
+  Copy-Item (Join-Path $RepoRoot 'src\phone\apps\leonida-realty\pics\*.jpg') $sunPics -Force -ErrorAction SilentlyContinue
   Copy-Item (Join-Path $RepoRoot 'src\phone\apps\sunshine-patch\index.html') (Join-Path $sunshineDir 'index.html') -Force
-  Write-Host "[Deploy] Applied unified Sunshine v0.23.0 + Mega-Lots bridge and 4 Sunshine-clone apps (Realty, Motors, Marine, Aviation)."
+  Write-Host "[Deploy] Applied unified 4-app Sunshine suite (Sunshine [Homes+Garages], Motors, Marine, Aviation — zero duplicate tiles)."
 }
 
 # 4. Custom map icons & fallback studio voices

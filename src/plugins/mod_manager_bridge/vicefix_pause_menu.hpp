@@ -33,6 +33,7 @@
 
 #include "vise.h"
 #include "vise/game_ui.hpp"
+#include "vicefix_aob.hpp"
 
 namespace vicefix_pm {
 
@@ -56,6 +57,8 @@ static constexpr uint8_t kExpectedPostAttach[16] = {
     0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC,
     0x88, 0x00, 0x00, 0x00, 0x80, 0xB9, 0x24, 0x01
 };
+static constexpr const char* kAobPostAttach =
+    "41 56 56 57 53 48 81 EC 88 00 00 00 80 B9 24 01 00 00 00";
 
 inline uint32_t joaat_lower(const char* s) {
     uint32_t h = 0;
@@ -92,9 +95,26 @@ struct State {
     std::atomic<uint32_t> tex_ach_foc{0};
 
     std::atomic<bool> icons_uploaded{false};
+    std::atomic<uint64_t> settings_attach_count{0};
+    std::atomic<uint64_t> last_settings_attach_ms{0};
+    std::atomic<uint64_t> last_pause_root_ms{0};
+    // Phone Home Screen Settings-Always-Last state (List 4 Item 1)
+    std::atomic<uint64_t> phone_settings_icon_key{0};
+    std::atomic<uint32_t> phone_settings_app_id{0xA4FEB6F7u};
+    std::atomic<void*>    last_wpan_app_list{nullptr};
+    int phone_reorders_done = 0;
     int reorders_done = 0;
     bool logged_once = false;
+    bool logged_wpan_once = false;
 };
+
+constexpr uint32_t HASH_SCRN_SETTINGS_MENU       = 0x18087A4Fu; // joaat("SCRN_SettingsMenu")
+constexpr uint32_t HASH_PAN_SETTINGS_PAGE_HOST   = 0xEF47683Du; // joaat("PAN_Settings_Page_Host")
+constexpr uint32_t HASH_WPAN_APP_LIST            = 0xCA2EB607u; // joaat("WPAN_AppList")
+constexpr uint32_t HASH_APP_ICON_SETTINGS        = 0x0C09930Bu; // joaat("APP_ICON_SETTINGS")
+constexpr uint32_t STOCK_PHONE_SETTINGS_TILE_ID  = 0xA4FEB6F7u; // Verified live GTA VI 1.0.2.1 stock Settings tile_id
+constexpr uint32_t STOCK_PHONE_SETTINGS_LBL_HASH = 0x5F4B6E6Fu; // Verified live GTA VI 1.0.2.1 stock Settings label_hash
+constexpr uint64_t STOCK_PHONE_SETTINGS_ICON_KEY = 0x6FC7906F07CE87BAULL; // Verified live GTA VI 1.0.2.1 Settings icon TxdStore key
 
 inline State g_st;
 
@@ -411,6 +431,7 @@ inline bool walk_and_patch_pause_panel(void* node, int depth) {
                 for (int k = 0; k < row_cnt; ++k) arr[row_idx[k]] = sorted_w[k];
                 ++g_st.reorders_done;
             }
+            g_st.last_pause_root_ms.store(GetTickCount64(), std::memory_order_release);
 
             if (!g_st.logged_once && g_st.host && g_st.host->log) {
                 g_st.logged_once = true;
@@ -431,20 +452,158 @@ inline bool walk_and_patch_pause_panel(void* node, int depth) {
     return false;
 }
 
-inline void process_pause_widget_seh(void* widget) {
+inline bool object_has_hash(const void* obj, uint32_t target_hash) {
+    if (!obj || !ptr_readable(obj, 0xB0)) return false;
+    const auto* dw = reinterpret_cast<const uint32_t*>(obj);
+    for (size_t i = 2; i < (0xB0 / 4); ++i) {
+        if (dw[i] == target_hash) return true;
+    }
+    return false;
+}
+
+inline bool is_phone_settings_tile(void* node, int depth) {
+    if (!node || depth > 8 || !ptr_readable(node, 0x1A0)) return false;
+    const uint64_t want_key = g_st.phone_settings_icon_key.load(std::memory_order_relaxed);
+    const uint32_t want_app = g_st.phone_settings_app_id.load(std::memory_order_relaxed);
+    uint64_t vt = *reinterpret_cast<const uint64_t*>(node);
+    if (vt == g_st.game_base + RVA_VTABLE_IMAGE) {
+        uint64_t txd = *reinterpret_cast<const uint64_t*>(static_cast<const uint8_t*>(node) + 0x188);
+        uint32_t tex = *reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(node) + 0x190);
+        if (txd == STOCK_PHONE_SETTINGS_ICON_KEY) return true;
+        if (want_key != 0 && txd == want_key) return true;
+        if (tex == HASH_APP_ICON_SETTINGS) return true;
+    }
+    if (object_has_hash(node, STOCK_PHONE_SETTINGS_TILE_ID) ||
+        object_has_hash(node, STOCK_PHONE_SETTINGS_LBL_HASH) ||
+        (want_app != 0 && object_has_hash(node, want_app))) {
+        return true;
+    }
+
+    uint32_t cnt = *reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(node) + 0x16C);
+    void* const* arr = *reinterpret_cast<void* const* const*>(static_cast<const uint8_t*>(node) + 0x170);
+    if (arr && cnt > 0 && cnt <= 64 && ptr_readable(arr, cnt * sizeof(void*))) {
+        for (uint32_t i = 0; i < cnt; ++i) {
+            if (is_phone_settings_tile(arr[i], depth + 1)) return true;
+        }
+    }
+    return false;
+}
+
+inline bool move_phone_settings_tile_last(void* wpan) {
+    if (!wpan || !ptr_readable(wpan, 0x180)) return false;
+    uint32_t cnt = *reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(wpan) + 0x16C);
+    void** arr = *reinterpret_cast<void***>(static_cast<uint8_t*>(wpan) + 0x170);
+    if (!arr || cnt < 2 || cnt > 64 || !ptr_readable(arr, cnt * sizeof(void*))) return false;
+
+    if (!g_st.logged_wpan_once && g_st.host && g_st.host->log) {
+        g_st.logged_wpan_once = true;
+        char buf[160];
+        std::snprintf(buf, sizeof(buf),
+            "[ViceFix Phone] Captured WPAN_AppList (%u children, icon_key=0x%016llX)",
+            cnt, static_cast<unsigned long long>(g_st.phone_settings_icon_key.load(std::memory_order_relaxed)));
+        vise_str_view_t s{buf, std::strlen(buf)};
+        g_st.host->log(g_st.host->ctx, VISE_LOG_INFO, s);
+    }
+
+    int found = -1;
+    for (uint32_t i = 0; i < cnt; ++i) {
+        if (is_phone_settings_tile(arr[i], 0)) {
+            found = static_cast<int>(i);
+            break;
+        }
+    }
+    if (found < 0 || found == static_cast<int>(cnt) - 1) return false;
+
+    void* settings_tile = arr[found];
+    for (uint32_t i = static_cast<uint32_t>(found); i + 1 < cnt; ++i) {
+        arr[i] = arr[i + 1];
+    }
+    arr[cnt - 1] = settings_tile;
+    ++g_st.phone_reorders_done;
+    if (g_st.phone_reorders_done == 1 && g_st.host && g_st.host->log) {
+        char buf[160];
+        std::snprintf(buf, sizeof(buf),
+            "[ViceFix Phone] Moved stock Settings tile from slot %d to last slot %u in WPAN_AppList",
+            found, cnt - 1u);
+        vise_str_view_t s{buf, std::strlen(buf)};
+        g_st.host->log(g_st.host->ctx, VISE_LOG_INFO, s);
+    }
+    return true;
+}
+
+inline bool walk_and_find_phone_applist(void* node, int depth) {
+    if (!node || depth > 10 || !ptr_readable(node, 0x180)) return false;
+    uint32_t cnt = *reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(node) + 0x16C);
+    void* const* arr = *reinterpret_cast<void* const* const*>(static_cast<const uint8_t*>(node) + 0x170);
+    if (object_has_hash(node, HASH_WPAN_APP_LIST)) {
+        g_st.last_wpan_app_list.store(node, std::memory_order_release);
+        move_phone_settings_tile_last(node);
+        return true;
+    }
+    if (!arr || cnt == 0 || cnt > 128 || !ptr_readable(arr, cnt * sizeof(void*))) return false;
+    // Direct structural detection: any WrapPanel/container with 4..24 children where a direct child is the Settings tile!
+    if (cnt >= 4 && cnt <= 24) {
+        for (uint32_t i = 0; i < cnt; ++i) {
+            if (is_phone_settings_tile(arr[i], 0)) {
+                g_st.last_wpan_app_list.store(node, std::memory_order_release);
+                move_phone_settings_tile_last(node);
+                return true;
+            }
+        }
+    }
+    for (uint32_t i = 0; i < cnt; ++i) {
+        if (walk_and_find_phone_applist(arr[i], depth + 1)) return true;
+    }
+    return false;
+}
+
+inline void ensure_phone_settings_last_seh() {
+    void* wpan = g_st.last_wpan_app_list.load(std::memory_order_acquire);
+    if (!wpan) return;
+    __try {
+        if (ptr_readable(wpan, 0x180)) {
+            move_phone_settings_tile_last(wpan);
+        } else {
+            g_st.last_wpan_app_list.store(nullptr, std::memory_order_release);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        g_st.last_wpan_app_list.store(nullptr, std::memory_order_release);
+    }
+}
+
+inline void process_pause_widget_seh(void* container, void* widget) {
     __try {
         walk_and_patch_pause_panel(widget, 0);
+        if (container && ptr_readable(container, 0x180)) {
+            if (object_has_hash(container, HASH_WPAN_APP_LIST) || is_phone_settings_tile(widget, 0)) {
+                g_st.last_wpan_app_list.store(container, std::memory_order_release);
+            }
+        }
+        walk_and_find_phone_applist(widget, 0);
+        if (object_has_hash(widget, HASH_SCRN_SETTINGS_MENU)) {
+            uint64_t now = GetTickCount64();
+            uint64_t root_ms = g_st.last_pause_root_ms.load(std::memory_order_relaxed);
+            uint64_t prev = g_st.last_settings_attach_ms.load(std::memory_order_relaxed);
+            if (root_ms > 0 && (now - root_ms) > 450u && (now - prev) > 450u) {
+                g_st.last_settings_attach_ms.store(now, std::memory_order_release);
+                g_st.settings_attach_count.fetch_add(1, std::memory_order_release);
+            }
+        }
     } __except (EXCEPTION_EXECUTE_HANDLER) {}
 }
 
 using PostAttachInsertFn = uint64_t(__fastcall*)(void* container, void* widget, uint32_t index);
 
 inline uint64_t __fastcall detour_post_attach_insert(void* container, void* widget, uint32_t index) {
-    if (widget) process_pause_widget_seh(widget);
+    if (widget) process_pause_widget_seh(container, widget);
+    uint64_t ret = 0;
     if (g_st.orig_post_attach) {
-        return reinterpret_cast<PostAttachInsertFn>(g_st.orig_post_attach)(container, widget, index);
+        ret = reinterpret_cast<PostAttachInsertFn>(g_st.orig_post_attach)(container, widget, index);
     }
-    return 0;
+    if (container && g_st.last_wpan_app_list.load(std::memory_order_relaxed) == container) {
+        ensure_phone_settings_last_seh();
+    }
+    return ret;
 }
 
 inline bool install(const vise_host_api_v1* host, uint64_t game_base) {
@@ -453,13 +612,22 @@ inline bool install(const vise_host_api_v1* host, uint64_t game_base) {
     g_st.game_base = game_base;
     g_st.logged_once = false;
 
+    auto res = vicefix_aob::resolve_rva(
+        static_cast<uintptr_t>(game_base), RVA_POST_ATTACH_INSERT,
+        kExpectedPostAttach, sizeof(kExpectedPostAttach), kAobPostAttach);
+    if (res.kind == vicefix_aob::ResolveKind::NotFound || res.rva == 0) {
+        return false;
+    }
+
     vise_hook_desc_v1 d1{};
     d1.size = sizeof(d1);
-    d1.target_rva = RVA_POST_ATTACH_INSERT;
+    d1.target_rva = res.rva;
     d1.detour = reinterpret_cast<void*>(&detour_post_attach_insert);
     d1.original = &g_st.orig_post_attach;
-    d1.expected = kExpectedPostAttach;
-    d1.expected_len = sizeof(kExpectedPostAttach);
+    if (res.kind != vicefix_aob::ResolveKind::AlreadyHookedAtHint) {
+        d1.expected = kExpectedPostAttach;
+        d1.expected_len = sizeof(kExpectedPostAttach);
+    }
 
     g_st.installed = (host->register_hook(host->ctx, &d1, &g_st.hook_attach) == VISE_OK);
     return g_st.installed;

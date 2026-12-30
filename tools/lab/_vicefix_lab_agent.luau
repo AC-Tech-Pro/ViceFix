@@ -1,0 +1,275 @@
+--!strict
+-- ViceFix Dev-Only Background Lab Agent (`_vicefix_lab_agent.luau`)
+--
+-- Installed into runner `scripts/` ONLY during automated ViceFix Lab verification runs
+-- (stored cleanly under `tools/lab/` in repo; NEVER deployed to player builds).
+-- Responds in ~16ms (1 game tick) over `vise.events` (`vicefix:lab_action` -> `vicefix:lab_reply`)
+-- for deterministic, zero-focus-steal world staging, inspection, teleportation, environment setup,
+-- camera framing, stat overrides, vehicle spawning, and cleanup!
+
+local S = require("leonida_storage")
+local G = require("leonida_ui")
+
+local CAMERA_TYPE = vise.joaat("DEFAULT_SCRIPTED_CAMERA")
+local ROT_ZYX = 2
+
+local lab_cam: number? = nil
+local lab_vehicles: { string } = {}
+local pending_actions: { any } = {}
+local pending_veh_job: {
+	req_id: string,
+	model: any,
+	x: number, y: number, z: number, h: number,
+	seat_player: boolean,
+	t: number,
+	req_handle: number?,
+}? = nil
+
+local function ncall(name: string, sig: string, ...: any): any
+	local ok, r = pcall(vise.native.call, name, sig, ...)
+	return if ok then r else nil
+end
+
+local function ncall3(name: string, sig: string, ...: any): (number?, number?, number?)
+	local ok, x, y, z = pcall(vise.native.call, name, sig, ...)
+	if ok and type(x) == "number" and type(y) == "number" and type(z) == "number" then return x, y, z end
+	return nil, nil, nil
+end
+
+local function exists(h: any): boolean
+	if type(h) ~= "string" or #h ~= 16 then return false end
+	return ncall("ENTITY::DOES_ENTITY_EXIST", "h->b", h) == true
+end
+
+local function reply(req_id: string, tbl: { [string]: any })
+	tbl.req_id = req_id
+	pcall(vise.events.emit, "vicefix:lab_reply", tbl)
+end
+
+local function point_rot(cx: number, cy: number, cz: number, tx: number, ty: number, tz: number): (number, number)
+	local dx, dy, dz = tx - cx, ty - cy, tz - cz
+	local horiz = math.max(0.05, math.sqrt(dx * dx + dy * dy))
+	return math.atan2(dz, horiz), math.atan2(-dx, dy)
+end
+
+local function cleanup_all()
+	if lab_cam ~= nil then
+		ncall("CAMERA::RENDER_SCRIPT_CAMS", "b,b,i32,b,b,i32->", false, false, 0, true, false, 0)
+		ncall("CAMERA::DESTROY_CAM", "i32,b->", lab_cam, false)
+		lab_cam = nil
+	end
+	for _, vh in ipairs(lab_vehicles) do
+		if exists(vh) then
+			ncall("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", vh, true, true)
+			ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b->", vh, 0.0, 0.0, -450.0, false, false, false)
+			ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", vh)
+		end
+	end
+	table.clear(lab_vehicles)
+end
+
+local function handle_action(p: any)
+	local req_id = tostring(p.req_id or "")
+	local op = tostring(p.op or "inspect")
+	local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
+
+	if op == "inspect" then
+		local px, py, pz = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, true)
+		local ph = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", ped) or 0
+		local int_id = ncall("INTERIOR::GET_INTERIOR_FROM_ENTITY", "h->i32", ped) or 0
+		local hp = ncall("ENTITY::GET_ENTITY_HEALTH", "h->i32", ped) or 0
+		local in_veh = ncall("PED::IS_PED_IN_ANY_VEHICLE", "h,b->b", ped, false) == true
+		local bm = ncall("VISE::_ADD_CASH", "u32,i64->i64", 0x545AA73A, 0) or 0
+		local wl = ncall("VISE::_ADD_CASH", "u32,i64->i64", 0x96F2DE61, 0) or 0
+		local pid = ncall("PLAYER::PLAYER_ID", "->i32") or 0
+		local ctrl_on = ncall("PLAYER::IS_PLAYER_CONTROL_ON", "i32->b", pid) == true
+		local loading_scr = ncall("DLC::GET_IS_LOADING_SCREEN_ACTIVE", "->b") == true
+		local faded_in = ncall("CAMERA::IS_SCREEN_FADED_IN", "->b") == true
+		local gameplay_cam = ncall("CAMERA::IS_GAMEPLAY_CAM_RENDERING", "->b") == true
+		local free_roam = (not loading_scr) and faded_in and gameplay_cam
+		local str_v = ncall("PED::_GET_PED_ATTRIBUTE_VALUE", "h,i32->f32", ped, 19) or 0
+		local res_v = ncall("PED::_GET_PED_ATTRIBUTE_VALUE", "h,i32->f32", ped, 20) or 0
+		local foc_v = ncall("PED::_GET_PED_ATTRIBUTE_VALUE", "h,i32->f32", ped, 21) or 0
+		local g = (vise :: any).gameui
+		local phone_open = false
+		if type(g) == "table" and type(g.phone) == "table" and type(g.phone.is_open) == "function" then
+			local ok_ph, v_ph = pcall(g.phone.is_open)
+			if ok_ph then phone_open = (v_ph == true) end
+		end
+		reply(req_id, {
+			ok = true,
+			x = px or 0, y = py or 0, z = pz or 0, heading = ph,
+			interior = int_id, health = hp, in_vehicle = in_veh,
+			buckme = bm, wallet = wl, ctrl_on = ctrl_on,
+			loading_screen = loading_scr, faded_in = faded_in,
+			gameplay_cam = gameplay_cam, free_roam = free_roam,
+			phone_open = phone_open,
+			strength = str_v, resistance = res_v, focus = foc_v,
+			story_mode = G.is_story_mode(),
+		})
+	elseif op == "teleport" then
+		local x = tonumber(p.x) or 0
+		local y = tonumber(p.y) or 0
+		local z = tonumber(p.z) or 5
+		local h = tonumber(p.heading)
+		if exists(ped) then
+			ncall("STREAMING::REQUEST_COLLISION_AT_COORD", "v3->", x, y, z)
+			ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b->", ped, x, y, z, false, false, false)
+			if h ~= nil then ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", ped, h) end
+			ncall("TASK::CLEAR_PED_TASKS", "h->", ped)
+		end
+		local nx, ny, nz = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, true)
+		reply(req_id, { ok = true, x = nx or x, y = ny or y, z = nz or z })
+	elseif op == "set_env" then
+		local hr = math.clamp(math.floor(tonumber(p.hour) or 13), 0, 23)
+		local mn = math.clamp(math.floor(tonumber(p.minute) or 0), 0, 59)
+		ncall("CLOCK::SET_CLOCK_TIME", "i32,i32,i32->", hr, mn, 0)
+		if p.pause_clock ~= nil then
+			ncall("CLOCK::PAUSE_CLOCK", "b->", p.pause_clock == true)
+		end
+		if type(p.weather) == "string" and p.weather ~= "" then
+			ncall("MISC::SET_WEATHER_TYPE_NOW_PERSIST", "s->", p.weather)
+		end
+		reply(req_id, { ok = true, hour = hr, minute = mn })
+	elseif op == "camera" then
+		if p.reset == true then
+			if lab_cam ~= nil then
+				ncall("CAMERA::RENDER_SCRIPT_CAMS", "b,b,i32,b,b,i32->", false, false, 0, true, false, 0)
+				ncall("CAMERA::DESTROY_CAM", "i32,b->", lab_cam, false)
+				lab_cam = nil
+			end
+			reply(req_id, { ok = true, mode = "gameplay" })
+		else
+			local cx = tonumber(p.cam_x) or 0
+			local cy = tonumber(p.cam_y) or 0
+			local cz = tonumber(p.cam_z) or 5
+			local lx = tonumber(p.look_x) or cx
+			local ly = tonumber(p.look_y) or (cy + 2)
+			local lz = tonumber(p.look_z) or cz
+			local fov = tonumber(p.fov) or 48.0
+			local pitch, yaw = point_rot(cx, cy, cz, lx, ly, lz)
+			if lab_cam ~= nil then
+				ncall("CAMERA::DESTROY_CAM", "i32,b->", lab_cam, false)
+				lab_cam = nil
+			end
+			local c = ncall("CAMERA::CREATE_CAMERA_WITH_PARAMS", "u32,v3,v3,f32,b,i32->i32",
+				CAMERA_TYPE, cx, cy, cz, pitch, 0.0, yaw, fov, true, ROT_ZYX)
+			if type(c) == "number" and c ~= 0 then
+				lab_cam = c
+				ncall("CAMERA::SET_CAM_ACTIVE", "i32,b->", c, true)
+				ncall("CAMERA::RENDER_SCRIPT_CAMS", "b,b,i32,b,b,i32->", true, false, 0, true, false, 0)
+				reply(req_id, { ok = true, cam = c })
+			else
+				reply(req_id, { ok = false, error = "create_cam_failed" })
+			end
+		end
+	elseif op == "set_stats" then
+		if exists(ped) then
+			if type(p.strength) == "number" then ncall("PED::_SET_PED_ATTRIBUTE_VALUE", "h,i32,f32->", ped, 19, p.strength) end
+			if type(p.resistance) == "number" then ncall("PED::_SET_PED_ATTRIBUTE_VALUE", "h,i32,f32->", ped, 20, p.resistance) end
+			if type(p.focus) == "number" then ncall("PED::_SET_PED_ATTRIBUTE_VALUE", "h,i32,f32->", ped, 21, p.focus) end
+		end
+		reply(req_id, { ok = true })
+	elseif op == "story_progress" then
+		local done = (p.final_mission_done == true)
+		pcall(vise.events.emit, "vicefix:story_progress", { final_mission_done = done, ach_id = 6 })
+		reply(req_id, { ok = true, final_mission_done = done })
+	elseif op == "emit" then
+		local ev_name = tostring(p.event or "")
+		if ev_name ~= "" then
+			pcall(vise.events.emit, ev_name, p.payload or {})
+			reply(req_id, { ok = true, event = ev_name })
+		else
+			reply(req_id, { ok = false, error = "missing_event" })
+		end
+	elseif op == "spawn_vehicle" then
+		local mdl = tostring(p.model or "0x006FB8715D528CAE") -- '19 Bravado Buffalo 4-seat sedan
+		local px, py, pz = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, true)
+		local ph = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", ped) or 0
+		local sx = tonumber(p.x) or (px or 0)
+		local sy = tonumber(p.y) or (py or 0)
+		local sz = tonumber(p.z) or (pz or 5)
+		local sh = tonumber(p.heading) or ph
+		ncall("STREAMING::REQUEST_MODEL", "u64,b->", mdl, false)
+		pending_veh_job = {
+			req_id = req_id, model = mdl, x = sx, y = sy, z = sz, h = sh,
+			seat_player = (p.seat_player ~= false), t = 0.0, req_handle = nil,
+		}
+	elseif op == "clear_tasks" then
+		if exists(ped) then
+			ncall("TASK::CLEAR_PED_TASKS_IMMEDIATELY", "h->", ped)
+		end
+		reply(req_id, { ok = true })
+	elseif op == "cleanup" then
+		cleanup_all()
+		reply(req_id, { ok = true })
+	else
+		reply(req_id, { ok = false, error = "unknown_op:" .. op })
+	end
+end
+
+vise.events.on("vicefix:lab_action", function(p: any)
+	if type(p) ~= "table" then return end
+	table.insert(pending_actions, p)
+end)
+
+vise.on_tick(function(dt: number)
+	local step = if dt > 0 and dt < 0.5 then dt else 1 / 60
+	if #pending_actions > 0 then
+		local batch = pending_actions
+		pending_actions = {}
+		for _, p in ipairs(batch) do
+			local ok, err = pcall(handle_action, p)
+			if not ok then
+				reply(tostring(p.req_id or ""), { ok = false, error = tostring(err) })
+			end
+		end
+	end
+
+	if pending_veh_job ~= nil then
+		local j = pending_veh_job
+		j.t += step
+		if j.req_handle == nil then
+			if ncall("STREAMING::HAS_MODEL_LOADED", "u64->b", j.model) == true then
+				local req = ncall("VISE::_CREATE_VEHICLE_TRACKED", "u64,v3,f32->u32", j.model, j.x, j.y, j.z + 0.35, j.h)
+				ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", j.model)
+				if type(req) == "number" and req ~= 0 then
+					j.req_handle = req
+				else
+					pending_veh_job = nil
+					reply(j.req_id, { ok = false, error = "create_vehicle_tracked_failed" })
+				end
+			elseif j.t >= 4.0 then
+				pending_veh_job = nil
+				reply(j.req_id, { ok = false, error = "vehicle_model_timeout" })
+			end
+		else
+			local ok_r, res_code, veh = pcall(vise.native.call, "VISE::_CREATE_RESULT", "u32->i32,h", j.req_handle)
+			if ok_r and res_code == 2 and exists(veh) then
+				ncall("VISE::_CREATE_RELEASE", "u32->b", j.req_handle)
+				pending_veh_job = nil
+				table.insert(lab_vehicles, veh :: string)
+				ncall("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", veh, true, true)
+				ncall("VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY", "h,b,i32,b->b", veh, true, 0, true)
+				if j.seat_player then
+					local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
+					if exists(ped) then
+						ncall("PED::SET_PED_INTO_VEHICLE", "h,h,i32->", ped, veh, -1)
+					end
+				end
+				local seats = ncall("VEHICLE::GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS", "h->i32", veh) or 0
+				reply(j.req_id, { ok = true, seated = j.seat_player, max_passengers = seats })
+			elseif j.t >= 4.5 then
+				ncall("VISE::_CREATE_RELEASE", "u32->", j.req_handle)
+				pending_veh_job = nil
+				reply(j.req_id, { ok = false, error = "vehicle_spawn_timeout" })
+			end
+		end
+	end
+end)
+
+vise.on_unload(function(_why: string)
+	pcall(cleanup_all)
+end)
+
+vise.log("[ViceFix LabAgent] Ready — listening for vicefix:lab_action RPCs")

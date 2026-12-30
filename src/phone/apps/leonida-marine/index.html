@@ -72,6 +72,12 @@
   .listing .big { font-size: 18px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .listing .meta { font-size: 13.5px; color: var(--muted); margin-top: 2px; }
   .price { font-size: 20px; font-weight: 800; color: var(--pink); font-variant-numeric: tabular-nums; margin-top: 4px; }
+  .spaces { display: flex; gap: 5px; margin-top: 8px; }
+  .spaces span { flex: 1; height: 8px; border-radius: 4px; background: #D9D6D0; }
+  .spaces span.on { background: var(--teal); }
+  .card { background: var(--card); border: 1.5px solid var(--line); border-radius: var(--radius); padding: 11px 14px; }
+  .card .k { font-size: 11.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .card .big { font-size: 18px; font-weight: 800; margin-top: 2px; }
 
   .hero-img { width: 100%; height: 174px; object-fit: cover; border-radius: var(--radius); display: block; background: linear-gradient(150deg, #12314A, #1E1B3A); }
   .h1 { font-size: 23px; font-weight: 800; margin: 12px 4px 0; line-height: 1.15; }
@@ -127,6 +133,9 @@
   </section>
 
   <section class="screen" id="s-home" hidden>
+    <div class="gap" style="height:8px"></div>
+    <div class="card" id="cap-card"><div class="k">Marina Slip Capacity</div><div class="big" id="cap-title">0 / 0 slips</div><div class="spaces" id="cap-bar"></div></div>
+
     <div class="section">Boatworks &amp; Yachts</div>
     <div class="stack">
       <button class="row" id="to-small"><span class="ic teal" data-svg="boat"></span>
@@ -140,6 +149,9 @@
         <span class="chev" data-svg="chev"></span></button>
       <button class="row" id="to-dealers"><span class="ic" data-svg="pin"></span>
         <div class="tx"><div class="t">Marina Brokers</div><div class="d" id="cap-d">Pin GPS to Vice Dock &amp; Key Lento Boatworks</div></div>
+        <span class="chev" data-svg="chev"></span></button>
+      <button class="row" id="to-marinas"><span class="ic pink" data-svg="boat"></span>
+        <div class="tx"><div class="t">Marinas, Docks &amp; Fuel</div><div class="d" id="marinas-d">Manage Rub 'n' Tug marinas &amp; dock registrations</div></div>
         <span class="chev" data-svg="chev"></span></button>
     </div>
 
@@ -304,6 +316,13 @@
       show($('s-home'), true);
       const cap = s.cap || { u: 0, t: 0 };
       setText($('cap-d'), `Marina capacity: ${cap.u} / ${cap.t} slips used`);
+      setText($('cap-title'), `${cap.u} of ${cap.t} marina slips filled`);
+      const cb = $('cap-bar');
+      if (cb) {
+        const pips = Math.max(1, Math.min(12, cap.t || 4));
+        const filled = cap.t > 0 ? Math.round((cap.u / cap.t) * pips) : 0;
+        cb.innerHTML = Array.from({ length: pips }, (_, i) => `<span class="${i < filled ? 'on' : ''}"></span>`).join('');
+      }
       setText($('fleet-count'), s.fleet.length ? String(s.fleet.length) : '');
       show($('fleet-empty'), s.fleet.length === 0);
       const fb = $('fleet-box'); fb.textContent = '';
@@ -356,6 +375,37 @@
       return;
     }
 
+    if (r.name === 'marinas') {
+      show($('s-list'), true);
+      setText($('bar-title'), 'Marinas & Boat Docks');
+      const box = $('list-box'); box.textContent = '';
+      if (!vgBoatsLoaded) { loadVgBoats(); return; }
+      const secs = list(vgBoats && vgBoats.sections);
+      if (!secs.length) {
+        const empty = document.createElement('div'); empty.className = 'row static';
+        empty.innerHTML = '<span class="ic" data-svg="boat"></span><div class="tx"><div class="t">Marinas ready at docks</div><div class="d">Visit any dock fuel pump or marina office in Leonida.</div></div>';
+        hydrate(empty); box.append(empty);
+        return;
+      }
+      for (const sec of secs) {
+        const rows = list(sec.rows);
+        rows.forEach((rw, idx) => {
+          const label = typeof rw === 'string' ? rw : (rw.label || rw.text || rw.name || 'Marina Option');
+          const val = typeof rw === 'object' && rw.value != null ? String(rw.value) : '';
+          const el = document.createElement('button'); el.className = 'row';
+          el.innerHTML = '<span class="ic teal" data-svg="boat"></span><div class="tx"><div class="t"></div><div class="d"></div></div><span class="chip owned"></span>';
+          setText(el.querySelector('.t'), label);
+          setText(el.querySelector('.d'), sec.title || 'Marina');
+          setText(el.querySelector('.chip'), val || 'OPEN');
+          el.addEventListener('click', async () => {
+            try { vgBoats = await call('marine.vg_press', sec.mod, idx, 'enter'); render(true); } catch (e) { toast(String(e), true); }
+          });
+          hydrate(el); box.append(el);
+        });
+      }
+      return;
+    }
+
     if (r.name === 'veh') {
       show($('s-detail'), true);
       if (!detData || detData.id !== r.id) { loadDetail(r.id); return; }
@@ -370,10 +420,15 @@
       const facts = $('det-facts'); facts.textContent = '';
       addFact(facts, 'Price', dollars(v.price));
       addFact(facts, 'Top speed', v.top_str);
+      if (Array.isArray(v.stats) && v.stats.length >= 4) {
+        addFact(facts, 'Acceleration', `${v.stats[1]} / 100`);
+        addFact(facts, 'Handling', `${v.stats[2]} / 100`);
+        addFact(facts, 'Hull Strength', `${v.stats[3]} / 100`);
+      }
       addFact(facts, 'Hull length', `${v.len_ft} ft · ${v.seats} seats`);
       if (v.cabin_sleep) addFact(facts, 'Overnight cabin', 'Cabin berth (sleep aboard)');
       const free = list(v.free_slots);
-      addFact(facts, 'Marina slip', free.length ? `${free[0].fac_name} (${free[0].slot_label})` : 'No compatible free slip');
+      addFact(facts, 'Free marina slips', free.length ? `${free.length} slip(s) · ${free[0].fac_name}` : 'No compatible free slip');
       setText($('det-desc'), free.length ? v.desc : `${v.desc} ${v.hint || ''}`);
       const acts = $('det-actions'); acts.textContent = '';
       for (const sl of free) {
@@ -424,10 +479,15 @@
     }
   }
 
+  let vgBoats = null, vgBoatsLoaded = false;
+  async function loadVgBoats() {
+    try { vgBoats = await call('marine.vg_boats'); vgBoatsLoaded = true; render(true); } catch (_) { vgBoatsLoaded = true; render(true); }
+  }
   $('to-small').addEventListener('click', () => go('small'));
   $('to-sport').addEventListener('click', () => go('sport'));
   $('to-yachts').addEventListener('click', () => go('yachts'));
   $('to-dealers').addEventListener('click', () => go('dealers'));
+  $('to-marinas').addEventListener('click', () => { vgBoatsLoaded = false; go('marinas'); });
   window.addEventListener('hashchange', () => { scrollTo(0, 0); render(true); });
 
   const STICK_PX_S = 700;

@@ -1,7 +1,7 @@
 # ViceFix — Agent & Engineering Instructions
 
 **Project:** ViceFix (GTA VI Gameplay, Immersion & World Engine)  
-**Organization:** AC Tech (Brazil-based software company — public contact: `contact@ac-tech.dev`)  
+**Organization:** AC Tech (Brazil-based software company — ViceFix contact: `vicefix@ac-tech.dev`)  
 **Canonical Local Root:** `A:\Games\ViceFix`  
 **Canonical GitHub Repository:** `https://github.com/AC-Tech-Pro/ViceFix`  
 **Distribution Model:** Free open-source mod (optional community donations planned later; zero paywalls, zero dark patterns, zero telemetry).  
@@ -58,7 +58,8 @@ Use these tools **FIRST** whenever investigating GTA VI `1.0.2.1`, designing a n
   - `gtavi_search_natives` / `gtavi_search_assets` / `gtavi_hash_lookup` — millisecond SQLite FTS5 index over all GTA VI `1.0.2.1` natives (with verified VISE Luau signatures) + 600K+ Rockstar asset/anim/scenario/audio/prop/MLO names with precomputed `JOAAT32` & `Murmur3-64` hashes.
   - `gtavi_disasm` / `gtavi_ghidra_decompile` / `gtavi_aob_scan` / `gtavi_search_exe_strings` / `gtavi_inspect_crash` / `gtavi_rizin_cmd` — real **`capstone` + `lief` + `rizin` + headless `Ghidra 12.2`** x86-64 disassembly, full C pseudo-code decompilation, AOB scanning, string discovery, and automatic crash stack symbolization on `game_scarlett_master.exe`.
   - `gtavi_inspect_zdr` — inspects RAGE9 `.zdr` / `.ztyp` / `.zbn` / `.dgtex` headers, bounds, and texture slots.
-  - `vicefix_live_exec` / `vicefix_live_inspect` / `vicefix_live_screenshot` — dev-only live GTA VI Luau REPL, world/interior/robbery-site inspector, and screenshot capture (enabled strictly via `%LOCALAPPDATA%\ViceFix-Workbench\`, never shipped to players).
+  - `vicefix_live_exec` / `vicefix_live_inspect` / `vicefix_live_screenshot` — dev-only live GTA VI Luau REPL, world/interior/robbery-site inspector, and zero-focus background PNG capture (enabled strictly via `%LOCALAPPDATA%\ViceFix-Workbench\`, never shipped to players).
+  - `vicefix_lab_headless` / `vicefix_lab_rpc` / `vicefix_lab_session` — **2-Tier Autonomous Headless & Silent Background Lab** ([docs/design/autonomous-testing-lab.md](docs/design/autonomous-testing-lab.md)): Tier 1 (`vicefix_headless_lab.exe`, ~1.5s, zero GTA VI launch) renders all ViceFix native UI surfaces at 16:9 & 21:9 with 22 automated checks; Tier 2 (`tools/lab/vicefix_lab.py run-all`) boots GTA VI silently in background (`HWND_BOTTOM`, WASAPI per-process mute, `LARP_INPUT_SCRIPT` virtual pad, `\\.\pipe\ViceFixLab` RPC, unfocused `PrintWindow` PNG capture — zero OS keystrokes or focus steal!).
   - `vicefix_build_validate` — single-call build of all 5 C++/Rust plugins, 193 Rust tests, 5/5 validation gates, and runner deployment.
 - **`blender` MCP Server** + Blender `5.x` + Python `trimesh` / `pygltflib` — full 3D inspection, UV editing, and compositing of glTF/OBJ assets extracted from GTA VI RPF9 archives.
 - **Persistent Local Workbench (`%LOCALAPPDATA%\ViceFix-Workbench\`):** Houses `vicerpf.exe`, `catalog.db`, `names.txt`, `vise-upstream` RAGE9 compilers, `donors/`, `extracted/`, and `captures/` cleanly outside git. Recreate or refresh anytime via `pwsh -ExecutionPolicy Bypass -File .\tools\workbench\setup-workbench.ps1`.

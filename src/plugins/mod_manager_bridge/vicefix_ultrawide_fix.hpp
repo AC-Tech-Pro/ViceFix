@@ -34,6 +34,7 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include "vicefix_aob.hpp"
 
 namespace vicefix_uw {
 
@@ -153,19 +154,44 @@ inline bool was_skipped_existing() {
     return g_state.skipped_already_patched;
 }
 
-inline bool seh_probe_1021(uintptr_t base, bool& out_loading, bool& out_fit) {
+struct ResolvedSites {
+    uintptr_t view_update = RVA_VIEW_UPDATE;
+    uintptr_t scale_mode_read = RVA_SCALE_MODE_READ;
+    uintptr_t fit_hook = RVA_FIT_HOOK;
+    uintptr_t design_getter = RVA_DESIGN_GETTER;
+};
+
+inline bool seh_probe_1021(uintptr_t base, bool& out_loading, bool& out_fit, ResolvedSites& out_sites) {
     out_loading = false;
     out_fit = false;
-    __try {
-        out_loading =
-            (std::memcmp(reinterpret_cast<const void*>(base + RVA_VIEW_UPDATE), ORIG_VIEW_UPDATE, sizeof(ORIG_VIEW_UPDATE)) == 0) &&
-            (std::memcmp(reinterpret_cast<const void*>(base + RVA_SCALE_MODE_READ), ORIG_SCALE_MODE, sizeof(ORIG_SCALE_MODE)) == 0);
-        out_fit =
-            (std::memcmp(reinterpret_cast<const void*>(base + RVA_FIT_HOOK), ORIG_FIT_HOOK, sizeof(ORIG_FIT_HOOK)) == 0);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
+    out_sites = ResolvedSites{};
+
+    // Port-update resilient lookup: O(1) hint check first, then AOB scan fallback if shifted
+    auto r_view = vicefix_aob::resolve_rva(
+        base, RVA_VIEW_UPDATE, ORIG_VIEW_UPDATE, sizeof(ORIG_VIEW_UPDATE),
+        "56 57 55 53 48 81 EC C8 00 00 00 48 89 CE");
+    if (r_view.kind == vicefix_aob::ResolveKind::MatchedHint || r_view.kind == vicefix_aob::ResolveKind::FoundByAob) {
+        out_sites.view_update = static_cast<uintptr_t>(r_view.rva);
+        // Scale mode read sits ~0xDF bytes after view_update entry (`8B 86 F0 00 00 00`)
+        uintptr_t cand_scale = out_sites.view_update + (RVA_SCALE_MODE_READ - RVA_VIEW_UPDATE);
+        if (vicefix_aob::memcmp_seh(base + cand_scale, ORIG_SCALE_MODE, sizeof(ORIG_SCALE_MODE))) {
+            out_sites.scale_mode_read = cand_scale;
+            out_loading = true;
+        }
     }
+
+    auto r_fit = vicefix_aob::resolve_rva(
+        base, RVA_FIT_HOOK, ORIG_FIT_HOOK, sizeof(ORIG_FIT_HOOK),
+        "E8 ?? ?? ?? ?? 48 8B 83 E8 00 00 00");
+    if (r_fit.kind == vicefix_aob::ResolveKind::MatchedHint || r_fit.kind == vicefix_aob::ResolveKind::FoundByAob) {
+        out_sites.fit_hook = static_cast<uintptr_t>(r_fit.rva);
+        uint64_t dg = vicefix_aob::resolve_rip_rel32_seh(base, r_fit.rva, 1, 5);
+        if (dg != 0) {
+            out_sites.design_getter = static_cast<uintptr_t>(dg);
+            out_fit = true;
+        }
+    }
+    return true;
 }
 
 inline bool install_1021(uintptr_t base, bool initial_enabled, std::string& out_status) {
@@ -181,7 +207,8 @@ inline bool install_1021(uintptr_t base, bool initial_enabled, std::string& out_
 
     bool can_loading = false;
     bool can_fit = false;
-    if (!seh_probe_1021(base, can_loading, can_fit)) {
+    ResolvedSites sites{};
+    if (!seh_probe_1021(base, can_loading, can_fit, sites)) {
         out_status = "memory read fault";
         return false;
     }
@@ -203,8 +230,8 @@ inline bool install_1021(uintptr_t base, bool initial_enabled, std::string& out_
         int64_t d = static_cast<int64_t>(cave_addr) - static_cast<int64_t>(site);
         return d > -0x7FFF0000LL && d < 0x7FFF0000LL;
     };
-    if (!in_rel32(base + RVA_VIEW_UPDATE) || !in_rel32(base + RVA_SCALE_MODE_READ) ||
-        !in_rel32(base + RVA_FIT_HOOK) || !in_rel32(base + RVA_DESIGN_GETTER)) {
+    if (!in_rel32(base + sites.view_update) || !in_rel32(base + sites.scale_mode_read) ||
+        !in_rel32(base + sites.fit_hook) || !in_rel32(base + sites.design_getter)) {
         VirtualFree(cave, 0, MEM_RELEASE);
         out_status = "trampoline out of rel32 range";
         return false;
@@ -269,7 +296,7 @@ inline bool install_1021(uintptr_t base, bool initial_enabled, std::string& out_
         // Execute original 11-byte entry prologue and jump back to VIEW_UPDATE + 11
         code.insert(code.end(), ORIG_VIEW_UPDATE, ORIG_VIEW_UPDATE + sizeof(ORIG_VIEW_UPDATE));
         code.push_back(0xE9);
-        emit_rel32(code, cave_addr + code.size() + 4, base + RVA_VIEW_UPDATE + sizeof(ORIG_VIEW_UPDATE));
+        emit_rel32(code, cave_addr + code.size() + 4, base + sites.view_update + sizeof(ORIG_VIEW_UPDATE));
     }
 
     // -----------------------------------------------------------------------
@@ -287,7 +314,7 @@ inline bool install_1021(uintptr_t base, bool initial_enabled, std::string& out_
         emit_bytes(code, {0x75, 0x05});                           // jne +5
         emit_bytes(code, {0xB8, 0x01, 0x00, 0x00, 0x00});         // mov eax, 1 (ShowAll)
         code.push_back(0xE9);
-        emit_rel32(code, cave_addr + code.size() + 4, base + RVA_SCALE_MODE_READ + sizeof(ORIG_SCALE_MODE));
+        emit_rel32(code, cave_addr + code.size() + 4, base + sites.scale_mode_read + sizeof(ORIG_SCALE_MODE));
     }
 
     // -----------------------------------------------------------------------
@@ -338,7 +365,7 @@ inline bool install_1021(uintptr_t base, bool initial_enabled, std::string& out_
         patch_jf(jf_en); patch_jf(jf_1); patch_jf(jf_2); patch_jf(jf_3); patch_jf(jf_4); patch_jf(jf_5);
 
         code.push_back(0xE9);
-        emit_rel32(code, cave_addr + code.size() + 4, base + RVA_DESIGN_GETTER);
+        emit_rel32(code, cave_addr + code.size() + 4, base + sites.design_getter);
     }
 
     std::memcpy(cave, code.data(), code.size());
@@ -349,25 +376,25 @@ inline bool install_1021(uintptr_t base, bool initial_enabled, std::string& out_
     if (can_loading) {
         std::vector<uint8_t> j1(sizeof(ORIG_VIEW_UPDATE), 0x90);
         j1[0] = 0xE9;
-        int32_t d1 = static_cast<int32_t>((cave_addr + off_view_stub) - (base + RVA_VIEW_UPDATE + 5));
+        int32_t d1 = static_cast<int32_t>((cave_addr + off_view_stub) - (base + sites.view_update + 5));
         std::memcpy(&j1[1], &d1, 4);
 
         std::vector<uint8_t> j2(sizeof(ORIG_SCALE_MODE), 0x90);
         j2[0] = 0xE9;
-        int32_t d2 = static_cast<int32_t>((cave_addr + off_mode_stub) - (base + RVA_SCALE_MODE_READ + 5));
+        int32_t d2 = static_cast<int32_t>((cave_addr + off_mode_stub) - (base + sites.scale_mode_read + 5));
         std::memcpy(&j2[1], &d2, 4);
 
-        if (write_code_bytes(base + RVA_VIEW_UPDATE, j1.data(), j1.size(), g_state.patches) &&
-            write_code_bytes(base + RVA_SCALE_MODE_READ, j2.data(), j2.size(), g_state.patches)) {
+        if (write_code_bytes(base + sites.view_update, j1.data(), j1.size(), g_state.patches) &&
+            write_code_bytes(base + sites.scale_mode_read, j2.data(), j2.size(), g_state.patches)) {
             g_state.applied_loading = true;
         }
     }
     if (can_fit) {
         std::vector<uint8_t> c1(sizeof(ORIG_FIT_HOOK), 0x90);
         c1[0] = 0xE8; // call stub
-        int32_t d3 = static_cast<int32_t>((cave_addr + off_fit_stub) - (base + RVA_FIT_HOOK + 5));
+        int32_t d3 = static_cast<int32_t>((cave_addr + off_fit_stub) - (base + sites.fit_hook + 5));
         std::memcpy(&c1[1], &d3, 4);
-        if (write_code_bytes(base + RVA_FIT_HOOK, c1.data(), c1.size(), g_state.patches)) {
+        if (write_code_bytes(base + sites.fit_hook, c1.data(), c1.size(), g_state.patches)) {
             g_state.applied_fit = true;
         }
     }

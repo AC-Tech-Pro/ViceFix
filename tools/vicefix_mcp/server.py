@@ -754,17 +754,31 @@ return string.format('{"x":%.2f,"y":%.2f,"z":%.2f,"entity_interior":%d,"coords_i
 
 @mcp.tool()
 def vicefix_live_screenshot(name: str = "capture.png", keys: str = "") -> str:
-    """Capture a live screenshot from running GTA VI (optionally pressing comma-separated keys via gta_helper.ps1) into %LOCALAPPDATA%/ViceFix-Workbench/captures/."""
-    helper = WORKBENCH_DIR / "bin" / "gta_helper.ps1"
-    if not helper.is_file():
-        return json.dumps({"error": f"Screenshot helper not found at {helper}"})
+    """Capture a live screenshot from running GTA VI. Uses zero-focus background pipe (`\\\\.\\pipe\\ViceFixLab`) automatically when lab mode is active; falls back to gta_helper.ps1 only when keys are requested outside lab mode."""
     cap_dir = WORKBENCH_DIR / "captures"
     cap_dir.mkdir(parents=True, exist_ok=True)
     safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", name)
     if not safe_name.lower().endswith(".png"):
         safe_name += ".png"
     out_file = cap_dir / safe_name
-    argv = ["pwsh", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(helper), "-Action", "capture", "-OutFile", str(out_file)]
+
+    # Prefer zero-focus background capture via ViceFix Lab pipe whenever active!
+    if not keys:
+        lab_py = REPO_ROOT / "tools" / "lab" / "vicefix_lab.py"
+        if lab_py.is_file():
+            try:
+                sys.path.insert(0, str(lab_py.parent))
+                import vicefix_lab  # type: ignore
+                r_pipe = vicefix_lab.pipe_rpc({"cmd": "capture", "path": str(out_file)}, timeout_s=2.0)
+                if r_pipe.get("ok") and out_file.is_file():
+                    return json.dumps({"ok": True, "mode": "background_pipe", "path": str(out_file), "w": r_pipe.get("w"), "h": r_pipe.get("h")}, indent=2)
+            except Exception:
+                pass
+
+    helper = WORKBENCH_DIR / "bin" / "gta_helper.ps1"
+    if not helper.is_file():
+        return json.dumps({"error": f"Screenshot helper not found at {helper}"})
+    argv = ["pwsh", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(helper), "-Action", "capture" if keys else "capture_bg", "-OutFile", str(out_file)]
     if keys:
         argv += ["-Keys", keys]
     r = subprocess.run(argv, capture_output=True, text=True, timeout=20)
@@ -777,6 +791,40 @@ def vicefix_live_screenshot(name: str = "capture.png", keys: str = "") -> str:
         },
         indent=2,
     )
+
+
+@mcp.tool()
+def vicefix_lab_headless(rebuild: bool = False, input_mode: str = "kbm") -> str:
+    """Run the 100% headless zero-GTA-VI ViceFix UI & Subsystem Lab (`vicefix_headless_lab.exe`). Renders Settings, Achievements, Mods Browser, Discovery Card, and Achievement Toast at 16:9 & 21:9 with automated layout/hardware assertions in ~1.5s."""
+    sys.path.insert(0, str(REPO_ROOT / "tools" / "lab"))
+    import vicefix_lab  # type: ignore
+    return json.dumps(vicefix_lab.run_headless(rebuild=rebuild, input_mode=input_mode), indent=2)
+
+
+@mcp.tool()
+def vicefix_lab_rpc(command_json: str, timeout_s: float = 8.0) -> str:
+    """Send a zero-focus programmatic RPC command directly into running GTA VI over `\\\\.\\pipe\\ViceFixLab` (`ping`, `capture`, `ui`, `pause`, `phone`, `control`, `focus`, `discovery`, `world`, `window`)."""
+    sys.path.insert(0, str(REPO_ROOT / "tools" / "lab"))
+    import vicefix_lab  # type: ignore
+    payload = json.loads(command_json)
+    return json.dumps(vicefix_lab.pipe_rpc(payload, timeout_s=timeout_s), indent=2)
+
+
+@mcp.tool()
+def vicefix_lab_session(action: str = "run_all_list4", background: bool = True, mute_audio: bool = True) -> str:
+    """Control silent zero-focus GTA VI background test sessions: 'run_all_list4' (boot->suite->stop), 'start', 'suite_list4', or 'stop'."""
+    sys.path.insert(0, str(REPO_ROOT / "tools" / "lab"))
+    import vicefix_lab  # type: ignore
+    act = action.strip().lower()
+    if act == "run_all_list4":
+        return json.dumps(vicefix_lab.run_all_suite("list4", background=background, mute=mute_audio), indent=2)
+    if act == "start":
+        return json.dumps(vicefix_lab.start_background_game(background=background, mute=mute_audio), indent=2)
+    if act == "stop":
+        return json.dumps(vicefix_lab.stop_background_game(), indent=2)
+    if act == "suite_list4":
+        return json.dumps(vicefix_lab.run_suite_list4(), indent=2)
+    return json.dumps({"ok": False, "error": "Supported actions: 'run_all_list4', 'start', 'suite_list4', 'stop'"})
 
 
 if __name__ == "__main__":

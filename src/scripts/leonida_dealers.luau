@@ -247,10 +247,12 @@ local function cancel_spawn()
 		ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", spawn_job.spec.model)
 		spawn_job = nil
 	end
+	G.end_safe_scene("dealer_spawn")
 end
 
 local function start_spawn(spec: Catalog.VehicleSpec, x: number, y: number, z: number, h: number, on_done: (string) -> (), on_fail: (string) -> ())
 	cancel_spawn()
+	G.begin_safe_scene("dealer_spawn", "spawn")
 	spawn_job = {
 		spec = spec, x = x, y = y, z = z, h = h,
 		phase = "load", waited = 0, asked = 0,
@@ -1340,6 +1342,7 @@ vise.on_unload(function(reason: string)
 	if reason == "shutdown" then return end
 	pcall(Focus.clear_all)
 	pcall(Cinematics.stop)
+	pcall(cancel_spawn)
 	pcall(close_shop, false)
 	for _, sr in ipairs(Catalog.SHOWROOMS) do pcall(Talk.release_venue_props, "sr_" .. sr.id) end
 	pcall(clear_display_veh)

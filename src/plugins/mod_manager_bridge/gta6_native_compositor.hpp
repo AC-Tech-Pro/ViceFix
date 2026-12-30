@@ -148,9 +148,35 @@ struct UiDetail {
 };
 
 struct UiHint {
-    std::string action; // "accept" | "back" | "alt" | "extra"
+    std::string action;       // "accept" | "back" | "alt" | "extra" | "restore" | "hold_bench" | "search"
     std::string label;
     bool disabled = false;
+    float hold_frac = 0.0f;   // 0..1 circular hold progress ring (e.g. Hold-to-Benchmark!)
+    std::string key_override; // optional KBM keycap override (e.g. "R", "/", "TAB")
+};
+
+struct UiVramBar {
+    bool show = false;
+    float used_mb = 0.0f;
+    float budget_mb = 8192.0f;
+    std::string gpu_label;
+    std::string status_note;
+};
+
+struct UiSearchBar {
+    bool show = false;
+    bool typing = false;
+    std::string query;
+    std::string placeholder = "Press / to search mods...";
+    std::string filter_badge;
+};
+
+struct UiLoadImpact {
+    bool show = false;
+    int cpu = 0;  // 0=Minimal, 1=Low, 2=Medium, 3=High, 4=Very High
+    int gpu = 0;
+    int vram = 0;
+    float vram_delta_mb = 0.0f;
 };
 
 struct UiDoc {
@@ -177,6 +203,9 @@ struct UiDoc {
     bool pay_buckme = true;
 
     UiDetail detail;
+    UiVramBar vram_bar;
+    UiSearchBar search_bar;
+    UiLoadImpact load_impact;
     AchStatsSummary ach_stats;
     BenchInfographic bench;
     std::string toast;
@@ -332,7 +361,7 @@ public:
         const bool is_showroom  = (doc.mode == "showroom");
         const bool is_ach_stats = (doc.mode == "achievements_stats");
         const bool is_benchmark = (doc.mode == "benchmark");
-        bool has_sub_rows = false;
+        bool has_sub_rows = doc.search_bar.show;
         for (const auto& r : doc.rows) {
             if (!r.sub.empty()) { has_sub_rows = true; break; }
         }
@@ -374,6 +403,11 @@ public:
                            DWRITE_FONT_WEIGHT_BOLD, col_f(249, 249, 249, ea),
                            L.sw * 0.62f, DWRITE_TEXT_ALIGNMENT_LEADING);
 
+            // 2B. Optional Top-Right Native GTA-Style Real-Time VRAM Budget Bar (Settings > Graphics)
+            if (doc.vram_bar.show) {
+                draw_vram_bar(L, doc.vram_bar, ea);
+            }
+
             // 3. Top-Right Native Shadowed BuckMe / Cash Balance
             if (doc.has_balance) {
                 draw_balance(L, doc.buckme_str, doc.cash_str, doc.pay_buckme, ea);
@@ -382,6 +416,11 @@ public:
             // 4. Slanted Parallelogram Tab Bar (`[L1/LB/Q]` .. tabs .. `[R1/RB/E]`)
             if (!doc.tabs.empty()) {
                 draw_tabs(L, doc.tabs, doc.tab_idx, doc.tab_hover, doc.input_mode, ea);
+            }
+
+            // 4B. Optional Native Search Bar directly under Tabs (Dedicated Mods Browser)
+            if (doc.search_bar.show) {
+                draw_search_bar(L, doc.search_bar, ea);
             }
 
             // 5. Optional Top Section Heading or Micro-Banner above list
@@ -402,7 +441,7 @@ public:
             if (is_showroom) {
                 draw_showroom_card(L, doc.detail, ea);
             } else {
-                draw_editorial_detail(L, doc.detail, ea);
+                draw_editorial_detail(L, doc.detail, doc.load_impact, ea);
             }
 
             // 8. Toast notification near bottom-left
@@ -654,6 +693,104 @@ public:
             draw_text_body(utf8_to_w(body), tx, 67.0f, 14.5f, DWRITE_FONT_WEIGHT_REGULAR,
                            col_f(216, 216, 226, 0.90f), tw, DWRITE_TEXT_ALIGNMENT_LEADING);
         }
+
+        HRESULT hr = rt_->EndDraw();
+        if (FAILED(hr)) {
+            if (hr == D2DERR_RECREATE_TARGET) clear_target();
+            return false;
+        }
+        return copy_unpremultiplied_rgba(out_w, out_h, out_rgba);
+    }
+
+    // Renders Rockstar's authentic GTA VI Left-Side First-Time Discovery Editorial Card (480x272 RGBA8)
+    // Used live on the DX12 HUD (`vicefix:discovery_card`) AND headlessly in `vicefix_headless_lab.exe`!
+    bool render_discovery_card(const std::string& kicker, const std::string& title, const std::string& body,
+                               const std::string& footer, const std::string& input_mode, float progress_rem,
+                               uint32_t& out_w, uint32_t& out_h, std::vector<uint8_t>& out_rgba) {
+        out_w = 480u;
+        out_h = 272u;
+        if (!ensure_init()) return false;
+        if (!ensure_target(out_w, out_h)) return false;
+
+        const float W = static_cast<float>(out_w);
+        const float H = static_cast<float>(out_h);
+        const float pad_x = 24.0f;
+
+        rt_->BeginDraw();
+        rt_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        rt_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+        rt_->Clear(D2D1::ColorF(0, 0, 0, 0));
+
+        // Translucent dark obsidian card (`HUD_BACKGROUND_DARK`) with crisp hairline border
+        D2D1_ROUNDED_RECT bg_rr = D2D1::RoundedRect(D2D1::RectF(1.0f, 1.0f, W - 1.0f, H - 1.0f), 4.0f, 4.0f);
+        brush_->SetColor(col_f(17, 16, 26, 0.93f));
+        rt_->FillRoundedRectangle(bg_rr, brush_);
+        brush_->SetColor(col_f(255, 255, 255, 0.14f));
+        rt_->DrawRoundedRectangle(bg_rr, brush_, 1.0f);
+
+        // Top subtle plum title gradient band
+        D2D1_GRADIENT_STOP stops[2] = {
+            {0.0f, col_f(72, 34, 82, 0.62f)},
+            {1.0f, col_f(32, 20, 44, 0.12f)},
+        };
+        ID2D1GradientStopCollection* gsc = nullptr;
+        if (SUCCEEDED(rt_->CreateGradientStopCollection(stops, 2, &gsc)) && gsc) {
+            ID2D1LinearGradientBrush* lg = nullptr;
+            if (SUCCEEDED(rt_->CreateLinearGradientBrush(
+                    D2D1::LinearGradientBrushProperties(D2D1::Point2F(5.0f, 0.0f), D2D1::Point2F(W, 0.0f)),
+                    gsc, &lg)) && lg) {
+                rt_->FillRectangle(D2D1::RectF(5.0f, 2.0f, W - 2.0f, 78.0f), lg);
+                lg->Release();
+            }
+            gsc->Release();
+        }
+
+        // Signature 4.5px Vice Rose left vertical accent stripe
+        brush_->SetColor(col_f(253, 138, 180, 0.98f));
+        rt_->FillRectangle(D2D1::RectF(1.0f, 1.0f, 5.5f, H - 1.0f), brush_);
+        // Subtle divider below title
+        brush_->SetColor(col_f(253, 138, 180, 0.42f));
+        rt_->FillRectangle(D2D1::RectF(pad_x, 78.0f, W - pad_x, 79.5f), brush_);
+
+        // Kicker & condensed bold Title
+        draw_text_cond(to_upper_w(kicker.empty() ? "FIRST DISCOVERY" : kicker), pad_x, 14.0f, 13.5f,
+                       DWRITE_FONT_WEIGHT_BOLD, col_f(253, 138, 180, 0.98f), W - pad_x * 2.0f,
+                       DWRITE_TEXT_ALIGNMENT_LEADING);
+        draw_text_cond(to_upper_w(title), pad_x, 34.0f, 25.0f,
+                       DWRITE_FONT_WEIGHT_BOLD, col_f(249, 249, 250, 1.0f), W - pad_x * 2.0f,
+                       DWRITE_TEXT_ALIGNMENT_LEADING);
+
+        // Wrapped body prose
+        IDWriteTextFormat* bfmt = nullptr;
+        if (SUCCEEDED(dwrite_->CreateTextFormat(body_family_.c_str(), nullptr, DWRITE_FONT_WEIGHT_REGULAR,
+                DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 15.8f, L"en-us", &bfmt)) && bfmt) {
+            bfmt->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+            bfmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+            std::wstring wb = utf8_to_w(body);
+            brush_->SetColor(col_f(232, 233, 240, 0.96f));
+            rt_->DrawText(wb.c_str(), static_cast<UINT32>(wb.size()), bfmt,
+                          D2D1::RectF(pad_x, 90.0f, W - pad_x, 198.0f), brush_);
+            bfmt->Release();
+        }
+
+        // Optional highlighted footer line
+        if (!footer.empty()) {
+            draw_text_cond(to_upper_w(footer), pad_x, 200.0f, 14.5f, DWRITE_FONT_WEIGHT_BOLD,
+                           col_f(253, 138, 180, 0.95f), W - pad_x * 2.0f, DWRITE_TEXT_ALIGNMENT_LEADING);
+        }
+
+        // Unified KBM / Xbox / DualSense dismiss prompt along bottom-right
+        std::wstring dismiss_lbl = (input_mode == "ps") ? L"CONTINUE   [X] / [O]"
+            : ((input_mode == "xbox") ? L"CONTINUE   [A] / [B]" : L"CONTINUE   [ENTER] / [ESC]");
+        draw_text_cond(dismiss_lbl, W - pad_x, H - 36.0f, 13.5f, DWRITE_FONT_WEIGHT_BOLD,
+                       col_f(212, 214, 226, 0.90f), W - pad_x * 2.0f, DWRITE_TEXT_ALIGNMENT_TRAILING);
+
+        // Smooth bottom progress bar
+        float rem = std::clamp(progress_rem, 0.0f, 1.0f);
+        brush_->SetColor(col_f(255, 255, 255, 0.10f));
+        rt_->FillRectangle(D2D1::RectF(5.5f, H - 5.0f, W - 1.0f, H - 1.0f), brush_);
+        brush_->SetColor(col_f(253, 138, 180, 0.94f));
+        rt_->FillRectangle(D2D1::RectF(5.5f, H - 5.0f, 5.5f + (W - 6.5f) * rem, H - 1.0f), brush_);
 
         HRESULT hr = rt_->EndDraw();
         if (FAILED(hr)) {
@@ -1453,13 +1590,114 @@ private:
     }
 
     // Open Right Editorial Detail Column (NO outer box! Matches `media_1798396213532_14f39e8c.jpg`)
-    void draw_editorial_detail(const UiLayout& L, const UiDetail& det, float ea) {
+    void draw_vram_bar(const UiLayout& L, const UiVramBar& vb, float ea) {
+        const float u = L.u;
+        const float bw = std::min(520.0f * u, L.detail_w);
+        const float bx = L.hints_right - bw;
+        const float by = 18.0f * u;
+        const float ratio = (vb.budget_mb > 1.0f) ? (vb.used_mb / vb.budget_mb) : 0.0f;
+        const bool over = (ratio > 1.0f);
+        const bool warn = (ratio > 0.84f && !over);
+        uint32_t bar_col = over ? 0xFF6B78u : (warn ? 0xF5C758u : 0x4CDA98u);
+        uint32_t txt_col = over ? 0xFF9AA4u : (warn ? 0xFFE184u : 0x7CF0BAu);
+
+        // Subtle dark glass capsule so top-right telemetry pops with crisp contrast on any backdrop
+        const float pad = 12.0f * u;
+        brush_->SetColor(col_f(14, 12, 24, 0.56f * ea));
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(
+            D2D1::RectF(bx - pad, by - 6.0f * u, bx + bw + pad, by + 56.0f * u), 5.0f * u, 5.0f * u), brush_);
+        brush_->SetColor(col_f(255, 255, 255, 0.10f * ea));
+        rt_->DrawRoundedRectangle(D2D1::RoundedRect(
+            D2D1::RectF(bx - pad, by - 6.0f * u, bx + bw + pad, by + 56.0f * u), 5.0f * u, 5.0f * u), brush_, 1.0f);
+
+        char top_r[96];
+        std::snprintf(top_r, sizeof(top_r), "%.0f / %.0f MB", vb.used_mb, vb.budget_mb);
+        draw_text_cond(L"VIDEO MEMORY", bx, by, 14.5f * u, DWRITE_FONT_WEIGHT_BOLD,
+                       col_f(240, 240, 248, 0.96f * ea), bw * 0.50f, DWRITE_TEXT_ALIGNMENT_LEADING);
+        draw_text_cond(utf8_to_w(top_r), bx + bw, by, 15.0f * u, DWRITE_FONT_WEIGHT_BOLD,
+                       col_hex(txt_col, ea), bw * 0.55f, DWRITE_TEXT_ALIGNMENT_TRAILING);
+
+        const float ty = by + 21.0f * u;
+        const float th = 9.0f * u;
+        brush_->SetColor(col_f(20, 18, 30, 0.88f * ea));
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx, ty, bx + bw, ty + th), 2.5f, 2.5f), brush_);
+        brush_->SetColor(col_f(255, 255, 255, 0.18f * ea));
+        rt_->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx, ty, bx + bw, ty + th), 2.5f, 2.5f), brush_, 1.0f);
+        float fw = bw * std::clamp(ratio, 0.0f, 1.0f);
+        if (fw > 1.5f) {
+            brush_->SetColor(col_hex(bar_col, 0.98f * ea));
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx + 1.0f, ty + 1.0f, bx + fw - 1.0f, ty + th - 1.0f), 2.0f, 2.0f), brush_);
+        }
+        if (!vb.gpu_label.empty() || !vb.status_note.empty()) {
+            std::string sub = vb.gpu_label;
+            if (!vb.status_note.empty()) sub += (sub.empty() ? "" : "  ·  ") + vb.status_note;
+            draw_text_body(utf8_to_w(sub), bx, ty + 14.0f * u, 13.5f * u, DWRITE_FONT_WEIGHT_REGULAR,
+                           col_f(220, 218, 232, 0.90f * ea), bw, DWRITE_TEXT_ALIGNMENT_LEADING);
+        }
+    }
+
+    void draw_search_bar(const UiLayout& L, const UiSearchBar& sb, float ea) {
+        const float u = L.u;
+        const float bx = L.list_x;
+        const float by = L.tab_y + L.tab_h + 14.0f * u;
+        const float bw = L.list_w;
+        const float bh = 36.0f * u;
+        brush_->SetColor(sb.typing ? col_f(249, 249, 249, 0.96f * ea) : col_f(24, 22, 34, 0.84f * ea));
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx, by, bx + bw, by + bh), 3.0f, 3.0f), brush_);
+        brush_->SetColor(sb.typing ? col_f(253, 138, 180, ea) : col_f(255, 255, 255, 0.24f * ea));
+        rt_->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx, by, bx + bw, by + bh), 3.0f, 3.0f), brush_, sb.typing ? 1.8f : 1.0f);
+        std::string txt = sb.query.empty() ? (sb.typing ? "|" : sb.placeholder) : (sb.query + (sb.typing ? "|" : ""));
+        D2D1_COLOR_F fg = sb.typing ? col_f(26, 24, 36, ea) : (sb.query.empty() ? col_f(184, 182, 198, 0.86f * ea) : col_f(249, 249, 249, ea));
+        draw_text_body(utf8_to_w("SEARCH:  " + txt), bx + 14.0f * u, by + 7.5f * u, 16.5f * u,
+                       sb.typing ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_REGULAR,
+                       fg, bw - 180.0f * u, DWRITE_TEXT_ALIGNMENT_LEADING);
+        if (!sb.filter_badge.empty()) {
+            draw_text_cond(to_upper_w(sb.filter_badge), bx + bw - 14.0f * u, by + 9.0f * u, 14.5f * u,
+                           DWRITE_FONT_WEIGHT_BOLD, sb.typing ? col_f(68, 62, 82, ea) : col_f(253, 138, 180, 0.95f * ea),
+                           160.0f * u, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        }
+    }
+
+    void draw_load_impact_strip(float x, float y, float w, const UiLoadImpact& imp, float u, float ea) {
+        static constexpr const char* kTierNames[5] = {"MINIMAL", "LOW", "MEDIUM", "HIGH", "VERY HIGH"};
+        static constexpr uint32_t kTierCols[5] = {0x9EA2B4u, 0x4CDA98u, 0x67D8EFu, 0xF5C758u, 0xEC4E58u};
+        struct Item { const char* name; int lvl; };
+        Item items[3] = {{"CPU LOAD", imp.cpu}, {"GPU LOAD", imp.gpu}, {"VRAM LOAD", imp.vram}};
+        const float gap = 12.0f * u;
+        const float cw = (w - gap * 2.0f) / 3.0f;
+        const float ch = 56.0f * u;
+        for (int i = 0; i < 3; ++i) {
+            int lv = std::clamp(items[i].lvl, 0, 4);
+            float cx = x + i * (cw + gap);
+            brush_->SetColor(col_f(22, 20, 32, 0.80f * ea));
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx, y, cx + cw, y + ch), 3.0f, 3.0f), brush_);
+            brush_->SetColor(col_f(255, 255, 255, 0.10f * ea));
+            rt_->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx, y, cx + cw, y + ch), 3.0f, 3.0f), brush_, 1.0f);
+            draw_text_cond(utf8_to_w(items[i].name), cx + 10.0f * u, y + 7.0f * u, 12.5f * u, DWRITE_FONT_WEIGHT_BOLD,
+                           col_f(192, 190, 204, 0.88f * ea), cw - 20.0f * u, DWRITE_TEXT_ALIGNMENT_LEADING);
+            draw_text_cond(utf8_to_w(kTierNames[lv]), cx + cw - 10.0f * u, y + 7.0f * u, 12.5f * u, DWRITE_FONT_WEIGHT_BOLD,
+                           col_hex(kTierCols[lv], ea), cw * 0.56f, DWRITE_TEXT_ALIGNMENT_TRAILING);
+            // 4 crisp segmented load pips
+            const float pip_y = y + 33.0f * u;
+            const float pip_h = 8.0f * u;
+            const float pip_gap = 4.0f * u;
+            const float pip_w = (cw - 20.0f * u - pip_gap * 3.0f) * 0.25f;
+            for (int p = 0; p < 4; ++p) {
+                float px = cx + 10.0f * u + p * (pip_w + pip_gap);
+                bool lit = (p < lv);
+                brush_->SetColor(lit ? col_hex(kTierCols[lv], 0.96f * ea) : col_f(255, 255, 255, 0.14f * ea));
+                rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(px, pip_y, px + pip_w, pip_y + pip_h), 1.5f, 1.5f), brush_);
+            }
+        }
+    }
+
+    void draw_editorial_detail(const UiLayout& L, const UiDetail& det, const UiLoadImpact& imp, float ea) {
         if (det.title.empty() || L.detail_w < 240.0f * L.u) return;
         const float u = L.u;
         const float x = L.detail_x;
         const float w = L.detail_w;
         float dy = L.list_y + 38.0f * u;
-        if (!det.box_image.empty()) dy = L.list_y + 18.0f * u;
+        if (!det.box_image.empty() || imp.show) dy = L.list_y + 18.0f * u;
 
         draw_text_cond(to_upper_w(det.title), x, dy, 25.5f * u, DWRITE_FONT_WEIGHT_BOLD,
                        col_f(249, 249, 249, ea), w, DWRITE_TEXT_ALIGNMENT_LEADING);
@@ -1485,7 +1723,11 @@ private:
 
         float cur_y = rule_y + 22.0f * u;
         if (!det.body.empty()) {
-            cur_y += draw_wrapped_rich(det.body, x, cur_y, w, 19.5f * u, 28.0f * u, col_f(249, 249, 249, 0.95f * ea)) + 22.0f * u;
+            cur_y += draw_wrapped_rich(det.body, x, cur_y, w, 19.5f * u, 28.0f * u, col_f(249, 249, 249, 0.95f * ea)) + 20.0f * u;
+        }
+        if (imp.show) {
+            draw_load_impact_strip(x, cur_y, w, imp, u, ea);
+            cur_y += 72.0f * u;
         }
         if (!det.extra_label.empty() && !det.extra_text.empty()) {
             draw_text_cond(to_upper_w(det.extra_label), x, cur_y, 15.5f * u, DWRITE_FONT_WEIGHT_BOLD,
@@ -1632,78 +1874,233 @@ private:
     }
 
     static uint32_t grade_color_hex(int grade, bool unlocked) {
-        if (!unlocked) return 0x8B8A9Au;
+        if (!unlocked) return 0x767584u; // Subdued Rockstar gunmetal for locked trophies
         switch (grade) {
-        case 4: return 0xC8DCFFu; // Platinum icy-blue diamond
-        case 3: return 0xF5C758u; // Gold
-        case 2: return 0xCFD8E4u; // Silver
-        case 1: return 0xD89162u; // Bronze
-        case 5: return 0xFD8AB4u; // ViceFix rose-pink
-        default: return 0xFD8AB4u;
+        case 4: return 0xDCE6F2u; // Brushed Platinum silver-ice
+        case 3: return 0xDFC178u; // Brushed Champagne Gold (understated, never neon yellow)
+        case 2: return 0xC6CEDAu; // Brushed Titanium Silver
+        case 1: return 0xC8916Du; // Brushed Antique Bronze
+        case 5: return 0xF284B0u; // ViceFix Satin Rose
+        default: return 0xE6E6EEu;
         }
     }
 
-    // Renders a crisp vector trophy cup (Bronze/Silver/Gold/ViceFix) or Platinum star emblem
+    // Rockstar-Grade Native GTA VI Geometric Metallic Badge Emblem (List 4 Item 14)
+    // Minimal brushed-metallic Art Deco medallions indistinguishable from native GTA VI / Social Club badges:
+    //   * Sleek chamfered dark obsidian crest plate + fine 1.1px metallic gradient rim
+    //   * Crisp geometric monochrome-metallic inner insignia (NO cartoon cups or boxy handles!)
+    //   * Locked achievements show a clean minimalist hairline padlock inside a subdued gunmetal bezel
     void draw_trophy_emblem(float cx, float cy, float r, int grade, bool unlocked, float ea) {
-        D2D1_COLOR_F col = col_hex(grade_color_hex(grade, unlocked), unlocked ? ea : (0.55f * ea));
-        brush_->SetColor(col);
-        float sw = std::max(1.5f, r * 0.13f);
-        if (grade == 4) {
-            // Platinum 4-point star + outer diamond crest
-            ID2D1PathGeometry* geo = nullptr;
-            if (SUCCEEDED(d2d_->CreatePathGeometry(&geo)) && geo) {
-                ID2D1GeometrySink* s = nullptr;
-                if (SUCCEEDED(geo->Open(&s)) && s) {
-                    float o = r * 0.92f, in = r * 0.34f;
-                    s->BeginFigure(D2D1::Point2F(cx, cy - o), D2D1_FIGURE_BEGIN_FILLED);
-                    s->AddLine(D2D1::Point2F(cx + in, cy - in));
-                    s->AddLine(D2D1::Point2F(cx + o, cy));
-                    s->AddLine(D2D1::Point2F(cx + in, cy + in));
-                    s->AddLine(D2D1::Point2F(cx, cy + o));
-                    s->AddLine(D2D1::Point2F(cx - in, cy + in));
-                    s->AddLine(D2D1::Point2F(cx - o, cy));
-                    s->AddLine(D2D1::Point2F(cx - in, cy - in));
-                    s->EndFigure(D2D1_FIGURE_END_CLOSED);
-                    s->Close();
-                    s->Release();
-                }
-                if (unlocked) rt_->FillGeometry(geo, brush_);
-                else rt_->DrawGeometry(geo, brush_, sw);
-                geo->Release();
-            }
-            rt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), r * 0.96f, r * 0.96f), brush_, sw * 0.7f);
-            return;
-        }
-        // Championship trophy cup silhouette
-        ID2D1PathGeometry* cup = nullptr;
-        if (SUCCEEDED(d2d_->CreatePathGeometry(&cup)) && cup) {
+        const uint32_t hex = grade_color_hex(grade, unlocked);
+        const float sw = std::max(1.1f, r * 0.085f);
+        const float plate_r = r * 0.96f;
+
+        // 1. Subtle brushed obsidian-to-slate hexagonal/octagonal crest plate
+        ID2D1PathGeometry* hex_g = nullptr;
+        if (SUCCEEDED(d2d_->CreatePathGeometry(&hex_g)) && hex_g) {
             ID2D1GeometrySink* s = nullptr;
-            if (SUCCEEDED(cup->Open(&s)) && s) {
-                s->BeginFigure(D2D1::Point2F(cx - r * 0.54f, cy - r * 0.68f), D2D1_FIGURE_BEGIN_FILLED);
-                s->AddLine(D2D1::Point2F(cx + r * 0.54f, cy - r * 0.68f));
-                s->AddLine(D2D1::Point2F(cx + r * 0.44f, cy + r * 0.02f));
-                s->AddLine(D2D1::Point2F(cx + r * 0.20f, cy + r * 0.30f));
-                s->AddLine(D2D1::Point2F(cx - r * 0.20f, cy + r * 0.30f));
-                s->AddLine(D2D1::Point2F(cx - r * 0.44f, cy + r * 0.02f));
+            if (SUCCEEDED(hex_g->Open(&s)) && s) {
+                const int sides = (grade == 4 || grade == 5) ? 8 : 6;
+                const float rot = (sides == 6) ? -1.5707963f : -1.1780972f;
+                for (int i = 0; i < sides; ++i) {
+                    float ang = rot + static_cast<float>(i) * (6.2831853f / static_cast<float>(sides));
+                    D2D1_POINT_2F pt = D2D1::Point2F(cx + plate_r * std::cos(ang), cy + plate_r * std::sin(ang));
+                    if (i == 0) s->BeginFigure(pt, D2D1_FIGURE_BEGIN_FILLED);
+                    else s->AddLine(pt);
+                }
                 s->EndFigure(D2D1_FIGURE_END_CLOSED);
                 s->Close();
                 s->Release();
             }
-            if (unlocked) rt_->FillGeometry(cup, brush_);
-            else rt_->DrawGeometry(cup, brush_, sw);
-            cup->Release();
+            // Subtle vertical dark metallic plate fill
+            D2D1_GRADIENT_STOP pstops[2] = {
+                {0.0f, unlocked ? col_f(42, 40, 56, 0.96f * ea) : col_f(28, 28, 38, 0.84f * ea)},
+                {1.0f, unlocked ? col_f(20, 20, 30, 0.98f * ea) : col_f(18, 18, 26, 0.88f * ea)},
+            };
+            ID2D1GradientStopCollection* psc = nullptr;
+            if (SUCCEEDED(rt_->CreateGradientStopCollection(pstops, 2, &psc)) && psc) {
+                ID2D1LinearGradientBrush* plg = nullptr;
+                if (SUCCEEDED(rt_->CreateLinearGradientBrush(
+                        D2D1::LinearGradientBrushProperties(D2D1::Point2F(cx, cy - plate_r), D2D1::Point2F(cx, cy + plate_r)),
+                        psc, &plg)) && plg) {
+                    rt_->FillGeometry(hex_g, plg);
+                    plg->Release();
+                }
+                psc->Release();
+            }
+            brush_->SetColor(col_hex(hex, unlocked ? (0.86f * ea) : (0.36f * ea)));
+            rt_->DrawGeometry(hex_g, brush_, sw);
+            hex_g->Release();
         }
-        // Left & right handles
-        rt_->DrawLine(D2D1::Point2F(cx - r * 0.52f, cy - r * 0.48f), D2D1::Point2F(cx - r * 0.80f, cy - r * 0.48f), brush_, sw);
-        rt_->DrawLine(D2D1::Point2F(cx - r * 0.80f, cy - r * 0.48f), D2D1::Point2F(cx - r * 0.80f, cy - r * 0.06f), brush_, sw);
-        rt_->DrawLine(D2D1::Point2F(cx - r * 0.80f, cy - r * 0.06f), D2D1::Point2F(cx - r * 0.44f, cy + r * 0.06f), brush_, sw);
-        rt_->DrawLine(D2D1::Point2F(cx + r * 0.52f, cy - r * 0.48f), D2D1::Point2F(cx + r * 0.80f, cy - r * 0.48f), brush_, sw);
-        rt_->DrawLine(D2D1::Point2F(cx + r * 0.80f, cy - r * 0.48f), D2D1::Point2F(cx + r * 0.80f, cy - r * 0.06f), brush_, sw);
-        rt_->DrawLine(D2D1::Point2F(cx + r * 0.80f, cy - r * 0.06f), D2D1::Point2F(cx + r * 0.44f, cy + r * 0.06f), brush_, sw);
-        // Stem + pedestal base
-        rt_->DrawLine(D2D1::Point2F(cx, cy + r * 0.30f), D2D1::Point2F(cx, cy + r * 0.66f), brush_, sw * 1.1f);
-        rt_->FillRoundedRectangle(D2D1::RoundedRect(
-            D2D1::RectF(cx - r * 0.48f, cy + r * 0.60f, cx + r * 0.48f, cy + r * 0.84f), r * 0.08f, r * 0.08f), brush_);
+
+        // 2. Locked state: crisp minimal Rockstar hairline padlock
+        if (!unlocked) {
+            brush_->SetColor(col_f(152, 152, 168, 0.72f * ea));
+            float bw = r * 0.56f, bh = r * 0.44f;
+            rt_->DrawRoundedRectangle(D2D1::RoundedRect(
+                D2D1::RectF(cx - bw * 0.5f, cy - r * 0.04f, cx + bw * 0.5f, cy - r * 0.04f + bh),
+                r * 0.07f, r * 0.07f), brush_, sw);
+            // Shackle arch
+            ID2D1PathGeometry* arch = nullptr;
+            if (SUCCEEDED(d2d_->CreatePathGeometry(&arch)) && arch) {
+                ID2D1GeometrySink* s = nullptr;
+                if (SUCCEEDED(arch->Open(&s)) && s) {
+                    float sr = r * 0.19f;
+                    s->BeginFigure(D2D1::Point2F(cx - sr, cy - r * 0.04f), D2D1_FIGURE_BEGIN_HOLLOW);
+                    s->AddLine(D2D1::Point2F(cx - sr, cy - r * 0.24f));
+                    s->AddArc(D2D1::ArcSegment(D2D1::Point2F(cx + sr, cy - r * 0.24f),
+                                               D2D1::SizeF(sr, sr), 0.0f, D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_SMALL));
+                    s->AddLine(D2D1::Point2F(cx + sr, cy - r * 0.04f));
+                    s->EndFigure(D2D1_FIGURE_END_OPEN);
+                    s->Close();
+                    s->Release();
+                }
+                rt_->DrawGeometry(arch, brush_, sw);
+                arch->Release();
+            }
+            return;
+        }
+
+        // 3. Unlocked state: brushed metallic gradient inner Art Deco insignia per tier
+        D2D1_GRADIENT_STOP mstops[2] = {
+            {0.0f, col_f(255, 255, 255, 0.98f * ea)},
+            {1.0f, col_hex(hex, 0.96f * ea)},
+        };
+        ID2D1GradientStopCollection* msc = nullptr;
+        ID2D1LinearGradientBrush* mlg = nullptr;
+        if (SUCCEEDED(rt_->CreateGradientStopCollection(mstops, 2, &msc)) && msc) {
+            rt_->CreateLinearGradientBrush(
+                D2D1::LinearGradientBrushProperties(D2D1::Point2F(cx - r * 0.5f, cy - r * 0.6f), D2D1::Point2F(cx + r * 0.5f, cy + r * 0.6f)),
+                msc, &mlg);
+            msc->Release();
+        }
+        ID2D1Brush* fill_br = mlg ? static_cast<ID2D1Brush*>(mlg) : static_cast<ID2D1Brush*>(brush_);
+        brush_->SetColor(col_hex(hex, ea));
+
+        if (grade == 4) {
+            // Platinum: sharp 8-point faceted compass star + inner precision diamond
+            ID2D1PathGeometry* star = nullptr;
+            if (SUCCEEDED(d2d_->CreatePathGeometry(&star)) && star) {
+                ID2D1GeometrySink* s = nullptr;
+                if (SUCCEEDED(star->Open(&s)) && s) {
+                    const float ro = r * 0.62f, rm = r * 0.40f, ri = r * 0.18f;
+                    for (int i = 0; i < 16; ++i) {
+                        float ang = -1.5707963f + static_cast<float>(i) * (6.2831853f / 16.0f);
+                        float rad = (i % 4 == 0) ? ro : ((i % 2 == 0) ? rm : ri);
+                        D2D1_POINT_2F pt = D2D1::Point2F(cx + rad * std::cos(ang), cy + rad * std::sin(ang));
+                        if (i == 0) s->BeginFigure(pt, D2D1_FIGURE_BEGIN_FILLED);
+                        else s->AddLine(pt);
+                    }
+                    s->EndFigure(D2D1_FIGURE_END_CLOSED);
+                    s->Close();
+                    s->Release();
+                }
+                rt_->FillGeometry(star, fill_br);
+                star->Release();
+            }
+        } else if (grade == 3) {
+            // Gold: clean Rockstar 5-point star + thin geometric laurel arc underneath
+            ID2D1PathGeometry* star = nullptr;
+            if (SUCCEEDED(d2d_->CreatePathGeometry(&star)) && star) {
+                ID2D1GeometrySink* s = nullptr;
+                if (SUCCEEDED(star->Open(&s)) && s) {
+                    const float ro = r * 0.50f, ri = r * 0.21f;
+                    for (int i = 0; i < 10; ++i) {
+                        float ang = -1.5707963f + static_cast<float>(i) * (6.2831853f / 10.0f);
+                        float rad = (i % 2 == 0) ? ro : ri;
+                        D2D1_POINT_2F pt = D2D1::Point2F(cx + rad * std::cos(ang), (cy - r * 0.06f) + rad * std::sin(ang));
+                        if (i == 0) s->BeginFigure(pt, D2D1_FIGURE_BEGIN_FILLED);
+                        else s->AddLine(pt);
+                    }
+                    s->EndFigure(D2D1_FIGURE_END_CLOSED);
+                    s->Close();
+                    s->Release();
+                }
+                rt_->FillGeometry(star, fill_br);
+                star->Release();
+            }
+            // Crisp Art Deco base chevron
+            rt_->DrawLine(D2D1::Point2F(cx - r * 0.40f, cy + r * 0.34f), D2D1::Point2F(cx, cy + r * 0.52f), fill_br, sw * 1.15f);
+            rt_->DrawLine(D2D1::Point2F(cx, cy + r * 0.52f), D2D1::Point2F(cx + r * 0.40f, cy + r * 0.34f), fill_br, sw * 1.15f);
+        } else if (grade == 2) {
+            // Silver: sleek heraldic shield chevron + inner facet
+            ID2D1PathGeometry* sh = nullptr;
+            if (SUCCEEDED(d2d_->CreatePathGeometry(&sh)) && sh) {
+                ID2D1GeometrySink* s = nullptr;
+                if (SUCCEEDED(sh->Open(&s)) && s) {
+                    s->BeginFigure(D2D1::Point2F(cx, cy - r * 0.52f), D2D1_FIGURE_BEGIN_FILLED);
+                    s->AddLine(D2D1::Point2F(cx + r * 0.44f, cy - r * 0.30f));
+                    s->AddLine(D2D1::Point2F(cx + r * 0.34f, cy + r * 0.24f));
+                    s->AddLine(D2D1::Point2F(cx, cy + r * 0.54f));
+                    s->AddLine(D2D1::Point2F(cx - r * 0.34f, cy + r * 0.24f));
+                    s->AddLine(D2D1::Point2F(cx - r * 0.44f, cy - r * 0.30f));
+                    s->EndFigure(D2D1_FIGURE_END_CLOSED);
+                    s->Close();
+                    s->Release();
+                }
+                rt_->DrawGeometry(sh, fill_br, sw * 1.15f);
+                sh->Release();
+            }
+            rt_->DrawLine(D2D1::Point2F(cx - r * 0.20f, cy + r * 0.02f), D2D1::Point2F(cx, cy - r * 0.20f), fill_br, sw * 1.15f);
+            rt_->DrawLine(D2D1::Point2F(cx, cy - r * 0.20f), D2D1::Point2F(cx + r * 0.20f, cy + r * 0.02f), fill_br, sw * 1.15f);
+            rt_->DrawLine(D2D1::Point2F(cx - r * 0.16f, cy + r * 0.22f), D2D1::Point2F(cx, cy + r * 0.04f), fill_br, sw * 1.1f);
+            rt_->DrawLine(D2D1::Point2F(cx, cy + r * 0.04f), D2D1::Point2F(cx + r * 0.16f, cy + r * 0.22f), fill_br, sw * 1.1f);
+        } else if (grade == 5) {
+            // ViceFix: clean Art Deco faceted diamond emblem
+            ID2D1PathGeometry* dm = nullptr;
+            if (SUCCEEDED(d2d_->CreatePathGeometry(&dm)) && dm) {
+                ID2D1GeometrySink* s = nullptr;
+                if (SUCCEEDED(dm->Open(&s)) && s) {
+                    s->BeginFigure(D2D1::Point2F(cx, cy - r * 0.54f), D2D1_FIGURE_BEGIN_FILLED);
+                    s->AddLine(D2D1::Point2F(cx + r * 0.46f, cy));
+                    s->AddLine(D2D1::Point2F(cx, cy + r * 0.54f));
+                    s->AddLine(D2D1::Point2F(cx - r * 0.46f, cy));
+                    s->EndFigure(D2D1_FIGURE_END_CLOSED);
+                    s->Close();
+                    s->Release();
+                }
+                rt_->DrawGeometry(dm, fill_br, sw * 1.15f);
+                dm->Release();
+            }
+            ID2D1PathGeometry* inner = nullptr;
+            if (SUCCEEDED(d2d_->CreatePathGeometry(&inner)) && inner) {
+                ID2D1GeometrySink* s = nullptr;
+                if (SUCCEEDED(inner->Open(&s)) && s) {
+                    s->BeginFigure(D2D1::Point2F(cx, cy - r * 0.24f), D2D1_FIGURE_BEGIN_FILLED);
+                    s->AddLine(D2D1::Point2F(cx + r * 0.20f, cy));
+                    s->AddLine(D2D1::Point2F(cx, cy + r * 0.24f));
+                    s->AddLine(D2D1::Point2F(cx - r * 0.20f, cy));
+                    s->EndFigure(D2D1_FIGURE_END_CLOSED);
+                    s->Close();
+                    s->Release();
+                }
+                rt_->FillGeometry(inner, fill_br);
+                inner->Release();
+            }
+        } else {
+            // Bronze: minimalist concentric precision emblem with clean inner 4-point star
+            rt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), r * 0.50f, r * 0.50f), fill_br, sw);
+            ID2D1PathGeometry* st4 = nullptr;
+            if (SUCCEEDED(d2d_->CreatePathGeometry(&st4)) && st4) {
+                ID2D1GeometrySink* s = nullptr;
+                if (SUCCEEDED(st4->Open(&s)) && s) {
+                    const float ro = r * 0.34f, ri = r * 0.12f;
+                    for (int i = 0; i < 8; ++i) {
+                        float ang = -1.5707963f + static_cast<float>(i) * (6.2831853f / 8.0f);
+                        float rad = (i % 2 == 0) ? ro : ri;
+                        D2D1_POINT_2F pt = D2D1::Point2F(cx + rad * std::cos(ang), cy + rad * std::sin(ang));
+                        if (i == 0) s->BeginFigure(pt, D2D1_FIGURE_BEGIN_FILLED);
+                        else s->AddLine(pt);
+                    }
+                    s->EndFigure(D2D1_FIGURE_END_CLOSED);
+                    s->Close();
+                    s->Release();
+                }
+                rt_->FillGeometry(st4, fill_br);
+                st4->Release();
+            }
+        }
+        if (mlg) mlg->Release();
     }
 
     // Draws a fading Vice-pink horizontal hairline rule (`Look.map.rule` / `Look.page.rule`)
@@ -2250,12 +2647,16 @@ private:
             float ha = h.disabled ? (0.45f * ea) : ea;
             D2D1_COLOR_F fg = h.disabled ? col_f(103, 103, 103, ea) : col_f(249, 249, 249, ea);
 
+            float icon_cx = hx - btn_d * 0.5f;
+            float icon_w = btn_d;
             if (is_xb) {
                 std::string icon_key = (h.action == "back") ? "btn_b"
-                    : ((h.action == "alt" || h.action == "restore") ? "btn_x"
-                    : ((h.action == "extra") ? "btn_y" : "btn_a"));
+                    : ((h.action == "alt" || h.action == "restore" || h.action == "hold_bench") ? "btn_x"
+                    : ((h.action == "extra" || h.action == "search") ? "btn_y" : "btn_a"));
                 float drawn_w = btn_d, drawn_h = btn_d;
                 if (draw_native_xbox_icon(icon_key, hx - btn_d * 0.5f, mid_y, btn_d, ha, &drawn_w, &drawn_h, false)) {
+                    icon_cx = hx - drawn_w * 0.5f;
+                    icon_w = drawn_w;
                     hx -= drawn_w + word_gap;
                 } else {
                     const float r_out = btn_d * 0.5f;
@@ -2265,9 +2666,13 @@ private:
                     rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, mid_y), r_out, r_out), brush_);
                     brush_->SetColor(h.disabled ? col_f(103, 103, 103, ea) : col_f(249, 249, 249, ha));
                     rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, mid_y), r_out - ring, r_out - ring), brush_);
-                    std::wstring sym = (h.action == "back") ? L"B" : ((h.action == "alt" || h.action == "restore") ? L"X" : (h.action == "extra" ? L"Y" : L"A"));
+                    std::wstring sym = (h.action == "back") ? L"B"
+                        : ((h.action == "alt" || h.action == "restore" || h.action == "hold_bench") ? L"X"
+                        : ((h.action == "extra" || h.action == "search") ? L"Y" : L"A"));
                     float spx = 18.0f * k;
                     draw_text_cond(sym, cx, mid_y - spx * 0.60f, spx, DWRITE_FONT_WEIGHT_BOLD, col_f(28, 28, 33, ha), btn_d, DWRITE_TEXT_ALIGNMENT_CENTER);
+                    icon_cx = cx;
+                    icon_w = btn_d;
                     hx -= btn_d + word_gap;
                 }
             } else if (is_ps) {
@@ -2284,9 +2689,9 @@ private:
                 brush_->SetColor(col_f(28, 28, 33, ha));
                 if (h.action == "back") { // Circle
                     rt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, mid_y), r, r), brush_, sw_st);
-                } else if (h.action == "alt" || h.action == "restore") { // Square
+                } else if (h.action == "alt" || h.action == "restore" || h.action == "hold_bench") { // Square
                     rt_->DrawRectangle(D2D1::RectF(cx - r * 0.88f, mid_y - r * 0.88f, cx + r * 0.88f, mid_y + r * 0.88f), brush_, sw_st);
-                } else if (h.action == "extra") { // Triangle
+                } else if (h.action == "extra" || h.action == "search") { // Triangle
                     rt_->DrawLine(D2D1::Point2F(cx, mid_y - r), D2D1::Point2F(cx + r, mid_y + r * 0.85f), brush_, sw_st);
                     rt_->DrawLine(D2D1::Point2F(cx + r, mid_y + r * 0.85f), D2D1::Point2F(cx - r, mid_y + r * 0.85f), brush_, sw_st);
                     rt_->DrawLine(D2D1::Point2F(cx - r, mid_y + r * 0.85f), D2D1::Point2F(cx, mid_y - r), brush_, sw_st);
@@ -2294,13 +2699,47 @@ private:
                     rt_->DrawLine(D2D1::Point2F(cx - r * 0.85f, mid_y - r * 0.85f), D2D1::Point2F(cx + r * 0.85f, mid_y + r * 0.85f), brush_, sw_st);
                     rt_->DrawLine(D2D1::Point2F(cx + r * 0.85f, mid_y - r * 0.85f), D2D1::Point2F(cx - r * 0.85f, mid_y + r * 0.85f), brush_, sw_st);
                 }
+                icon_cx = cx;
+                icon_w = btn_d;
                 hx -= btn_d + word_gap;
             } else {
-                std::wstring sym = (h.action == "back") ? L"ESC" : (h.action == "alt" ? L"T" : (h.action == "extra" ? L"F" : (h.action == "restore" ? L"R" : L"ENTER")));
+                std::wstring sym = !h.key_override.empty() ? to_upper_w(h.key_override)
+                    : ((h.action == "back") ? L"ESC"
+                    : ((h.action == "alt") ? L"T"
+                    : ((h.action == "extra") ? L"F"
+                    : ((h.action == "search") ? L"/"
+                    : ((h.action == "restore" || h.action == "hold_bench") ? L"R" : L"ENTER")))));
                 const float sh_k = 28.0f * k;
                 float sw_k = std::max(btn_d, measure_text(sym, cond_family_, 14.5f * k, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STRETCH_CONDENSED) + 15.0f * k);
                 draw_key_pill(hx - sw_k, mid_y - sh_k * 0.5f, sw_k, sh_k, sym, k, ha);
+                icon_cx = hx - sw_k * 0.5f;
+                icon_w = sw_k;
                 hx -= sw_k + word_gap;
+            }
+
+            // Native GTA VI Hold-Key circular progress ring (e.g. Hold [R] / Hold [X] to Benchmark!)
+            if (h.hold_frac > 0.005f) {
+                const float hr_rad = std::max(icon_w, btn_d) * 0.5f + 4.5f * k;
+                ID2D1PathGeometry* harc = nullptr;
+                if (SUCCEEDED(d2d_->CreatePathGeometry(&harc)) && harc) {
+                    ID2D1GeometrySink* s = nullptr;
+                    if (SUCCEEDED(harc->Open(&s)) && s) {
+                        float sweep = std::clamp(h.hold_frac, 0.01f, 0.999f) * 6.2831853f;
+                        float a0 = -1.5707963f;
+                        float a1 = a0 + sweep;
+                        s->BeginFigure(D2D1::Point2F(icon_cx + hr_rad * std::cos(a0), mid_y + hr_rad * std::sin(a0)), D2D1_FIGURE_BEGIN_HOLLOW);
+                        s->AddArc(D2D1::ArcSegment(
+                            D2D1::Point2F(icon_cx + hr_rad * std::cos(a1), mid_y + hr_rad * std::sin(a1)),
+                            D2D1::SizeF(hr_rad, hr_rad), 0.0f, D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                            (sweep > 3.1415926f) ? D2D1_ARC_SIZE_LARGE : D2D1_ARC_SIZE_SMALL));
+                        s->EndFigure(D2D1_FIGURE_END_OPEN);
+                        s->Close();
+                        s->Release();
+                    }
+                    brush_->SetColor(col_f(253, 138, 180, ea));
+                    rt_->DrawGeometry(harc, brush_, 3.0f * k);
+                    harc->Release();
+                }
             }
 
             std::wstring word = to_upper_w(h.label);

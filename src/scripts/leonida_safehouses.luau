@@ -21,12 +21,32 @@ local Draw: any = UI.draw
 local Look: any = UI.look
 local Parts: any = UI.parts
 local World = require("world_helpers")
+local NpcDirector = require("npc_director")
+local Catalog = require("leonida_catalog")
+local Talk = require("leonida_npc_talk")
+local Focus = require("leonida_npc_focus")
 local G = require("leonida_ui")
 local I18n = require("leonida_i18n")
+
+local fam_cast = NpcDirector.Director.new({ auto_cleanup_on_unload = true, default_cleanup_mode = "delete" })
 
 local ok_gui, GameUI = pcall(function()
 	return require("game_ui")
 end)
+
+local WALLET = 0x96F2DE61
+local BUCKME = 0x545AA73A
+local JASON_HASH = "0xC2EF4E3028B7EF11" -- vise-validate: model-hash
+local LUCIA_HASH = "0x0D55AC9A19F4487A" -- vise-validate: model-hash
+local TOMAS_HASH = "0x5640FC525A6C67C8" -- vise-validate: model-hash (cs_tomas_toddler)
+local SAHARA_CAB_1 = "0xBCAF15C845737BDD" -- vise-validate: model-hash (vivanite)
+local SAHARA_CAB_2 = "0x72373068D9E0599E" -- vise-validate: model-hash (stanier)
+local PARTNER_CAR_JASON = "0x9132B1FA6B156C7C" -- vise-validate: model-hash
+local PARTNER_CAR_LUCIA = "0x53A3F4AE497E0C3B" -- vise-validate: model-hash
+local DRIVER_HASH = "0x6E1532FDBD31239D" -- vise-validate: model-hash
+local PROP_DUFFEL = "0xEA4BEE3A1CE77FE8" -- vise-validate: model-hash (prop_am_bag_player_duffle_gym_02a)
+local PROP_SUITCASE_1 = "0x87B85BA00CF6BC27" -- vise-validate: model-hash (prop_am_luggage_01a)
+local PROP_RUCKSACK = "0xCBC44C77A3DF5B86" -- vise-validate: model-hash (prop_am_bag_player_rucksack_leather_01a)
 
 local INP_DPAD_RIGHT = vise.joaat("INPUT_FRONTEND_RIGHT")
 local INP_CTX = vise.joaat("INPUT_CONTEXT")
@@ -362,6 +382,79 @@ export type ParkedRec = {
 local owned_homes: { [string]: boolean } = {}
 local parked_bays: { [string]: ParkedRec } = {} -- "<home_id>:<bay_idx>" -> saved vehicle
 local spawned_bays: { [string]: string } = {}   -- "<home_id>:<bay_idx>" -> live vehicle handle
+local main_safehouse_id: string = ""
+local story_final_mission_done: boolean = false
+local tomas_at_main_home: boolean = false
+
+local function home_price(h: HomeDef): number
+	local spec = Catalog.property_by_id(h.id)
+	if spec ~= nil and spec.price > 0 then return spec.price end
+	-- Grounded fallback pricing matching Homestead estates by bay count & interior presence
+	if h.interior == nil then return 45000 end
+	local nb = #h.bays
+	if nb >= 6 then return 950000 elseif nb >= 4 then return 450000 elseif nb >= 3 then return 185000 elseif nb == 2 then return 95000 end
+	return 48000
+end
+
+local function current_protagonist(): ("jason" | "lucia")
+	local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
+	if exists(ped) then
+		local m = tostring(ncall("ENTITY::GET_ENTITY_MODEL", "h->u64", ped) or "")
+		if string.upper(m) == string.upper(LUCIA_HASH) then return "lucia" end
+	end
+	return "jason"
+end
+
+-- Strict zero-spoiler best-ending gate (List 4 Item 29):
+-- ONLY true if official Achievement ID 6 ("You Gotta Know When to Get Off" — final story mission)
+-- is verified 100% unlocked AND both protagonists remain intact (not irredeemable / bad-ending split).
+local function is_best_ending_unlocked(): boolean
+	if not story_final_mission_done then return false end
+	-- Verify active protagonist is Jason or Lucia (valid campaign save)
+	local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
+	if not exists(ped) then return false end
+	local m = string.upper(tostring(ncall("ENTITY::GET_ENTITY_MODEL", "h->u64", ped) or ""))
+	return m == string.upper(JASON_HASH) or m == string.upper(LUCIA_HASH)
+end
+
+local function get_money(bucket: number): number
+	local v = ncall("VISE::_ADD_CASH", "u32,i64->i64", bucket, 0)
+	return if type(v) == "number" and v == v then math.max(0, math.floor(v)) else 0
+end
+
+local function charge_player(amount: number): boolean
+	if amount <= 0 then return true end
+	if get_money(BUCKME) >= amount then
+		ncall("VISE::_ADD_CASH", "u32,i64->i64", BUCKME, -amount)
+		return true
+	end
+	if get_money(WALLET) >= amount then
+		ncall("VISE::_ADD_CASH", "u32,i64->i64", WALLET, -amount)
+		return true
+	end
+	return false
+end
+
+local function send_phone_text(sender: string, text: string)
+	if ok_gui and type(GameUI) == "table" and type(GameUI.phone) == "table" and type(GameUI.phone.message) == "function" then
+		pcall(GameUI.phone.message, { sender = sender, from = sender, title = sender, body = text, text = text })
+	end
+end
+
+local active_call_id: number? = nil
+local function show_phone_call(caller: string, status: string)
+	if ok_gui and type(GameUI) == "table" and type(GameUI.phone) == "table" and type(GameUI.phone.call_show) == "function" then
+		local okc, cid = pcall(GameUI.phone.call_show, { caller = caller, status = status, state = "connected" })
+		if okc and type(cid) == "number" then active_call_id = cid end
+	end
+end
+
+local function end_phone_call()
+	if active_call_id ~= nil and ok_gui and type(GameUI) == "table" and type(GameUI.phone) == "table" and type(GameUI.phone.call_end) == "function" then
+		pcall(GameUI.phone.call_end, active_call_id)
+	end
+	active_call_id = nil
+end
 
 local function bay_key(home_id: string, bay_idx: number): string
 	return home_id .. ":" .. tostring(bay_idx)
@@ -404,11 +497,359 @@ do
 			end
 		end
 	end
+	local ms = vise.storage.get("main_safehouse_id")
+	if type(ms) == "string" and ms ~= "" then main_safehouse_id = ms end
+	local tf = vise.storage.get("tomas_at_main_home")
+	if type(tf) == "boolean" then tomas_at_main_home = tf end
 end
 
 local function save_safehouses()
 	pcall(vise.storage.set, "owned_homes", owned_homes)
 	pcall(vise.storage.set, "parked_bays", parked_bays)
+	pcall(vise.storage.set, "main_safehouse_id", main_safehouse_id)
+	pcall(vise.storage.set, "tomas_at_main_home", tomas_at_main_home)
+end
+
+vise.events.on("vicefix:story_progress", function(p: any)
+	if type(p) ~= "table" then return end
+	if type(p.final_mission_done) == "boolean" then
+		story_final_mission_done = p.final_mission_done
+	end
+end)
+
+local function find_home_by_id(id: string): HomeDef?
+	for _, h in ipairs(HOMES) do
+		if h.id == id then return h end
+	end
+	return nil
+end
+
+-- ---------------------------------------------------------------------------
+-- List 4 Items 24 & 29: Dynamic Main Safehouse, Living Partner Relocation
+-- (via Sahara Ride-Share OR Own Car with Physical Luggage + Belongings)
+-- & Strictly Post-Campaign Best-Ending Tomás Companion!
+-- ---------------------------------------------------------------------------
+local belongings_props: { string } = {}
+local belongings_home_id: string = ""
+local live_partner: string? = nil
+local live_partner_home: string = ""
+local partner_spawning = false
+local live_tomas: string? = nil
+local live_tomas_home: string = ""
+
+type RelocSeq = {
+	home: HomeDef,
+	partner_who: "jason" | "lucia",
+	use_sahara: boolean,
+	with_tomas: boolean,
+	phase: string, -- "stream" | "drive" | "exit" | "walk_in" | "done"
+	timer: number,
+	veh: string?,
+	driver: string?,
+	partner: string?,
+	bag: string?,
+	tomas: string?,
+	drop_x: number, drop_y: number, drop_z: number,
+}
+local reloc_seq: RelocSeq? = nil
+
+local function delete_ent_clean(h: string?)
+	if not exists(h) then return end
+	local hs = h :: string
+	ncall("ENTITY::SET_ENTITY_VISIBLE", "h,b->", hs, false)
+	ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", hs, 0.0, 0.0, -380.0, false, false, false, 0)
+	ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", hs)
+end
+
+local function clear_belongings()
+	for _, pr in ipairs(belongings_props) do delete_ent_clean(pr) end
+	table.clear(belongings_props)
+	belongings_home_id = ""
+end
+
+local function clear_living_family()
+	Focus.unregister("safehouse_partner")
+	Focus.unregister("safehouse_tomas")
+	delete_ent_clean(live_partner); live_partner = nil; live_partner_home = ""
+	delete_ent_clean(live_tomas); live_tomas = nil; live_tomas_home = ""
+end
+
+local function spawn_personal_belongings(h: HomeDef)
+	if h.interior == nil then return end
+	if belongings_home_id == h.id and #belongings_props > 0 then return end
+	clear_belongings()
+	belongings_home_id = h.id
+	local ix, iy, iz = h.interior.x, h.interior.y, h.interior.z
+	local items = {
+		{ mdl = PROP_SUITCASE_1, dx = 1.15,  dy = 0.65,  dz = -0.05 },
+		{ mdl = PROP_DUFFEL,     dx = 1.45,  dy = 0.25,  dz = -0.05 },
+		{ mdl = PROP_RUCKSACK,   dx = -0.95, dy = 0.85,  dz = -0.05 },
+	}
+	for _, it in ipairs(items) do
+		ncall("STREAMING::REQUEST_MODEL", "u64->", it.mdl)
+		local obj = ncall("OBJECT::CREATE_OBJECT_NO_OFFSET", "u64,v3,b,b,b->h",
+			it.mdl, ix + it.dx, iy + it.dy, iz + it.dz, false, false, false)
+		if exists(obj) then
+			ncall("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", obj, true, true)
+			ncall("OBJECT::PLACE_OBJECT_ON_GROUND_PROPERLY", "h->b", obj)
+			table.insert(belongings_props, obj :: string)
+		end
+	end
+end
+
+local function register_tomas_focus(tomas_ped: string)
+	if not is_best_ending_unlocked() or not exists(tomas_ped) then return end
+	Focus.register({
+		id = "safehouse_tomas",
+		entity = tomas_ped,
+		name = "Tomás",
+		role = "Family",
+		max_dist = 6.0,
+		actions = function(): { Focus.FocusAction }
+			local who = current_protagonist()
+			return {
+				{
+					label = "Check on Tomás",
+					on_press = function()
+						Talk.speak(tomas_ped, if who == "lucia" then "Lucia" else "Jason", "local_realty", "greet",
+							if who == "lucia" then "Hey mijo — you doing okay in the new place?" else "Hey buddy, settling into the new spot?",
+							3200)
+						play_snd("select")
+					end,
+				},
+				{
+					label = "Comfort Tomás",
+					on_press = function()
+						Talk.speak(tomas_ped, if who == "lucia" then "Lucia" else "Jason", "local_realty", "adopt",
+							if who == "lucia" then "We're right here, mi amor. Nobody's going anywhere." else "You're safe here with us, little guy.",
+							3400)
+						play_snd("select")
+					end,
+				},
+				{
+					label = "Play With Bear",
+					on_press = function()
+						ncall("TASK::TASK_START_SCENARIO_IN_PLACE_HASH", "h,u32,i32,b,u32,f32,b->",
+							tomas_ped, Talk.SCENARIOS.CHEER, 3500, true, 0, -1.0, false)
+						play_snd("select")
+					end,
+				},
+			}
+		end,
+	})
+end
+
+local tomas_spawning = false
+local function spawn_tomas_inside_main(h: HomeDef)
+	if not is_best_ending_unlocked() or not tomas_at_main_home or h.interior == nil then return end
+	if (live_tomas_home == h.id and exists(live_tomas)) or tomas_spawning then return end
+	delete_ent_clean(live_tomas); live_tomas = nil
+	tomas_spawning = true
+	local ix, iy, iz = h.interior.x, h.interior.y, h.interior.z
+	fam_cast:spawn_async({
+		model = TOMAS_HASH, x = ix - 0.65, y = iy + 0.55, z = iz,
+		heading = math.pi, snap_ground = false, invincible = true,
+		block_non_temp_events = true, mission_entity = true, behavior = "none", tag = "tomas",
+	}, function(tp, _err)
+		tomas_spawning = false
+		if tp ~= nil and exists(tp) then
+			live_tomas = tp :: string
+			live_tomas_home = h.id
+			register_tomas_focus(tp :: string)
+		end
+	end)
+end
+
+local function register_partner_focus(partner_ped: string, partner_name: string, home: HomeDef)
+	if not exists(partner_ped) then return end
+	Focus.register({
+		id = "safehouse_partner",
+		entity = partner_ped,
+		name = partner_name,
+		role = home.name .. " (Main Safehouse)",
+		max_dist = 6.5,
+		actions = function(): { Focus.FocusAction }
+			local acts: { Focus.FocusAction } = {
+				{
+					label = "Talk",
+					on_press = function()
+						local line = if partner_name == "Lucia"
+							then "Feels good having our own place here at " .. home.name .. ". All our gear is unpacked and ready."
+							else "Settling in nicely at " .. home.name .. ". Good roof over our heads and room for the rides."
+						Talk.speak(partner_ped, partner_name, "local_realty", "greet", line, 4000)
+					end,
+				},
+			}
+			-- List 4 Item 29: Strictly gated behind verified best-ending campaign completion (ZERO spoilers before!)
+			if is_best_ending_unlocked() then
+				table.insert(acts, {
+					label = if tomas_at_main_home then "Have Tomás Visit Family" else "Have Tomás Live Here With Us",
+					on_press = function()
+						tomas_at_main_home = not tomas_at_main_home
+						save_safehouses()
+						if tomas_at_main_home then
+							send_phone_text(partner_name, "Bringing Tomás over to stay with us at " .. home.name .. ".")
+							spawn_tomas_inside_main(home)
+						else
+							Focus.unregister("safehouse_tomas")
+							delete_ent_clean(live_tomas); live_tomas = nil; live_tomas_home = ""
+							send_phone_text(partner_name, "Dropped Tomás off safely with family for a bit.")
+						end
+						play_snd("select")
+					end,
+				})
+			end
+			return acts
+		end,
+	})
+end
+
+local function begin_partner_relocation(h: HomeDef)
+	if h.interior == nil then return end
+	-- Cancel any in-flight relocation cleanly
+	if reloc_seq ~= nil then
+		delete_ent_clean(reloc_seq.bag)
+		delete_ent_clean(reloc_seq.driver)
+		delete_ent_clean(reloc_seq.veh)
+		reloc_seq = nil
+	end
+	clear_living_family()
+
+	local me = current_protagonist()
+	local partner_who: "jason" | "lucia" = if me == "jason" then "lucia" else "jason"
+	local partner_name = if partner_who == "lucia" then "Lucia" else "Jason"
+	local use_sahara = (math.random() < 0.52)
+	local with_tomas = is_best_ending_unlocked() and tomas_at_main_home
+
+	-- Native phone call & text exchange to partner!
+	show_phone_call(partner_name, "Relocating to " .. h.name)
+	local arrival_msg = if use_sahara
+		then (if with_tomas
+			then "Just booked a Sahara ride to " .. h.name .. ". Grabbing our bags and bringing Tomás with me — see you out front!"
+			else "Booked a Sahara ride over to " .. h.name .. " with our bags. Be right at the front door!")
+		else (if with_tomas
+			then "Packing our bags into my car and bringing Tomás over to " .. h.name .. " right now."
+			else "Tossing our bags in the trunk and driving over to " .. h.name .. " now!")
+	send_phone_text(partner_name, arrival_msg)
+
+	local drop_x = if #h.bays > 0 then h.bays[1].x else (h.interior.x + 8.0)
+	local drop_y = if #h.bays > 0 then h.bays[1].y else (h.interior.y + 8.0)
+	local drop_z = if #h.bays > 0 then h.bays[1].z else h.interior.z
+
+	local veh_mdl = if use_sahara
+		then (if math.random() < 0.5 then SAHARA_CAB_1 else SAHARA_CAB_2)
+		else (if partner_who == "jason" then PARTNER_CAR_JASON else PARTNER_CAR_LUCIA)
+	local p_mdl = if partner_who == "lucia" then LUCIA_HASH else JASON_HASH
+
+	ncall("STREAMING::REQUEST_MODEL", "u64->", veh_mdl)
+	ncall("STREAMING::REQUEST_MODEL", "u64->", p_mdl)
+	ncall("STREAMING::REQUEST_MODEL", "u64->", PROP_DUFFEL)
+	if use_sahara then ncall("STREAMING::REQUEST_MODEL", "u64->", DRIVER_HASH) end
+	if with_tomas then ncall("STREAMING::REQUEST_MODEL", "u64->", TOMAS_HASH) end
+
+	G.begin_safe_scene("safehouse_reloc", "scene")
+	reloc_seq = {
+		home = h,
+		partner_who = partner_who,
+		use_sahara = use_sahara,
+		with_tomas = with_tomas,
+		phase = "stream",
+		timer = 0.0,
+		veh = nil,
+		driver = nil,
+		partner = nil,
+		bag = nil,
+		tomas = nil,
+		drop_x = drop_x, drop_y = drop_y, drop_z = drop_z,
+	}
+end
+
+local function set_as_main_safehouse(h: HomeDef)
+	main_safehouse_id = h.id
+	save_safehouses()
+	pcall(vise.events.emit, "leonida:main_safehouse", { id = h.id, name = h.name })
+	play_snd("select")
+	spawn_personal_belongings(h)
+	begin_partner_relocation(h)
+end
+
+-- ---------------------------------------------------------------------------
+-- List 4 Item 5: Physical Walk-Up House Purchasing via Phone Call / Text!
+-- ---------------------------------------------------------------------------
+local function open_walkup_agent_negotiation(h: HomeDef, counter_price: number?, negotiated_once: boolean?)
+	if is_list_open() or G.is_other_ui_active("walkup_buy") then return end
+	if not (ok_gui and type(GameUI) == "table" and type(GameUI.menu) == "function") then return end
+	ensure_gameplay_cam()
+	if not G.ui_acquire("walkup_buy", "list") then return end
+
+	local ask = counter_price or home_price(h)
+	local broker = if ask >= 250000 then "Victoria Sterling (Realty)" else "Carlotta (South Leonida Realty)"
+	local neg_price = math.floor(ask * 0.90)
+
+	show_phone_call(broker, h.name .. " · " .. Catalog.fmt_price(ask))
+	if not negotiated_once then
+		send_phone_text(broker, "Hi! You're standing outside " .. h.name .. ". Asking price is " .. Catalog.fmt_price(ask) .. " — want to close today or make an offer?")
+	end
+
+	local labels: { any } = {
+		"Accept " .. Catalog.fmt_price(ask) .. " & Buy Now",
+	}
+	local acts: { () -> () } = {
+		function()
+			end_phone_call()
+			if not charge_player(ask) then
+				send_phone_text(broker, "Wire didn't clear — you'll need " .. Catalog.fmt_price(ask) .. " in BuckMe or Cash.")
+				play_snd("back")
+				return
+			end
+			owned_homes[h.id] = true
+			if main_safehouse_id == "" then
+				main_safehouse_id = h.id
+				pcall(vise.events.emit, "leonida:main_safehouse", { id = h.id, name = h.name })
+			end
+			save_safehouses()
+			pcall(vise.events.emit, "leonida:homestead_owned", { ids = { h.id } })
+			send_phone_text(broker, "Congratulations! The deed to " .. h.name .. " is yours. Keys & garage bays are unlocked now.")
+			play_snd("select")
+		end,
+	}
+
+	if not negotiated_once then
+		table.insert(labels, "Negotiate 10% Off (" .. Catalog.fmt_price(neg_price) .. ")")
+		table.insert(acts, function()
+			if math.random() < 0.65 then
+				send_phone_text(broker, "Alright, you drive a hard bargain — seller approved " .. Catalog.fmt_price(neg_price) .. ". Ready to sign?")
+				open_walkup_agent_negotiation(h, neg_price, true)
+			else
+				local mid = math.floor(ask * 0.95)
+				send_phone_text(broker, "Seller won't go that low, but they'll meet you at " .. Catalog.fmt_price(mid) .. ". Deal?")
+				open_walkup_agent_negotiation(h, mid, true)
+			end
+		end)
+	end
+
+	table.insert(labels, "Hang Up")
+	table.insert(acts, function()
+		end_phone_call()
+		send_phone_text(broker, "No rush — call back anytime you're at " .. h.name .. ".")
+		play_snd("back")
+	end)
+
+	local okm = GameUI.menu(labels, {
+		highlight = 1,
+		stay_open = false,
+		on_select = function(idx: number)
+			G.ui_release("walkup_buy")
+			local fn = acts[idx]
+			if fn ~= nil then fn() end
+		end,
+		on_cancel = function()
+			G.ui_release("walkup_buy")
+			end_phone_call()
+			play_snd("back")
+		end,
+	})
+	if okm then play_snd("select") else G.ui_release("walkup_buy"); end_phone_call() end
 end
 
 vise.events.on("leonida:homestead_owned", function(p: any)
@@ -653,6 +1094,10 @@ local bed_prompt: any = nil
 local bed_hid = ""
 local park_prompt: any = nil
 local park_hid = ""
+local main_prompt: any = nil
+local main_hid = ""
+local buy_prompt: any = nil
+local buy_hid = ""
 
 local fridge_scan_t = 0.0
 local cached_fridge: { x: number, y: number, z: number }? = nil
@@ -683,6 +1128,10 @@ local function clear_prompt(which: string)
 		pcall(function() bed_prompt:remove() end); bed_prompt = nil; bed_hid = ""
 	elseif which == "park" and park_prompt ~= nil then
 		pcall(function() park_prompt:remove() end); park_prompt = nil; park_hid = ""
+	elseif which == "main" and main_prompt ~= nil then
+		pcall(function() main_prompt:remove() end); main_prompt = nil; main_hid = ""
+	elseif which == "buy" and buy_prompt ~= nil then
+		pcall(function() buy_prompt:remove() end); buy_prompt = nil; buy_hid = ""
 	end
 end
 
@@ -698,6 +1147,167 @@ vise.on_tick(function(dt: number)
 		pcall(GameUI.update)
 	end
 	G.tick_bar_refill(step)
+	G.tick_safe_scene()
+	Talk.tick(step)
+	fam_cast:tick(step)
+
+	-- Advance live Partner Relocation Choreography (Sahara Ride-Share OR Own Car + Physical Luggage + Optional Tomás!)
+	if reloc_seq ~= nil then
+		local r = reloc_seq
+		r.timer += step
+		local intr = r.home.interior
+		if intr == nil then
+			G.end_safe_scene("safehouse_reloc"); end_phone_call(); reloc_seq = nil
+		elseif r.phase == "stream" and r.timer >= 1.1 then
+			local veh_mdl = if r.use_sahara then SAHARA_CAB_1 else (if r.partner_who == "jason" then PARTNER_CAR_JASON else PARTNER_CAR_LUCIA)
+			local p_mdl = if r.partner_who == "lucia" then LUCIA_HASH else JASON_HASH
+			-- Spawn arriving vehicle ~24m down the street from the new Main Safehouse bay
+			local sx, sy, sz = r.drop_x + 22.0, r.drop_y + 14.0, r.drop_z + 0.45
+			if ncall("VISE::_CREATE_VEHICLE", "u64,v3,f32->i32", veh_mdl, sx, sy, sz, 0.0) == 1 then
+				r.veh = find_veh_near(sx, sy, sz, veh_mdl)
+			end
+			if exists(r.veh) then
+				local vh = r.veh :: string
+				ncall("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", vh, true, true)
+				ncall("VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY", "h,b,i32,b->b", vh, true, 0, true)
+				fam_cast:spawn_async({
+					model = p_mdl, x = sx, y = sy, z = sz + 0.5,
+					heading = 0.0, snap_ground = false, invincible = true,
+					block_non_temp_events = true, mission_entity = true, behavior = "none", tag = "reloc_partner",
+				}, function(pped, _err)
+					if pped ~= nil and exists(pped) and reloc_seq == r then
+						r.partner = pped :: string
+						if exists(vh) then
+							if r.use_sahara then
+								ncall("PED::SET_PED_INTO_VEHICLE", "h,h,i32->", pped, vh, 1)
+							else
+								ncall("PED::SET_PED_INTO_VEHICLE", "h,h,i32->", pped, vh, -1)
+								ncall("TASK::TASK_VEHICLE_DRIVE_TO_COORD", "h,h,v3,f32,i32,u64,i32,f32,f32->",
+									pped, vh, r.drop_x, r.drop_y, r.drop_z, 11.0, 0, veh_mdl, 786603, 3.2, 1.0)
+							end
+						end
+					end
+				end)
+				if r.use_sahara then
+					fam_cast:spawn_async({
+						model = DRIVER_HASH, x = sx, y = sy, z = sz + 0.5,
+						heading = 0.0, snap_ground = false, invincible = true,
+						block_non_temp_events = true, mission_entity = true, behavior = "none", tag = "reloc_driver",
+					}, function(drv, _err)
+						if drv ~= nil and exists(drv) and exists(vh) and reloc_seq == r then
+							r.driver = drv :: string
+							ncall("PED::SET_PED_INTO_VEHICLE", "h,h,i32->", drv, vh, -1)
+							ncall("TASK::TASK_VEHICLE_DRIVE_TO_COORD", "h,h,v3,f32,i32,u64,i32,f32,f32->",
+								drv, vh, r.drop_x, r.drop_y, r.drop_z, 11.0, 0, veh_mdl, 786603, 3.2, 1.0)
+						end
+					end)
+				end
+				if r.with_tomas then
+					fam_cast:spawn_async({
+						model = TOMAS_HASH, x = sx, y = sy, z = sz + 0.5,
+						heading = 0.0, snap_ground = false, invincible = true,
+						block_non_temp_events = true, mission_entity = true, behavior = "none", tag = "reloc_tomas",
+					}, function(tp, _err)
+						if tp ~= nil and exists(tp) and exists(vh) and reloc_seq == r then
+							r.tomas = tp :: string
+							ncall("PED::SET_PED_INTO_VEHICLE", "h,h,i32->", tp, vh, 2)
+						end
+					end)
+				end
+			else
+				-- Clean direct walk-in fallback if street traffic blocked vehicle spawn
+				fam_cast:spawn_async({
+					model = p_mdl, x = r.drop_x, y = r.drop_y, z = r.drop_z,
+					heading = 0.0, snap_ground = false, invincible = true,
+					block_non_temp_events = true, mission_entity = true, behavior = "none", tag = "reloc_partner",
+				}, function(pped, _err)
+					if pped ~= nil and exists(pped) and reloc_seq == r then
+						r.partner = pped :: string
+					end
+				end)
+			end
+			end_phone_call()
+			r.phase = "drive"
+			r.timer = 0.0
+		elseif r.phase == "drive" then
+			local arrived = r.timer >= 8.5 or not exists(r.veh)
+			if not arrived and exists(r.veh) then
+				local vx, vy = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", r.veh, true)
+				if vx and vy and dist2d(vx, vy, r.drop_x, r.drop_y) < 5.5 then arrived = true end
+			end
+			if arrived then
+				if exists(r.partner) and exists(r.veh) then
+					ncall("TASK::TASK_LEAVE_VEHICLE", "h,h,i32->", r.partner, r.veh, 0)
+				end
+				if exists(r.tomas) and exists(r.veh) then
+					ncall("TASK::TASK_LEAVE_VEHICLE", "h,h,i32->", r.tomas, r.veh, 0)
+				end
+				r.phase = "exit"
+				r.timer = 0.0
+			end
+		elseif r.phase == "exit" and r.timer >= 2.6 then
+			-- Partner picks up physical luggage duffel and walks naturally into the new Main Safehouse!
+			if exists(r.partner) then
+				local pp = r.partner :: string
+				local px0, py0, pz0 = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", pp, true)
+				if px0 and py0 and pz0 then
+					local bag = ncall("OBJECT::CREATE_OBJECT_NO_OFFSET", "u64,v3,b,b,b->h", PROP_DUFFEL, px0, py0, pz0, false, false, false)
+					if exists(bag) then
+						r.bag = bag :: string
+						ncall("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", bag, true, true)
+						-- Attach physical luggage bag to partner's right hand (bone 57005 / right hand index)
+						ncall("ENTITY::ATTACH_ENTITY_TO_ENTITY", "h,h,i32,v3,v3,b,b,b,b,i32,b->",
+							bag, pp, 0, 0.24, 0.08, -0.05, 0.0, 0.0, 90.0, false, false, false, false, 2, true)
+					end
+				end
+				ncall("TASK::TASK_FOLLOW_NAV_MESH_TO_COORD", "h,v3,f32,i32,f32,i32,f32->",
+					pp, intr.x + 0.8, intr.y - 0.5, intr.z, 1.15, 16000, 0.8, 0, 0.0)
+			end
+			if exists(r.tomas) then
+				ncall("TASK::TASK_FOLLOW_NAV_MESH_TO_COORD", "h,v3,f32,i32,f32,i32,f32->",
+					r.tomas, intr.x - 0.65, intr.y + 0.55, intr.z, 1.05, 16000, 0.8, 0, 0.0)
+			end
+			-- Sahara ride-share driver pulls away cleanly once drop-off finishes!
+			if r.use_sahara and exists(r.driver) and exists(r.veh) then
+				ncall("TASK::TASK_VEHICLE_DRIVE_TO_COORD", "h,h,v3,f32,i32,u64,i32,f32,f32->",
+					r.driver, r.veh, r.drop_x + 120.0, r.drop_y + 80.0, r.drop_z, 16.0, 0, SAHARA_CAB_1, 786603, 10.0, 1.0)
+			end
+			r.phase = "walk_in"
+			r.timer = 0.0
+		elseif r.phase == "walk_in" and r.timer >= 9.0 then
+			delete_ent_clean(r.bag); r.bag = nil
+			if r.use_sahara then
+				delete_ent_clean(r.driver); delete_ent_clean(r.veh)
+			elseif exists(r.veh) then
+				local b = buffer.create(16)
+				buffer.writestring(b, 0, r.veh :: string, 16)
+				ncall("ENTITY::SET_VEHICLE_AS_NO_LONGER_NEEDED", "buf->", b)
+			end
+			spawn_personal_belongings(r.home)
+			if exists(r.partner) then
+				local pp = r.partner :: string
+				local p_name = if r.partner_who == "lucia" then "Lucia" else "Jason"
+				ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", pp, intr.x + 0.9, intr.y - 0.5, intr.z, false, false, false, 0)
+				live_partner = pp
+				live_partner_home = r.home.id
+				register_partner_focus(pp, p_name, r.home)
+				Talk.speak(pp, p_name, "local_realty", "greet",
+					"Made it! Bags are inside — " .. r.home.name .. " is officially home base now.", 4200)
+			end
+			if r.with_tomas then
+				if exists(r.tomas) then
+					ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", r.tomas, intr.x - 0.65, intr.y + 0.55, intr.z, false, false, false, 0)
+					live_tomas = r.tomas
+					live_tomas_home = r.home.id
+					register_tomas_focus(r.tomas :: string)
+				else
+					spawn_tomas_inside_main(r.home)
+				end
+			end
+			G.end_safe_scene("safehouse_reloc")
+			reloc_seq = nil
+		end
+	end
 
 	-- Advance async per-bay spawn job
 	if bay_job ~= nil then
@@ -776,19 +1386,22 @@ vise.on_tick(function(dt: number)
 		end
 	end
 
-	if is_list_open() or G.is_other_ui_active("safehouse_menu") then
-		clear_prompt("kitchen"); clear_prompt("bed"); clear_prompt("park")
+	if is_list_open() or G.is_other_ui_active("safehouse_menu") or G.is_other_ui_active("walkup_buy") then
+		clear_prompt("kitchen"); clear_prompt("bed"); clear_prompt("park"); clear_prompt("main"); clear_prompt("buy")
 		veh_bay_prompt_home = nil; veh_bay_prompt_bay = nil; veh_bay_prompt_veh = nil
+		Focus.tick(step, true)
 		UI.tick(step)
 		return
 	end
 
-	-- Find active owned home interior and closest parking bay / boat mooring!
+	-- Find active owned home interior, closest parking bay / boat mooring, OR closest unowned walk-up home!
 	local inside_home: HomeDef? = nil
 	local park_home: HomeDef? = nil
 	local park_bay: BayDef? = nil
 	local park_idx = 1
 	local best_bay_d = 999.0
+	local walkup_home: HomeDef? = nil
+	local best_buy_d = 999.0
 
 	for _, h in ipairs(HOMES) do
 		if owned_homes[h.id] then
@@ -805,7 +1418,77 @@ vise.on_tick(function(dt: number)
 					park_idx = bidx
 				end
 			end
+		elseif not in_veh and h.interior ~= nil then
+			-- List 4 Item 5: Physical walk-up house purchasing at front door or driveway!
+			local ax = if #h.bays > 0 then h.bays[1].x else h.interior.x
+			local ay = if #h.bays > 0 then h.bays[1].y else h.interior.y
+			local az = if #h.bays > 0 then h.bays[1].z else h.interior.z
+			local d1 = dist2d(px, py, h.interior.x, h.interior.y)
+			local d2 = dist2d(px, py, ax, ay)
+			local d = math.min(d1, d2)
+			if d < 5.5 and math.abs(pz - az) < 4.5 and d < best_buy_d then
+				best_buy_d = d
+				walkup_home = h
+			end
 		end
+	end
+
+	-- Ensure belongings & family stay streamed inside the designated Main Safehouse when player returns!
+	if inside_home ~= nil and inside_home.id == main_safehouse_id and reloc_seq == nil then
+		local mh = inside_home
+		spawn_personal_belongings(mh)
+		if (live_partner_home ~= mh.id or not exists(live_partner)) and not partner_spawning then
+			local me = current_protagonist()
+			local p_mdl = if me == "jason" then LUCIA_HASH else JASON_HASH
+			local p_name = if me == "jason" then "Lucia" else "Jason"
+			local intr = mh.interior :: { x: number, y: number, z: number }
+			partner_spawning = true
+			fam_cast:spawn_async({
+				model = p_mdl, x = intr.x + 0.9, y = intr.y - 0.5, z = intr.z,
+				heading = math.pi, snap_ground = false, invincible = true,
+				block_non_temp_events = true, mission_entity = true, behavior = "none", tag = "main_partner",
+			}, function(pp, _err)
+				partner_spawning = false
+				if pp ~= nil and exists(pp) then
+					live_partner = pp :: string
+					live_partner_home = mh.id
+					register_partner_focus(pp :: string, p_name, mh)
+				end
+			end)
+		end
+		if is_best_ending_unlocked() and tomas_at_main_home then
+			spawn_tomas_inside_main(mh)
+		end
+	end
+
+	-- Walk-Up Physical House Purchase Prompt (List 4 Item 5)
+	if walkup_home ~= nil and inside_home == nil then
+		local wh = walkup_home
+		local intr = wh.interior :: { x: number, y: number, z: number }
+		local ax = if #wh.bays > 0 then wh.bays[1].x else intr.x
+		local ay = if #wh.bays > 0 then wh.bays[1].y else intr.y
+		local az = if #wh.bays > 0 then wh.bays[1].z else intr.z
+		pcall(vise.events.emit, "vicefix:discovery", {
+			id = "vicefix_walkup_realty",
+			kicker = "FIRST DISCOVERY  ·  REAL ESTATE",
+			title = "BUY HOMES IN PERSON BY PHONE",
+			body = "Walk up to any purchasable house across Leonida to call or text the listing agent on the spot. You can negotiate the price directly over the phone and move right in.",
+			footer = "PHYSICAL WALK-UP PURCHASE  ·  PHONE NEGOTIATION",
+			look_at = { x = intr.x, y = intr.y, z = intr.z },
+		})
+		if buy_hid ~= wh.id or (buy_prompt ~= nil and not buy_prompt:exists()) then
+			clear_prompt("buy")
+			if ok_gui and type(GameUI) == "table" and type(GameUI.prompt) == "function" then
+				local okp, ph = pcall(GameUI.prompt, {
+					text = "Call Agent: " .. wh.name .. " (" .. Catalog.fmt_price(home_price(wh)) .. ")",
+					at = { x = ax, y = ay, z = az + 1.05 },
+					on_press = function() open_walkup_agent_negotiation(wh, nil, false) end,
+				})
+				if okp and ph ~= nil then buy_prompt = ph; buy_hid = wh.id end
+			end
+		end
+	else
+		clear_prompt("buy")
 	end
 
 	-- 1. Interior Safehouse Kitchen / Physical Fridge Access + Guaranteed Bed
@@ -868,9 +1551,34 @@ vise.on_tick(function(dt: number)
 		else
 			clear_prompt("bed")
 		end
+		-- List 4 Item 24: Set any owned house as Main Safehouse while inside (all owned houses stay accessible!)
+		if ih.id ~= main_safehouse_id and not show_kitchen and d_kit >= 2.2 and dist2d(px, py, intr.x, intr.y) >= 2.2 then
+			pcall(vise.events.emit, "vicefix:discovery", {
+				id = "vicefix_main_safehouse",
+				kicker = "FIRST DISCOVERY  ·  SAFEHOUSES",
+				title = "MAIN SAFEHOUSE & RELOCATION",
+				body = "All of your owned properties stay accessible at all times. Designate any owned house as your Main Safehouse while inside to call your partner — they will arrive with your luggage by Sahara ride-share or their own car.",
+				footer = "DYNAMIC MAIN SAFEHOUSE  ·  LIVING PARTNER",
+				slow_mo = false,
+			})
+			if main_hid ~= ih.id or (main_prompt ~= nil and not main_prompt:exists()) then
+				clear_prompt("main")
+				if ok_gui and type(GameUI) == "table" and type(GameUI.prompt) == "function" then
+					local okp, ph = pcall(GameUI.prompt, {
+						text = "Set as Main Safehouse",
+						at = { x = px, y = py, z = pz + 0.95 },
+						on_press = function() set_as_main_safehouse(ih) end,
+					})
+					if okp and ph ~= nil then main_prompt = ph; main_hid = ih.id end
+				end
+			end
+		else
+			clear_prompt("main")
+		end
 	else
 		clear_prompt("kitchen")
 		clear_prompt("bed")
+		clear_prompt("main")
 	end
 
 	-- 2. Multi-Bay Safehouse Garage Spots & Waterfront Boat Moorings
@@ -924,13 +1632,21 @@ vise.on_tick(function(dt: number)
 		clear_prompt("park")
 	end
 
+	Focus.tick(step, is_list_open())
 	UI.tick(step)
 end)
 
 vise.on_unload(function(reason: string)
 	if reason == "shutdown" then return end
 	if is_list_open() then close_list() end
+	end_phone_call()
+	G.end_safe_scene("safehouse_reloc")
 	G.ui_release("safehouse_menu")
-	clear_prompt("kitchen"); clear_prompt("bed"); clear_prompt("park")
+	G.ui_release("walkup_buy")
+	clear_prompt("kitchen"); clear_prompt("bed"); clear_prompt("park"); clear_prompt("main"); clear_prompt("buy")
+	pcall(clear_belongings)
+	pcall(clear_living_family)
+	pcall(Focus.clear_all)
+	pcall(function() fam_cast:cleanup() end)
 	if _bay_hud ~= nil then pcall(function() _bay_hud:remove() end) end
 end)

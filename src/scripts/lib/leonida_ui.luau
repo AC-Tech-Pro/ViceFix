@@ -281,6 +281,91 @@ if vise and vise.events and vise.events.on then
 		G.ui_lock.engine_busy = (p.engine_busy == true)
 		G.ui_lock.owner = if type(p.owner) == "string" then p.owner else ""
 	end)
+	vise.events.on("vicefix:online_mode", function(p: any)
+		if type(p) ~= "table" then return end
+		if type(p.mode) == "string" then
+			G.online_mode = p.mode
+		end
+	end)
+end
+
+-- ---------------------------------------------------------------------------
+-- Online Mod / GTA Online / SixM Runtime Compatibility State (List 4 Item 7)
+-- ---------------------------------------------------------------------------
+G.online_mode = "story" :: string -- "story" | "online_safe" | "sixm"
+
+function G.is_story_mode(): boolean
+	return G.online_mode == "story"
+end
+
+function G.is_online_safe(): boolean
+	return G.online_mode == "online_safe"
+end
+
+function G.is_sixm(): boolean
+	return G.online_mode == "sixm"
+end
+
+-- ---------------------------------------------------------------------------
+-- Universal Player Safety Shield (List 4 Items 19 & 22)
+-- Protects the player during vehicle spawns, benchmarks, custom scenes/animations,
+-- and non-pause interactive world menus (matching vanilla GTA VI NPC-interaction
+-- safety), and ALWAYS cleanly restores vulnerable gameplay on exit!
+-- ---------------------------------------------------------------------------
+local safe_holders: { [string]: string } = {} -- owner -> "scene" | "spawn" | "benchmark" | "world_menu"
+local safe_active = false
+
+local function apply_player_safety(enable: boolean, lock_ragdoll: boolean)
+	if not (vise and vise.native and vise.native.available and vise.native.available()) then return end
+	local okp, ped = pcall(vise.native.call, "PLAYER::PLAYER_PED_ID", "->h")
+	if not okp or type(ped) ~= "string" or #ped ~= 16 then return end
+	local oki, pid = pcall(vise.native.call, "PLAYER::PLAYER_ID", "->i32")
+	local player_idx = if oki and type(pid) == "number" then pid else 0
+	pcall(vise.native.call, "ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", ped, enable)
+	pcall(vise.native.call, "PLAYER::SET_EVERYONE_IGNORE_PLAYER", "h,b->", ped, enable)
+	pcall(vise.native.call, "PLAYER::SET_POLICE_IGNORE_PLAYER", "h,b->", ped, enable)
+	pcall(vise.native.call, "PED::SET_PED_CAN_RAGDOLL", "h,b->", ped, not (enable and lock_ragdoll))
+end
+
+local function refresh_safe_shield()
+	local any_holder = false
+	local need_no_ragdoll = false
+	for _, mode in pairs(safe_holders) do
+		any_holder = true
+		if mode ~= "world_menu" then need_no_ragdoll = true end
+	end
+	if any_holder then
+		safe_active = true
+		apply_player_safety(true, need_no_ragdoll)
+	elseif safe_active then
+		safe_active = false
+		apply_player_safety(false, false)
+	end
+end
+
+function G.begin_safe_scene(owner: string, mode: string?)
+	if owner == "" then return end
+	safe_holders[owner] = mode or "scene"
+	refresh_safe_shield()
+end
+
+function G.end_safe_scene(owner: string)
+	if owner == "" then return end
+	safe_holders[owner] = nil
+	refresh_safe_shield()
+end
+
+function G.tick_safe_scene()
+	if not safe_active then return end
+	refresh_safe_shield()
+end
+
+function G.clear_all_safe_scenes()
+	table.clear(safe_holders)
+	if safe_active then
+		safe_active = false
+		apply_player_safety(false, false)
+	end
 end
 
 -- ---------------------------------------------------------------------------
@@ -311,6 +396,9 @@ function G.ui_acquire(owner: string, kind: string?): boolean
 	G.ui_lock.local_owner = owner
 	G.ui_lock.busy = true
 	G.ui_lock.owner = owner
+	if (kind or "menu") ~= "pause" then
+		G.begin_safe_scene("ui:" .. owner, "world_menu")
+	end
 	if vise and vise.events and vise.events.emit then
 		pcall(vise.events.emit, "modmgr:ui_lock", { owner = owner, open = true, kind = kind or "menu" })
 	end
@@ -330,6 +418,9 @@ function G.ui_release(owner: string)
 	if G.ui_lock.owner == owner then
 		G.ui_lock.busy = false
 		G.ui_lock.owner = ""
+	end
+	if owner ~= "" then
+		G.end_safe_scene("ui:" .. owner)
 	end
 	if vise and vise.events and vise.events.emit then
 		pcall(vise.events.emit, "modmgr:ui_lock", { owner = owner, open = false })
@@ -622,16 +713,16 @@ function G.close_doc(owner: string)
 end
 
 local GLYPHS: { [string]: { kbm: string, xbox: string, ps: string } } = {
-	accept    = { kbm = "ENTER",  xbox = "A",       ps = "X" },
-	back      = { kbm = "CTRL",   xbox = "B",       ps = "O" },
-	alt       = { kbm = "T",      xbox = "X",       ps = "SQ" },
-	extra     = { kbm = "F",      xbox = "Y",       ps = "TRI" },
+	accept    = { kbm = "ENTER",  xbox = "A",       ps = "×" },
+	back      = { kbm = "ESC",    xbox = "B",       ps = "○" },
+	alt       = { kbm = "T",      xbox = "X",       ps = "□" },
+	extra     = { kbm = "F",      xbox = "Y",       ps = "△" },
 	tabs      = { kbm = "Q / E",  xbox = "LB / RB", ps = "L1 / R1" },
 	tab_left  = { kbm = "Q",      xbox = "LB",      ps = "L1" },
 	tab_right = { kbm = "E",      xbox = "RB",      ps = "R1" },
 	nav       = { kbm = "W/S",    xbox = "D-PAD",   ps = "D-PAD" },
 	adjust    = { kbm = "A / D",  xbox = "L / R",   ps = "L / R" },
-	interact  = { kbm = "E",      xbox = "Y",       ps = "TRI" },
+	interact  = { kbm = "E",      xbox = "Y",       ps = "△" },
 	mods_key  = { kbm = "F11",    xbox = "LB+VIEW", ps = "L1+OPT" },
 }
 
@@ -1056,12 +1147,41 @@ function G.gta_detail(x: number, y: number, w: number, title: string, body: stri
 	end
 end
 
--- 11. Native GTA VI Bottom-Right Outlined Heavy Button Hints (`RESTORE DEFAULT [□]  BACK [○]`)
--- `hints`: { { action = "accept"|"back"|"alt"|"extra"|..., label = "BACK", disabled? } }
+-- 11. Global Unified Button Icon & Outlined Prompt Schema (List 4 Items 15 & 27)
+-- Matches GTA VI 1.0.2.1 `Look.hints` @ REF_H = 1041 (`button = 30*k`, `2*k` dark ring,
+-- `#F9F9F9` matte fill, uniform bold condensed uppercase labels with `1.5*k` dark drop-shadow).
+function G.draw_unified_keycap(cx: number, mid_y: number, sym: string, is_circle: boolean, disabled: boolean?): number
+	local _, sh = G.viewport()
+	local k = sh / 1041.0
+	local dis = disabled == true
+	local ring = math.max(1.5, math.floor(2.0 * k + 0.5))
+	local fill = if dis then G.GTA.hint_off else G.GTA.text
+	if is_circle then
+		local d = math.floor(30.0 * k + 0.5)
+		local bx = cx - d * 0.5
+		local by = mid_y - d * 0.5
+		G.rect(bx, by, d, d, { 28, 28, 33, 0.96 }, d * 0.5)
+		G.rect(bx + ring, by + ring, d - ring * 2, d - ring * 2, fill, (d - ring * 2) * 0.5)
+		local _, shh = G.measure(sym, G.F.cond_sm)
+		G.text(sym, cx, mid_y - shh * 0.5, G.F.cond_sm, G.GTA.ink, "center")
+		return d
+	end
+	local kh = math.floor(28.0 * k + 0.5)
+	local kw = math.max(math.floor(30.0 * k + 0.5), math.floor(G.measure(sym, G.F.cond_sm) + 15.0 * k))
+	local bx = cx - kw * 0.5
+	local by = mid_y - kh * 0.5
+	local rad = math.floor(4.2 * k + 0.5)
+	G.rect(bx, by, kw, kh, { 28, 28, 33, 0.96 }, rad + 1)
+	G.rect(bx + ring, by + ring, kw - ring * 2, kh - ring * 2, fill, rad)
+	local _, shh = G.measure(sym, G.F.cond_sm)
+	G.text(sym, cx, mid_y - shh * 0.5, G.F.cond_sm, G.GTA.ink, "center")
+	return kw
+end
+
 function G.gta_hints(sw: number, sh: number, hints: { { action: string, label: string, disabled: boolean? } })
-	local u = G.u()
-	local x = sw - math.floor(38 * u)
-	local mid_y = sh - math.floor(42 * u)
+	local k = sh / 1041.0
+	local x = sw - math.floor(39.0 * k)
+	local mid_y = math.floor(999.5 * k)
 	local is_pad = (G.input_mode == "xbox" or G.input_mode == "ps")
 
 	for i = #hints, 1, -1 do
@@ -1069,34 +1189,15 @@ function G.gta_hints(sw: number, sh: number, hints: { { action: string, label: s
 		local dis = h.disabled == true
 		local fg = if dis then G.GTA.hint_off else G.GTA.text
 		local sym = G.glyph(h.action)
-
-		if is_pad then
-			-- Authentic GTA VI white circle inside 2px dark ring with bold symbol
-			local d = math.floor(28 * u)
-			local bx = x - d
-			local by = mid_y - d * 0.5
-			G.rect(bx - 2, by - 2, d + 4, d + 4, G.GTA.outline, (d + 4) * 0.5)
-			G.rect(bx, by, d, d, if dis then G.GTA.hint_off else G.GTA.text, d * 0.5)
-			local _, shh = G.measure(sym, G.F.cond_sm)
-			G.text(sym, bx + d * 0.5, mid_y - shh * 0.5, G.F.cond_sm, G.GTA.ink, "center")
-			x = bx - math.floor(12 * u)
-		else
-			-- Crisp GTA VI KBM white rounded keycap with dark ring
-			local kw = math.max(math.floor(28 * u), math.floor(G.measure(sym, G.F.cond_sm) + 14 * u))
-			local kh = math.floor(26 * u)
-			local bx = x - kw
-			local by = mid_y - kh * 0.5
-			G.rect(bx - 2, by - 2, kw + 4, kh + 4, G.GTA.outline, 6)
-			G.rect(bx, by, kw, kh, if dis then G.GTA.hint_off else G.GTA.text, 4)
-			local _, shh = G.measure(sym, G.F.cond_sm)
-			G.text(sym, bx + kw * 0.5, mid_y - shh * 0.5, G.F.cond_sm, G.GTA.ink, "center")
-			x = bx - math.floor(11 * u)
-		end
+		local approx_w = if is_pad then math.floor(30.0 * k + 0.5)
+			else math.max(math.floor(30.0 * k + 0.5), math.floor(G.measure(sym, G.F.cond_sm) + 15.0 * k))
+		local drawn_w = G.draw_unified_keycap(x - approx_w * 0.5, mid_y, sym, is_pad, dis)
+		x = x - drawn_w - math.floor(10.5 * k)
 
 		local word = string.upper(h.label)
 		local ww, wh = G.measure(word, G.F.heavy)
 		G.text_outlined(word, x, mid_y - wh * 0.5, G.F.heavy, fg, "right")
-		x = x - ww - math.floor(22 * u)
+		x = x - ww - math.floor(17.0 * k)
 	end
 end
 
@@ -1181,7 +1282,7 @@ local KEY_MAP: { [string]: { string } } = {
 	accept = { "RETURN", "SPACE" },
 	alt = { "T" },
 	extra = { "F" },
-	back = { "CONTROL", "LCONTROL", "RCONTROL" },
+	back = { "ESCAPE", "CONTROL", "LCONTROL", "RCONTROL" },
 }
 
 local PAD_MAP: { [string]: { string } } = {

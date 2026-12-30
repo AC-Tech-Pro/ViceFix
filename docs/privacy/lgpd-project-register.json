@@ -2,7 +2,7 @@
   "$schema": "https://ac-tech.dev/schemas/lgpd-project-register.schema.json",
   "schema_version": "0.1",
   "status": "draft",
-  "updated_at": "2026-12-28",
+  "updated_at": "2026-12-29",
   "owner_approval": "pending",
   "product": {
     "name": "ViceFix",
@@ -15,8 +15,8 @@
     "encarregado_dpo": "Moacir Bilhar Costa Junior",
     "incident_notification_approver": "AC Tech owner authority through AC-Tech-Pro-Oficial",
     "legal_privacy_review_owner": "AC Tech owner authority until dedicated counsel or privacy owner is appointed",
-    "public_privacy_contact": "contact@ac-tech.dev",
-    "support_contact": "contact@ac-tech.dev"
+    "public_privacy_contact": "vicefix@ac-tech.dev",
+    "support_contact": "vicefix@ac-tech.dev"
   },
   "data_subjects": [
     "None in current offline single-player mod release (no personal data collected or transmitted)"
@@ -48,21 +48,21 @@
         "Zero telemetry and zero outbound network calls",
         "Pre-commit and CI secret/path scanners (.githooks/pre-commit, tools/validate.ps1)"
       ],
-      "rights_request_path": "contact@ac-tech.dev (for public repo/community inquiries; local mod data is fully self-controlled on the user's PC)",
+      "rights_request_path": "vicefix@ac-tech.dev (for public repo/community inquiries; local mod data is fully self-controlled on the user's PC)",
       "automated_decision_or_profiling": "none_declared",
       "ripd_required": "not_required_for_offline_single_player_required_before_sixm_multiplayer",
       "owner_review": "pending"
     }
   ],
   "rights_requests": {
-    "confirmation": "contact@ac-tech.dev",
-    "access": "User directly holds 100% of local JSON/INI files on their own machine; inquiries via contact@ac-tech.dev.",
+    "confirmation": "vicefix@ac-tech.dev",
+    "access": "User directly holds 100% of local JSON/INI files on their own machine; inquiries via vicefix@ac-tech.dev.",
     "correction": "Editable live in-game via Pause > Mods or directly in local INI/JSON files.",
     "deletion_or_anonymization": "Delete local scripts/.data/*.json and plugins/*.ini files.",
     "portability": "Standard plaintext JSON and INI formats stored locally.",
     "sharing_information": "Zero sharing — offline single-player software makes no external data transmissions.",
     "consent_revocation": "Uninstall ViceFix files locally at any time.",
-    "dpo_escalation": "Moacir Bilhar Costa Junior via contact@ac-tech.dev"
+    "dpo_escalation": "Moacir Bilhar Costa Junior via vicefix@ac-tech.dev (AC Tech privacy escalation: contact@ac-tech.dev)"
   },
   "retention": [
     {
@@ -87,7 +87,7 @@
     "owner_review": "pending"
   },
   "incident_response": {
-    "intake_channel": "contact@ac-tech.dev",
+    "intake_channel": "vicefix@ac-tech.dev",
     "triage_owner": "AC Tech engineering owners",
     "dpo": "Moacir Bilhar Costa Junior",
     "approver": "AC Tech owner authority through AC-Tech-Pro-Oficial",

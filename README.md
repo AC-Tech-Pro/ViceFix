@@ -99,5 +99,5 @@ ViceFix runs on **GTA VI `1.0.2.1`** via **VISE `1.2.0` (ABI `1.11`)** alongside
 ## Contact & License
 
 - **Organization:** AC Tech (`https://github.com/AC-Tech-Pro`)
-- **Public Contact:** `contact@ac-tech.dev`
+- **Public Contact:** `vicefix@ac-tech.dev`
 - **License:** MIT License for ViceFix original code (see [LICENSE](LICENSE)); `src/plugins/classic_mode_vise/` retains its upstream GPL-3.0-or-later license (see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).

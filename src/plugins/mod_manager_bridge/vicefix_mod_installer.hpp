@@ -34,15 +34,26 @@ namespace vicefix_mods {
 
 namespace fs = std::filesystem;
 
+struct TrustedSource {
+    std::string id;
+    std::string name;
+    std::string host;
+    std::string feed_url; // optional custom JSON catalog URL
+    std::string description;
+    bool is_custom = false;
+};
+
 struct CatalogMod {
     std::string id;
     std::string name;
     std::string author;
+    std::string source;
     std::string version;
     std::string category;
     std::string description;
     std::string url;
     std::string sha256;
+    std::vector<std::string> tags;
     std::vector<std::string> detect_files;
     std::string config_ini;
 };
@@ -358,6 +369,7 @@ public:
     fs::path native_mods_dir;
 
     std::vector<std::string> allowlisted_hosts;
+    std::vector<TrustedSource> trusted_sources;
     std::vector<CatalogMod> catalog;
     std::map<std::string, InstalledRecord> installed;
     JobStatus job;
@@ -395,25 +407,204 @@ public:
         }
     }
 
+    static fs::path custom_sources_path() {
+        wchar_t buf[1024]{};
+        DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", buf, 1024);
+        fs::path dir = (n > 0 && n < 1024) ? (fs::path(buf) / "ViceFix") : (fs::temp_directory_path() / "ViceFix");
+        return dir / "trusted_sources.json";
+    }
+
+    static std::string extract_clean_host(const std::string& raw) {
+        std::string s = to_lo(trm(raw));
+        if (s.rfind("https://", 0) == 0) s = s.substr(8);
+        else if (s.rfind("http://", 0) == 0) s = s.substr(7);
+        size_t slash = s.find('/');
+        if (slash != std::string::npos) s = s.substr(0, slash);
+        size_t colon = s.find(':');
+        if (colon != std::string::npos) s = s.substr(0, colon);
+        if (s.size() < 4 || s.size() > 128 || s.find('.') == std::string::npos) return {};
+        for (char c : s) {
+            if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '-')) return {};
+        }
+        return s;
+    }
+
+    void load_custom_sources_locked() {
+        fs::path cp = custom_sources_path();
+        std::ifstream in(cp, std::ios::binary);
+        if (!in) return;
+        std::ostringstream ss; ss << in.rdbuf();
+        gta6ui::JVal root;
+        gta6ui::JParser p(ss.str());
+        if (!p.parse(root) || root.kind != gta6ui::JVal::JOBJ) return;
+        const auto* arr = root.get("sources");
+        if (!arr || arr->kind != gta6ui::JVal::JARR) return;
+        for (const auto& item : arr->arr) {
+            if (item.kind != gta6ui::JVal::JOBJ) continue;
+            TrustedSource ts;
+            ts.is_custom = true;
+            if (const auto* v = item.get("id")) ts.id = v->as_str();
+            if (const auto* v = item.get("name")) ts.name = v->as_str();
+            if (const auto* v = item.get("host")) ts.host = extract_clean_host(v->as_str());
+            if (const auto* v = item.get("feed_url")) ts.feed_url = v->as_str();
+            if (const auto* v = item.get("description")) ts.description = v->as_str();
+            if (ts.host.empty()) continue;
+            if (ts.id.empty()) ts.id = "custom-" + ts.host;
+            if (ts.name.empty()) ts.name = ts.host;
+            if (!is_host_allowlisted(ts.host, allowlisted_hosts)) allowlisted_hosts.push_back(ts.host);
+            trusted_sources.push_back(std::move(ts));
+        }
+    }
+
+    void save_custom_sources_locked() const {
+        std::error_code ec;
+        fs::path cp = custom_sources_path();
+        if (cp.has_parent_path()) fs::create_directories(cp.parent_path(), ec);
+        auto esc = [](const std::string& s) {
+            std::string o;
+            for (char c : s) {
+                if (c == '\\' || c == '"') { o.push_back('\\'); o.push_back(c); }
+                else if (static_cast<unsigned char>(c) >= 0x20) o.push_back(c);
+            }
+            return o;
+        };
+        std::ostringstream o;
+        o << "{\n  \"schema\": 1,\n  \"sources\": [\n";
+        bool first = true;
+        for (const auto& ts : trusted_sources) {
+            if (!ts.is_custom) continue;
+            if (!first) o << ",\n";
+            first = false;
+            o << "    {\"id\":\"" << esc(ts.id) << "\",\"name\":\"" << esc(ts.name)
+              << "\",\"host\":\"" << esc(ts.host) << "\",\"feed_url\":\"" << esc(ts.feed_url)
+              << "\",\"description\":\"" << esc(ts.description) << "\"}";
+        }
+        o << "\n  ]\n}\n";
+        std::ofstream out(cp, std::ios::binary | std::ios::trunc);
+        out << o.str();
+    }
+
+    bool add_trusted_source(const std::string& host_or_url, const std::string& friendly_name, std::string& out_msg) {
+        std::string host = extract_clean_host(host_or_url);
+        if (host.empty()) {
+            out_msg = "Enter a valid HTTPS domain (e.g. mods.example.com or https://mods.example.com/catalog.json).";
+            return false;
+        }
+        std::lock_guard<std::mutex> lk(mtx);
+        for (const auto& ts : trusted_sources) {
+            if (to_lo(ts.host) == host) {
+                out_msg = host + " is already in your trusted sources list.";
+                return false;
+            }
+        }
+        TrustedSource ts;
+        ts.id = "custom-" + host;
+        ts.host = host;
+        ts.name = friendly_name.empty() ? host : friendly_name;
+        if (to_lo(trm(host_or_url)).rfind("https://", 0) == 0 && host_or_url.find(".json") != std::string::npos) {
+            ts.feed_url = trm(host_or_url);
+        }
+        ts.description = "User-added trusted HTTPS mod repository (" + host + ").";
+        ts.is_custom = true;
+        trusted_sources.push_back(std::move(ts));
+        if (!is_host_allowlisted(host, allowlisted_hosts)) allowlisted_hosts.push_back(host);
+        save_custom_sources_locked();
+        out_msg = "Added trusted source: " + host;
+        return true;
+    }
+
+    bool remove_trusted_source(const std::string& host_or_id, std::string& out_msg) {
+        std::lock_guard<std::mutex> lk(mtx);
+        std::string needle = to_lo(host_or_id);
+        for (auto it = trusted_sources.begin(); it != trusted_sources.end(); ++it) {
+            if (to_lo(it->id) == needle || to_lo(it->host) == needle) {
+                if (!it->is_custom) {
+                    out_msg = it->name + " is a built-in mainstream source.";
+                    return false;
+                }
+                std::string removed_host = it->host;
+                trusted_sources.erase(it);
+                save_custom_sources_locked();
+                out_msg = "Removed custom trusted source: " + removed_host;
+                return true;
+            }
+        }
+        out_msg = "Trusted source not found.";
+        return false;
+    }
+
+    std::vector<CatalogMod> filter_catalog(const std::string& search_query,
+                                           const std::string& category_filter,
+                                           bool installed_only) const {
+        std::string q = to_lo(trm(search_query));
+        std::string cat = to_lo(trm(category_filter));
+        std::vector<CatalogMod> out;
+        for (const auto& cm : catalog) {
+            if (installed_only && !is_catalog_mod_installed(cm)) continue;
+            if (!cat.empty() && cat != "all") {
+                std::string c_lo = to_lo(cm.category);
+                if (cat == "vehicles") {
+                    if (c_lo.find("vehicle") == std::string::npos && c_lo.find("garage") == std::string::npos && c_lo.find("tuning") == std::string::npos) continue;
+                } else if (cat == "gameplay") {
+                    if (c_lo.find("navigation") == std::string::npos && c_lo.find("activit") == std::string::npos && c_lo.find("roleplay") == std::string::npos && c_lo.find("world") == std::string::npos) continue;
+                } else if (cat == "audio_hud") {
+                    if (c_lo.find("audio") == std::string::npos && c_lo.find("radio") == std::string::npos && c_lo.find("hud") == std::string::npos && c_lo.find("combat") == std::string::npos) continue;
+                } else if (c_lo.find(cat) == std::string::npos) {
+                    continue;
+                }
+            }
+            if (!q.empty()) {
+                std::string hay = to_lo(cm.name + " " + cm.author + " " + cm.category + " " + cm.description + " " + cm.source);
+                for (const auto& tg : cm.tags) { hay.push_back(' '); hay += to_lo(tg); }
+                if (hay.find(q) == std::string::npos) continue;
+            }
+            out.push_back(cm);
+        }
+        return out;
+    }
+
     void reload_catalog() {
         std::lock_guard<std::mutex> lk(mtx);
         allowlisted_hosts = {"github.com", "objects.githubusercontent.com",
-                             "release-assets.githubusercontent.com", "raw.githubusercontent.com"};
+                             "release-assets.githubusercontent.com", "raw.githubusercontent.com",
+                             "gta6-mods.fr", "www.gta6-mods.fr",
+                             "www.nexusmods.com", "api.nexusmods.com", "files.nexus-cdn.com",
+                             "vise.run", "mods.vise.run",
+                             "www.gta5-mods.com", "files.gta5-mods.com"};
+        trusted_sources.clear();
         catalog.clear();
         fs::path cat_path = plugins_dir / "approved_sources.json";
         std::ifstream in(cat_path, std::ios::binary);
-        if (!in) return;
+        if (!in) {
+            load_custom_sources_locked();
+            return;
+        }
         std::ostringstream ss; ss << in.rdbuf();
         std::string txt = ss.str();
 
         gta6ui::JVal root;
         gta6ui::JParser parser(txt);
-        if (!parser.parse(root) || root.kind != gta6ui::JVal::JOBJ) return;
+        if (!parser.parse(root) || root.kind != gta6ui::JVal::JOBJ) {
+            load_custom_sources_locked();
+            return;
+        }
 
         if (const auto* ah = root.get("allowlisted_hosts"); ah && ah->kind == gta6ui::JVal::JARR) {
             std::vector<std::string> hosts;
             for (const auto& h : ah->arr) if (h.kind == gta6ui::JVal::JSTR && !h.str.empty()) hosts.push_back(h.str);
             if (!hosts.empty()) allowlisted_hosts = std::move(hosts);
+        }
+        if (const auto* tsa = root.get("trusted_sources"); tsa && tsa->kind == gta6ui::JVal::JARR) {
+            for (const auto& s : tsa->arr) {
+                if (s.kind != gta6ui::JVal::JOBJ) continue;
+                TrustedSource ts;
+                if (const auto* v = s.get("id")) ts.id = v->as_str();
+                if (const auto* v = s.get("name")) ts.name = v->as_str();
+                if (const auto* v = s.get("host")) ts.host = v->as_str();
+                if (const auto* v = s.get("description")) ts.description = v->as_str();
+                ts.is_custom = false;
+                if (!ts.host.empty()) trusted_sources.push_back(std::move(ts));
+            }
         }
         if (const auto* ms = root.get("mods"); ms && ms->kind == gta6ui::JVal::JARR) {
             for (const auto& m : ms->arr) {
@@ -422,12 +613,17 @@ public:
                 if (const auto* v = m.get("id")) cm.id = v->as_str();
                 if (const auto* v = m.get("name")) cm.name = v->as_str();
                 if (const auto* v = m.get("author")) cm.author = v->as_str();
+                if (const auto* v = m.get("source")) cm.source = v->as_str();
+                if (cm.source.empty()) cm.source = "github-releases";
                 if (const auto* v = m.get("version")) cm.version = v->as_str();
                 if (const auto* v = m.get("category")) cm.category = v->as_str();
                 if (const auto* v = m.get("description")) cm.description = v->as_str();
                 if (const auto* v = m.get("url")) cm.url = v->as_str();
                 if (const auto* v = m.get("sha256")) cm.sha256 = to_lo(v->as_str());
                 if (const auto* v = m.get("config_ini")) cm.config_ini = v->as_str();
+                if (const auto* tg = m.get("tags"); tg && tg->kind == gta6ui::JVal::JARR) {
+                    for (const auto& d : tg->arr) if (d.kind == gta6ui::JVal::JSTR && !d.str.empty()) cm.tags.push_back(d.str);
+                }
                 if (const auto* df = m.get("detect_files"); df && df->kind == gta6ui::JVal::JARR) {
                     for (const auto& d : df->arr) if (d.kind == gta6ui::JVal::JSTR && !d.str.empty()) cm.detect_files.push_back(d.str);
                 }
@@ -436,6 +632,7 @@ public:
                 }
             }
         }
+        load_custom_sources_locked();
     }
 
     void load_manifest() {

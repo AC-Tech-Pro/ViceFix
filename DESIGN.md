@@ -3,7 +3,7 @@
 **Status:** Active Baseline (v3.0 — Official Expansion Architecture)  
 **Updated:** 2026-12-28  
 **App ID:** `vicefix`  
-**Owner:** AC Tech (`contact@ac-tech.dev`)  
+**Owner:** AC Tech (`vicefix@ac-tech.dev`)  
 **Machine Spec:** [docs/design/design-spec.json](docs/design/design-spec.json)
 
 ---

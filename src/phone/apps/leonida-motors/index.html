@@ -72,6 +72,12 @@
   .listing .big { font-size: 18px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .listing .meta { font-size: 13.5px; color: var(--muted); margin-top: 2px; }
   .price { font-size: 20px; font-weight: 800; color: var(--pink); font-variant-numeric: tabular-nums; margin-top: 4px; }
+  .spaces { display: flex; gap: 5px; margin-top: 8px; }
+  .spaces span { flex: 1; height: 8px; border-radius: 4px; background: #D9D6D0; }
+  .spaces span.on { background: var(--teal); }
+  .card { background: var(--card); border: 1.5px solid var(--line); border-radius: var(--radius); padding: 11px 14px; }
+  .card .k { font-size: 11.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .card .big { font-size: 18px; font-weight: 800; margin-top: 2px; }
 
   .hero-img { width: 100%; height: 174px; object-fit: cover; border-radius: var(--radius); display: block; background: linear-gradient(150deg, #1E1B3A, #3D2B63); }
   .h1 { font-size: 23px; font-weight: 800; margin: 12px 4px 0; line-height: 1.15; }
@@ -127,6 +133,9 @@
   </section>
 
   <section class="screen" id="s-home" hidden>
+    <div class="gap" style="height:8px"></div>
+    <div class="card" id="cap-card"><div class="k">Land Garage Capacity</div><div class="big" id="cap-title">0 / 0 bays</div><div class="spaces" id="cap-bar"></div></div>
+
     <div class="section">Dealerships</div>
     <div class="stack">
       <button class="row" id="to-luxury"><span class="ic pink" data-svg="car"></span>
@@ -309,6 +318,13 @@
       show($('s-home'), true);
       const cap = s.cap || { u: 0, t: 0 };
       setText($('cap-d'), `Garage capacity: ${cap.u} / ${cap.t} bays used`);
+      setText($('cap-title'), `${cap.u} of ${cap.t} garage bays filled`);
+      const cb = $('cap-bar');
+      if (cb) {
+        const pips = Math.max(1, Math.min(12, cap.t || 4));
+        const filled = cap.t > 0 ? Math.round((cap.u / cap.t) * pips) : 0;
+        cb.innerHTML = Array.from({ length: pips }, (_, i) => `<span class="${i < filled ? 'on' : ''}"></span>`).join('');
+      }
       setText($('fleet-count'), s.fleet.length ? String(s.fleet.length) : '');
       show($('fleet-empty'), s.fleet.length === 0);
       const fb = $('fleet-box'); fb.textContent = '';
@@ -376,10 +392,15 @@
       const facts = $('det-facts'); facts.textContent = '';
       addFact(facts, 'Price', dollars(v.price));
       addFact(facts, 'Top speed', v.top_str);
+      if (Array.isArray(v.stats) && v.stats.length >= 4) {
+        addFact(facts, 'Acceleration', `${v.stats[1]} / 100`);
+        addFact(facts, 'Handling', `${v.stats[2]} / 100`);
+        addFact(facts, 'Body / Armor', `${v.stats[3]} / 100`);
+      }
       addFact(facts, 'Capacity', `${v.seats} seats · ${v.len_ft} ft`);
       if (v.rv) addFact(facts, 'Sleeper cabin', 'Built-in RV bed (sleep anywhere)');
       const free = list(v.free_slots);
-      addFact(facts, 'Storage', free.length ? `${free[0].fac_name} (${free[0].slot_label})` : 'No free slot');
+      addFact(facts, 'Free garage spots', free.length ? `${free.length} bay(s) · ${free[0].fac_name}` : 'No free garage spot');
       setText($('det-desc'), free.length ? v.desc : `${v.desc} ${v.hint || ''}`);
       const acts = $('det-actions'); acts.textContent = '';
       for (const sl of free) {

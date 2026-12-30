@@ -49,7 +49,7 @@ if (-not $SkipCpp) {
   $bridgeSrc = Join-Path $RepoRoot 'src\plugins\mod_manager_bridge'
   $helperSrc = Join-Path $RepoRoot 'src\plugins\boat_dealer_helper'
 
-  $cmdBridge = "call `"$vcvars`" >nul && cl /nologo /LD /O2 /EHsc /std:c++20 /I`"$ViseSdk\include`" /I`"$bridgeSrc`" `"$bridgeSrc\mod_manager_bridge.cpp`" `"$ViseSdk\src\game_files.cpp`" `"$ViseSdk\src\swf_raster.cpp`" /Fe:`"$OutDir\mod_manager_bridge.asi`" /Fo:`"$ObjDir\\`" user32.lib shell32.lib ole32.lib windowscodecs.lib d2d1.lib dwrite.lib winhttp.lib bcrypt.lib"
+  $cmdBridge = "call `"$vcvars`" >nul && cl /nologo /LD /O2 /EHsc /std:c++20 /I`"$ViseSdk\include`" /I`"$bridgeSrc`" `"$bridgeSrc\mod_manager_bridge.cpp`" `"$ViseSdk\src\game_files.cpp`" `"$ViseSdk\src\swf_raster.cpp`" /Fe:`"$OutDir\mod_manager_bridge.asi`" /Fo:`"$ObjDir\\`" user32.lib gdi32.lib shell32.lib ole32.lib windowscodecs.lib d2d1.lib dwrite.lib dxgi.lib winhttp.lib bcrypt.lib"
   Write-Host "[ViceFix] Building mod_manager_bridge.asi..."
   & cmd.exe /c $cmdBridge
   if ($LASTEXITCODE -ne 0) { throw "mod_manager_bridge.asi build failed (exit $LASTEXITCODE)" }

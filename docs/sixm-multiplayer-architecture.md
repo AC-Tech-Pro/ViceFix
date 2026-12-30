@@ -2,7 +2,7 @@
 
 **Status:** Architectural Blueprint (Pre-SixM Foundation)  
 **Updated:** 2026-12-28  
-**Owner:** AC Tech (`contact@ac-tech.dev`)
+**Owner:** AC Tech (`vicefix@ac-tech.dev`)
 
 ---
 

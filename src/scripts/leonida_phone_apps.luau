@@ -132,6 +132,15 @@ local hotels_list: { HotelItem } = {
 }
 local hotel_stays: { [string]: number } = {}
 local built_enclosures: { [string]: boolean } = {}
+local owned_homes: { [string]: boolean } = {}
+local main_safehouse_id: string = ""
+
+local HOME_GARAGE_SPOTS: { [string]: number } = {
+	-- Starter / mid apartments -> 1-2 spots; luxury homes -> 3-4 spots; Star Island & mansions -> 6-8 spots
+	["d320f240"] = 2, ["e0d8c7a3"] = 2, ["93f1a4b2"] = 1, ["a7c4d109"] = 2,
+	["1b8f9c22"] = 3, ["4e2a7d11"] = 3, ["7c55f1e8"] = 4, ["8a19b6c4"] = 4,
+	["c2d0e4f7"] = 6, ["f9a1b3c5"] = 6, ["55e8a2d1"] = 8,
+}
 
 local ENCLOSURES = {
 	{ id = "predator", name = "Reinforced Predator Compound", price = 45000, desc = "Steel-mesh habitat & shaded den for Panthers, Tigers & Bears." },
@@ -161,6 +170,20 @@ ev.on("leonida:pets_state", function(p: any)
 	if type(p) ~= "table" then return end
 	if type(p.enclosures) == "table" then built_enclosures = p.enclosures end
 end)
+ev.on("leonida:homestead_owned", function(p: any)
+	if type(p) ~= "table" then return end
+	if type(p.ids) == "table" then
+		for _, id in ipairs(p.ids) do owned_homes[string.lower(tostring(id))] = true end
+	end
+	if type(p.sold) == "table" then
+		for _, id in ipairs(p.sold) do owned_homes[string.lower(tostring(id))] = false end
+	end
+end)
+ev.on("leonida:main_safehouse", function(p: any)
+	if type(p) == "table" and type(p.id) == "string" then
+		main_safehouse_id = string.lower(p.id)
+	end
+end)
 
 local function player_xy(): (number?, number?)
 	local me = ncall("PLAYER::PLAYER_PED_ID", "->h")
@@ -179,9 +202,14 @@ local function build_realty_status(): any
 	local props: { any } = {}
 	for _, p in ipairs(Catalog.PROPERTIES) do
 		if p.cat == "homes" or p.cat == "mansions" then
+			local id_lo = string.lower(p.id)
+			local gspots = HOME_GARAGE_SPOTS[id_lo] or (if p.cat == "mansions" then 6 elseif p.price >= 250000 then 4 elseif p.price >= 80000 then 2 else 1)
 			table.insert(props, {
 				id = p.id, name = p.name, area = p.area, tier = p.tier, kind_label = p.kind_label,
 				price = p.price, tile = p.tile, has_yard = p.has_yard == true,
+				garage_spots = gspots,
+				owned = owned_homes[id_lo] == true,
+				is_main = (main_safehouse_id ~= "" and main_safehouse_id == id_lo),
 				specs = p.specs, stats = p.stats, desc = p.desc, x = p.x, y = p.y,
 			})
 		end
@@ -512,7 +540,7 @@ end
 ev.on("rgvi_phone.call", function(c: any)
 	if type(c) ~= "table" or type(c.fn) ~= "string" then return end
 	local app = tostring(c.app or "")
-	local is_realty = ((app == "leonida-realty" or app == "leonida_realty") and (string.sub(c.fn, 1, 7) == "realty." or c.fn == "notify"))
+	local is_realty = ((app == "sunshine" or app == "leonida-realty" or app == "leonida_realty") and (string.sub(c.fn, 1, 7) == "realty." or (app ~= "sunshine" and c.fn == "notify")))
 	local is_motors = ((app == "leonida-motors" or app == "leonida_motors") and (string.sub(c.fn, 1, 7) == "motors." or c.fn == "notify"))
 	local is_marine = ((app == "leonida-marine" or app == "leonida_marine") and (string.sub(c.fn, 1, 7) == "marine." or c.fn == "notify"))
 	local is_air    = ((app == "leonida-aviation" or app == "leonida_aviation") and (string.sub(c.fn, 1, 9) == "aviation." or c.fn == "notify"))

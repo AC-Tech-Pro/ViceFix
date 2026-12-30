@@ -458,9 +458,13 @@ inline std::vector<PortInfo> discover_ports(const fs::path& active_runner_root, 
         fs::path tdir = root / "data" / "7952987A";
         fs::path sini = tdir / "settings.ini";
         fs::path tini = root / "bin" / "settings-template.ini";
+        if (!fs::is_regular_file(tini, ec) && fs::is_regular_file(root / "settings-template.ini", ec)) {
+            tini = root / "settings-template.ini";
+        }
         fs::path saves = tdir / "saves";
-        bool has_s = fs::is_regular_file(sini, ec) || fs::is_regular_file(tini, ec);
-        bool has_v = fs::is_directory(saves, ec);
+        bool has_s = fs::is_regular_file(sini, ec) || fs::is_regular_file(tini, ec) ||
+                     fs::is_regular_file(root / "lmb.toml", ec) || fs::is_regular_file(root / "options.ini", ec);
+        bool has_v = fs::is_directory(saves, ec) || fs::is_regular_file(root / "bin" / "vise_core.dll", ec);
         if (!has_s && !has_v && !force_current) return;
 
         std::string rk = norm_key(root);
@@ -1273,6 +1277,182 @@ inline std::map<std::string, std::string> build_quality_preset(const std::string
         set_if("ssro_sample_count", "8");
     }
     return out;
+}
+
+// ===========================================================================
+// First-Install Port Settings Mirroring & New/Updated Port Baseline Sync
+// (List 4 Item 26 & Item 11)
+//
+// - First install of ViceFix: mirrors EVERY active Display & Graphics setting
+//   from the running port into `%LOCALAPPDATA%\ViceFix\graphics_baseline.ini`
+//   WITHOUT touching or modifying any port config file!
+// - Subsequent edits made inside ViceFix Settings: updates the active port AND
+//   marks `user_modified = 1` in `graphics_baseline.ini`.
+// - Switching to a NEW port or after a port update resets its files: applies
+//   ViceFix's saved baseline automatically (respecting target port constraints).
+// ===========================================================================
+inline fs::path vicefix_baseline_ini_path() {
+    wchar_t buf[1024]{};
+    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", buf, 1024);
+    fs::path dir = (n > 0 && n < 1024) ? (fs::path(buf) / "ViceFix") : (fs::temp_directory_path() / "ViceFix");
+    return dir / "graphics_baseline.ini";
+}
+
+struct BaselineSnapshot {
+    bool exists = false;
+    bool user_modified = false;
+    std::string origin_port;
+    std::map<std::string, std::string> values;
+};
+
+inline BaselineSnapshot load_graphics_baseline() {
+    BaselineSnapshot b;
+    std::error_code ec;
+    fs::path p = vicefix_baseline_ini_path();
+    if (!fs::is_regular_file(p, ec)) return b;
+    b.exists = true;
+    std::string sec;
+    for (const auto& raw : read_all_lines(p)) {
+        std::string t = trim_sv(raw);
+        if (t.empty() || t[0] == ';' || t[0] == '#') continue;
+        if (t.front() == '[' && t.back() == ']') { sec = lo_str(t.substr(1, t.size() - 2)); continue; }
+        size_t eq = t.find('=');
+        if (eq == std::string::npos) continue;
+        std::string k = lo_str(trim_sv(std::string_view(t).substr(0, eq)));
+        std::string v = trim_sv(std::string_view(t).substr(eq + 1));
+        if (sec == "meta") {
+            if (k == "user_modified") b.user_modified = (v == "1" || lo_str(v) == "true");
+            else if (k == "origin_port") b.origin_port = v;
+        } else if (sec == "settings" && !k.empty() && !v.empty()) {
+            b.values[k] = v;
+        }
+    }
+    return b;
+}
+
+inline bool save_graphics_baseline(const BaselineSnapshot& b) {
+    std::error_code ec;
+    fs::path p = vicefix_baseline_ini_path();
+    if (p.has_parent_path()) fs::create_directories(p.parent_path(), ec);
+    std::ofstream out(p, std::ios::binary | std::ios::trunc);
+    if (!out) return false;
+    out << "[meta]\r\n"
+        << "user_modified = " << (b.user_modified ? "1" : "0") << "\r\n"
+        << "origin_port = " << b.origin_port << "\r\n\r\n"
+        << "[settings]\r\n";
+    for (const auto& kv : b.values) {
+        out << kv.first << " = " << kv.second << "\r\n";
+    }
+    return out.good();
+}
+
+inline std::string compute_port_version_stamp(const PortInfo& port) {
+    std::error_code ec;
+    uint64_t stamp = 0;
+    auto mix_file = [&](const fs::path& f) {
+        if (fs::is_regular_file(f, ec)) {
+            auto wt = fs::last_write_time(f, ec);
+            if (!ec) stamp ^= static_cast<uint64_t>(wt.time_since_epoch().count()) + 0x9E3779B97F4A7C15ULL;
+        }
+    };
+    mix_file(port.template_ini);
+    mix_file(port.root_dir / "bin" / "larp.exe");
+    mix_file(port.root_dir / "bin" / "vise_core.dll");
+    return port.id + ":" + std::to_string(stamp);
+}
+
+inline std::string sync_first_install_or_propagate_baseline(const PortInfo& active_port) {
+    if (!active_port.has_settings) return "no_settings_file";
+    std::error_code ec;
+    fs::path marker = active_port.title_data_dir / ".vicefix_port_synced";
+    std::string cur_stamp = compute_port_version_stamp(active_port);
+
+    auto cur_defs = load_port_settings(active_port.settings_ini, active_port.template_ini);
+    overlay_lmb_toml_values(active_port.root_dir, cur_defs);
+
+    BaselineSnapshot base = load_graphics_baseline();
+    if (!base.exists) {
+        // TRUE FIRST INSTALL: Mirror active port settings cleanly WITHOUT writing to the port!
+        base.exists = true;
+        base.user_modified = false;
+        base.origin_port = active_port.id;
+        for (const auto& d : cur_defs) {
+            if (!d.key.empty() && !d.value.empty()) base.values[d.key] = d.value;
+        }
+        save_graphics_baseline(base);
+        fs::create_directories(active_port.title_data_dir, ec);
+        std::ofstream m(marker, std::ios::binary | std::ios::trunc);
+        m << cur_stamp << "\r\n";
+        return "mirrored_first_install (" + std::to_string(base.values.size()) + " keys from " + active_port.display_name + ")";
+    }
+
+    // Check whether this port is newly installed or just updated
+    std::string prev_stamp;
+    if (fs::is_regular_file(marker, ec)) {
+        auto lines = read_all_lines(marker);
+        if (!lines.empty()) prev_stamp = trim_sv(lines[0]);
+    }
+    if (prev_stamp == cur_stamp) {
+        return "already_synced";
+    }
+
+    // New or updated port detected: if the user already configured ViceFix (or switching ports),
+    // propagate ViceFix's baseline settings cleanly while respecting target port compatibility!
+    if (base.user_modified || lo_str(base.origin_port) != lo_str(active_port.id)) {
+        std::unordered_map<std::string, SettingDef> dst_map;
+        for (const auto& d : cur_defs) dst_map[d.key] = d;
+        static const std::set<std::string> SKIP_KEYS = {
+            "pipeline_cache_dir", "overlay_style", "language", "perf_overlay", "perf_alerts"
+        };
+        std::map<std::string, std::string> to_apply;
+        for (const auto& kv : base.values) {
+            if (SKIP_KEYS.count(kv.first)) continue;
+            auto it = dst_map.find(kv.first);
+            if (it == dst_map.end()) continue;
+            const auto& d = it->second;
+            std::string vlo = lo_str(kv.second);
+            bool valid = d.valid_raw.count(vlo) > 0;
+            if (!valid && d.is_numeric_range) {
+                char* endp = nullptr;
+                double num = std::strtod(kv.second.c_str(), &endp);
+                valid = (vlo == "default") || (endp && endp != kv.second.c_str() && num >= d.range_min && num <= d.range_max);
+            }
+            if (valid && lo_str(d.value) != vlo) {
+                to_apply[kv.first] = kv.second;
+            }
+        }
+        if (!to_apply.empty()) {
+            write_settings_ini_atomic(active_port.settings_ini, to_apply, active_port.template_ini);
+            sync_lmb_and_env_config(active_port.root_dir, to_apply);
+        }
+        fs::create_directories(active_port.title_data_dir, ec);
+        std::ofstream m(marker, std::ios::binary | std::ios::trunc);
+        m << cur_stamp << "\r\n";
+        return "propagated_baseline (" + std::to_string(to_apply.size()) + " keys to " + active_port.display_name + ")";
+    }
+
+    // Port updated while user has never modified ViceFix yet -> refresh mirrored baseline
+    for (const auto& d : cur_defs) {
+        if (!d.key.empty() && !d.value.empty()) base.values[d.key] = d.value;
+    }
+    save_graphics_baseline(base);
+    fs::create_directories(active_port.title_data_dir, ec);
+    std::ofstream m(marker, std::ios::binary | std::ios::trunc);
+    m << cur_stamp << "\r\n";
+    return "refreshed_mirror";
+}
+
+inline void record_user_edit_to_baseline(const std::string& active_port_id,
+                                         const std::map<std::string, std::string>& updates) {
+    if (updates.empty()) return;
+    BaselineSnapshot base = load_graphics_baseline();
+    base.exists = true;
+    base.user_modified = true;
+    if (base.origin_port.empty()) base.origin_port = active_port_id;
+    for (const auto& kv : updates) {
+        base.values[lo_str(kv.first)] = kv.second;
+    }
+    save_graphics_baseline(base);
 }
 
 } // namespace vicefix_gfx

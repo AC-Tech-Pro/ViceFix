@@ -12,7 +12,7 @@ ViceFix is a local, offline single-player mod suite for GTA VI (`1.0.2.1` via VI
 ## Reporting a Vulnerability
 To report a security issue, unsafe native memory access, or privacy defect in ViceFix, please contact AC Tech privately at:
 
-- **Email:** `contact@ac-tech.dev`
+- **Email:** `vicefix@ac-tech.dev`
 - **Repository:** `https://github.com/AC-Tech-Pro/ViceFix`
 
 Please include reproduction steps, affected component/commit hash, and impact assessment. Do not publish unpatched exploit details publicly before coordination.

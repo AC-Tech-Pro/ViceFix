@@ -274,6 +274,18 @@
     <div class="row static" id="cars-empty"><span class="ic"><span data-svg="car"></span></span>
       <div class="tx"><div class="t">No vehicles on file</div><div class="d" id="cars-empty-d">Drive one to your lot and register it.</div></div></div>
 
+    <div class="section">Homes, Apartments &amp; Stays</div>
+    <div class="stack">
+      <button class="row" id="to-homes"><span class="ic sun"><span data-svg="home"></span></span>
+        <div class="tx"><div class="t">Homes, Apartments &amp; Mansions</div><div class="d" id="re-homes-d">18 walk-in residences with multi-bay garages</div></div><span class="chev" data-svg="chev"></span></button>
+      <button class="row" id="to-re-storage"><span class="ic teal"><span data-svg="store"></span></span>
+        <div class="tx"><div class="t">Private Garages, Marinas &amp; Hangars</div><div class="d" id="re-storage-d">Collector vaults, slips &amp; private airfields</div></div><span class="chev" data-svg="chev"></span></button>
+      <button class="row" id="to-hotels"><span class="ic pink"><span data-svg="bed"></span></span>
+        <div class="tx"><div class="t">Walk-In Hotels &amp; Motels</div><div class="d" id="re-hotels-d">Book walk-in suites with bed &amp; room service</div></div><span class="chev" data-svg="chev"></span></button>
+      <button class="row" id="to-enc"><span class="ic navy"><span data-svg="paw"></span></span>
+        <div class="tx"><div class="t">Yard Animal Enclosures</div><div class="d" id="re-enc-d">Habitats for panthers, tigers, gators &amp; horses</div></div><span class="chev" data-svg="chev"></span></button>
+    </div>
+
     <div class="section">My Lots</div>
     <div class="stack" id="my-lots"></div>
     <div class="row static" id="lots-empty"><span class="ic"><span data-svg="pin"></span></span>
@@ -385,6 +397,23 @@
     <div class="fine">The same for all your saves.</div>
   </section>
 
+  <!-- Unified Homes, Apartments, Storage, Hotels & Enclosures (1:1 Sunshine Layout!) -->
+  <section class="screen" id="s-re-list" hidden>
+    <div class="gap" style="height:8px"></div>
+    <div class="stack" id="re-list-box"></div>
+  </section>
+
+  <section class="screen" id="s-re-detail" hidden>
+    <div class="gap" style="height:8px"></div>
+    <img id="re-det-img" alt="" style="width:100%;height:164px;object-fit:cover;border-radius:var(--radius);display:block;background:#2A2650" hidden>
+    <div class="h1" id="re-det-title"></div>
+    <div class="d" id="re-det-sub"></div>
+    <div class="facts" id="re-det-facts"></div>
+    <div class="fine" id="re-det-desc"></div>
+    <div class="gap"></div>
+    <div class="stack" id="re-det-actions"></div>
+  </section>
+
   <!-- Unified ViceGarage Mega-Lots, Cars & Marinas (bridged cleanly into Sunshine!) -->
   <section class="screen" id="s-vg" hidden>
     <div class="gap" style="height:8px"></div>
@@ -458,6 +487,9 @@
     gear: '<svg viewBox="0 0 24 24" class="i"><path fill-rule="evenodd" d="M10 2h4l.6 2.9 1.9.8 2.5-1.6 2.8 2.8-1.6 2.5.8 1.9 2.9.6v4l-2.9.6-.8 1.9 1.6 2.5-2.8 2.8-2.5-1.6-1.9.8L14 22h-4l-.6-2.9-1.9-.8L5 19.9l-2.8-2.8 1.6-2.5-.8-1.9L.1 12V9.900l2.900-.6.8-1.900L2.200 4.900 5 4.100l2.500 1.600 1.900-.8zM12 8.500a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7z"/></svg>',
     dot: '<svg viewBox="0 0 24 24" class="i"><circle cx="12" cy="12" r="5"/></svg>',
     ruler: '<svg viewBox="0 0 24 24" class="i"><path d="M2 12l5-5v3.5h10V7l5 5-5 5v-3.5H7V17z"/></svg>',
+    home: '<svg viewBox="0 0 24 24" class="i"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>',
+    bed: '<svg viewBox="0 0 24 24" class="i"><path d="M7 13c1.66 0 3-1.34 3-3S8.66 7 7 7s-3 1.34-3 3 1.34 3 3 3zm12-6h-8v7H3V5H1v15h2v-3h18v3h2v-9c0-2.21-1.79-4-4-4z"/></svg>',
+    paw: '<svg viewBox="0 0 24 24" class="i"><path d="M4.5 9.5a2.5 2.5 0 1 1 5 0 2.5 2.5 0 0 1-5 0zm10 0a2.5 2.5 0 1 1 5 0 2.5 2.5 0 0 1-5 0zM9 5a2 2 0 1 1 6 0 2 2 0 0 1-6 0zm-3 11c0-2.5 3-4.5 6-4.5s6 2 6 4.5c0 1.6-1.5 3-3 3H9c-1.5 0-3-1.4-3-3z"/></svg>',
     palm: '<svg viewBox="0 0 56 72" class="i"><path d="M29 72h-4c1-14 2-26 1-40l3 .4c1 14 1 26 0 39.6zM27 30C20 18 8 18 2 24c8-2 16 0 25 6zm0 0c-3-12-12-20-22-19 9 3 16 10 22 19zm0 0c4-12 14-18 24-15-10 2-17 7-24 15zm0 0c8-8 20-8 27-1-9-2-18-2-27 1zm0 0c1-10-2-20-8-26 3 8 6 17 8 26z"/></svg>',
   };
   const svgEl = (name) => { const t = document.createElement('template'); t.innerHTML = SVG[name]; return t.content.firstChild; };
@@ -1072,6 +1104,10 @@
   }
   $('to-driver').addEventListener('click', () => { if (last && last.driver && !last.driver.hired) hireDriver(); });
   $('to-letter').addEventListener('click', () => go('letter'));
+  $('to-homes').addEventListener('click', () => { go('re-homes'); refreshRealty(); });
+  $('to-re-storage').addEventListener('click', () => { go('re-storage'); refreshRealty(); });
+  $('to-hotels').addEventListener('click', () => { go('re-hotels'); refreshRealty(); });
+  $('to-enc').addEventListener('click', () => { go('re-enc'); refreshRealty(); });
   $('to-vg').addEventListener('click', () => { go('vg'); refreshVg(); });
   $('to-market').addEventListener('click', () => go('market'));
   $('to-mail').addEventListener('click', () => go('mail'));
@@ -1114,6 +1150,190 @@
     } catch (e) { text = `${about} · script not running`; }
     setText($('about'), text); setText($('about2'), text);
   })();
+
+  // Unified Homes, Apartments, Mansions, Hotels & Enclosures inside Sunshine (1:1 Sunshine Layout!)
+  let reData = null;
+  function unpackRealty(s) {
+    if (!s) return null;
+    if (s.packed) {
+      for (const k of ['props', 'facilities', 'hotels', 'enclosures']) {
+        const v = s[k];
+        if (typeof v === 'string') s[k] = JSON.parse(v);
+        else if (v && typeof v === 'object') s[k] = JSON.parse(list(v).join(''));
+      }
+    }
+    s.props = list(s.props); s.facilities = list(s.facilities);
+    s.hotels = list(s.hotels); s.enclosures = list(s.enclosures);
+    return s;
+  }
+  function reFact(box, label, val) {
+    const l = document.createElement('div'); l.className = 'line';
+    l.append(label);
+    const v = document.createElement('span'); v.className = 'v'; v.textContent = val;
+    l.append(v); box.append(l);
+  }
+  function reBtn(label, cls, fn) {
+    const b = document.createElement('button');
+    b.className = 'btn' + (cls ? ' ' + cls : '');
+    b.textContent = label;
+    b.addEventListener('click', fn);
+    return b;
+  }
+  function renderRealty() {
+    const r = route();
+    const s = reData;
+    if (s) {
+      const ownedH = s.props.filter((x) => x.owned).length;
+      setText($('re-homes-d'), `${s.props.length} residences (${ownedH} owned) · 1 to 8 garage spots`);
+      const ownedF = s.facilities.filter((x) => x.owned).length;
+      setText($('re-storage-d'), `${ownedF}/${s.facilities.length} private facilities owned`);
+      const stays = s.hotels.filter((x) => x.nights > 0).length;
+      setText($('re-hotels-d'), stays ? `${stays} active hotel stay(s)` : `${s.hotels.length} walk-in hotels & motels`);
+      const built = s.enclosures.filter((x) => x.built).length;
+      setText($('re-enc-d'), `${built}/${s.enclosures.length} yard habitats built`);
+    }
+    if (!r.name.startsWith('re-')) return;
+    for (const sc of document.querySelectorAll('.screen')) show(sc, false);
+    show($('bar-word'), false); show($('bar-title'), true);
+    if (!s) { show($('s-re-list'), true); setText($('bar-title'), 'Loading…'); return; }
+
+    if (r.name === 're-homes' || r.name === 're-storage' || r.name === 're-hotels' || r.name === 're-enc') {
+      show($('s-re-list'), true);
+      const box = $('re-list-box'); box.textContent = '';
+      if (r.name === 're-homes') {
+        setText($('bar-title'), 'Homes & Apartments');
+        for (const p of s.props) {
+          const card = document.createElement('button'); card.className = 'listing';
+          const badge = p.is_main ? 'Main Safehouse' : (p.owned ? 'Owned' : p.kind_label);
+          card.innerHTML = `<img src="pics/realty_${p.tile}.jpg" alt="" style="width:100%;height:126px;object-fit:cover;display:block;background:#2A2650" onerror="this.style.display='none'"><div class="banner ${p.owned ? '' : 'sale'}">${badge}</div><div class="body"><div class="big"></div><div class="blurb"></div><div class="price"></div></div>`;
+          setText(card.querySelector('.big'), p.name);
+          setText(card.querySelector('.blurb'), `${p.area} · ${p.garage_spots || 1} Garage Spot${(p.garage_spots || 1) > 1 ? 's' : ''}${p.has_yard ? ' · Private Yard' : ''}`);
+          setText(card.querySelector('.price'), p.owned ? 'Owned' : dollars(p.price));
+          card.addEventListener('click', () => go('re-home/' + p.id));
+          box.append(card);
+        }
+      } else if (r.name === 're-storage') {
+        setText($('bar-title'), 'Garages, Marinas & Hangars');
+        for (const f of s.facilities) {
+          const card = document.createElement('button'); card.className = 'listing';
+          const spotsHtml = Array.from({ length: Math.min(12, f.slots || 1) }, (_, idx) => `<span class="${idx < (f.used || 0) ? 'on' : ''}"></span>`).join('');
+          card.innerHTML = `<img src="pics/realty_${f.tile}.jpg" alt="" style="width:100%;height:118px;object-fit:cover;display:block;background:#2A2650" onerror="this.style.display='none'"><div class="banner ${f.owned ? '' : 'sale'}">${f.owned ? 'Owned' : f.kind_label}</div><div class="body"><div class="big"></div><div class="blurb"></div><div class="spaces">${spotsHtml}</div><div class="price"></div></div>`;
+          setText(card.querySelector('.big'), f.name);
+          setText(card.querySelector('.blurb'), `${f.area} · ${f.used}/${f.slots} slots used`);
+          setText(card.querySelector('.price'), f.owned ? 'Owned' : dollars(f.price));
+          card.addEventListener('click', () => go('re-fac/' + f.id));
+          box.append(card);
+        }
+      } else if (r.name === 're-hotels') {
+        setText($('bar-title'), 'Walk-In Hotels & Motels');
+        for (const h of s.hotels) {
+          const el = row('bed', () => go('re-hotel/' + h.id));
+          setText(el.querySelector('.t'), h.name);
+          setText(el.querySelector('.d'), `${h.area} · ${h.amenities}`);
+          chipOn(el, h.nights > 0 ? 'parked' : 'with_you', h.nights > 0 ? `${h.nights} Night${h.nights > 1 ? 's' : ''}` : `${dollars(h.rate)}/nt`);
+          hydrate(el); box.append(el);
+        }
+      } else if (r.name === 're-enc') {
+        setText($('bar-title'), 'Yard Animal Enclosures');
+        for (const e of s.enclosures) {
+          const el = row('paw', async () => {
+            if (e.built) { toast(`${e.name} is already built.`); return; }
+            const ok = await confirmSheet({ k: 'Yard Construction', t: `Build ${e.name}?`, d: e.desc, amount: e.price, yes: 'Pay & Build' });
+            if (!ok) return;
+            try { reData = unpackRealty(await call('realty.build_enclosure', e.id)); toast(`${e.name} built!`); renderRealty(); } catch (err) { toast(why(err), true); }
+          });
+          setText(el.querySelector('.t'), e.name);
+          setText(el.querySelector('.d'), e.desc);
+          chipOn(el, e.built ? 'parked' : 'with_you', e.built ? 'Built' : dollars(e.price));
+          hydrate(el); box.append(el);
+        }
+      }
+      const firstBtn = box.querySelector('button');
+      if (firstBtn) { setAutofocus(firstBtn); firstBtn.focus(); }
+      return;
+    }
+
+    if (r.name === 're-home' || r.name === 're-fac' || r.name === 're-hotel') {
+      show($('s-re-detail'), true);
+      const img = $('re-det-img'), facts = $('re-det-facts'), acts = $('re-det-actions');
+      facts.textContent = ''; acts.textContent = '';
+      if (r.name === 're-home') {
+        const p = s.props.find((x) => x.id === r.id);
+        if (!p) { go('re-homes'); return; }
+        setText($('bar-title'), p.name);
+        img.src = `pics/realty_${p.tile}.jpg`; show(img, true);
+        setText($('re-det-title'), p.name);
+        setText($('re-det-sub'), `${p.area} · ${p.kind_label}`);
+        reFact(facts, 'Price', p.owned ? 'Owned' : dollars(p.price));
+        reFact(facts, 'Garage spots', `${p.garage_spots || 1} bay${(p.garage_spots || 1) > 1 ? 's' : ''}`);
+        reFact(facts, 'Details', p.specs || 'Walk-in residence');
+        reFact(facts, 'Yard / Enclosures', p.has_yard ? 'Eligible for animal enclosures' : 'Interior residence');
+        if (p.is_main) reFact(facts, 'Status', 'Current Main Safehouse');
+        setText($('re-det-desc'), `${p.desc} Drive here to buy directly from the agent via phone call, or set as your Main Safehouse once owned.`);
+        acts.append(reBtn('Set GPS to Property', '', async () => {
+          try { reData = unpackRealty(await call('realty.gps_coord', p.x, p.y)); toast(`GPS pinned to ${p.name}.`); } catch (err) { toast(why(err), true); }
+        }));
+      } else if (r.name === 're-fac') {
+        const f = s.facilities.find((x) => x.id === r.id);
+        if (!f) { go('re-storage'); return; }
+        setText($('bar-title'), f.name);
+        img.src = `pics/realty_${f.tile}.jpg`; show(img, true);
+        setText($('re-det-title'), f.name);
+        setText($('re-det-sub'), `${f.area} · ${f.kind_label}`);
+        reFact(facts, 'Status', f.owned ? 'Owned' : 'For Sale');
+        reFact(facts, 'Capacity', `${f.used} / ${f.slots} slots`);
+        reFact(facts, 'Price', f.owned ? 'Owned' : dollars(f.price));
+        setText($('re-det-desc'), f.desc);
+        if (!f.owned) {
+          acts.append(reBtn(`Buy Facility · ${dollars(f.price)}`, '', async () => {
+            const ok = await confirmSheet({ k: 'Sunshine Storage', t: `Purchase ${f.name}?`, d: `${f.slots} vehicle slots in ${f.area}.`, amount: f.price, yes: 'Pay & Buy' });
+            if (!ok) return;
+            try { reData = unpackRealty(await call('realty.buy_facility', f.id)); toast(`Purchased ${f.name}!`); renderRealty(); } catch (err) { toast(why(err), true); }
+          }));
+        }
+        acts.append(reBtn('Set GPS to Location', f.owned ? '' : 'ghost', async () => {
+          try { reData = unpackRealty(await call('realty.gps_coord', f.x, f.y)); toast(`GPS pinned to ${f.name}.`); } catch (err) { toast(why(err), true); }
+        }));
+      } else if (r.name === 're-hotel') {
+        const h = s.hotels.find((x) => x.id === r.id);
+        if (!h) { go('re-hotels'); return; }
+        setText($('bar-title'), h.name); show(img, false);
+        setText($('re-det-title'), h.name);
+        setText($('re-det-sub'), `${h.area} · Front Desk: ${h.npc_name}`);
+        reFact(facts, 'Nightly rate', dollars(h.rate));
+        reFact(facts, 'Amenities', h.amenities);
+        reFact(facts, 'Current stay', h.nights > 0 ? `${h.nights} night(s) booked` : 'No active booking');
+        setText($('re-det-desc'), 'Book remotely or check in at the front desk to unlock your physical walk-in suite.');
+        acts.append(reBtn(`Book 1 Night · ${dollars(h.rate)}`, '', async () => {
+          const ok = await confirmSheet({ k: h.name, t: 'Book 1 Night?', d: h.amenities, amount: h.rate, yes: 'Pay & Book' });
+          if (!ok) return;
+          try { reData = unpackRealty(await call('realty.book_hotel', h.id, 1)); toast(`Booked 1 night at ${h.name}.`); renderRealty(); } catch (err) { toast(why(err), true); }
+        }));
+        const wk = Math.round(h.rate * 7 * 0.85);
+        acts.append(reBtn(`Book 7 Nights (15% Off) · ${dollars(wk)}`, 'ghost', async () => {
+          const ok = await confirmSheet({ k: h.name, t: 'Book 7 Nights?', d: 'Includes 15% extended stay discount.', amount: wk, yes: 'Pay & Book' });
+          if (!ok) return;
+          try { reData = unpackRealty(await call('realty.book_hotel', h.id, 7)); toast(`Booked 7 nights at ${h.name}.`); renderRealty(); } catch (err) { toast(why(err), true); }
+        }));
+        if (h.nights > 0) {
+          acts.append(reBtn('Check Out Early', 'danger', async () => {
+            try { reData = unpackRealty(await call('realty.checkout_hotel', h.id)); toast(`Checked out of ${h.name}.`); renderRealty(); } catch (err) { toast(why(err), true); }
+          }));
+        }
+        acts.append(reBtn('Set GPS to Front Desk', 'ghost', async () => {
+          try { reData = unpackRealty(await call('realty.gps_coord', h.x, h.y)); toast(`GPS pinned to ${h.name}.`); } catch (err) { toast(why(err), true); }
+        }));
+      }
+      const firstAct = acts.querySelector('button');
+      if (firstAct) { setAutofocus(firstAct); firstAct.focus(); }
+    }
+  }
+  async function refreshRealty() {
+    try {
+      const s = await call('realty.status');
+      if (s) { reData = unpackRealty(s); renderRealty(); }
+    } catch (_) {}
+  }
 
   // Unified ViceGarage Mega-Lots & Marinas panel (reuses Sunshine's exact .row & dialog.sheet!)
   let vgData = { sections: [] };
@@ -1192,16 +1412,19 @@
     } catch (_) {}
   }
   window.addEventListener('hashchange', () => {
-    if (route().name !== 'vg') vgActiveMod = '';
+    const rn = route().name;
+    if (rn !== 'vg') vgActiveMod = '';
     else refreshVg();
+    if (rn.startsWith('re-')) refreshRealty();
   });
 
   // Only a call that fails means the script is gone; a mistake in drawing the page is logged, not shown as that.
   const poll = () => call('ssr.status').then((s) => {
-    try { take(s); if (route().name === 'vg') renderVg(); } catch (e) { phone.log('render: ' + why(e)); }
+    try { take(s); if (route().name === 'vg') renderVg(); if (route().name.startsWith('re-')) renderRealty(); } catch (e) { phone.log('render: ' + why(e)); }
   }, () => { try { take(null); } catch (e) { phone.log('render: ' + why(e)); } });
   setInterval(poll, 1500);
   setTimeout(refreshVg, 800);
+  setTimeout(refreshRealty, 1100);
   poll();
 </script>
 </body>

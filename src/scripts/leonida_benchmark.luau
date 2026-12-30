@@ -268,6 +268,7 @@ local function restore_world_and_player(st: any)
 	ncall("CLOCK::SET_CLOCK_TIME", "i32,i32,i32,b->", st.saved_hour, st.saved_min, 0, false)
 	ncall("MAP::_SET_SHOW_MINIMAP_OVERRIDE", "b->", true)
 	ncall(SET_HUD_ENABLED, "b->", true)
+	G.end_safe_scene("benchmark")
 
 	local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
 	if exists(ped) then
@@ -330,6 +331,7 @@ end
 local function start_benchmark()
 	if state ~= nil then return end
 	if not G.ui_acquire("benchmark", "benchmark") then return end
+	G.begin_safe_scene("benchmark", "benchmark")
 
 	local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
 	if not exists(ped) then
@@ -458,6 +460,7 @@ vise.on_tick(function(dt: number)
 	if st == nil then return end
 
 	G.ui_heartbeat("benchmark")
+	G.tick_safe_scene()
 	suppress_random_ambient_this_frame()
 	ncall("MAP::_SET_SHOW_MINIMAP_OVERRIDE", "b->", false)
 	ncall(SET_HUD_ENABLED, "b->", false)
