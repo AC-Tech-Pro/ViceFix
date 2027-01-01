@@ -88,6 +88,72 @@ local function play_snd(name: string)
 	if UI.hooks and UI.hooks.sound then pcall(UI.hooks.sound, name) end
 end
 
+local function tr_cas(key: string): string
+	local lang = I18n.get_lang()
+	local s = Cat.tr(key, lang)
+	if lang == "ru" or lang == "ko" or lang == "ja" or lang == "zh" or lang == "pl" or lang == "tr" then
+		if vise and (vise :: any).gameui and (vise :: any).gameui.need_text then
+			pcall((vise :: any).gameui.need_text, s)
+		end
+	end
+	return s
+end
+
+-- Authentic GTA VI 1.0.2.1 Native Ambient Speech (`AUDIO::PLAY_PED_AMBIENT_SPEECH_NATIVE`, `CA-10`, `NR-05`)
+-- Exact 72-byte parameter struct verified via Capstone (`0x04BF3050`) & `mod_manager_bridge.cpp:1563-1575`!
+local function play_native_ambient_speech(ped: string?, role_key: string): boolean
+	if not exists(ped) then return false end
+	local ctxs = Cat.SPEECH_CTXS[role_key]
+	if ctxs == nil then return false end
+	ncall("AUDIO::STOP_CURRENT_PLAYING_AMBIENT_SPEECH", "h->", ped)
+	for _, ctx_h in ipairs(ctxs) do
+		local sbuf = buffer.create(72)
+		buffer.writeu32(sbuf, 0x10, ctx_h)
+		buffer.writeu32(sbuf, 0x18, 0xFFFFFFFF)
+		buffer.writeu32(sbuf, 0x1C, 0xA7D938A5)
+		buffer.writeu32(sbuf, 0x24, 4)
+		buffer.writeu32(sbuf, 0x28, 2)
+		buffer.writeu32(sbuf, 0x40, 2)
+		buffer.writeu32(sbuf, 0x44, 0x00010101)
+		if ncall("AUDIO::PLAY_PED_AMBIENT_SPEECH_NATIVE", "h,sbuf->b", ped, sbuf) == true then
+			ncall("PED::_PED_APPLY_SPEECH_GESTURES", "h,u32->", ped, GESTURE_TALK)
+			return true
+		end
+	end
+	return false
+end
+
+-- Native-first spoken line with viseme lip-sync & subtitle; uses `"hotel_luxury"` WAV strictly as last resort!
+local function casino_speak(ped: string?, speaker: string, role_key: string, fallback_line_id: string, text: string, dur_ms: number)
+	local player_ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
+	if exists(ped) and exists(player_ped) then
+		ncall("TASK::TASK_LOOK_AT_ENTITY", "h,h,i32,b,i32,u64->", ped, player_ped, dur_ms, false, 2, 0)
+	end
+	if play_native_ambient_speech(ped, role_key) then
+		local sub = (vise :: any).subtitle
+		if type(sub) == "table" and type(sub.show) == "function" then
+			pcall(sub.show, speaker .. ": " .. text, dur_ms)
+		end
+		return
+	end
+	Talk.speak(ped, speaker, "hotel_luxury", fallback_line_id, text, dur_ms)
+end
+
+-- Suppress vanilla `nm_38_casino` fake-interior foyer reception booth & bench (`CA-01`) via binary-verified MODEL_HIDE!
+local foyer_hides_applied = false
+local function apply_vanilla_foyer_hides(enable: boolean)
+	if foyer_hides_applied == enable then return end
+	foyer_hides_applied = enable
+	for _, mh in ipairs(Cat.VANILLA_FOYER_HIDES) do
+		if enable then
+			ncall("ENTITY::CREATE_MODEL_HIDE_EXCLUDING_SCRIPT_OBJECTS", "v3,f32,u64,b->", mh.x, mh.y, mh.z, mh.r, mh.model, true)
+			ncall("ENTITY::CREATE_MODEL_HIDE", "v3,f32,u64,b,b->", mh.x, mh.y, mh.z, mh.r, mh.model, false, false)
+		else
+			ncall("ENTITY::REMOVE_MODEL_HIDE", "v3,f32,u64,b->", mh.x, mh.y, mh.z, mh.r, mh.model, false)
+		end
+	end
+end
+
 local function exit_idle_cam_once()
 	if ncall("CAMERA::IS_CINEMATIC_IDLE_CAM_RENDERING", "->b") == true then
 		ncall("CAMERA::_TRIGGER_CINEMATIC_CAM_EXIT", "->")
@@ -230,6 +296,7 @@ type TableRuntime = {
 	rotor_ent: string?,
 	ball_ent: string?,
 	puck_ent: string?,     -- Craps ON/OFF physical 3D puck!
+	lever_ent: string?,    -- Animated 3D pull-lever arm on each slot machine (`CA-06`)!
 	reel_ents: { string }, -- 3 or 5 physical spinning 3D reel drums on each slot machine
 	die_ents: { string },  -- 2 physical 3D ruby dice on Craps table
 	pool_balls: { [number]: string }, -- 0..15 real GTA VI 3D pool balls
@@ -253,6 +320,7 @@ for _, td in ipairs(Cat.TABLES) do
 		rotor_ent = nil,
 		ball_ent = nil,
 		puck_ent = nil,
+		lever_ent = nil,
 		reel_ents = {},
 		die_ents = {},
 		pool_balls = {},
@@ -281,7 +349,7 @@ type PropSpec = {
 	x: number, y: number, z: number, h: number,
 	priority: number,
 	table_id: string?,
-	sub_kind: string?, -- "table" | "rotor" | "ball" | "craps_puck" | "reel" | "die" | "pool_ball" | "pool_cue"
+	sub_kind: string?, -- "table" | "rotor" | "ball" | "craps_puck" | "reel" | "lever" | "die" | "pool_ball" | "pool_cue"
 	sub_idx: number?,
 }
 
@@ -342,6 +410,10 @@ local function build_blueprint()
 				local rwx, rwy, rwz = Cat.table_local_to_world(tr.x, tr.y, tr.z, tr.h, rx, -0.10, 1.18)
 				add_prop(td.id .. "_reel_" .. tostring(r_i), C.slot_reel, rwx, rwy, rwz, tr.h, 3, td.id, "reel", r_i)
 			end
+			-- Separate Animated 3D Slot Machine Lever Arm mounted cleanly at right-side hinge boss (`CA-06`)!
+			local lvx = if is_5reel then 0.49 else 0.39
+			local lwx, lwy, lwz = Cat.table_local_to_world(tr.x, tr.y, tr.z, tr.h, lvx, 0.0, 0.96)
+			add_prop(td.id .. "_lever", C.slot_lever, lwx, lwy, lwz, tr.h, 3, td.id, "lever")
 			local sx, sy, sz = Cat.table_local_to_world(tr.x, tr.y, tr.z, tr.h, 0.0, -0.92, 0.0)
 			add_prop(td.id .. "_stool", P.stool_gold, sx, sy, sz, tr.h, 4)
 
@@ -656,6 +728,7 @@ type ActiveSession = {
 	pool_half_y: number,
 	pool_opp_id: string,
 	pool_ball_rot: { [number]: { number } },
+	hover_light: { number }?, -- Diegetic subtle golden pinpoint glow on Roulette/Craps hovered bet zone
 	session_wagered: number,
 	session_poker_wins: number,
 	last_poker_phase: number,
@@ -745,6 +818,25 @@ local function trigger_dealer_gesture(tr: TableRuntime)
 		if exists(tr.table_ent) then
 			ncall("TASK::TASK_LOOK_AT_ENTITY", "h,h,i32,b,i32,u64->", tr.dealer_ped, tr.table_ent, 1800, false, 2, 0)
 		end
+	end
+end
+
+-- Helper: Map Roulette cursor index (`0..36`, `37..45`, `46="00"`) to exact felt local `(fx, fy)` (`CA-06`)
+local function roulette_cursor_felt_pos(cur: number, american: boolean): (number, number)
+	if cur == 0 then
+		return -0.25, if american then 0.10 else 0.0
+	elseif cur == 46 and american then
+		return -0.25, -0.10
+	elseif cur >= 1 and cur <= 36 then
+		local col_i = math.floor((cur - 1) / 3)
+		local row_i = (cur - 1) % 3
+		return -0.14 + (col_i / 11.0) * 1.08, -0.16 + row_i * 0.16
+	else
+		local bkind = math.clamp(cur - 36, 1, 9)
+		if bkind >= 7 then
+			return 0.05 + (bkind - 7) * 0.36, -0.27
+		end
+		return -0.05 + (bkind - 1) * 0.19, -0.37
 	end
 end
 
@@ -1013,28 +1105,8 @@ vise.events.on("vicefix:casino_scene", function(sc: any)
 					local bnum = tonumber(bd[2]) or 0
 					local bamt = tonumber(bd[3]) or 0
 					if bamt > 0 then
-						local fx_b, fy_b = 0.0, 0.0
-						if bkind == 0 then
-							if bnum == 0 then
-								fx_b, fy_b = -0.25, if sc.am == true then 0.10 else 0.0
-							elseif bnum == 37 then
-								fx_b, fy_b = -0.25, -0.10 -- American `00` green box!
-							else
-								local col_i = math.floor((bnum - 1) / 3)
-								local row_i = (bnum - 1) % 3
-								fx_b = -0.14 + (col_i / 11.0) * 1.08
-								fy_b = -0.16 + row_i * 0.16
-							end
-						else
-							-- Outside bet boxes (Red/Black/Even/Odd/1-18/19-36/1st12/2nd12/3rd12)
-							if bkind >= 7 then
-								fx_b = 0.05 + (bkind - 7) * 0.36
-								fy_b = -0.27
-							else
-								fx_b = -0.05 + (bkind - 1) * 0.19
-								fy_b = -0.37
-							end
-						end
+						local cur_equiv = if bkind == 0 then (if bnum == 37 then 46 else bnum) else (36 + bkind)
+						local fx_b, fy_b = roulette_cursor_felt_pos(cur_equiv, sc.am == true)
 						local cx, cy, cz = Cat.table_local_to_world(tr.x, tr.y, tr.z, tr.h, fx_b, fy_b, 0.830)
 						local kb = "roul_b_" .. tostring(bi)
 						keep[kb] = true
@@ -1043,9 +1115,22 @@ vise.events.on("vicefix:casino_scene", function(sc: any)
 				end
 			end
 		end
+		-- Diegetic 3D glowing gold/crimson hover marker ring at `sc.cur` when placing bets (`CA-06` — ZERO HUD!)
+		if sc.spin ~= true and type(sc.cur) == "number" then
+			local hx, hy = roulette_cursor_felt_pos(math.floor(sc.cur), sc.am == true)
+			local t_now = State.now()
+			local bob = math.sin(t_now * 4.5) * 0.005
+			local wx, wy, wz = Cat.table_local_to_world(tr.x, tr.y, tr.z, tr.h, hx, hy, 0.834 + bob)
+			keep["roul_hover"] = true
+			set_active_piece("roul_hover", Cat.CUSTOM.hover_marker, wx, wy, wz, 0.0, 0.0, (tr.h + t_now * 1.4) % (math.pi * 2.0))
+			s.hover_light = { wx, wy, wz + 0.14 }
+		else
+			s.hover_light = nil
+		end
 		prune_pieces_except(keep)
 
 	elseif g == "slots" then
+		s.hover_light = nil
 		-- Physically rotate ALL 3 or 5 cylindrical 3D slot reel drums inside the cabinet window!
 		local nr = math.clamp(math.floor(tonumber(sc.nr) or #tr.reel_ents), 1, 5)
 		local angs = {
@@ -1061,6 +1146,12 @@ vise.events.on("vicefix:casino_scene", function(sc: any)
 				local rad = math.rad(angs[i])
 				ncall("ENTITY::SET_ENTITY_ROTATION", "h,v3,i32,b->", r_ent, rad, 0.0, tr.h, ROT_ZYX, true)
 			end
+		end
+		-- Animate physical 3D Slot Machine Lever Arm using `sc.lever` (`CA-06`)!
+		if exists(tr.lever_ent) then
+			local lv = math.clamp(tonumber(sc.lever) or 0.0, 0.0, 1.0)
+			local pull_rad = math.sin(lv * math.pi) * 1.18
+			ncall("ENTITY::SET_ENTITY_ROTATION", "h,v3,i32,b->", tr.lever_ent, -pull_rad, 0.0, tr.h, ROT_ZYX, true)
 		end
 
 	elseif g == "craps" then
@@ -1116,7 +1207,7 @@ vise.events.on("vicefix:casino_scene", function(sc: any)
 			end
 		end
 
-		-- Render 3D chip stacks on all 7 active Craps felt bet spots!
+		-- Render 3D chip stacks on all 7 active Craps felt bet spots + glowing hover marker at `sc.cur` (`CA-06`)!
 		local keep: { [string]: boolean } = {}
 		if type(sc.bets) == "table" then
 			for bi = 1, 7 do
@@ -1130,19 +1221,38 @@ vise.events.on("vicefix:casino_scene", function(sc: any)
 				end
 			end
 		end
+		if not rolling and type(sc.cur) == "number" then
+			local cidx = math.clamp(math.floor(sc.cur) + 1, 1, 7)
+			local bp = CRAPS_BET_POS[cidx]
+			if bp ~= nil then
+				local t_now = State.now()
+				local bob = math.sin(t_now * 4.5) * 0.005
+				local wx, wy, wz = Cat.table_local_to_world(tr.x, tr.y, tr.z, tr.h, bp[1], bp[2], 0.822 + bob)
+				keep["craps_hover"] = true
+				set_active_piece("craps_hover", Cat.CUSTOM.hover_marker, wx, wy, wz, 0.0, 0.0, (tr.h + t_now * 1.4) % (math.pi * 2.0))
+				s.hover_light = { wx, wy, wz + 0.14 }
+			end
+		else
+			s.hover_light = nil
+		end
 		prune_pieces_except(keep)
 
 	elseif g == "pool" then
-		-- Drive ALL 16 real GTA VI 3D pool balls (with real 3D rolling rotation!) + forward cue strike thrust!
+		-- Drive ALL 16 real GTA VI 3D pool balls (distance-integrated rolling + smooth pocket drop!) +
+		-- live-safe native sim sync + 100% diegetic 3D felt aim sightline, ghost ball & power pips (`CA-08`, `NR-04`)!
 		local ang = tonumber(sc.ang) or 0.0
 		local pwr = tonumber(sc.pwr) or 0.5
+		local spin_y = tonumber(sc.spin) or 0.0
 		local phase = tonumber(sc.phase) or 0
 		local strike = tonumber(sc.strike) or 0.0
 		s.pool_aim_ang = ang
 		s.pool_bih = (sc.bih == true)
 
 		if s.pool_sim_id > 0 then
-			ncall("MISC::_SET_POOL_TABLE_CUE_ACTIVE", "u32,b->", s.pool_sim_id, phase == 1 and not s.pool_bih)
+			local aiming_now = (phase == 1 and sc.turn == true and not s.pool_bih)
+			ncall("MISC::_SET_POOL_TABLE_CUE_ACTIVE", "u32,b->", s.pool_sim_id, aiming_now)
+			ncall("MISC::_SET_POOL_AIMING_ENABLED", "u32,b->", s.pool_sim_id, aiming_now)
+			ncall("MISC::_SET_POOL_CUE_HEADING", "u32,f32->", s.pool_sim_id, (tr.h + ang) % (math.pi * 2.0))
 		end
 
 		local now_t = State.now()
@@ -1159,42 +1269,125 @@ vise.events.on("vicefix:casino_scene", function(sc: any)
 					local pock = (tonumber(bd[3]) or 0) ~= 0
 					local bvx = tonumber(bd[4]) or 0.0
 					local bvy = tonumber(bd[5]) or 0.0
+					local pdrop = tonumber(bd[6]) or (if pock then 1.0 else 0.0)
+					local pkx = tonumber(bd[7]) or bx_n
+					local pky = tonumber(bd[8]) or by_n
 					if i == 0 then
 						s.pool_cue_x = bx_n
 						s.pool_cue_y = by_n
 					end
 					if pock then
-						local rx, ry, rz = Cat.table_local_to_world(tr.x, tr.y, tr.z, tr.h, -0.82 + i * 0.05, 0.0, 0.52)
-						ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", bent, rx, ry, rz, false, false, false, 0.0)
+						if pdrop < 0.99 then
+							-- Smooth physical pocket-drop animation into exact pocket mouth!
+							local ix = bx_n + (pkx - bx_n) * math.min(1.0, pdrop * 2.2)
+							local iy = by_n + (pky - by_n) * math.min(1.0, pdrop * 2.2)
+							local lx = (ix - 1.0) * s.pool_half_x
+							local ly = (iy - 0.5) * (s.pool_half_y * 2.0)
+							local drop_z = 0.858 - (pdrop * pdrop) * 0.16
+							local wx, wy, wz = Cat.table_local_to_world(tr.x, tr.y, tr.z, tr.h, lx, ly, drop_z)
+							ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", bent, wx, wy, wz, false, false, false, 0.0)
+							ncall("ENTITY::SET_ENTITY_ROTATION", "h,v3,i32,b->", bent, pdrop * 4.2, pdrop * 2.8, tr.h, ROT_ZYX, true)
+						else
+							local rx, ry, rz = Cat.table_local_to_world(tr.x, tr.y, tr.z, tr.h, -0.82 + i * 0.05, 0.0, 0.52)
+							ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", bent, rx, ry, rz, false, false, false, 0.0)
+						end
 					else
-						-- FIXED CA-08: Consistent non-mirrored +Y table coordinate frame!
 						local lx = (bx_n - 1.0) * s.pool_half_x
 						local ly = (by_n - 0.5) * (s.pool_half_y * 2.0)
 						local wx, wy, wz = Cat.table_local_to_world(tr.x, tr.y, tr.z, tr.h, lx, ly, 0.858)
 						ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", bent, wx, wy, wz, false, false, false, 0.0)
-						-- Real 3D ball rolling rotation integrated from ball velocity!
+						-- True distance-integrated 3D ball rolling rotation (`omega = v / R`, `R = 0.0285m`)!
 						local brot = s.pool_ball_rot[i]
 						if brot == nil then brot = { 0.0, 0.0 }; s.pool_ball_rot[i] = brot end
-						if math.abs(bvx) > 0.005 or math.abs(bvy) > 0.005 then
-							brot[1] = (brot[1] + bvy * dt_sc * 18.0) % (math.pi * 2.0)
-							brot[2] = (brot[2] - bvx * dt_sc * 18.0) % (math.pi * 2.0)
+						if math.abs(bvx) > 0.004 or math.abs(bvy) > 0.004 then
+							local inv_r = 1.0 / 0.0285
+							brot[1] = (brot[1] + (bvy * s.pool_half_y * 2.0) * dt_sc * inv_r) % (math.pi * 2.0)
+							brot[2] = (brot[2] - (bvx * s.pool_half_x) * dt_sc * inv_r) % (math.pi * 2.0)
 							ncall("ENTITY::SET_ENTITY_ROTATION", "h,v3,i32,b->", bent, brot[1], brot[2], tr.h, ROT_ZYX, true)
 						end
 					end
 				end
 			end
 		end
+
+		-- Diegetic 3D Felt Sightline, Ghost-Ball Impact Ring, Target Deflection Path & Cue Power Pips (ZERO 2D HUD!)
+		local keep: { [string]: boolean } = {}
+		if phase == 1 and sc.turn == true and not s.pool_bih and type(sc.aim) == "table" then
+			local gx_n = tonumber(sc.aim[1]) or s.pool_cue_x
+			local gy_n = tonumber(sc.aim[2]) or s.pool_cue_y
+			local hit_id = tonumber(sc.aim[3]) or -1
+			local ox_n = tonumber(sc.aim[4]) or gx_n
+			local oy_n = tonumber(sc.aim[5]) or gy_n
+			local tx_n = tonumber(sc.aim[6]) or gx_n
+			local ty_n = tonumber(sc.aim[7]) or gy_n
+
+			local function felt_pt(nx: number, ny: number, zoff: number): (number, number, number)
+				local flx = (nx - 1.0) * s.pool_half_x
+				local fly = (ny - 0.5) * (s.pool_half_y * 2.0)
+				return Cat.table_local_to_world(tr.x, tr.y, tr.z, tr.h, flx, fly, zoff)
+			end
+
+			-- 1. Ghost-ball impact ring right on the green baize
+			local gwx, gwy, gwz = felt_pt(gx_n, gy_n, 0.854)
+			keep["pool_ghost"] = true
+			set_active_piece("pool_ghost", Cat.CUSTOM.aim_ghost, gwx, gwy, gwz, 0.0, 0.0, (tr.h + now_t * 1.2) % (math.pi * 2.0))
+			s.hover_light = { gwx, gwy, gwz + 0.12 }
+
+			-- 2. 5 golden cue-ball sightline guide beads from cue ball -> ghost impact
+			for di = 1, 5 do
+				local frac = di / 6.0
+				local dx_n = s.pool_cue_x + (gx_n - s.pool_cue_x) * frac
+				local dy_n = s.pool_cue_y + (gy_n - s.pool_cue_y) * frac
+				local dwx, dwy, dwz = felt_pt(dx_n, dy_n, 0.855)
+				local dk = "pool_dot_" .. tostring(di)
+				keep[dk] = true
+				set_active_piece(dk, Cat.CUSTOM.aim_dot, dwx, dwy, dwz, 0.0, 0.0, tr.h)
+			end
+
+			-- 3. 3 emerald predicted object-ball deflection (or cushion bank) guide beads
+			local tgt_m = if hit_id > 0 then Cat.CUSTOM.aim_dot_tgt else Cat.CUSTOM.aim_dot
+			for ti = 1, 3 do
+				local frac = ti / 3.0
+				local px_n = ox_n + (tx_n - ox_n) * frac
+				local py_n = oy_n + (ty_n - oy_n) * frac
+				local twx, twy, twz = felt_pt(px_n, py_n, 0.855)
+				local tk = "pool_tgt_" .. tostring(ti)
+				keep[tk] = true
+				set_active_piece(tk, tgt_m, twx, twy, twz, 0.0, 0.0, tr.h)
+			end
+
+			-- 4. 5 physical 3D cue power pips aligned beside the cue shaft behind the cue ball (0%..100%)
+			local lit_pips = math.clamp(math.floor(pwr * 5.0 + 0.5), 1, 5)
+			local clx = (s.pool_cue_x - 1.0) * s.pool_half_x
+			local cly = (s.pool_cue_y - 0.5) * (s.pool_half_y * 2.0)
+			local ca, sa = math.cos(ang), math.sin(ang)
+			for pi = 1, lit_pips do
+				local back_off = 0.14 + pi * 0.07
+				local side_off = 0.075
+				local plx = clx - ca * back_off - sa * side_off
+				local ply = cly - sa * back_off + ca * side_off
+				local pwx, pwy, pwz = Cat.table_local_to_world(tr.x, tr.y, tr.z, tr.h, plx, ply, 0.885)
+				local pk = "pool_pwr_" .. tostring(pi)
+				keep[pk] = true
+				set_active_piece(pk, if pi <= 3 then Cat.CUSTOM.aim_dot_tgt else Cat.CUSTOM.power_pip, pwx, pwy, pwz, 0.0, 0.0, (tr.h + ang) % (math.pi * 2.0))
+			end
+		else
+			s.hover_light = nil
+		end
+		prune_pieces_except(keep)
+
 		if exists(tr.pool_cue) then
 			local clx = (s.pool_cue_x - 1.0) * s.pool_half_x
 			local cly = (s.pool_cue_y - 0.5) * (s.pool_half_y * 2.0)
-			-- Forward cue strike thrust animation when striking!
+			-- Forward cue strike thrust + subtle physical cue tip height shift for Topspin/Backspin English!
 			local pull = if s.pool_bih then 1.45
 				elseif strike > 0.01 then (0.50 + strike * (0.14 + pwr * 0.34))
 				elseif phase == 1 then (0.60 + pwr * 0.36)
 				else 1.25
 			local qlx = clx - math.cos(ang) * pull
 			local qly = cly - math.sin(ang) * pull
-			local qx, qy, qz = Cat.table_local_to_world(tr.x, tr.y, tr.z, tr.h, qlx, qly, 0.925)
+			local cue_z = 0.925 + spin_y * 0.014
+			local qx, qy, qz = Cat.table_local_to_world(tr.x, tr.y, tr.z, tr.h, qlx, qly, cue_z)
 			ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", tr.pool_cue, qx, qy, qz, false, false, false, 0.0)
 			ncall("ENTITY::SET_ENTITY_ROTATION", "h,v3,i32,b->", tr.pool_cue, 1.50, 0.0, (tr.h + ang + 1.5708) % (math.pi * 2.0), ROT_ZYX, true)
 		end
@@ -1343,25 +1536,27 @@ local function launch_seated_game(tr: TableRuntime)
 		pool_half_y = pool_hy,
 		pool_opp_id = pool_opp_id,
 		pool_ball_rot = {},
+		hover_light = nil,
 		session_wagered = 0,
 		session_poker_wins = 0,
 		last_poker_phase = -1,
 		last_scene_t = State.now(),
 	}
 
-	-- Authentic spoken table intro (distinct Jason vs. Lucia lines for Sovereign Billionaires' Poker!)
+	-- Authentic spoken table intro via native GTA VI ambient speech FIRST (`CA-10`, `NR-05`)!
 	if td.game == "pool" then
 		local opp_ped = tr.rival_peds[pool_opp_id] or tr.dealer_ped
 		if exists(opp_ped) then
 			local px_o, py_o, pz_o = Cat.table_local_to_world(tr.x, tr.y, tr.z, tr.h, 1.85, 0.0, 0.0)
 			ncall("TASK::TASK_GO_TO_COORD_ANY_MEANS", "h,v3,f32,h,b,u32,f32->", opp_ped, px_o, py_o, pz_o, 1.1, NO_ENTITY, false, 0, -1.0)
-			Talk.speak(opp_ped, pool_opp_name, "hotel_luxury", "greet",
+			casino_speak(opp_ped, pool_opp_name, "patron_bluff", "greet",
 				if pool_opp_id == "shark_elena"
 				then "Hope you brought your geometry. Name the wager and break."
 				else "Rack 'em up! Set your wager and let's see what your stroke is worth.", 3800)
 		end
 	elseif tr.dealer_ped ~= nil and exists(tr.dealer_ped) then
 		if td.tier == "billionaire" then
+			play_native_ambient_speech(tr.dealer_ped, "dealer_greet")
 			Talk.play_conversation(tr.dealer_ped, "Sovereign Croupier", "hotel_luxury", {
 				{
 					line_id = "greet",
@@ -1378,7 +1573,7 @@ local function launch_seated_game(tr: TableRuntime)
 		else
 			local greet_line = if td.game == "poker" then "Seat's open. No-Limit Texas Hold'em — cards are in the air."
 				else "Place your bets — welcome to " .. td.label .. "."
-			Talk.speak(tr.dealer_ped, "Dealer", "hotel_luxury", "greet", greet_line, 3400)
+			casino_speak(tr.dealer_ped, "Dealer", "dealer_greet", "greet", greet_line, 3400)
 		end
 	end
 
@@ -1408,7 +1603,7 @@ local function open_table_game(tr: TableRuntime)
 	-- VIP Salon Gate enforcement (`CA-07`): requires Gold/Platinum/Sovereign status or $25K VIP Salon Pass!
 	if td.zone == "vip_salon" and not State.has_vip_access() then
 		local spk = vip_bouncer_ped or tr.dealer_ped
-		Talk.speak(spk, "Sovereign VIP Host", "hotel_luxury", "greet",
+		casino_speak(spk, "Sovereign VIP Host", "bouncer_deny", "greet",
 			"Sovereign VIP Salon is reserved for Gold members ($50K chips) or VIP Pass holders. Speak to the bouncer at the velvet rope for a $25,000 pass.", 4800)
 		play_snd("back")
 		return
@@ -1421,13 +1616,13 @@ local function open_table_game(tr: TableRuntime)
 			if charge_funds(diff) then
 				State.add_chips(diff, 0)
 				if exists(tr.dealer_ped) then
-					Talk.speak(tr.dealer_ped, "Dealer", "hotel_luxury", "rent",
+					casino_speak(tr.dealer_ped, "Dealer", "dealer_pay", "rent",
 						"Color coming in — exchanged " .. State.fmt_money(diff) .. " into table chips.", 3200)
 				end
 			end
 		else
 			local spk = tr.dealer_ped or staff_handles["cashier_1"]
-			Talk.speak(spk, "Dealer", "hotel_luxury", "greet",
+			casino_speak(spk, "Dealer", "dealer_greet", "greet",
 				"Minimum buy-in here is " .. State.fmt_money(need_min) .. " in chips. Visit the Cashier Cage when you're ready.", 4200)
 			play_snd("back")
 			return
@@ -1510,11 +1705,11 @@ local function quick_buy_chips(amt: number)
 	local teller = staff_handles["cashier_1"]
 	if charge_funds(amt) then
 		local nb = State.add_chips(amt, 0)
-		Talk.speak(teller, "Casino Cashier", "hotel_luxury", "rent",
+		casino_speak(teller, "Casino Cashier", "dealer_pay", "rent",
 			"Here are " .. State.fmt_money(amt) .. " in Vice City Casino chips. Your stack is now " .. State.fmt_money(nb) .. ".", 4000)
 		play_snd("select")
 	else
-		Talk.speak(teller, "Casino Cashier", "hotel_luxury", "greet",
+		casino_speak(teller, "Casino Cashier", "dealer_greet", "greet",
 			"You currently have " .. State.fmt_money(total_player_funds()) .. " available between BuckMe and Wallet.", 3600)
 		play_snd("back")
 	end
@@ -1550,11 +1745,11 @@ local function open_cashier_exchange_list()
 				if cur > 0 then
 					State.add_chips(-cur, 0)
 					credit_funds(cur, false)
-					Talk.speak(teller, "Casino Cashier", "hotel_luxury", "rent",
+					casino_speak(teller, "Casino Cashier", "dealer_pay", "rent",
 						"Wired your entire " .. State.fmt_money(cur) .. " stack straight to BuckMe.", 4000)
 					play_snd("select")
 				else
-					Talk.speak(teller, "Casino Cashier", "hotel_luxury", "greet",
+					casino_speak(teller, "Casino Cashier", "dealer_greet", "greet",
 						"No chips on account right now.", 3000)
 					play_snd("back")
 				end
@@ -1599,6 +1794,7 @@ local function order_bar_drink(bartender_key: string, drink_idx: number)
 		end
 
 		if dr.id == "billionaire" then
+			play_native_ambient_speech(bartender, "bartender")
 			Talk.play_conversation(bartender, "VIP Sommelier", "hotel_luxury", {
 				{ line_id = "rent", text = "Popping the 1974 Sovereign Champagne! " .. dr.desc, dur_ms = 4000 },
 				{
@@ -1609,12 +1805,12 @@ local function order_bar_drink(bartender_key: string, drink_idx: number)
 				},
 			})
 		else
-			Talk.speak(bartender, "Casino Bartender", "hotel_luxury", "rent",
+			casino_speak(bartender, "Casino Bartender", "bartender", "rent",
 				"One " .. dr.name .. ", poured fresh. " .. dr.desc, 4200)
 		end
 		play_snd("select")
 	else
-		Talk.speak(bartender, "Casino Bartender", "hotel_luxury", "greet",
+		casino_speak(bartender, "Casino Bartender", "bartender", "greet",
 			"Tab is " .. State.fmt_money(dr.price) .. " — grab cash at the ATM or Cashier Cage.", 3600)
 		play_snd("back")
 	end
@@ -1692,37 +1888,36 @@ local function register_all_casino_focus()
 	if focus_registered then return end
 	focus_registered = true
 
-	-- 1. All 24 Playable 3D Gaming Tables, Slot Machines & 8-Ball Pool Table (NO disabled fake-chip slot!)
+	-- 1. All 24 Playable 3D Gaming Tables, Slot Machines & 8-Ball Pool Table (12-Language Localized!)
 	for _, tr in ipairs(TABLES_RT) do
 		local td = tr.def
 		local z_off = if td.game == "slots" then 1.25 else 0.88
-		local verb = table_play_verb(td)
 		Focus.register({
 			id = "casino_tbl_" .. td.id,
 			entity = tr.table_ent,
 			pos = { x = tr.x, y = tr.y, z = tr.z },
 			name = td.label,
-			role = if td.zone == "vip_salon" then "Sovereign VIP" else I18n.t("casino_name"),
+			role = if td.zone == "vip_salon" then tr_cas("role_vip") else I18n.t("casino_name"),
 			max_dist = if td.game == "slots" then 3.2 else 4.2,
 			min_dot = 0.74,
 			z_offset = z_off,
 			is_object = true,
 			actions = function()
 				return {
-					{ label = verb, enabled = (not alarm_hot) and (pending_sit == nil), on_press = function() open_table_game(tr) end },
+					{ label = table_play_verb(td), enabled = (not alarm_hot) and (pending_sit == nil), on_press = function() open_table_game(tr) end },
 				}
 			end,
 		})
 	end
 
-	-- 2. Armored Cashier Cage Service Window (Buy/Cashout gated on `not alarm_hot` OR Rob Cage!)
+	-- 2. Armored Cashier Cage Service Window (12-Language Localized; Buy/Cashout gated on `not alarm_hot` OR Rob Cage!)
 	local cg = Cat.SECURITY.cashier_cage
 	local cgx, cgy, cgz = Cat.local_to_world(cg.lx, cg.ly, 0.0, cg.rel_h)
 	Focus.register({
 		id = "casino_cashier_cage",
 		pos = { x = cgx, y = cgy, z = cgz },
 		name = I18n.t("casino_cashier"),
-		role = "Chip Exchange",
+		role = tr_cas("role_chip_exchange"),
 		max_dist = 4.0,
 		min_dot = 0.72,
 		z_offset = 1.25,
@@ -1730,31 +1925,31 @@ local function register_all_casino_focus()
 		allow_armed = true,
 		actions = function()
 			return {
-				{ label = "Exchange Chips / Cash Out", enabled = not alarm_hot, on_press = open_cashier_exchange_list },
-				{ label = "Quick Buy $100K Chips", enabled = not alarm_hot, on_press = function() quick_buy_chips(100000) end },
-				{ label = "Rob Cashier Cage", on_press = function()
+				{ label = tr_cas("cashier_exchange"), enabled = not alarm_hot, on_press = open_cashier_exchange_list },
+				{ label = tr_cas("cashier_quick_100k"), enabled = not alarm_hot, on_press = function() quick_buy_chips(100000) end },
+				{ label = tr_cas("cashier_rob"), on_press = function()
 					pcall(vise.events.emit, "vicefix:casino_heist_trigger", { target = "cage" })
 				end },
 			}
 		end,
 	})
 
-	-- 3. Both Luxury Cocktail Bars (Main Hall Bar & VIP Mini-Bar — ALL 6 Drinks, gated on `not alarm_hot`!)
+	-- 3. Both Luxury Cocktail Bars (Main Hall Bar & VIP Mini-Bar — ALL 6 Drinks, 12-Language Localized!)
 	local mbx, mby, mbz = Cat.local_to_world(Cat.BAR.main.lx, Cat.BAR.main.ly, 0.0, 0.0)
 	Focus.register({
 		id = "casino_bar_main",
 		pos = { x = mbx, y = mby, z = mbz },
 		name = I18n.t("casino_bar"),
-		role = "Luxury Bar",
+		role = tr_cas("role_luxury_bar"),
 		max_dist = 4.4,
 		min_dot = 0.70,
 		z_offset = 1.15,
 		is_object = true,
 		actions = function()
 			return {
-				{ label = "Luxury Drinks Menu (6 Drinks)", enabled = not alarm_hot, on_press = function() open_bar_drinks_menu("bartender_main") end },
-				{ label = "Order Vice Sunset ($35)", enabled = not alarm_hot, on_press = function() order_bar_drink("bartender_main", 1) end },
-				{ label = "Sit at Barstool", enabled = not alarm_hot, on_press = function() sit_at_barstool(18.4, 5.35, 6.6) end },
+				{ label = tr_cas("bar_menu"), enabled = not alarm_hot, on_press = function() open_bar_drinks_menu("bartender_main") end },
+				{ label = tr_cas("bar_vice_sunset"), enabled = not alarm_hot, on_press = function() order_bar_drink("bartender_main", 1) end },
+				{ label = tr_cas("bar_sit"), enabled = not alarm_hot, on_press = function() sit_at_barstool(18.4, 5.35, 6.6) end },
 			}
 		end,
 	})
@@ -1763,29 +1958,29 @@ local function register_all_casino_focus()
 	Focus.register({
 		id = "casino_bar_vip",
 		pos = { x = vbx, y = vby, z = vbz },
-		name = "Sovereign VIP Bar",
-		role = "VIP Sommelier",
+		name = tr_cas("vip_bar_name"),
+		role = tr_cas("role_vip"),
 		max_dist = 4.0,
 		min_dot = 0.72,
 		z_offset = 1.15,
 		is_object = true,
 		actions = function()
 			return {
-				{ label = "VIP Drinks & Bottle Service", enabled = not alarm_hot, on_press = function() open_bar_drinks_menu("bartender_vip") end },
-				{ label = "1974 Sovereign Champagne ($5K)", enabled = not alarm_hot, on_press = function() order_bar_drink("bartender_vip", 6) end },
-				{ label = "Sit at VIP Bar", enabled = not alarm_hot, on_press = function() sit_at_barstool(44.4, 7.2, 8.2) end },
+				{ label = tr_cas("vip_bar_menu"), enabled = not alarm_hot, on_press = function() open_bar_drinks_menu("bartender_vip") end },
+				{ label = tr_cas("vip_champagne"), enabled = not alarm_hot, on_press = function() order_bar_drink("bartender_vip", 6) end },
+				{ label = tr_cas("bar_sit"), enabled = not alarm_hot, on_press = function() sit_at_barstool(44.4, 7.2, 8.2) end },
 			}
 		end,
 	})
 
-	-- 4. Sovereign VIP Salon Archway Bouncer Gate (`CA-07` — bound to `guard_vip_door` ped when spawned!)
+	-- 4. Sovereign VIP Salon Archway Bouncer Gate (`CA-07` — bound to `guard_vip_door` ped, 12-Language Localized!)
 	local bnx, bny, bnz = Cat.local_to_world(38.6, -5.6, 0.0, 1.5708)
 	Focus.register({
 		id = "casino_vip_bouncer",
 		entity = vip_bouncer_ped,
 		pos = { x = bnx, y = bny, z = bnz },
-		name = "Sovereign VIP Bouncer",
-		role = "VIP Security",
+		name = tr_cas("vip_bouncer_name"),
+		role = tr_cas("role_vip"),
 		max_dist = 4.2,
 		min_dot = 0.72,
 		z_offset = 1.10,
@@ -1794,10 +1989,11 @@ local function register_all_casino_focus()
 			if has_vip then
 				return {
 					{
-						label = "Check VIP Membership Status",
+						label = tr_cas("vip_status"),
 						enabled = not alarm_hot,
 						on_press = function()
 							local st = State.load()
+							play_native_ambient_speech(vip_bouncer_ped, "bouncer_ok")
 							Talk.play_conversation(vip_bouncer_ped, "VIP Bouncer", "hotel_luxury", {
 								{ line_id = "greet", text = "Right this way — " .. string.upper(st.vip_tier) .. " status cleared. The Billionaires' Table is live.", dur_ms = 3800 },
 								{
@@ -1813,11 +2009,12 @@ local function register_all_casino_focus()
 			end
 			return {
 				{
-					label = "Purchase VIP Salon Pass ($25,000)",
+					label = tr_cas("vip_buy_pass"),
 					enabled = not alarm_hot,
 					on_press = function()
 						if charge_funds(25000) then
 							State.set_vip_pass(true)
+							play_native_ambient_speech(vip_bouncer_ped, "bouncer_ok")
 							Talk.play_conversation(vip_bouncer_ped, "VIP Bouncer", "hotel_luxury", {
 								{ line_id = "rent", text = "You're on the Sovereign list permanently. Step past the gold ropes.", dur_ms = 3800 },
 								{
@@ -1829,7 +2026,7 @@ local function register_all_casino_focus()
 							})
 							play_snd("select")
 						else
-							Talk.speak(vip_bouncer_ped, "VIP Bouncer", "hotel_luxury", "greet",
+							casino_speak(vip_bouncer_ped, "VIP Bouncer", "bouncer_deny", "greet",
 								"VIP Salon Pass is $25,000 — or hold $50,000 in Casino chips to qualify automatically.", 4200)
 							play_snd("back")
 						end
@@ -1839,7 +2036,7 @@ local function register_all_casino_focus()
 		end,
 	})
 
-	-- 5. Both Indoor Bank of Liberty ATMs in Grand Entry Foyer (ZERO toast narrator — speaks balance cleanly!)
+	-- 5. Both Indoor Bank of Liberty ATMs in Grand Entry Foyer (12-Language Localized, ZERO toast narrator!)
 	for i, atm in ipairs(Cat.SECURITY.atms) do
 		local ax, ay, az = Cat.local_to_world(atm.lx, atm.ly, 0.0, atm.rel_h)
 		Focus.register({
@@ -1855,7 +2052,7 @@ local function register_all_casino_focus()
 			allow_armed = true,
 			actions = function()
 				return {
-					{ label = "Check BuckMe & Chips Balance", enabled = not alarm_hot, on_press = function()
+					{ label = tr_cas("atm_balance"), enabled = not alarm_hot, on_press = function()
 						local st = State.load()
 						local sub = (vise :: any).subtitle
 						local msg = "Bank of Liberty — BuckMe: " .. State.fmt_money(get_balance(BUCKME))
@@ -1866,8 +2063,8 @@ local function register_all_casino_focus()
 						end
 						play_snd("select")
 					end },
-					{ label = "Buy $25,000 Chips", enabled = not alarm_hot, on_press = function() quick_buy_chips(25000) end },
-					{ label = "Pry Open ATM Cassette", on_press = function()
+					{ label = tr_cas("atm_buy_25k"), enabled = not alarm_hot, on_press = function() quick_buy_chips(25000) end },
+					{ label = tr_cas("atm_pry"), on_press = function()
 						pcall(vise.events.emit, "vicefix:casino_heist_trigger", { target = "atm", atm_id = atm.id })
 					end },
 				}
@@ -1905,7 +2102,8 @@ local function queue_all_casino_npcs()
 			id = "casino_hostess", entity = ped, name = "Elena — Casino Hostess", role = "Concierge", max_dist = 4.5,
 			actions = function()
 				return {
-					{ label = "Ask About Casino & VIP Salon", enabled = not alarm_hot, on_press = function()
+					{ label = tr_cas("hostess_ask"), enabled = not alarm_hot, on_press = function()
+						play_native_ambient_speech(ped, "dealer_greet")
 						Talk.play_conversation(ped, "Elena — Casino Hostess", "hotel_luxury", {
 							{
 								line_id = "greet",
@@ -2137,6 +2335,8 @@ local function bind_spawned_prop(sp: PropSpec, h: string)
 				ncall("ENTITY::SET_ENTITY_ROTATION", "h,v3,i32,b->", h, 3.1415926, 0.0, tr.h, ROT_ZYX, true)
 			elseif sp.sub_kind == "reel" and sp.sub_idx ~= nil then
 				tr.reel_ents[sp.sub_idx] = h
+			elseif sp.sub_kind == "lever" then
+				tr.lever_ent = h
 			elseif sp.sub_kind == "die" and sp.sub_idx ~= nil then
 				tr.die_ents[sp.sub_idx] = h
 			elseif sp.sub_kind == "pool_ball" and sp.sub_idx ~= nil then
@@ -2263,6 +2463,7 @@ local function despawn_casino_world()
 	arch_floor_ready = false
 	npcs_queued = false
 	focus_registered = false
+	apply_vanilla_foyer_hides(false)
 	if pending_sit ~= nil then
 		if pending_sit.kind == "table" then G.ui_release("casino_game") end
 		pending_sit = nil
@@ -2300,7 +2501,7 @@ local function despawn_casino_world()
 	end
 	valet_veh = nil
 	for _, tr in ipairs(TABLES_RT) do
-		tr.table_ent = nil; tr.rotor_ent = nil; tr.ball_ent = nil; tr.puck_ent = nil
+		tr.table_ent = nil; tr.rotor_ent = nil; tr.ball_ent = nil; tr.puck_ent = nil; tr.lever_ent = nil
 		table.clear(tr.reel_ents); table.clear(tr.die_ents); table.clear(tr.pool_balls)
 		tr.pool_cue = nil; tr.dealer_ped = nil; table.clear(tr.rival_peds)
 	end
@@ -2344,16 +2545,16 @@ vise.events.on("vicefix:casino_result", function(res: any)
 		if res.pool_won == true then
 			State.record_pool_win()
 		end
-		-- Diegetic spoken dealer/opponent wrap-up (ZERO invented HUD toast; ach 109 handled cleanly in C++!)
+		-- Diegetic spoken dealer/opponent wrap-up via native GTA VI ambient speech FIRST (`CA-10`)!
 		local spk_ped = if s_snap ~= nil then (if s_snap.game == "pool" then (s_snap.table_rt.rival_peds[s_snap.pool_opp_id] or s_snap.table_rt.dealer_ped) else s_snap.table_rt.dealer_ped) else nil
 		if res.hit_jackpot == true then
-			Talk.speak(spk_ped, "Casino Floor Host", "hotel_luxury", "rent",
+			casino_speak(spk_ped, "Casino Floor Host", "patron_win", "rent",
 				"MEGA VICE JACKPOT! " .. State.fmt_money(math.max(0, delta)) .. " in chips credited straight to your stack!", 5200)
 		elseif res.poker_billionaire_win == true then
-			Talk.speak(spk_ped, "Sovereign Croupier", "hotel_luxury", "rent",
+			casino_speak(spk_ped, "Sovereign Croupier", "dealer_pay", "rent",
 				"Remarkable session — " .. State.fmt_money(math.max(0, delta)) .. " taken off the Sovereign Table.", 4800)
 		elseif delta > 0 and exists(spk_ped) then
-			Talk.speak(spk_ped, "Dealer", "hotel_luxury", "rent",
+			casino_speak(spk_ped, "Dealer", "dealer_pay", "rent",
 				"Coloring up — +" .. State.fmt_money(delta) .. " in chips. Pleasure having you at the table.", 3800)
 		end
 	end)
@@ -2397,7 +2598,12 @@ vise.events.on("vicefix:casino_npc_event", function(ev: any)
 	if ped ~= nil and exists(ped) then
 		local od = Cat.get_opponent(sid)
 		local speaker = if od ~= nil then od.name else "Dealer"
-		Talk.speak(ped, speaker, "hotel_luxury", "greet", line, 4000)
+		local mood = if type(ev.mood) == "string" then ev.mood else ""
+		local role_key = if mood == "win" or mood == "celebrate" then "patron_win"
+			elseif mood == "lose" or mood == "tilt" or mood == "fold" then "patron_lose"
+			elseif mood == "bluff" or mood == "raise" or mood == "allin" then "patron_bluff"
+			else "dealer_greet"
+		casino_speak(ped, speaker, role_key, "greet", line, 4000)
 	end
 end)
 
@@ -2471,6 +2677,7 @@ end
 -- Sweep stray unowned vanilla ambient peds out of the Foyer MLO so no duplicate lobby clerk clips our foyer (`[P1-4]`)
 local foyer_sweep_t = 0.0
 local weapon_panic_cd = 0.0
+local ambient_chatter_t = 12.0
 
 local function is_owned_casino_ped(h: string): boolean
 	if h == vip_bouncer_ped then return true end
@@ -2503,8 +2710,9 @@ local function sweep_stray_foyer_ambient_peds(player_ped: string)
 end
 
 local function trigger_civilian_weapon_panic(player_ped: string, px: number, py: number)
-	-- Immediate civilian reaction when player brandishes a drawn firearm inside the gaming floor (`[P1-6]`)!
+	-- Immediate civilian reaction + authentic GTA VI native panic screams when player draws a weapon (`[P1-6]`, `CA-10`)!
 	local panicked = false
+	local screamed = false
 	for _, sped in pairs(staff_handles) do
 		if exists(sped) then
 			local sx, sy = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", sped, true)
@@ -2512,6 +2720,7 @@ local function trigger_civilian_weapon_panic(player_ped: string, px: number, py:
 				ncall("TASK::TASK_SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", "h,b->", sped, false)
 				ncall("TASK::CLEAR_PED_TASKS", "h->", sped)
 				ncall("TASK::TASK_COWER", "h,i32->", sped, 12000)
+				if not screamed then screamed = play_native_ambient_speech(sped, "panic_scream") end
 				panicked = true
 			end
 		end
@@ -2523,6 +2732,7 @@ local function trigger_civilian_weapon_panic(player_ped: string, px: number, py:
 				ncall("TASK::TASK_SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", "h,b->", w.ped, false)
 				ncall("TASK::CLEAR_PED_TASKS", "h->", w.ped)
 				ncall("TASK::TASK_FLEE_PED", "h,h,i32,u64->", w.ped, player_ped, 0, 0)
+				if not screamed then screamed = play_native_ambient_speech(w.ped, "panic_scream") end
 				panicked = true
 			end
 		end
@@ -2533,8 +2743,9 @@ local function trigger_civilian_weapon_panic(player_ped: string, px: number, py:
 end
 
 vise.on_tick(function(dt: number)
-	-- P0: Advance shared Casino clock, GameUI native menus, Discovery cinematic, & Talk/Focus!
+	-- P0: Advance shared Casino clock, 12-language i18n, GameUI native menus, Discovery cinematic, & Talk/Focus!
 	State.tick_clock(dt)
+	I18n.refresh(dt)
 	if ok_gui and type(GameUI) == "table" and type(GameUI.update) == "function" then
 		pcall(GameUI.update)
 	end
@@ -2558,6 +2769,7 @@ vise.on_tick(function(dt: number)
 	if not casino_streamed and d_cas <= Cat.ANCHOR.STREAM_RADIUS then
 		casino_streamed = true
 		foyer_sweep_t = 0.0
+		apply_vanilla_foyer_hides(true)
 		register_all_casino_focus()
 		-- Preload bartender & protagonist drink anim dicts cleanly on approach (`[P1-9]`)!
 		ncall("STREAMING::REQUEST_ANIM_DICT", "u32->", DICT_BAR_POUR_M)
@@ -2575,6 +2787,25 @@ vise.on_tick(function(dt: number)
 	if foyer_sweep_t >= 2.0 and d_cas < 55.0 then
 		foyer_sweep_t = 0.0
 		sweep_stray_foyer_ambient_peds(ped)
+	end
+
+	-- Organic native GTA VI ambient floor chatter (living patrons/pit bosses speak with lip-sync, ZERO subtitle spam!)
+	if not alarm_hot and active_session == nil and d_cas < 48.0 then
+		ambient_chatter_t -= dt
+		if ambient_chatter_t <= 0.0 then
+			ambient_chatter_t = 15.0 + math.random() * 8.0
+			for _, w in ipairs(living_walkers) do
+				if exists(w.ped) then
+					local wx, wy = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", w.ped, true)
+					if wx and wy and dist2d(px, py, wx, wy) <= 8.5 then
+						if ncall("AUDIO::IS_AMBIENT_SPEECH_PLAYING", "h->b", w.ped) ~= true then
+							play_native_ambient_speech(w.ped, "patron_chat")
+						end
+						break
+					end
+				end
+			end
+		end
 	end
 
 	-- Civilian weapon-brandish panic inside gaming floor even before guards spot player (`[P1-6]`)!
@@ -2639,6 +2870,12 @@ vise.on_tick(function(dt: number)
 
 	if active_session ~= nil then
 		update_session_camera(active_session, dt)
+		-- Diegetic subtle warm golden pinpoint gleam above hovered Roulette/Craps felt spot or Pool ghost ball!
+		local hl = active_session.hover_light
+		if hl ~= nil then
+			ncall("GRAPHICS::DRAW_LIGHT_WITH_RANGE", "v3,i32,i32,i32,f32,f32->",
+				hl[1], hl[2], hl[3], 255, 208, 86, 0.55, 2.6)
+		end
 	end
 end)
 

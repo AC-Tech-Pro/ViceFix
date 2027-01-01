@@ -2090,6 +2090,11 @@ static void apply_controls_tab_rename() {
     }
 }
 
+static int32_t VISE_CALL on_pause_mods_select(void* user, vise_handle_t entry);
+static int32_t VISE_CALL on_pause_mods_command(void* user, vise_handle_t entry, const vise_pause_command_v1* cmd);
+static int32_t VISE_CALL on_pause_ach_select(void* user, vise_handle_t entry);
+static int32_t VISE_CALL on_pause_ach_command(void* user, vise_handle_t entry, const vise_pause_command_v1* cmd);
+
 static void poll_game_language() {
     if (!g_host || !g_host->invoke_native) return;
     static uint64_t s_last_ms = 0;
@@ -2107,6 +2112,29 @@ static void poll_game_language() {
         if (!s_sent || changed) {
             s_sent = true;
             apply_controls_tab_rename();
+            // UI-01: Re-register top-level Pause entries with localized labels when game language changes
+            if (changed && g_host->abi_minor >= 5 && g_host->register_pause_entry && g_host->unregister_pause_entry) {
+                if (vise_handle_valid(g_pause_entry)) {
+                    g_host->unregister_pause_entry(g_host->ctx, g_pause_entry);
+                    g_pause_entry = {0, 0};
+                }
+                if (vise_handle_valid(g_pause_ach_entry)) {
+                    g_host->unregister_pause_entry(g_host->ctx, g_pause_ach_entry);
+                    g_pause_ach_entry = {0, 0};
+                }
+                auto reg_loc = [&](const char* lbl, vise_pause_select_fn sel_fn, vise_pause_command_fn cmd_fn, vise_handle_t* out_h) {
+                    vise_pause_entry_desc_v1 desc{};
+                    desc.size = (g_host->abi_minor >= 9) ? VISE_PAUSE_ENTRY_DESC_ICON_SIZE : VISE_PAUSE_ENTRY_DESC_V15_SIZE;
+                    desc.flags = VISE_PAUSE_ENTRY_FLAG_TOP_LEVEL;
+                    desc.label = sv(lbl);
+                    desc.on_select = sel_fn;
+                    desc.on_command = cmd_fn;
+                    desc.icon_kind = VISE_PAUSE_ICON_DEFAULT;
+                    g_host->register_pause_entry(g_host->ctx, &desc, out_h);
+                };
+                reg_loc(vicefix_i18n::tr(vicefix_i18n::Key::PauseMods), on_pause_mods_select, on_pause_mods_command, &g_pause_entry);
+                reg_loc(vicefix_i18n::tr(vicefix_i18n::Key::PauseAchievements), on_pause_ach_select, on_pause_ach_command, &g_pause_ach_entry);
+            }
             if (g_host->emit_event) {
                 char ev[64];
                 std::snprintf(ev, sizeof(ev), "{\"lang\":\"%s\"}", vicefix_i18n::code(vicefix_i18n::current()));
@@ -2919,6 +2947,12 @@ static void tick_vicefix_lab() {
                 g_lab.enqueue_control(0x05CA7C52u, 3, 1.0f); // INPUT_FRONTEND_DOWN
                 g_lab.enqueue_control(0x4403F97Fu, 3, 1.0f); // INPUT_GAME_MENU_DOWN
                 out << "{\"ok\":true,\"op\":\"page_down\"}";
+            } else if (op == "page_next") {
+                // GTA VI 3D Phone home grid flips pages on RIGHT past column 4 (verified in real_garages_buttons.luau)
+                g_lab.enqueue_control(0x65F9EC5Bu, 3, 1.0f); // INPUT_GAME_MENU_RIGHT
+                g_lab.enqueue_control(0x82A9B758u, 3, 1.0f); // INPUT_SCRIPT_PAD_RIGHT
+                g_lab.enqueue_control(0xDEB34313u, 3, 1.0f); // INPUT_FRONTEND_RIGHT
+                out << "{\"ok\":true,\"op\":\"page_next\"}";
             } else if (op == "open_app") {
                 bool ok = false;
                 std::string app_s = gs("app");
@@ -2932,6 +2966,14 @@ static void tick_vicefix_lab() {
                     }
                     if (!ok && !app_s.empty()) {
                         ok = (g_gui.phone_open_app(g_gui.ctx, 0u, app_s.c_str()) == VISE_OK);
+                    }
+                    // Also try RGVI (`rgvi_<id>`) and standalone ViceFix (`vf_<id>`) registration names directly!
+                    if (!ok && !app_s.empty()) {
+                        std::string lo = to_lower(app_s);
+                        std::string pref_rgvi = "rgvi_" + lo;
+                        std::string pref_vf   = "vf_" + lo;
+                        ok = (g_gui.phone_open_app(g_gui.ctx, 0u, pref_rgvi.c_str()) == VISE_OK);
+                        if (!ok) ok = (g_gui.phone_open_app(g_gui.ctx, 0u, pref_vf.c_str()) == VISE_OK);
                     }
                     if (!ok && !app_s.empty()) {
                         std::string needle = to_lower(app_s);
@@ -6227,7 +6269,7 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
                 if (is_onoff) {
                     r.kind = "toggle";
                     r.bool_val = (to_lower(sd.value) == "on" || to_lower(sd.value) == "true");
-                    r.val_text = r.bool_val ? "On" : "Off";
+                    r.val_text = r.bool_val ? tr(Key::WordOn) : tr(Key::WordOff);
                 } else {
                     r.kind = "choice";
                     int idx = 0;
@@ -6264,7 +6306,7 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
                         uw.label = tr(Key::SettingsUltrawideFix); uw.desc = tr(Key::SettingsUltrawideFixHelp);
                         uw.controls = "Fixes 21:9 & 32:9 loading screen zoom and stretched modals immediately.";
                         uw.bool_val = g_loading_screen_fix.load(std::memory_order_relaxed);
-                        uw.val_text = uw.bool_val ? "On" : "Off";
+                        uw.val_text = uw.bool_val ? tr(Key::WordOn) : tr(Key::WordOff);
                         rows.push_back(std::move(uw));
                     }
                     for (const auto* sd : b.items) add_port_def(*sd);
@@ -6273,7 +6315,7 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
                 if (!g_gfx_ui.other_ports.empty()) {
                     const auto& sp = g_gfx_ui.other_ports[std::clamp(g_gfx_ui.selected_port, 0, static_cast<int>(g_gfx_ui.other_ports.size()) - 1)];
                     SetRow r0; r0.kind = "choice"; r0.role = "sync_target";
-                    r0.label = "Other Installed Version";
+                    r0.label = tr(Key::RowOtherVersion);
                     r0.desc = "Select another GTA VI PC version on this computer to import settings from or copy your settings to.";
                     r0.controls = "Use Left / Right to switch versions.";
                     r0.choice_idx = g_gfx_ui.selected_port + 1; r0.choice_tot = static_cast<int>(g_gfx_ui.other_ports.size());
@@ -6282,29 +6324,29 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
 
                     SetRow r1; r1.kind = "action"; r1.role = "sync_import";
                     r1.label = tr(Key::RowImportFromPort); r1.desc = tr(Key::RowImportFromPortHelp);
-                    r1.controls = "Press Enter to import from " + sp.display_name + "."; r1.val_text = "IMPORT";
+                    r1.controls = "Press Enter to import from " + sp.display_name + "."; r1.val_text = tr(Key::BtnImport);
                     rows.push_back(std::move(r1));
 
                     SetRow r2; r2.kind = "action"; r2.role = "sync_copy";
                     r2.label = tr(Key::RowCopyToPort); r2.desc = tr(Key::RowCopyToPortHelp);
-                    r2.controls = "Press Enter to copy to " + sp.display_name + "."; r2.val_text = "COPY";
+                    r2.controls = "Press Enter to copy to " + sp.display_name + "."; r2.val_text = tr(Key::BtnCopy);
                     rows.push_back(std::move(r2));
                 }
                 SetRow rc; rc.kind = "action"; rc.role = "open_vanilla";
-                rc.label = "Console Calibration (HDR / Safezone / Gamma)";
+                rc.label = tr(Key::RowConsoleCalib);
                 rc.desc = "Temporarily reveals GTA VI's built-in console calibration screen for HDR peak luminance and safezone borders.";
-                rc.controls = "Press Enter to open built-in calibration."; rc.val_text = "OPEN";
+                rc.controls = "Press Enter to open built-in calibration."; rc.val_text = tr(Key::BtnOpen);
                 rows.push_back(std::move(rc));
             } else if (g_gfx_ui.tab == 1) {
                 // TAB 1: GRAPHICS (Auto-Recommended, Benchmark Infographic, Hold-to-Benchmark, Presets, DLSS 5, RT, Textures)
-                add_hdr("OPTIMIZATION & BENCHMARK");
+                add_hdr(tr(Key::SecOptBenchmark));
                 {
                     SetRow r; r.kind = "action"; r.role = "auto_recommend";
-                    r.label = "Apply Recommended Settings";
+                    r.label = tr(Key::RowApplyRecommended);
                     r.desc = "Calculates the best visual quality balance for your graphics card (" + g_gfx_ui.gpu_name +
                              "), resolution, and latest benchmark results — targeting smooth 40+ FPS comfortably inside video memory.";
                     r.controls = "Run a Benchmark first for measured calibration, or select now to apply.";
-                    r.val_text = "OPTIMIZE";
+                    r.val_text = tr(Key::BtnOptimize);
                     rows.push_back(std::move(r));
                 }
                 {
@@ -6312,14 +6354,14 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
                     r.label = tr(Key::RowBenchmarkHistory);
                     r.desc = g_bench.last_brief_text() + "  Hold the Benchmark button at the bottom-right to start a new 4-scene performance test.";
                     r.controls = "Select to view your visual Benchmark Infographic and export an image to Desktop.";
-                    r.val_text = "VIEW";
+                    r.val_text = tr(Key::BtnView);
                     rows.push_back(std::move(r));
                 }
                 {
                     static const char* kPresetDisp[5] = {"Choose Preset", "Balanced", "High", "Ultra", "Restore Defaults"};
                     int pi = std::clamp(g_gfx_ui.preset_idx, 0, 4);
                     SetRow r; r.kind = "choice"; r.role = "preset";
-                    r.label = "Graphics Quality Preset";
+                    r.label = tr(Key::RowGfxPreset);
                     r.desc = "Applies a complete Balanced, High, or Ultra graphics profile in one step, or restores default graphics settings.";
                     r.controls = "Use Left / Right to choose a preset and apply it immediately.";
                     r.raw_vals = {"none", "balanced", "high", "ultra", "defaults"};
@@ -6351,7 +6393,7 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
                 const auto& c = g_gfx_ui.ctrl;
                 auto add_ctog = [&](const char* role, const char* lbl, const char* desc, bool v) {
                     SetRow r; r.kind = "toggle"; r.role = role; r.label = lbl; r.desc = desc;
-                    r.controls = "Applies and saves to port controls configuration."; r.bool_val = v; r.val_text = v ? "On" : "Off";
+                    r.controls = "Applies and saves to port controls configuration."; r.bool_val = v; r.val_text = v ? tr(Key::WordOn) : tr(Key::WordOff);
                     rows.push_back(std::move(r));
                 };
                 auto add_cchoice = [&](const char* role, const char* lbl, const char* desc, const std::vector<std::string>& vals, const std::string& cur) {
@@ -6371,20 +6413,20 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
                 add_hdr(tr(Key::SecControlsKbm));
                 {
                     SetRow r; r.kind = "action"; r.role = "ctrl_ppi_cal";
-                    r.label = "Calibrate Mouse to Desktop PPI";
+                    r.label = tr(Key::RowCalibrateMouse);
                     r.desc = "Matches in-game mouse look speed to your Windows desktop pointer feel. Measured: **" + g_gfx_ui.ppi_metrics.summary + "**.";
-                    r.controls = "Select to apply calibrated mouse sensitivity."; r.val_text = "CALIBRATE";
+                    r.controls = "Select to apply calibrated mouse sensitivity."; r.val_text = tr(Key::BtnCalibrate);
                     rows.push_back(std::move(r));
                 }
                 {
                     char sb[32]; std::snprintf(sb, sizeof(sb), "%.2f", c.sensitivity);
-                    add_cslider("ctrl_sens", "Mouse Look Sensitivity",
+                    add_cslider("ctrl_sens", tr(Key::RowMouseSens),
                                 "Controls camera turn speed with mouse. Calibrated by default to your desktop pixels-per-inch.",
                                 (c.sensitivity - 0.25f) / 2.75f, sb);
                 }
                 {
                     char sb[32]; std::snprintf(sb, sizeof(sb), "%.2f", c.aim_sensitivity);
-                    add_cslider("ctrl_aim_sens", "Aim / ADS Sensitivity",
+                    add_cslider("ctrl_aim_sens", tr(Key::RowAimSens),
                                 "Controls fine aiming sensitivity while holding Aim.",
                                 (c.aim_sensitivity - 0.10f) / 2.90f, sb);
                 }
@@ -6396,13 +6438,13 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
                 add_ctog("ctrl_whl_inv", "Invert Weapon Wheel Scroll", "Reverses mouse wheel direction when cycling weapons or radio stations.", c.wheel_invert);
 
                 add_hdr(tr(Key::SecControlsPad));
-                add_cchoice("ctrl_prompts", "Button Prompt Icons", "Choose automatic detection or force Xbox, DualSense (PS5), or Keyboard & Mouse button prompts across all menus.", {"auto", "xbox", "ps5", "kbm"}, c.prompts);
+                add_cchoice("ctrl_prompts", tr(Key::RowPrompts), "Choose automatic detection or force Xbox, DualSense (PS5), or Keyboard & Mouse button prompts across all menus.", {"auto", "xbox", "ps5", "kbm"}, c.prompts);
                 add_ctog("ctrl_mixed", "Simultaneous Controller + Mouse", "Allows using controller movement and mouse aim seamlessly without input lockout.", c.mixed_input);
-                add_cslider("ctrl_dz_stk", "Analog Stick Deadzone", "Inner deadzone percentage to eliminate stick drift on controllers (live runtime hook).", c.stick_deadzone / 35.0f, std::to_string(c.stick_deadzone) + "%");
-                add_cslider("ctrl_dz_trg", "Trigger Deadzone", "Minimum trigger pull before accelerating or aiming registers (live runtime hook).", c.trigger_deadzone / 35.0f, std::to_string(c.trigger_deadzone) + "%");
-                add_cchoice("ctrl_curve", "Aim Response Curve", "Adjusts right-stick aim ramp live: Linear for raw feel, Precise for micro-aiming, Dynamic S-curve, or Rockstar Standard.", {"standard", "linear", "dynamic", "precise"}, c.response_curve);
-                add_ctog("ctrl_vib", "Controller Vibration", "Enables or mutes controller rumble feedback live during gunfire, collisions, and explosions.", c.vibration);
-                add_ctog("ctrl_tap_spr", "Tap-to-Sprint Accessibility", "Tap Sprint once while moving instead of holding or mashing while running on foot.", c.tap_to_sprint);
+                add_cslider("ctrl_dz_stk", tr(Key::RowStickDz), "Inner deadzone percentage to eliminate stick drift on controllers (live runtime hook).", c.stick_deadzone / 35.0f, std::to_string(c.stick_deadzone) + "%");
+                add_cslider("ctrl_dz_trg", tr(Key::RowTriggerDz), "Minimum trigger pull before accelerating or aiming registers (live runtime hook).", c.trigger_deadzone / 35.0f, std::to_string(c.trigger_deadzone) + "%");
+                add_cchoice("ctrl_curve", tr(Key::RowAimCurve), "Adjusts right-stick aim ramp live: Linear for raw feel, Precise for micro-aiming, Dynamic S-curve, or Rockstar Standard.", {"standard", "linear", "dynamic", "precise"}, c.response_curve);
+                add_ctog("ctrl_vib", tr(Key::RowVibration), "Enables or mutes controller rumble feedback live during gunfire, collisions, and explosions.", c.vibration);
+                add_ctog("ctrl_tap_spr", tr(Key::RowTapSprint), "Tap Sprint once while moving instead of holding or mashing while running on foot.", c.tap_to_sprint);
                 add_cchoice("ctrl_ds_trg", "DualSense Adaptive Triggers", "Enables progressive trigger resistance on PS5 DualSense controllers for weapons and braking.", {"auto", "on", "off"}, c.ds_triggers);
                 add_cchoice("ctrl_ds_hap", "DualSense Haptic Feedback", "Enables high-definition DualSense haptics for road textures and weather.", {"auto", "on", "off"}, c.ds_haptics);
                 add_cslider("ctrl_ds_gain", "DualSense Haptics Gain", "Scales haptic intensity on DualSense controllers (0 - 10).", c.ds_haptics_gain / 10.0f, std::to_string(c.ds_haptics_gain));
@@ -6440,13 +6482,13 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
                     rows.push_back(std::move(r));
                 }
             } else if (g_gfx_ui.tab == 3) {
-                // TAB 3: AUDIO (UI-25: ZERO silent cosmetic stubs! Every control applies live via Windows Audio Session or GTA VI AUDIO::SET_AUDIO_FLAG!)
+                // TAB 3: AUDIO (UI-25: ZERO silent cosmetic stubs! Every control applies live via Windows Audio Session!)
                 const auto& a = g_gfx_ui.audio;
                 add_hdr(tr(Key::SecAudioLevels));
                 {
                     SetRow r; r.kind = "slider"; r.role = "vol_master";
-                    r.label = "Master Game Volume";
-                    r.desc = "Adjusts overall GTA VI audio output volume live across all active Windows playback devices.";
+                    r.label = tr(Key::RowMasterVol);
+                    r.desc = "Adjusts overall GTA VI audio output volume live on the selected Windows playback device.";
                     r.controls = "Applies immediately (5% steps).";
                     r.slider_frac = a.vol_master / 100.0f;
                     r.val_text = std::to_string(a.vol_master) + "%";
@@ -6454,7 +6496,7 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
                 }
                 {
                     SetRow r; r.kind = "slider"; r.role = "vol_custom_voices";
-                    r.label = "ViceFix Voice Volume";
+                    r.label = tr(Key::RowVoiceVol);
                     r.desc = "Controls playback volume for optional ViceFix studio character voice lines.";
                     r.controls = "Applies immediately (5% steps).";
                     r.slider_frac = a.vol_custom_voices / 100.0f;
@@ -6463,18 +6505,18 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
                 }
                 {
                     SetRow r; r.kind = "toggle"; r.role = "aud_mute_bg";
-                    r.label = "Mute Audio When Unfocused";
+                    r.label = tr(Key::RowMuteUnfocus);
                     r.desc = "Automatically mutes game audio whenever you Alt-Tab or switch to another window, and unmutes when you return.";
                     r.controls = "Applies live immediately.";
                     r.bool_val = a.mute_on_unfocus;
-                    r.val_text = a.mute_on_unfocus ? "On" : "Off";
+                    r.val_text = a.mute_on_unfocus ? tr(Key::WordOn) : tr(Key::WordOff);
                     rows.push_back(std::move(r));
                 }
                 {
                     SetRow r; r.kind = "choice"; r.role = "aud_dev";
-                    r.label = "Detected Playback Devices";
-                    r.desc = "Lists active audio outputs currently detected on this PC. Master Volume and Unfocus Mute sync automatically across all active outputs.";
-                    r.controls = "Change your primary output anytime in Windows Sound Settings.";
+                    r.label = tr(Key::RowAudioDevices);
+                    r.desc = "Select System Default or a specific active Windows audio output device for live Master Volume and Unfocus Mute control.";
+                    r.controls = "Use Left / Right to target a specific playback device.";
                     int idx = 0;
                     for (size_t i = 0; i < g_gfx_ui.audio_devices.size(); ++i) {
                         r.raw_vals.push_back(g_gfx_ui.audio_devices[i].id);
@@ -6488,9 +6530,9 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
                 add_hdr(tr(Key::SecAudioBehavior));
                 {
                     SetRow rc; rc.kind = "action"; rc.role = "open_vanilla";
-                    rc.label = "Rockstar Console Audio Mix (SFX / Music / Radio / Dialogue)";
+                    rc.label = tr(Key::RowRockstarAudioMix);
                     rc.desc = "Opens GTA VI's built-in Audio tab directly for per-channel SFX, Music, Radio, and Dialogue sliders, speaker layout, and radio options.";
-                    rc.controls = "Select to open GTA VI's native Audio settings."; rc.val_text = "OPEN";
+                    rc.controls = "Select to open GTA VI's native Audio settings."; rc.val_text = tr(Key::BtnOpen);
                     rows.push_back(std::move(rc));
                 }
             } else {
@@ -6498,18 +6540,18 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
                 add_hdr(tr(Key::SecGameGeneral));
                 {
                     SetRow r; r.kind = "toggle"; r.role = "game_dlc";
-                    r.label = "Enable All DLCs & Deluxe Editions";
+                    r.label = tr(Key::RowEnableDlc);
                     r.desc = "Activates all official GTA VI Deluxe / Ultimate Edition and Vice City Pack add-on content included in your installation. Current: " + g_gfx_ui.dlc.summary;
                     r.controls = "Saved cleanly to your active game installation.";
                     r.bool_val = g_gfx_ui.dlc.all_enabled;
-                    r.val_text = r.bool_val ? "On" : "Off";
+                    r.val_text = r.bool_val ? tr(Key::WordOn) : tr(Key::WordOff);
                     rows.push_back(std::move(r));
                 }
 
                 add_hdr(tr(Key::SecGameOnline));
                 {
                     SetRow r; r.kind = "choice"; r.role = "game_compat";
-                    r.label = "Multiplayer / Online Compatibility Mode";
+                    r.label = tr(Key::RowCompatMode);
                     r.desc = "**Auto-Detect** runs full ViceFix in Story Mode and automatically switches to clean vanilla passthrough for online sessions, or server-authoritative **SixM Client Mode** for SixM servers. Active: **" +
                              std::string(vicefix_compat::mode_token(g_compat.current())) + "** (" + g_compat.reason() + ").";
                     r.controls = "Synchronizes live across all game features.";
@@ -6522,10 +6564,10 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
                 {
                     bool def_on = g_compat.online_use_default_settings.load(std::memory_order_relaxed);
                     SetRow r; r.kind = "toggle"; r.role = "game_online_def";
-                    r.label = "Use Default Settings in Online Safe Mode";
+                    r.label = tr(Key::RowOnlineDefaults);
                     r.desc = "Safely backs up your Story video settings and restores clean default settings whenever Online Safe Mode is active, restoring your Story settings automatically when you return.";
                     r.controls = "Recommended On for online compatibility.";
-                    r.bool_val = def_on; r.val_text = def_on ? "On" : "Off";
+                    r.bool_val = def_on; r.val_text = def_on ? tr(Key::WordOn) : tr(Key::WordOff);
                     rows.push_back(std::move(r));
                 }
 
@@ -6533,24 +6575,24 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
                 {
                     bool au = g_updater.auto_update_enabled.load(std::memory_order_relaxed);
                     SetRow r; r.kind = "toggle"; r.role = "game_autoupd";
-                    r.label = "Auto-Update ViceFix on Game Start";
+                    r.label = tr(Key::RowAutoUpdate);
                     r.desc = "Checks official ViceFix releases silently in the background on startup and verifies every download before applying on exit. Status: **" + g_updater.status_summary() + "**.";
                     r.controls = "Turn Off to opt out of automatic startup checks.";
-                    r.bool_val = au; r.val_text = au ? "On" : "Off";
+                    r.bool_val = au; r.val_text = au ? tr(Key::WordOn) : tr(Key::WordOff);
                     rows.push_back(std::move(r));
                 }
                 {
                     SetRow r; r.kind = "action"; r.role = "game_checkupd";
-                    r.label = "Check for ViceFix Updates Now";
+                    r.label = tr(Key::RowCheckUpdate);
                     r.desc = "Checks for a newer ViceFix release in the background without interrupting gameplay. Current: **" + g_updater.status_summary() + "**.";
-                    r.controls = "Select to check for updates now."; r.val_text = "CHECK";
+                    r.controls = "Select to check for updates now."; r.val_text = tr(Key::BtnCheck);
                     rows.push_back(std::move(r));
                 }
                 {
                     SetRow r; r.kind = "action"; r.role = "open_vanilla";
                     r.label = tr(Key::RowOpenRockstarSettings);
                     r.desc = "Opens GTA VI's built-in Camera, Subtitles, Accessibility, and Language screens underneath.";
-                    r.controls = "Select to switch to Rockstar built-in Settings."; r.val_text = "OPEN";
+                    r.controls = "Select to switch to Rockstar built-in Settings."; r.val_text = tr(Key::BtnOpen);
                     rows.push_back(std::move(r));
                 }
             }

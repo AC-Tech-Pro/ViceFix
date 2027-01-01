@@ -178,77 +178,25 @@ local function play_work_scenario(ped: string, scen_hash: number, dur_ms: number
 	ncall("TASK::TASK_START_SCENARIO_IN_PLACE_HASH", "h,u32,i32,b,u32,f32,b->", ped, scen_hash, dur_ms, true, 0, hdg, false)
 end
 
--- Pre-register distinct shift uniform gear at startup via VISE WardrobeShop + live GTA VI catalog scan,
--- snapshot the protagonist's pre-shift outfit, and restore cleanly on `end_shift()`!
-local uniforms_registered = false
-local pending_uniform_job: string? = nil
-local pending_uniform_t = 0.0
-local active_uniform_hash: number? = nil
+-- Direct RPF9-verified multi-piece GTA VI career uniforms (`player_story000_00/01.zkit` kit hashes)
+-- applied cleanly through GTA VI's native `MISC::_REQUEST_OUTFIT_COLLECTION` + `_INSERT_OUTFIT_COLLECTION_ITEM`
+-- pipeline (exact pattern from VISE `wardrobe_shop.luau`), snapshotting the protagonist's pre-shift outfit
+-- and restoring it 1:1 on `end_shift()` / unload!
+local DEFAULT_OUTFIT_VARIANT = 0x44E21C90 -- joaat("Base")
+local LUCIA_MODEL_HASH = "0x0D55AC9A19F4487A" -- vise-validate: model-hash
 local saved_outfit_collection: number? = nil
+local outfit_apply_job: { ped: string, coll: number, req: string?, t: number }? = nil
 local outfit_restore_job: { ped: string, coll: number, req: string?, t: number }? = nil
 
-local function discover_distinct_templates(): { [number]: number }
-	-- Scan GTA VI's live item database via VISE::_ITEM_INFO_COUNT/_HASH_AT + _WARDROBE_SLOT_OF
-	-- to collect distinct valid wearable templates across different wardrobe slots!
-	local picked: { [number]: number } = {}
-	local by_slot: { [number]: { number } } = {}
-	local slot_order: { number } = {}
-	local cnt = ncall("VISE::_ITEM_INFO_COUNT", "->i32")
-	if type(cnt) == "number" and cnt > 0 then
-		local lim = math.min(cnt, 2500)
-		for i = 0, lim - 1 do
-			local h = ncall("VISE::_ITEM_INFO_HASH_AT", "i32->u32", i)
-			if type(h) == "number" and h > 0 then
-				local sl = ncall("VISE::_WARDROBE_SLOT_OF", "u64->u32", h)
-				if type(sl) == "number" and sl > 0 then
-					if by_slot[sl] == nil then
-						by_slot[sl] = {}
-						table.insert(slot_order, sl)
-					end
-					if #by_slot[sl] < 4 then
-						table.insert(by_slot[sl], h)
-					end
-					if #slot_order >= 12 then break end
-				end
-			end
-		end
-	end
-	local flat: { number } = {}
-	for pass = 1, 3 do
-		for _, sl in ipairs(slot_order) do
-			local arr = by_slot[sl]
-			if arr ~= nil and arr[pass] ~= nil then
-				table.insert(flat, arr[pass])
-			end
-		end
-	end
-	for idx = 1, 10 do
-		if flat[idx] ~= nil then picked[idx] = flat[idx] end
-	end
-	return picked
+local function is_ped_lucia(ped: string): boolean
+	local m = string.upper(tostring(ncall("ENTITY::GET_ENTITY_MODEL", "h->u64", ped) or ""))
+	return m == string.upper(LUCIA_MODEL_HASH)
 end
 
-local function ensure_uniforms_registered()
-	if uniforms_registered then return end
-	if not (ok_ws and type(WardrobeShop) == "table" and type(WardrobeShop.register_item) == "function") then return end
-	if type(WardrobeShop.available) == "function" then
-		local ok_av, av = pcall(WardrobeShop.available)
-		if not (ok_av and av == true) then return end
-	end
-	uniforms_registered = true
-	local discovered = discover_distinct_templates()
-	for _, u in pairs(JobsCat.UNIFORM_ITEMS) do
-		local tmpl = discovered[u.slot_index] or u.template
-		pcall(WardrobeShop.register_item, {
-			id = u.id,
-			name = u.name,
-			template = tmpl,
-			section = u.section or "Leonida Workwear",
-			price = 0,
-			protagonist = "both",
-			description = "Issued shift uniform gear for " .. u.name,
-			label = u.name,
-		})
+local function cancel_outfit_apply()
+	if outfit_apply_job ~= nil then
+		ncall("MISC::_RELEASE_OUTFIT_COLLECTION", "u32->", outfit_apply_job.coll)
+		outfit_apply_job = nil
 	end
 end
 
@@ -258,7 +206,7 @@ local function snapshot_current_outfit(ped: string)
 		saved_outfit_collection = nil
 	end
 	local c = ncall("MISC::_REQUEST_OUTFIT_COLLECTION", "->u32")
-	if type(c) == "number" and c ~= 0 then
+	if type(c) == "number" and c ~= 0 and (c % 65536) ~= 65535 then
 		local ok_cp = ncall("MISC::_COPY_PED_OUTFIT_TO_COLLECTION", "h,u32->b", ped, c)
 		if ok_cp == true then
 			saved_outfit_collection = c
@@ -268,73 +216,57 @@ local function snapshot_current_outfit(ped: string)
 	end
 end
 
-local function try_equip_shift_uniform_now(job_id: string): boolean
-	ensure_uniforms_registered()
+local function equip_shift_uniform(job_id: string)
 	local u = JobsCat.UNIFORM_ITEMS[job_id]
-	if u == nil then return true end
-	if not (ok_ws and type(WardrobeShop) == "table" and type(WardrobeShop.equip_item) == "function") then return true end
-	-- Wait until WardrobeShop finishes live item registration (zero same-tick race!)
-	local ready = false
-	if type(WardrobeShop.list_items) == "function" then
-		local ok_l, items = pcall(WardrobeShop.list_items)
-		if ok_l and type(items) == "table" then
-			for _, it in ipairs(items) do
-				if type(it) == "table" and it.id == u.id then
-					ready = (it.live == true)
-					break
-				end
-			end
-		end
-	else
-		ready = true
-	end
-	if not ready then return false end
-
+	if u == nil then return end
 	local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
-	if exists(ped) and saved_outfit_collection == nil then
+	if not exists(ped) then return end
+
+	cancel_outfit_apply()
+	if outfit_restore_job ~= nil then
+		ncall("MISC::_RELEASE_OUTFIT_COLLECTION", "u32->", outfit_restore_job.coll)
+		outfit_restore_job = nil
+	end
+	if saved_outfit_collection == nil then
 		snapshot_current_outfit(ped :: string)
 	end
-	local ok_eq, dressed, rec = pcall(WardrobeShop.equip_item, u.id)
-	if ok_eq and dressed == true then
-		if type(rec) == "table" and type(rec.hash) == "number" then
-			active_uniform_hash = rec.hash
-		else
-			active_uniform_hash = vise.joaat(u.id)
-		end
-		return true
-	end
-	return false
-end
 
-local function equip_shift_uniform(job_id: string)
-	if not try_equip_shift_uniform_now(job_id) then
-		pending_uniform_job = job_id
-		pending_uniform_t = 0.0
-	else
-		pending_uniform_job = nil
+	local c = ncall("MISC::_REQUEST_OUTFIT_COLLECTION", "->u32")
+	if type(c) ~= "number" or c == 0 or (c % 65536) == 65535 then return end
+	if ncall("MISC::_COPY_PED_OUTFIT_TO_COLLECTION", "h,u32->b", ped, c) ~= true then
+		ncall("MISC::_RELEASE_OUTFIT_COLLECTION", "u32->", c)
+		return
 	end
+
+	local pieces = if is_ped_lucia(ped :: string) then u.lucia else u.jason
+	local inserted_any = false
+	for _, piece in ipairs(pieces) do
+		local var_h = if type(piece.variant) == "number" and piece.variant ~= 0 then piece.variant else DEFAULT_OUTFIT_VARIANT
+		local packed = string.format("0x%08X%08X", var_h, piece.kit)
+		if ncall("MISC::_INSERT_OUTFIT_COLLECTION_ITEM", "u32,u64->b", c, packed) == true then
+			inserted_any = true
+		end
+	end
+
+	if not inserted_any then
+		ncall("MISC::_RELEASE_OUTFIT_COLLECTION", "u32->", c)
+		return
+	end
+	if ncall("VISE::_LOAD_OUTFIT_COLLECTION", "i32->b", c) ~= true then
+		ncall("MISC::_RELEASE_OUTFIT_COLLECTION", "u32->", c)
+		return
+	end
+	outfit_apply_job = { ped = ped :: string, coll = c, req = nil, t = 0.0 }
 end
 
 local function restore_pre_shift_uniform()
-	pending_uniform_job = nil
+	cancel_outfit_apply()
 	local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
-	if exists(ped) and active_uniform_hash ~= nil then
-		local inv_id = ncall("INVENTORY::_INVENTORY_GET_INVENTORY_ID_FROM_PED", "h->i32", ped)
-		if type(inv_id) == "number" and inv_id ~= 0 and inv_id ~= -1 then
-			local guid = buffer.create(32)
-			buffer.writeu32(guid, 0, 0x80000000)
-			buffer.writeu32(guid, 4, 0)
-			buffer.writeu32(guid, 8, 0x56495345)
-			buffer.writeu32(guid, 12, active_uniform_hash)
-			ncall("INVENTORY::_INVENTORY_EQUIP_ITEM_WITH_GUID", "i32,buf,b,u32->i32", inv_id, guid, false, 0)
-		end
-	end
-	active_uniform_hash = nil
 	if saved_outfit_collection ~= nil then
 		local coll = saved_outfit_collection
 		saved_outfit_collection = nil
 		if exists(ped) then
-			ncall("VISE::_LOAD_OUTFIT_COLLECTION", "u32->b", coll)
+			ncall("VISE::_LOAD_OUTFIT_COLLECTION", "i32->b", coll)
 			local req = ncall("MISC::_GET_APPEARANCE_OF_OUTFIT_COLLECTION", "u32->h", coll)
 			if exists(req) or (type(req) == "string" and #req == 16 and req ~= NO_ENTITY) then
 				outfit_restore_job = { ped = ped :: string, coll = coll, req = req :: string, t = 0.0 }
@@ -348,22 +280,40 @@ local function restore_pre_shift_uniform()
 end
 
 local function tick_uniform_jobs(dt: number)
-	if not uniforms_registered then ensure_uniforms_registered() end
-	if pending_uniform_job ~= nil then
-		pending_uniform_t += dt
-		if try_equip_shift_uniform_now(pending_uniform_job) or pending_uniform_t > 6.0 then
-			pending_uniform_job = nil
+	if outfit_apply_job ~= nil then
+		local j = outfit_apply_job
+		j.t += dt
+		if j.req == nil then
+			local r = ncall("MISC::_GET_APPEARANCE_OF_OUTFIT_COLLECTION", "u32->h", j.coll)
+			if type(r) == "string" and #r == 16 and r ~= NO_ENTITY then
+				j.req = r
+			end
+		end
+		local loaded = j.req ~= nil and (ncall("MISC::_HAS_OUTFIT_REQUEST_LOADED", "h->b", j.req) == true)
+		if loaded and exists(j.ped) then
+			ncall("INVENTORY::_APPLY_INVENTORY_ITEM_TO_PED", "h,h,b->b", j.ped, j.req, false)
+			ncall("MISC::_RELEASE_OUTFIT_COLLECTION", "u32->", j.coll)
+			outfit_apply_job = nil
+		elseif j.t > 5.0 then
+			ncall("MISC::_RELEASE_OUTFIT_COLLECTION", "u32->", j.coll)
+			outfit_apply_job = nil
 		end
 	end
 	if outfit_restore_job ~= nil then
 		local j = outfit_restore_job
 		j.t += dt
+		if j.req == nil then
+			local r = ncall("MISC::_GET_APPEARANCE_OF_OUTFIT_COLLECTION", "u32->h", j.coll)
+			if type(r) == "string" and #r == 16 and r ~= NO_ENTITY then
+				j.req = r
+			end
+		end
 		local loaded = j.req ~= nil and (ncall("MISC::_HAS_OUTFIT_REQUEST_LOADED", "h->b", j.req) == true)
 		if loaded and exists(j.ped) then
 			ncall("INVENTORY::_APPLY_INVENTORY_ITEM_TO_PED", "h,h,b->b", j.ped, j.req, false)
 			ncall("MISC::_RELEASE_OUTFIT_COLLECTION", "u32->", j.coll)
 			outfit_restore_job = nil
-		elseif j.t > 4.0 then
+		elseif j.t > 5.0 then
 			ncall("MISC::_RELEASE_OUTFIT_COLLECTION", "u32->", j.coll)
 			outfit_restore_job = nil
 		end
@@ -1846,8 +1796,28 @@ local function tick_active_shift(dt: number, ped: string, px: number, py: number
 end
 
 -- ============================================================================
--- Main Frame Tick & Clean Unload
+-- Main Frame Tick & Clean Unload (with Online Safe / SixM Story-Mode Edge Teardown!)
 -- ============================================================================
+local story_was_active = false
+
+local function teardown_story_world()
+	end_shift(true)
+	if active_menu_owner ~= nil then G.ui_release(active_menu_owner); active_menu_owner = nil end
+	menu_active = false
+	for hid, v in pairs(hub_vehs) do
+		delete_entity_safe(v)
+		hub_vehs[hid] = nil
+	end
+	for _, hdef in ipairs(JobsCat.HUBS) do
+		Talk.release_venue_props("job_" .. hdef.id)
+		hub_spawned[hdef.id] = nil
+		hub_peds[hdef.id] = nil
+	end
+	pcall(function() npc_cast:cleanup() end)
+	G.ui_release("jobs_dispatch")
+	Focus.clear_all()
+end
+
 vise.on_tick(function(dt: number)
 	local step = if dt > 0 and dt < 0.5 then dt else 1 / 60
 	if not vise.native.available() then return end
@@ -1861,7 +1831,14 @@ vise.on_tick(function(dt: number)
 	Focus.tick(step, menu_active)
 	Talk.tick(step)
 
-	if not G.is_story_mode() then return end
+	if not G.is_story_mode() then
+		if story_was_active then
+			story_was_active = false
+			teardown_story_world()
+		end
+		return
+	end
+	story_was_active = true
 
 	local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
 	if not exists(ped) then return end

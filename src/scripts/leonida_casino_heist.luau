@@ -64,6 +64,40 @@ local function play_snd(name: string)
 	if UI.hooks and UI.hooks.sound then pcall(UI.hooks.sound, name) end
 end
 
+local function tr_cas(key: string): string
+	local lang = I18n.get_lang()
+	local s = Cat.tr(key, lang)
+	if lang == "ru" or lang == "ko" or lang == "ja" or lang == "zh" or lang == "pl" or lang == "tr" then
+		if vise and (vise :: any).gameui and (vise :: any).gameui.need_text then
+			pcall((vise :: any).gameui.need_text, s)
+		end
+	end
+	return s
+end
+
+-- Authentic GTA VI 1.0.2.1 Native Guard Ambient Speech (`AUDIO::PLAY_PED_AMBIENT_SPEECH_NATIVE`, `CA-10`, `NR-05`)
+local guard_speech_cd = 0.0
+local function play_guard_native_speech(ped: string?, role_key: string): boolean
+	if not exists(ped) or guard_speech_cd > 0.0 then return false end
+	local ctxs = Cat.SPEECH_CTXS[role_key]
+	if ctxs == nil then return false end
+	for _, ctx_h in ipairs(ctxs) do
+		local sbuf = buffer.create(72)
+		buffer.writeu32(sbuf, 0x10, ctx_h)
+		buffer.writeu32(sbuf, 0x18, 0xFFFFFFFF)
+		buffer.writeu32(sbuf, 0x1C, 0xA7D938A5)
+		buffer.writeu32(sbuf, 0x24, 4)
+		buffer.writeu32(sbuf, 0x28, 2)
+		buffer.writeu32(sbuf, 0x40, 2)
+		buffer.writeu32(sbuf, 0x44, 0x00010101)
+		if ncall("AUDIO::PLAY_PED_AMBIENT_SPEECH_NATIVE", "h,sbuf->b", ped, sbuf) == true then
+			guard_speech_cd = 3.2
+			return true
+		end
+	end
+	return false
+end
+
 local function award_cash(amount: number)
 	local a = math.floor(amount)
 	if a > 0 then
@@ -155,6 +189,7 @@ local function engage_guard_violently(gped: string, player_ped: string)
 	ncall("PED::SET_PED_COMBAT_ATTRIBUTES", "h,i32,b->", gped, 8, false)
 	ncall("TASK::CLEAR_PED_TASKS", "h->", gped)
 	ncall("PED::SET_PED_KEEP_TASK", "h,b->", gped, true)
+	play_guard_native_speech(gped, "guard_combat")
 	NpcDirector.set_combat_target(gped, player_ped, { combat_flags = 0, threat_response = 16 })
 end
 
@@ -166,8 +201,23 @@ type SecPropSpec = {
 	model: string,
 	x: number, y: number, z: number, h: number,
 	destructible: boolean,
+	door_id: string?,
+	door_side: string?, -- "L" | "R"
 }
 type PendingSecProp = { idx: number, req_id: number, spec: SecPropSpec, age: number }
+type SecurityDoorRt = {
+	id: string,
+	name_key: string,
+	mid_x: number, mid_y: number, mid_z: number,
+	base_h: number,
+	norm_x: number, norm_y: number, -- doorway surface normal for push-side direction!
+	left_ent: string?,
+	right_ent: string?,
+	locked: boolean,
+	cur_open: number,    -- radians [-1.52..+1.52] (0 = closed flush in jamb!)
+	target_open: number,
+	guard_pass_t: number,
+}
 type CameraRt = {
 	id: string, label: string, x: number, y: number, z: number,
 	base_h: number, cur_h: number, range: number, fov_rad: number,
@@ -184,14 +234,17 @@ type GuardPatrolRt = {
 }
 
 local SEC_PROPS: { SecPropSpec } = {}
+local SECURITY_DOORS: { SecurityDoorRt } = {}
+local SECURITY_DOORS_BY_ID: { [string]: SecurityDoorRt } = {}
 local CAMERAS_RT: { CameraRt } = {}
 local GUARD_PATROLS: { GuardPatrolRt } = {}
+local has_security_keycard = false
 
 local function add_sec_local(tag: string, model: string, lx: number, ly: number, dz: number, rel_h: number, destr: boolean?)
 	local wx, wy, wz, wh = Cat.local_to_world(lx, ly, dz, rel_h)
 	table.insert(SEC_PROPS, {
 		tag = tag, model = model, x = wx, y = wy, z = wz, h = wh % (math.pi * 2.0),
-		destructible = destr == true,
+		destructible = destr == true, door_id = nil, door_side = nil,
 	})
 end
 
@@ -216,12 +269,40 @@ local function build_security_blueprint()
 	add_sec_local("mgr_safe",    P.safe_large,    S.manager_safe.lx, S.manager_safe.ly, 0.0, S.manager_safe.rel_h, false)
 	add_sec_local("mgr_display", P.bank_display,  24.2, -18.6, 0.0, 0.0, false)
 
+	-- 4 Physical Swinging/Lockable Security & Cashier Staff Double Doors (`CA-02`, `CA-13` — ZERO open naked holes!)
+	for _, dd in ipairs(S.doors) do
+		local lx, ly, lz, lh = Cat.local_to_world(dd.lx_l, dd.ly_l, 0.0, dd.rel_h)
+		local rx, ry, rz, rh = Cat.local_to_world(dd.lx_r, dd.ly_r, 0.0, dd.rel_h)
+		local mx, my, mz, mh = Cat.local_to_world(dd.mid_lx, dd.mid_ly, 0.0, dd.rel_h)
+		local dr: SecurityDoorRt = {
+			id = dd.id, name_key = dd.name_key,
+			mid_x = mx, mid_y = my, mid_z = mz,
+			base_h = mh % (math.pi * 2.0),
+			norm_x = -math.sin(mh), norm_y = math.cos(mh),
+			left_ent = nil, right_ent = nil,
+			locked = true, cur_open = 0.0, target_open = 0.0, guard_pass_t = 0.0,
+		}
+		table.insert(SECURITY_DOORS, dr)
+		SECURITY_DOORS_BY_ID[dd.id] = dr
+		table.insert(SEC_PROPS, {
+			tag = "door_" .. dd.id .. "_l", model = dd.model_l,
+			x = lx, y = ly, z = lz, h = lh % (math.pi * 2.0),
+			destructible = false, door_id = dd.id, door_side = "L",
+		})
+		table.insert(SEC_PROPS, {
+			tag = "door_" .. dd.id .. "_r", model = dd.model_r,
+			x = rx, y = ry, z = rz, h = rh % (math.pi * 2.0),
+			destructible = false, door_id = dd.id, door_side = "R",
+		})
+	end
+
 	-- 6 Live Sweeping, LOS-Gated & Shootable Interior CCTV Cameras
 	for i, c in ipairs(S.cameras) do
 		local wx, wy, wz, wh = Cat.local_to_world(c.lx, c.ly, c.dz, c.rel_h)
 		local m = if (i % 2 == 0) then P.cctv_cam_b else P.cctv_cam_a
 		table.insert(SEC_PROPS, {
 			tag = "cctv_" .. c.id, model = m, x = wx, y = wy, z = wz, h = wh, destructible = true,
+			door_id = nil, door_side = nil,
 		})
 		table.insert(CAMERAS_RT, {
 			id = c.id, label = c.label, x = wx, y = wy, z = wz,
@@ -344,7 +425,7 @@ local function spawn_loot_bundle(id: string, label: string, category: string, mo
 		actions = function()
 			if lb.looted then return {} end
 			return {
-				{ label = "Take " .. label, on_press = function() grab_loot_bundle(lb) end },
+				{ label = tr_cas("loot_take"), on_press = function() grab_loot_bundle(lb) end },
 			}
 		end,
 	})
@@ -527,7 +608,24 @@ local function trigger_cage_robbery(player_ped: string)
 end
 
 -- ============================================================================
--- Universal `LT` Focus Registration for Physical Heist Targets (Fuse Box & Manager Safe)
+-- Physical Security Door Unlocking & Smooth Hinged Swing Mechanics (`CA-02`, `CA-13`)
+-- ============================================================================
+local function unlock_security_door(dr: SecurityDoorRt, swing_open_dir: number?)
+	dr.locked = false
+	if type(swing_open_dir) == "number" and swing_open_dir ~= 0 then
+		dr.target_open = if swing_open_dir > 0 then 1.48 else -1.48
+	end
+	play_snd("select")
+end
+
+local function unlock_all_security_doors()
+	for _, dr in ipairs(SECURITY_DOORS) do
+		dr.locked = false
+	end
+end
+
+-- ============================================================================
+-- Universal `LT` Focus Registration for Physical Security Doors, Fuse Box & Manager Safe
 -- ============================================================================
 local function register_heist_focus()
 	if sec_focus_registered then return end
@@ -535,24 +633,69 @@ local function register_heist_focus()
 	local S = Cat.SECURITY
 	local P = Cat.MODELS.props
 
-	-- 1. Security Ops Fuse Box (`Room 6A`)
+	-- 0. All 4 Physical Lockable/Swinging Security & Cashier Cage Staff Double Doors (12-Language Localized!)
+	for _, dr in ipairs(SECURITY_DOORS) do
+		Focus.register({
+			id = "heist_door_" .. dr.id,
+			pos = { x = dr.mid_x, y = dr.mid_y, z = dr.mid_z },
+			name = tr_cas(dr.name_key),
+			role = tr_cas("role_sec_door"),
+			max_dist = 3.2, min_dot = 0.68, z_offset = 1.25,
+			is_object = true, allow_armed = true,
+			actions = function()
+				if dr.locked then
+					local acts = {}
+					if has_security_keycard or State.is_alarm_disabled() then
+						table.insert(acts, {
+							label = tr_cas("door_keycard"),
+							enabled = active_work == nil,
+							on_press = function()
+								unlock_security_door(dr, -1)
+							end,
+						})
+					end
+					table.insert(acts, {
+						label = tr_cas("door_hack"),
+						enabled = active_work == nil,
+						on_press = function()
+							start_physical_work("door_hack", 3.2, dr.mid_x, dr.mid_y, function()
+								unlock_security_door(dr, -1)
+							end)
+						end,
+					})
+					return acts
+				end
+				if math.abs(dr.target_open) > 0.4 then
+					return {
+						{ label = tr_cas("door_close"), on_press = function() dr.target_open = 0.0; play_snd("select") end },
+					}
+				end
+				return {
+					{ label = tr_cas("door_push"), on_press = function() dr.target_open = -1.48; play_snd("select") end },
+				}
+			end,
+		})
+	end
+
+	-- 1. Security Ops Fuse Box (`Room 6A` — cutting releases ALL maglocks + silences alarm & CCTV!)
 	local fbx, fby, fbz = Cat.local_to_world(S.security_room.fuse_box.lx, S.security_room.fuse_box.ly, 0.0, 0.0)
 	Focus.register({
 		id = "heist_alarm_fuse",
 		pos = { x = fbx, y = fby, z = fbz },
 		name = I18n.t("casino_security"),
-		role = "Electrical Panel",
+		role = tr_cas("role_sec_door"),
 		max_dist = 3.4, min_dot = 0.70, z_offset = 1.25,
 		is_object = true, allow_armed = true,
 		actions = function()
 			local off = State.is_alarm_disabled()
 			return {
 				{
-					label = if off then "Security Feed Cut" else "Cut Alarm & Camera Feed",
+					label = if off then tr_cas("fuse_done") else tr_cas("fuse_cut"),
 					enabled = not off and active_work == nil,
 					on_press = function()
 						start_physical_work("alarm", 3.0, fbx, fby, function()
 							State.disable_security(360.0)
+							unlock_all_security_doors()
 							cctv_alert_meter = 0.0
 							play_snd("select")
 						end)
@@ -568,14 +711,14 @@ local function register_heist_focus()
 		id = "heist_mgr_safe",
 		pos = { x = sfx, y = sfy, z = sfz },
 		name = I18n.t("casino_safe"),
-		role = "Manager Office Safe",
+		role = tr_cas("role_sec_door"),
 		max_dist = 3.4, min_dot = 0.72, z_offset = 1.0,
 		is_object = true, allow_armed = true,
 		actions = function()
 			local cd = State.cooldown_remaining("safe")
 			return {
 				{
-					label = if safe_cracked or cd > 0 then "Safe Open" else I18n.t("casino_safe"),
+					label = if safe_cracked or cd > 0 then tr_cas("safe_open") else I18n.t("casino_safe"),
 					enabled = (not safe_cracked) and cd <= 0 and active_work == nil,
 					on_press = function()
 						start_physical_work("safe", 4.0, sfx, sfy, function()
@@ -746,6 +889,19 @@ local function tick_security_props(dt: number)
 				if job.spec.tag == "sec_fuse" then Focus.set_entity("heist_alarm_fuse", hs)
 				elseif job.spec.tag == "mgr_safe" then Focus.set_entity("heist_mgr_safe", hs)
 				end
+				if job.spec.door_id ~= nil then
+					local dr = SECURITY_DOORS_BY_ID[job.spec.door_id]
+					if dr ~= nil then
+						-- Allow shooting the lock to breach door (`HAS_ENTITY_BEEN_DAMAGED_BY_ANY_PED`), while frozen upright on hinges!
+						ncall("ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", hs, false)
+						if job.spec.door_side == "L" then
+							dr.left_ent = hs
+							Focus.set_entity("heist_door_" .. dr.id, hs)
+						else
+							dr.right_ent = hs
+						end
+					end
+				end
 				if string.sub(job.spec.tag, 1, 5) == "cctv_" then
 					local cid = string.sub(job.spec.tag, 6)
 					for _, cam in ipairs(CAMERAS_RT) do
@@ -811,6 +967,80 @@ local function tick_security_props(dt: number)
 	end
 end
 
+-- Physical Security Door Hinged Swing, Shoot-To-Breach & Patrolling Guard Auto-Pass (`CA-02`, `CA-13`)
+local function tick_security_doors(dt: number, player_ped: string, px: number, py: number, pz: number)
+	if guard_speech_cd > 0.0 then guard_speech_cd = math.max(0.0, guard_speech_cd - dt) end
+
+	-- Killing any security guard drops their Casino Security Keycard for silent unlock at all BOH/Cage doors!
+	if not has_security_keycard then
+		for _, gped in pairs(guard_handles) do
+			if exists(gped) and ncall("ENTITY::IS_ENTITY_DEAD", "h,b->b", gped, false) == true then
+				has_security_keycard = true
+				break
+			end
+		end
+	end
+
+	for _, dr in ipairs(SECURITY_DOORS) do
+		-- 1. Shoot-the-lock breach detection on either physical door leaf!
+		if dr.locked then
+			local shot_l = exists(dr.left_ent) and ncall("ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ANY_PED", "h->b", dr.left_ent) == true
+			local shot_r = exists(dr.right_ent) and ncall("ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ANY_PED", "h->b", dr.right_ent) == true
+			if shot_l or shot_r then
+				-- Swing away from whichever side the player fired from
+				local side = (px - dr.mid_x) * dr.norm_x + (py - dr.mid_y) * dr.norm_y
+				unlock_security_door(dr, if side >= 0 then -1 else 1)
+				if State.is_alarm_disabled() then
+					trigger_silent_breach_response(3, player_ped)
+				else
+					trigger_casino_alarm(3, player_ped)
+				end
+			end
+		end
+
+		-- 2. Allied patrolling security guards temporarily badge through locked BOH doors cleanly
+		if dr.guard_pass_t > 0.0 then
+			dr.guard_pass_t = math.max(0.0, dr.guard_pass_t - dt)
+		end
+		if dr.locked then
+			for _, gped in pairs(guard_handles) do
+				if exists(gped) and ncall("ENTITY::IS_ENTITY_DEAD", "h,b->b", gped, false) ~= true then
+					local gx, gy = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", gped, true)
+					if gx and gy and dist2d(gx, gy, dr.mid_x, dr.mid_y) <= 2.35 then
+						dr.guard_pass_t = 1.6
+						break
+					end
+				end
+			end
+		end
+
+		-- 3. Physical push-through swinging once unlocked (player walks right up and pushes doors smoothly open!)
+		local want_ang = dr.target_open
+		if dr.locked then
+			want_ang = if dr.guard_pass_t > 0.0 then -1.42 else 0.0
+		else
+			if math.abs(pz - dr.mid_z) < 2.6 and dist2d(px, py, dr.mid_x, dr.mid_y) <= 1.85 then
+				local side = (px - dr.mid_x) * dr.norm_x + (py - dr.mid_y) * dr.norm_y
+				dr.target_open = if side >= 0 then -1.48 else 1.48
+				want_ang = dr.target_open
+			end
+		end
+
+		local diff = want_ang - dr.cur_open
+		if math.abs(diff) > 0.005 then
+			local step = math.clamp(diff, -dt * 4.2, dt * 4.2)
+			dr.cur_open += step
+			-- Left leaf (+X from left jamb) swings by `+cur_open`; Right leaf (-X from right jamb) mirrors by `-cur_open`!
+			if exists(dr.left_ent) then
+				ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", dr.left_ent, (dr.base_h + dr.cur_open) % (math.pi * 2.0))
+			end
+			if exists(dr.right_ent) then
+				ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", dr.right_ent, (dr.base_h - dr.cur_open) % (math.pi * 2.0))
+			end
+		end
+	end
+end
+
 local function tick_bank_security_ai(dt: number, player_ped: string, px: number, py: number, pz: number)
 	local cams_offline = State.is_cameras_disabled()
 	local armed = ped_has_weapon_drawn(player_ped)
@@ -853,6 +1083,7 @@ local function tick_bank_security_ai(dt: number, player_ped: string, px: number,
 						local ang = math.atan2(-(px - gx), py - gy)
 						local in_cone = (dg <= 4.5) or (angle_diff_rad(ang, gh) <= 1.32)
 						if in_cone and has_clear_los(gped, player_ped) then
+							play_guard_native_speech(gped, "guard_warn")
 							guard_sees_crime = true
 							break
 						end
@@ -988,9 +1219,15 @@ local function despawn_security_world()
 	floor_wait_t = 0.0
 	native_robbery_site_id = 0
 	active_work = nil
+	has_security_keycard = false
 	clear_all_loot()
 	Focus.unregister("heist_alarm_fuse")
 	Focus.unregister("heist_mgr_safe")
+	for _, dr in ipairs(SECURITY_DOORS) do
+		Focus.unregister("heist_door_" .. dr.id)
+		dr.left_ent = nil; dr.right_ent = nil
+		dr.locked = true; dr.cur_open = 0.0; dr.target_open = 0.0; dr.guard_pass_t = 0.0
+	end
 	for _, job in ipairs(sec_pending) do
 		ncall("VISE::_CREATE_RELEASE", "u32->b", job.req_id)
 		ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", job.spec.model)
@@ -1015,8 +1252,9 @@ end
 -- Main Tick
 -- ============================================================================
 vise.on_tick(function(dt: number)
-	-- P0 FIX: Advance shared heist/security clock so fuse-box disables & cooldowns advance & expire!
+	-- P0 FIX: Advance shared heist/security clock + 12-language i18n so fuse-box disables & cooldowns advance!
 	State.tick_clock(dt)
+	I18n.refresh(dt)
 	guard_cast:tick(dt)
 	Focus.tick(dt, active_work ~= nil)
 
@@ -1063,6 +1301,7 @@ vise.on_tick(function(dt: number)
 		end
 	end
 	tick_security_props(dt)
+	tick_security_doors(dt, ped, px, py, pz)
 	tick_guard_patrols(dt)
 	tick_bank_security_ai(dt, ped, px, py, pz)
 end)

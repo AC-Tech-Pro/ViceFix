@@ -936,6 +936,8 @@ local plug_spawned: { [string]: boolean } = {}
 local plug_handles: { [string]: string } = {}
 local story_buyer_focus_id: string? = nil
 local story_buyer_ped: string? = nil
+local con_deal_zone_focus_id: string? = nil
+local con_deal_zone_key: string? = nil
 
 local function register_dealer_focus(fid: string, dname: string, role: string, ped: string, price_mult: number, sell_mult: number, stock: { string }, greet_j: string, greet_l: string)
 	if not exists(ped) then return end
@@ -1013,6 +1015,107 @@ local function scan_story_drug_buyers(px: number, py: number, pz: number)
 		Focus.unregister(story_buyer_focus_id)
 		story_buyer_focus_id = nil
 		story_buyer_ped = nil
+	end
+end
+
+-- Native GTA VI `con_deal` / `dealer_summon` resale & vehicle-trunk drop-off zone hook!
+-- Whenever the player carries Personal Stash doses inside Tyrone's Suburbs North apartment zone
+-- or any of the 9 native `dealer_summon` drop-off zones, LT-Focus registers `"Sell Personal Stash"`
+-- directly on the player's nearby vehicle trunk (mirroring vanilla `con_deal` trunk sales) OR on the drop-off zone!
+local function scan_con_deal_resale_zones(px: number, py: number, pz: number, who: "jason" | "lucia")
+	local carried = total_stash_count(who)
+	if carried <= 0 then
+		if con_deal_zone_focus_id ~= nil then
+			Focus.unregister(con_deal_zone_focus_id)
+			con_deal_zone_focus_id = nil
+			con_deal_zone_key = nil
+		end
+		return
+	end
+
+	local active_zone: Cat.ConDealZone? = nil
+	for _, z in ipairs(Cat.CON_DEAL_ZONES) do
+		local dx, dy = px - z.x, py - z.y
+		if (dx * dx + dy * dy) <= (z.radius * z.radius) then
+			active_zone = z
+			break
+		end
+	end
+
+	if active_zone == nil then
+		if con_deal_zone_focus_id ~= nil then
+			Focus.unregister(con_deal_zone_focus_id)
+			con_deal_zone_focus_id = nil
+			con_deal_zone_key = nil
+		end
+		return
+	end
+
+	-- Prefer anchoring Focus directly onto a nearby vehicle trunk (authentic `con_deal` trunk resale!)
+	local trunk_veh: string? = nil
+	if active_zone.allow_trunk then
+		local best_d = 9.0
+		for _, vh in ipairs(World.get_all_vehicles()) do
+			if exists(vh) then
+				local vx, vy, vz = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", vh, true)
+				if vx and vy and vz then
+					local d = dist3(px, py, pz, vx, vy, vz)
+					if d < best_d then
+						best_d = d
+						trunk_veh = vh
+					end
+				end
+			end
+		end
+	end
+
+	local key = active_zone.id .. ":" .. (trunk_veh or "zone")
+	if con_deal_zone_key ~= key then
+		if con_deal_zone_focus_id ~= nil then Focus.unregister(con_deal_zone_focus_id) end
+		con_deal_zone_focus_id = "drug_con_deal_zone"
+		con_deal_zone_key = key
+		local zref = active_zone
+		if trunk_veh ~= nil then
+			Focus.register({
+				id = "drug_con_deal_zone",
+				entity = trunk_veh,
+				is_object = true,
+				name = zref.buyer_name,
+				role = zref.name,
+				max_dist = 7.0,
+				actions = function(): { Focus.FocusAction }
+					local w = current_protagonist()
+					local cnt = total_stash_count(w)
+					if cnt <= 0 then return {} end
+					return { {
+						label = string.format("Sell Personal Stash (%d)", cnt),
+						on_press = function()
+							open_dealer_menu("sell", zref.buyer_name, nil, 1.0, zref.sell_mult, zref.stock)
+						end,
+					} }
+				end,
+			})
+		else
+			local gz = local_ground_z(zref.x, zref.y, pz) or zref.z
+			Focus.register({
+				id = "drug_con_deal_zone",
+				pos = { x = zref.x, y = zref.y, z = gz + 0.8 },
+				name = zref.buyer_name,
+				role = zref.name,
+				max_dist = 14.0,
+				actions = function(): { Focus.FocusAction }
+					local w = current_protagonist()
+					local cnt = total_stash_count(w)
+					if cnt <= 0 then return {} end
+					return { {
+						label = string.format("Sell Personal Stash (%d)", cnt),
+						on_press = function()
+							open_dealer_menu("sell", zref.buyer_name, nil, 1.0, zref.sell_mult, zref.stock)
+						end,
+					} }
+				end,
+			})
+		end
 	end
 end
 
@@ -1098,12 +1201,34 @@ local function tick_addiction_and_withdrawal(ped: string, who: "jason" | "lucia"
 end
 
 -- ============================================================================
--- Main Tick Loop
+-- Main Tick Loop (with Clean Online Safe / SixM Story-Mode Edge Teardown!)
 -- ============================================================================
 local scan_t = 0.0
 local high_fx_t = 0.0
 local prev_k_down = false
 local prev_pad_stash = false
+local story_was_active = false
+
+local function teardown_story_world()
+	if active_menu_kind == "stash" then G.ui_release("drug_stash")
+	elseif active_menu_kind == "dealer" then G.ui_release("drug_dealer") end
+	active_menu_kind = nil
+	finish_use_cin()
+	clear_active_high(false)
+	for did, h in pairs(plug_handles) do
+		delete_ent_safe(h)
+		plug_handles[did] = nil
+		plug_spawned[did] = nil
+	end
+	active_bag_focus_id = nil
+	active_bag_handle = nil
+	story_buyer_focus_id = nil
+	story_buyer_ped = nil
+	con_deal_zone_focus_id = nil
+	con_deal_zone_key = nil
+	Focus.clear_all()
+	pcall(function() npc_cast:cleanup() end)
+end
 
 vise.on_tick(function(dt: number)
 	local step = if dt > 0 and dt < 0.5 then dt else 1 / 60
@@ -1117,7 +1242,14 @@ vise.on_tick(function(dt: number)
 	npc_cast:tick(step)
 	Focus.tick(step, (active_use ~= nil) or (active_menu_kind ~= nil))
 
-	if not G.is_story_mode() then return end
+	if not G.is_story_mode() then
+		if story_was_active then
+			story_was_active = false
+			teardown_story_world()
+		end
+		return
+	end
+	story_was_active = true
 
 	local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
 	if not exists(ped) then return end
@@ -1228,6 +1360,9 @@ vise.on_tick(function(dt: number)
 
 		-- 2. Adopt real Rockstar story buyers & street/cartel buyers wherever present!
 		scan_story_drug_buyers(px, py, pz)
+
+		-- 2b. Register `"Sell Personal Stash"` at native `con_deal` / `dealer_summon` zones & vehicle trunks!
+		scan_con_deal_resale_zones(px, py, pz, who)
 
 		-- 3. Stream living regional street plugs strictly honoring `active_hours` schedules!
 		for _, dl in ipairs(Cat.DEALERS) do

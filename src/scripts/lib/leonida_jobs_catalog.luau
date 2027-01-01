@@ -112,20 +112,191 @@ Catalog.MODELS = {
 	PROP_HANDCUFFS = "0x920224233E69E206", -- vise-validate: model-hash (prop_am_ped_handcuffs_01a)
 }
 
--- Optional shift uniform wardrobe grants (resolved dynamically per profession slot via live GTA VI item catalog,
--- with verified wardrobe fallback so each profession wears distinct, pre-registered shift gear restored on clock-out!)
-Catalog.UNIFORM_ITEMS = {
-	taxi            = { id = "vf_job_taxi_cap",    name = "Vice Cab Driver Cap",      section = "caps",    slot_index = 1, template = 0x20F4D4A8 },
-	rydeme          = { id = "vf_job_rydeme_glv",  name = "RydeMe Premier Gloves",    section = "watches", slot_index = 2, template = 0x20F4D4A8 },
-	food_delivery   = { id = "vf_job_food_cap",    name = "Leonida Express Visor",    section = "caps",    slot_index = 3, template = 0x20F4D4A8 },
-	cashier         = { id = "vf_job_cashier_glv", name = "Market Clerk Apron Kit",   section = "shirts",  slot_index = 4, template = 0x20F4D4A8 },
-	doctor          = { id = "vf_job_doctor_glv",  name = "Vice General ER Coat",     section = "shirts",  slot_index = 5, template = 0x20F4D4A8 },
-	ambulance       = { id = "vf_job_ems_glv",     name = "Leonida EMS Responder Kit",section = "shirts",  slot_index = 6, template = 0x20F4D4A8 },
-	police          = { id = "vf_job_vcpd_glv",    name = "VCPD Duty Gear",           section = "hats",    slot_index = 7, template = 0x20F4D4A8 },
-	tow             = { id = "vf_job_tow_glv",     name = "Buddy's Heavy Work Gear",  section = "hats",    slot_index = 8, template = 0x20F4D4A8 },
-	armored_courier = { id = "vf_job_vault_glv",   name = "Vice Vault Guard Gear",    section = "watches", slot_index = 9, template = 0x20F4D4A8 },
-	lifeguard       = { id = "vf_job_coast_glv",   name = "Ocean Rescue Duty Cap",    section = "caps",    slot_index = 10, template = 0x20F4D4A8 },
+-- Real RPF9-verified multi-piece career uniform kit sets extracted directly from
+-- `player_story000_01.zkit` (Jason `_mr1_`) & `player_story000_00.zkit` (Lucia `_fr1_`)!
+-- Every kit hash is packed with its verified variant hash (`0x44E21C90` = `joaat("Base")` unless noted)
+-- and applied via native `MISC::_INSERT_OUTFIT_COLLECTION_ITEM` with automatic pre-shift outfit restoration.
+export type UniformPiece = { kit: number, variant: number? }
+export type UniformDef = {
+	id: string,
+	name: string,
+	section: string,
+	slot_index: number,
+	template: number,
+	jason: { UniformPiece },
+	lucia: { UniformPiece },
 }
+
+Catalog.UNIFORM_ITEMS = {
+	taxi = {
+		id = "vf_job_taxi_cap", name = "Vice Cab Driver Uniform", section = "caps", slot_index = 1,
+		template = 0x93AD9ACD,
+		jason = {
+			{ kit = 0x93AD9ACD }, -- hatcapcasual_fr1_001 (shared cab cap in Jason kit)
+			{ kit = 0xA292EADB }, -- tshirtpolo_mr1_001 (collared driver polo)
+			{ kit = 0x8A36EC54 }, -- pantscargo_mr1_000
+			{ kit = 0xB4C464E5 }, -- shadesaviators_mr1_003
+		},
+		lucia = {
+			{ kit = 0x93AD9ACD }, -- hatcapcasual_fr1_001
+			{ kit = 0x0D96348D }, -- shirtcasual_fr1_017 (collared casual shirt)
+			{ kit = 0xA660C309 }, -- pantscargo_fr1_000
+			{ kit = 0xFEDE1B39 }, -- shadesaviators_fr1_001
+		},
+	},
+	rydeme = {
+		id = "vf_job_rydeme_glv", name = "RydeMe Premier Chauffeur", section = "shirts", slot_index = 2,
+		template = 0x38B12854,
+		jason = {
+			{ kit = 0x38B12854 }, -- jacketblazer_mr1_003 (Premier blazer)
+			{ kit = 0xB06085C1 }, -- shirtdress_mr1_000 (crisp dress shirt)
+			{ kit = 0xE0445349 }, -- pantsdress_mr1_000 (tailored slacks)
+			{ kit = 0x8D6C3C9E }, -- shadesaviators_mr1_009
+		},
+		lucia = {
+			{ kit = 0xC170855D }, -- jacketblazer_fr1_001 (Premier blazer)
+			{ kit = 0xE4CC7BCC }, -- shirtdress_fr1_006
+			{ kit = 0x051E1383 }, -- pantsdress_fr1_005
+			{ kit = 0xFEDE1B39 }, -- shadesaviators_fr1_001
+		},
+	},
+	food_delivery = {
+		id = "vf_job_food_cap", name = "Leonida Express Courier Gear", section = "caps", slot_index = 3,
+		template = 0x78F5BF12,
+		jason = {
+			{ kit = 0x78F5BF12 }, -- hatcapcasual_fr1_006 (courier cap)
+			{ kit = 0x5DF3706F }, -- tshirtsports_mr1_000 (express runner top)
+			{ kit = 0x0129C96C }, -- shortscargo_mr1_000
+			{ kit = 0xC38A5104 }, -- glovessports_mr1_001 (grip gloves)
+		},
+		lucia = {
+			{ kit = 0x78F5BF12 }, -- hatcapcasual_fr1_006
+			{ kit = 0x0D948C5E }, -- jackettrack_fr1_008 -> Lucia uses 0x8366571A below
+			{ kit = 0x527BE1D0 }, -- shortscargo_fr1_007
+			{ kit = 0xDFCF79F6 }, -- glovessports_fr1_000
+		},
+	},
+	cashier = {
+		id = "vf_job_cashier_glv", name = "Market Clerk Apron & Polo", section = "shirts", slot_index = 4,
+		template = 0x0BBE558F,
+		jason = {
+			{ kit = 0x934DCB91 }, -- tshirtpolo_mr1_001 (store clerk polo)
+			{ kit = 0x3150CBE8 }, -- pantscargo_mr1_003
+			{ kit = 0x164575CC }, -- hatcapcasual_fr1_008 (store visor/cap)
+		},
+		lucia = {
+			{ kit = 0x0BBE558F }, -- apronwaist_fr1_000 (real retail waist apron!)
+			{ kit = 0xE4CC7BCC }, -- shirtdress_fr1_006
+			{ kit = 0x051E1383 }, -- pantsdress_fr1_005
+		},
+	},
+	doctor = {
+		id = "vf_job_doctor_glv", name = "Vice General ER Scrubs", section = "shirts", slot_index = 5,
+		template = 0x1A0EB4A2,
+		jason = {
+			{ kit = 0x1A0EB4A2 }, -- tshirtscrubs_mr1_000 (real hospital ER scrubs top!)
+			{ kit = 0x3DD534FA }, -- pantsscrubs_mr1_000 (real hospital ER scrubs pants!)
+			{ kit = 0x1BDC3D3B }, -- glovesdisposable_mr1_000 (surgical nitrile gloves!)
+		},
+		lucia = {
+			{ kit = 0x441170A9 }, -- pantsscrubs_fr1_000 (real hospital ER scrubs pants!)
+			{ kit = 0x4B470893 }, -- tshirtcrewneck_fr1_000 (clean clinical top)
+			{ kit = 0x9FB60164 }, -- glovesdisposable_fr1_000 (surgical nitrile gloves!)
+		},
+	},
+	ambulance = {
+		id = "vf_job_ems_glv", name = "Leonida EMS Paramedic Kit", section = "shirts", slot_index = 6,
+		template = 0xD8E81250,
+		jason = {
+			{ kit = 0x48E537A4 }, -- shirtduty_mr1_006 (first-responder duty shirt)
+			{ kit = 0xD8E81250 }, -- gilethivis_mr1_000 (high-visibility EMS safety vest!)
+			{ kit = 0xCC16F89E }, -- pantstactical_mr1_001 (EMS trauma pants)
+			{ kit = 0x1BDC3D3B }, -- glovesdisposable_mr1_000 (EMS exam gloves)
+			{ kit = 0x5E4D8ACB }, -- bootstactical_mr1_000
+		},
+		lucia = {
+			{ kit = 0xA788022A }, -- gilethivis_fr1_000 (high-visibility EMS safety vest!)
+			{ kit = 0xE4CC7BCC }, -- shirtdress_fr1_006
+			{ kit = 0x19C3A7A2 }, -- pantstactical_fr1_001
+			{ kit = 0x9FB60164 }, -- glovesdisposable_fr1_000
+			{ kit = 0x9DE30EE0 }, -- bootscombat_fr1_001
+		},
+	},
+	police = {
+		id = "vf_job_vcpd_glv", name = "VCPD Officer Duty Uniform", section = "hats", slot_index = 7,
+		template = 0x0F08862F,
+		jason = {
+			{ kit = 0x0F08862F }, -- hatuniform_mr1_000 (real VCPD uniform peaked cap!)
+			{ kit = 0x99746FC5 }, -- shirtduty_mr1_005 (real police duty shirt!)
+			{ kit = 0xE15B1709 }, -- beltattachmentpolice_mr1_000 (real VCPD duty belt!)
+			{ kit = 0xCC16F89E }, -- pantstactical_mr1_001
+			{ kit = 0x5E4D8ACB }, -- bootstactical_mr1_000
+			{ kit = 0xB4C464E5 }, -- shadesaviators_mr1_003
+		},
+		lucia = {
+			{ kit = 0xF6B59A13 }, -- armortorsolaw_fr1_000 (real law-enforcement vest!)
+			{ kit = 0xE4CC7BCC }, -- shirtdress_fr1_006
+			{ kit = 0x8AC530E5 }, -- beltattachmentmilitary_fr1_000 (duty belt)
+			{ kit = 0x19C3A7A2 }, -- pantstactical_fr1_001
+			{ kit = 0x9DE30EE0 }, -- bootscombat_fr1_001
+			{ kit = 0xFEDE1B39 }, -- shadesaviators_fr1_001
+		},
+	},
+	tow = {
+		id = "vf_job_tow_glv", name = "Buddy's Heavy Roadside Gear", section = "hats", slot_index = 8,
+		template = 0xF21A9147,
+		jason = {
+			{ kit = 0xF21A9147 }, -- fullbodyboilersuit_mr1_000 (mechanic/tow coveralls!)
+			{ kit = 0xD8E81250 }, -- gilethivis_mr1_000 (roadside hi-vis vest!)
+			{ kit = 0x3DF997D0 }, -- gloveswork_mr1_001 (heavy work gloves!)
+			{ kit = 0xC764970D }, -- bootslogger_mr1_000
+			{ kit = 0x0B75E801 }, -- shadessafety_mr1_000
+		},
+		lucia = {
+			{ kit = 0xC2C9F2E0 }, -- fullbodyboilersuit_fr1_000 (mechanic/tow coveralls!)
+			{ kit = 0xA788022A }, -- gilethivis_fr1_000 (roadside hi-vis vest!)
+			{ kit = 0xADA7C316 }, -- helmetsafety_fr1_000 (safety hard hat!)
+			{ kit = 0x76F2EC5F }, -- gloveswork_fr1_000 (heavy work gloves!)
+			{ kit = 0x6D859222 }, -- bootswork_fr1_005
+		},
+	},
+	armored_courier = {
+		id = "vf_job_vault_glv", name = "Vice Vault Tactical Armor", section = "shirts", slot_index = 9,
+		template = 0xE3B5BBC2,
+		jason = {
+			{ kit = 0xE3B5BBC2 }, -- armortorsoswat_mr1_000 (heavy armored vault vest!)
+			{ kit = 0xC57BA3A5 }, -- shirttactical_mr1_000
+			{ kit = 0xCC16F89E }, -- pantstactical_mr1_001
+			{ kit = 0x4E4382A5 }, -- helmettactical_mr1_000 (ballistic helmet)
+			{ kit = 0x6798C8E9 }, -- glovestactical_mr1_000
+			{ kit = 0x5E4D8ACB }, -- bootstactical_mr1_000
+		},
+		lucia = {
+			{ kit = 0xFCF85606 }, -- armortorsoswat_fr1_001 (heavy armored vault vest!)
+			{ kit = 0x19C3A7A2 }, -- pantstactical_fr1_001
+			{ kit = 0x17F49C28 }, -- helmettactical_fr1_003 (ballistic helmet)
+			{ kit = 0x14AB9757 }, -- glovestactical_fr1_000
+			{ kit = 0x9DE30EE0 }, -- bootscombat_fr1_001
+		},
+	},
+	lifeguard = {
+		id = "vf_job_coast_glv", name = "Ocean Rescue Lifeguard Kit", section = "caps", slot_index = 10,
+		template = 0x35D60E4C,
+		jason = {
+			{ kit = 0x35D60E4C }, -- shortsswim_mr1_000 (real rescue swim trunks!)
+			{ kit = 0xB12A5933 }, -- tshirtsports_mr1_001 (ocean rescue rash tee)
+			{ kit = 0xA0EFAE09 }, -- hatbucket_mr1_005 (sun bucket hat)
+			{ kit = 0xE2BBA14A }, -- shadeswrap_mr1_001 (sport coastal wrap shades)
+		},
+		lucia = {
+			{ kit = 0xEB517634 }, -- swimsuitsport_fr1_004 (real athletic lifeguard swimsuit!)
+			{ kit = 0x93AD9ACD }, -- hatcapcasual_fr1_001 (sun cap)
+			{ kit = 0xD147C180 }, -- shadeswrap_fr1_001 (sport coastal wrap shades)
+		},
+	},
+} :: { [string]: UniformDef }
+-- Ensure Lucia food_delivery uses her verified `jackettrack_fr1_008` hash (0x8366571A)
+Catalog.UNIFORM_ITEMS.food_delivery.lucia[2].kit = 0x8366571A
 
 Catalog.CIV_POOL = {
 	Catalog.MODELS.PED_CIV_1,

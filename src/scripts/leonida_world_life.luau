@@ -348,6 +348,7 @@ local emitted_init = false
 vise.on_tick(function(dt: number)
 	local step = if dt > 0 and dt < 0.5 then dt else 1 / 60
 	if not vise.native.available() then return end
+	if not G.is_story_mode() then return end
 	boot_s += step
 
 	if ok_gui and type(GameUI) == "table" and type(GameUI.update) == "function" then

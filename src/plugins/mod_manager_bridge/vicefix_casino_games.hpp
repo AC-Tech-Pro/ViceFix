@@ -1001,6 +1001,15 @@ struct PoolBall {
     float x = 0.0f, y = 0.0f; // table coords: x in [0, 2.0], y in [0, 1.0]
     float vx = 0.0f, vy = 0.0f;
     bool pocketed = false;
+    float pocket_x = 0.0f, pocket_y = 0.0f;
+    float pocket_drop = 0.0f; // 0.0 = lip -> 1.0 = dropped smoothly into ball return!
+};
+
+struct PoolAimPreview {
+    float gx = 0.5f, gy = 0.5f;   // ghost cue-ball impact center
+    int hit_id = -1;              // 1..15 object ball hit, or -1 for cushion bank
+    float ox = 0.5f, oy = 0.5f;   // start of post-impact guide (object ball or rail contact)
+    float tx = 0.5f, ty = 0.5f;   // end of post-impact deflection / bank guide
 };
 
 struct PoolEngine {
@@ -1028,6 +1037,9 @@ struct PoolEngine {
     bool ball_in_hand = false;
     float aim_angle = 0.0f;
     float power = 0.65f;
+    float spin_y = 0.0f; // -1.0=Draw/Backspin, 0.0=Center, +1.0=Follow/Topspin
+    bool cue_spin_applied = false;
+    float shot_dx = 1.0f, shot_dy = 0.0f;
     float strike_anim = 0.0f; // 1.0 -> 0.0 physical forward cue strike thrust!
     bool charging = false;
     float ai_timer = 0.0f;
@@ -1037,6 +1049,96 @@ struct PoolEngine {
     bool player_won = false;
     std::string banner;
     std::mt19937_64 rng{0x504F4F4C3842ULL};
+
+    bool any_pocket_dropping() const {
+        for (const auto& b : balls) {
+            if (b.pocketed && b.pocket_drop < 0.999f) return true;
+        }
+        return false;
+    }
+
+    PoolAimPreview compute_aim_preview() const {
+        PoolAimPreview out{};
+        const auto& cb = balls[0];
+        float dx = std::cos(aim_angle);
+        float dy = std::sin(aim_angle);
+
+        // 1. Earliest cushion rail contact for cue-ball center
+        float t_rail = 4.0f;
+        bool hit_x_rail = false;
+        if (dx > 1e-5f) {
+            float tx = (kW - kR - cb.x) / dx;
+            if (tx > 0.0f && tx < t_rail) { t_rail = tx; hit_x_rail = true; }
+        } else if (dx < -1e-5f) {
+            float tx = (kR - cb.x) / dx;
+            if (tx > 0.0f && tx < t_rail) { t_rail = tx; hit_x_rail = true; }
+        }
+        if (dy > 1e-5f) {
+            float ty = (kH - kR - cb.y) / dy;
+            if (ty > 0.0f && ty < t_rail) { t_rail = ty; hit_x_rail = false; }
+        } else if (dy < -1e-5f) {
+            float ty = (kR - cb.y) / dy;
+            if (ty > 0.0f && ty < t_rail) { t_rail = ty; hit_x_rail = false; }
+        }
+
+        // 2. Earliest sphere-ray contact against all unpocketed object balls (radius = 2*kR)
+        float t_best = t_rail;
+        int hit_id = -1;
+        const float r_sum = kR * 2.0f;
+        const float r_sum2 = r_sum * r_sum;
+        for (int i = 1; i < 16; ++i) {
+            if (balls[i].pocketed) continue;
+            float ocx = balls[i].x - cb.x;
+            float ocy = balls[i].y - cb.y;
+            float proj = ocx * dx + ocy * dy;
+            if (proj <= 0.0f) continue;
+            float perp2 = (ocx * ocx + ocy * ocy) - proj * proj;
+            if (perp2 >= r_sum2) continue;
+            float thc = std::sqrt(std::max(0.0f, r_sum2 - perp2));
+            float t_hit = proj - thc;
+            if (t_hit > 0.002f && t_hit < t_best) {
+                t_best = t_hit;
+                hit_id = i;
+            }
+        }
+
+        out.gx = std::clamp(cb.x + dx * t_best, kR, kW - kR);
+        out.gy = std::clamp(cb.y + dy * t_best, kR, kH - kR);
+        out.hit_id = hit_id;
+
+        if (hit_id > 0) {
+            const auto& ob = balls[hit_id];
+            float nx = ob.x - out.gx;
+            float ny = ob.y - out.gy;
+            float nl = std::sqrt(nx * nx + ny * ny);
+            if (nl > 1e-5f) { nx /= nl; ny /= nl; }
+            out.ox = ob.x;
+            out.oy = ob.y;
+            float seg = 0.50f;
+            if (nx > 1e-5f) seg = std::min(seg, (kW - kR - ob.x) / nx);
+            else if (nx < -1e-5f) seg = std::min(seg, (kR - ob.x) / nx);
+            if (ny > 1e-5f) seg = std::min(seg, (kH - kR - ob.y) / ny);
+            else if (ny < -1e-5f) seg = std::min(seg, (kR - ob.y) / ny);
+            seg = std::clamp(seg, 0.08f, 0.50f);
+            out.tx = std::clamp(ob.x + nx * seg, kR, kW - kR);
+            out.ty = std::clamp(ob.y + ny * seg, kR, kH - kR);
+        } else {
+            // Bank reflection preview off cushion
+            float rx = hit_x_rail ? -dx : dx;
+            float ry = hit_x_rail ? dy : -dy;
+            out.ox = out.gx;
+            out.oy = out.gy;
+            float seg = 0.36f;
+            if (rx > 1e-5f) seg = std::min(seg, (kW - kR - out.gx) / rx);
+            else if (rx < -1e-5f) seg = std::min(seg, (kR - out.gx) / rx);
+            if (ry > 1e-5f) seg = std::min(seg, (kH - kR - out.gy) / ry);
+            else if (ry < -1e-5f) seg = std::min(seg, (kR - out.gy) / ry);
+            seg = std::clamp(seg, 0.06f, 0.36f);
+            out.tx = std::clamp(out.gx + rx * seg, kR, kW - kR);
+            out.ty = std::clamp(out.gy + ry * seg, kR, kH - kR);
+        }
+        return out;
+    }
 
     void init(const std::string& tid, const std::string& opp, float skill,
               int64_t mn, int64_t mx, int64_t ch, uint64_t seed) {
@@ -1071,7 +1173,7 @@ struct PoolEngine {
     }
 
     void rack_balls() {
-        for (int i = 0; i < 16; ++i) { balls[i] = {i, 0, 0, 0, 0, false}; }
+        for (int i = 0; i < 16; ++i) { balls[i] = {i, 0, 0, 0, 0, false, 0.0f, 0.0f, 0.0f}; }
         balls[0].x = 0.50f; balls[0].y = 0.50f;
         // Standard 8-ball triangle rack at foot spot (x = 1.48, y = 0.50)
         static constexpr int kRack[15] = {1, 9,2, 3,8,10, 11,4,12,5, 6,13,14,7,15};
@@ -1090,6 +1192,8 @@ struct PoolEngine {
         ball_in_hand = false;
         aim_angle = 0.0f;
         power = 0.78f;
+        spin_y = 0.0f;
+        cue_spin_applied = false;
     }
 
     void start_match() {
@@ -1103,9 +1207,12 @@ struct PoolEngine {
 
     void shoot(float angle, float pwr) {
         float spd = 0.55f + std::clamp(pwr, 0.08f, 1.0f) * 2.35f;
-        balls[0].vx = std::cos(angle) * spd;
-        balls[0].vy = std::sin(angle) * spd;
+        shot_dx = std::cos(angle);
+        shot_dy = std::sin(angle);
+        balls[0].vx = shot_dx * spd;
+        balls[0].vy = shot_dy * spd;
         ball_in_hand = false;
+        cue_spin_applied = false;
         strike_anim = 1.0f;
         pocketed_own_this_turn = false;
         scratched_this_turn = false;
@@ -1183,6 +1290,7 @@ struct PoolEngine {
         }
         if (scratched_this_turn) {
             balls[0].pocketed = false;
+            balls[0].pocket_drop = 0.0f;
             balls[0].x = 0.50f; balls[0].y = 0.50f; balls[0].vx = balls[0].vy = 0.0f;
             player_turn = !player_turn;
             ball_in_hand = player_turn;
@@ -1200,9 +1308,18 @@ struct PoolEngine {
 
     void tick(float dt) {
         if (strike_anim > 0.0f) strike_anim = std::max(0.0f, strike_anim - dt * 4.5f);
+        // Smooth pocket-drop descent animation for all pocketed balls (`CA-08`)
+        for (auto& b : balls) {
+            if (b.pocketed && b.pocket_drop < 1.0f) {
+                b.pocket_drop = std::min(1.0f, b.pocket_drop + dt * 2.4f);
+            }
+        }
         if (phase == 3) {
             ai_timer -= dt;
-            if (ai_timer <= 0.0f) run_ai_shot();
+            if (ai_timer <= 0.0f) {
+                spin_y = 0.0f;
+                run_ai_shot();
+            }
             return;
         }
         if (phase != 2) return;
@@ -1231,7 +1348,11 @@ struct PoolEngine {
                 for (int p = 0; p < 6; ++p) {
                     float dx = b.x - kPockets[p][0], dy = b.y - kPockets[p][1];
                     if (dx * dx + dy * dy < kPocketR * kPocketR) {
-                        b.pocketed = true; b.vx = b.vy = 0.0f;
+                        b.pocketed = true;
+                        b.pocket_x = kPockets[p][0];
+                        b.pocket_y = kPockets[p][1];
+                        b.pocket_drop = 0.02f;
+                        b.vx = b.vy = 0.0f;
                         if (b.id == 0) scratched_this_turn = true;
                         else if (b.id == 8) eight_pocketed_this_turn = true;
                         else {
@@ -1250,7 +1371,7 @@ struct PoolEngine {
                 if (b.y < kR) { b.y = kR; b.vy = std::fabs(b.vy) * 0.86f; }
                 if (b.y > kH - kR) { b.y = kH - kR; b.vy = -std::fabs(b.vy) * 0.86f; }
             }
-            // Ball-to-ball elastic collisions
+            // Ball-to-ball elastic collisions (+ authentic cue-ball Follow/Draw English!)
             for (int i = 0; i < 16; ++i) {
                 if (balls[i].pocketed) continue;
                 for (int j = i + 1; j < 16; ++j) {
@@ -1271,12 +1392,18 @@ struct PoolEngine {
                             float imp = vn * 0.94f;
                             balls[i].vx -= imp * nx; balls[i].vy -= imp * ny;
                             balls[j].vx += imp * nx; balls[j].vy += imp * ny;
+                            if (i == 0 && !cue_spin_applied && std::fabs(spin_y) > 0.05f) {
+                                cue_spin_applied = true;
+                                float sp_imp = spin_y * vn * 0.42f;
+                                balls[0].vx += shot_dx * sp_imp;
+                                balls[0].vy += shot_dy * sp_imp;
+                            }
                         }
                     }
                 }
             }
         }
-        if (!moving) finish_turn();
+        if (!moving && !any_pocket_dropping()) finish_turn();
     }
 
     int64_t net_delta() const { return chips - initial_chips; }

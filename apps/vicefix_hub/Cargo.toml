@@ -22,7 +22,7 @@ hex = "0.4"
 thiserror = "2.0"
 chrono = { version = "0.4", features = ["serde"] }
 walkdir = "2.5"
-zip = { version = "2.2", default-features = false, features = ["deflate"] }
+zip = { version = "9.10", default-features = false, features = ["deflate"] }
 windows = "0.61"
 windows-core = "0.61"
 webview2-com = "0.38"

@@ -630,6 +630,54 @@ inline CopyReport copy_video_settings_between_ports(const PortInfo& src, const P
     rep.ok = write_settings_ini_atomic(dst.settings_ini, updates, dst.template_ini);
     if (rep.ok) {
         sync_lmb_and_env_config(dst.root_dir, updates);
+        // UI-19: Also mirror compatible extended display keys from options.ini when present
+        std::error_code oec;
+        fs::path src_opt = src.root_dir / "options.ini";
+        fs::path dst_opt = dst.root_dir / "options.ini";
+        if (fs::is_regular_file(src_opt, oec) && fs::is_regular_file(dst_opt, oec)) {
+            static const char* kOptDisplayKeys[] = {
+                "Monitor", "Vignette", "AimVignette", "DarkEdges", "FramePacing", "NoTearing", "BackgroundFPS"
+            };
+            std::map<std::string, std::string> src_vals;
+            for (const auto& ln : read_all_lines(src_opt)) {
+                std::string t = trim_sv(ln);
+                if (t.empty() || t[0] == '#' || t[0] == ';' || t[0] == '[') continue;
+                size_t eq = t.find('=');
+                if (eq == std::string::npos) continue;
+                std::string k = trim_sv(std::string_view(t).substr(0, eq));
+                std::string v = trim_sv(std::string_view(t).substr(eq + 1));
+                for (const char* okk : kOptDisplayKeys) {
+                    if (lo_str(k) == lo_str(okk)) { src_vals[okk] = v; break; }
+                }
+            }
+            if (!src_vals.empty()) {
+                auto dlines = read_all_lines(dst_opt);
+                int opt_copied = 0;
+                for (const auto& kv : src_vals) {
+                    bool found = false;
+                    for (auto& ln : dlines) {
+                        std::string t = trim_sv(ln);
+                        if (t.empty() || t[0] == '#' || t[0] == ';' || t[0] == '[') continue;
+                        size_t eq = t.find('=');
+                        if (eq != std::string::npos && lo_str(trim_sv(std::string_view(t).substr(0, eq))) == lo_str(kv.first)) {
+                            ln = kv.first + " = " + kv.second;
+                            found = true;
+                            ++opt_copied;
+                            break;
+                        }
+                    }
+                    if (!found) {
+                        dlines.push_back(kv.first + " = " + kv.second);
+                        ++opt_copied;
+                    }
+                }
+                if (opt_copied > 0) {
+                    std::ofstream out(dst_opt, std::ios::binary | std::ios::trunc);
+                    for (const auto& ln : dlines) out << ln << "\r\n";
+                    rep.copied += opt_copied;
+                }
+            }
+        }
         rep.summary = "Copied " + std::to_string(rep.copied) + " settings" +
                       (rep.translated > 0 ? (" (+" + std::to_string(rep.translated) + " mapped)") : "") +
                       ", skipped " + std::to_string(rep.skipped) + " unsupported on " + dst.display_name + ".";

@@ -295,7 +295,7 @@ pub fn extract_vise_zip(zip_path: &Path, dest_dir: &Path) -> Result<()> {
     let mut prefix: Option<String> = None;
     for i in 0..archive.len() {
         let entry = archive.by_index(i)?;
-        let n = entry.name().replace('\\', "/");
+        let n = entry.name()?.replace('\\', "/");
         if n.ends_with("/vise_core.dll") {
             let p = n.trim_end_matches("vise_core.dll").to_string();
             prefix = Some(p);
@@ -308,7 +308,7 @@ pub fn extract_vise_zip(zip_path: &Path, dest_dir: &Path) -> Result<()> {
         if entry.is_dir() {
             continue;
         }
-        let raw_name = entry.name().replace('\\', "/");
+        let raw_name = entry.name()?.replace('\\', "/");
         let rel = if let Some(ref pfx) = prefix {
             match raw_name.strip_prefix(pfx) {
                 Some(r) => r,

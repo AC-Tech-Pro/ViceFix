@@ -17,6 +17,7 @@
 
 local Catalog = require("leonida_catalog")
 local Storage = require("leonida_storage")
+local I18n = require("leonida_i18n")
 
 local ev: any = vise.events
 local WALLET = 0x96F2DE61
@@ -389,6 +390,7 @@ local function build_realty_status(): any
 
 	return {
 		bank = get_money(BUCKME), cash = get_money(WALLET), px = px, py = py, packed = true,
+		lang = I18n.get_lang(),
 		props = pack(props), facilities = pack(facs), hotels = pack(hots), enclosures = pack(encs),
 		fleet = pack(fleet),
 	}
@@ -446,6 +448,7 @@ local function build_domain_status(domain: string): any
 
 	return {
 		bank = get_money(BUCKME), cash = get_money(WALLET), px = px, py = py, packed = true,
+		lang = I18n.get_lang(),
 		cap = { u = u, t = t },
 		fleet = pack(fleet), showrooms = pack(srs),
 	}

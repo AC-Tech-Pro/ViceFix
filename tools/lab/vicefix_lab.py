@@ -423,27 +423,21 @@ def run_suite_list4() -> dict[str, Any]:
     ph_p2_cap = ""
     ph_list_p2 = ph_list
     if ph_open_ok and ph_list.get("page_count", 1) > 1:
-        # Advance cleanly past row 4 of Page 1 onto Page 2 (polling page_index until page flips!)
+        # GTA VI 3D Phone home grid flips Page 1 -> Page 2 by stepping RIGHT past column 4!
         nav_steps = [
-            ("page_down", None), ("page_down", None), ("page_down", None),
-            ("page_down", None), ("page_down", None), ("page_down", None),
-            ("page_down", None), ("page_down", None),
-            ("control", "INPUT_CELLPHONE_DOWN"), ("control", "INPUT_CELLPHONE_DOWN"),
-            ("control", "INPUT_CELLPHONE_RIGHT"), ("control", "INPUT_FRONTEND_RIGHT"),
-            ("control", "INPUT_FRONTEND_RB"),
+            ("page_next", None), ("page_next", None), ("page_next", None),
+            ("page_next", None), ("page_next", None), ("page_next", None),
+            ("page_down", None), ("page_next", None), ("page_next", None),
         ]
         for idx, (kind, act) in enumerate(nav_steps):
-            if kind == "page_down":
-                pipe_rpc({"cmd": "phone", "op": "page_down"})
-            else:
-                pipe_rpc({"cmd": "control", "action": act, "frames": 3})
+            pipe_rpc({"cmd": "phone", "op": kind})
             time.sleep(0.32)
             if idx >= 3:
                 probe = pipe_rpc({"cmd": "phone", "op": "list"})
                 if probe.get("page_index", 0) > 0:
                     ph_list_p2 = probe
                     break
-        time.sleep(0.50)
+        time.sleep(0.45)
         if ph_list_p2 is ph_list:
             ph_list_p2 = pipe_rpc({"cmd": "phone", "op": "list"})
         ph_p2_cap = snap("02b_phone_page2.png")

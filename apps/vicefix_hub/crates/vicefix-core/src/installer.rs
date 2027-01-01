@@ -310,10 +310,14 @@ pub fn stage_engine_from_source(hub: &HubPaths, source_dir: &Path, version: &str
             copy_file_mkparent(&patch_html, &dst_patch)?;
         }
 
-        // 6. Optional compiled Vice City Casino 3D stream assets
+        // 6. Optional compiled Vice City Casino & Skateboard 3D stream assets
         let cas_src = source_dir.join("build").join("casino_stream");
         if cas_src.join("stream").is_dir() {
             copy_tree_filtered(&cas_src, &tmp_stage.join("mods"), &|_| true)?;
+        }
+        let board_src = source_dir.join("build").join("board_stream");
+        if board_src.join("stream").is_dir() {
+            copy_tree_filtered(&board_src, &tmp_stage.join("mods"), &|_| true)?;
         }
     } else {
         // Pre-structured engine bundle directory (`plugins/`, `scripts/`, `mods/`, `_coexistence/`)

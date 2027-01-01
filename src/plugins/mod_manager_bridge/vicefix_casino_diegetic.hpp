@@ -30,10 +30,95 @@
 #include <vector>
 
 #include "vise.h"
+#include "vicefix_i18n.hpp"
 #include "vicefix_poker_engine.hpp"
 #include "vicefix_casino_games.hpp"
 
 namespace vicefix_casino {
+
+// 12-Language Localization Table for All Native Diegetic Casino Table Prompts (`CA-16`, `NR-13`)
+// Exact language order matches `vicefix_i18n::Lang`: En, Fr, De, It, Es, Pt, Pl, Ru, Ko, Ja, Zh, Tr
+enum class CasKey : uint16_t {
+    DealNextHand, Check, Call, AllIn, Raise, Bet, Fold, SkipHand, StandUp,
+    Deal, IncreaseBet, LowerBet, Hit, Stand, SplitPair, Insure, Insurance, DoubleDown,
+    SpinWheel, RebetLast, NextBetSpot,
+    RoulGreen, RoulRed, RoulBlack, RoulEven, RoulOdd, RoulLow, RoulHigh, RoulD1, RoulD2, RoulD3,
+    FreeSpin, PullLever, RaiseBet, LeaveMachine,
+    RollDice, NextBetZone, LeaveTable,
+    CrapsPass, CrapsDontPass, CrapsField, CrapsPlace6, CrapsPlace8, CrapsAny7, CrapsAnyCraps,
+    BetPlayer, BetBanker, BetTie81,
+    Rematch, BreakRack, RaiseWager, LowerWager, PlaceCueBall, StrikeCueBall, MorePower, SofterShot,
+    SpinFollow, SpinDraw,
+    Count
+};
+
+inline const char* cas_tr(CasKey k) {
+    struct Entry { const char* s[12]; };
+    static constexpr Entry kTbl[static_cast<size_t>(CasKey::Count)] = {
+        /* DealNextHand */ {{"Deal Next Hand", "Main suivante", "Nächste Hand", "Prossima mano", "Siguiente mano", "Próxima Mão", "Następne rozdanie", "Следующая раздача", "다음 핸드 딜", "次のハンドを配る", "发下一手牌", "Sonraki Eli Dağıt"}},
+        /* Check */        {{"Check", "Parole", "Schieben", "Check", "Pasar", "Mesa", "Czekaj", "Чек", "체크", "チェック", "过牌", "Pas"}},
+        /* Call */         {{"Call", "Suivre", "Mitgehen", "Vedi", "Igualar", "Pagar", "Sprawdź", "Колл", "콜", "コール", "跟注", "Gör"}},
+        /* AllIn */        {{"All-In", "Tapis", "All-In", "All-In", "All-In", "All-In", "Va banque", "Олл-ин", "올인", "オールイン", "全下", "Rest"}},
+        /* Raise */        {{"Raise", "Relancer", "Erhöhen", "Rilancia", "Subir", "Aumentar", "Podbij", "Рейз", "레이즈", "レイズ", "加注", "Artır"}},
+        /* Bet */          {{"Bet", "Miser", "Setzen", "Punta", "Apostar", "Apostar", "Postaw", "Ставка", "베팅", "ベット", "下注", "Bahis"}},
+        /* Fold */         {{"Fold", "Se coucher", "Passen", "Lascia", "Retirarse", "Correr", "Pas", "Фолд", "폴드", "フォールド", "弃牌", "Çekil"}},
+        /* SkipHand */     {{"Skip Hand", "Passer la main", "Hand überspringen", "Salta mano", "Saltar mano", "Pular Mão", "Pomiń rozdanie", "Пропустить раздачу", "핸드 건너뛰기", "ハンドをスキップ", "跳过此局", "Eli Geç"}},
+        /* StandUp */      {{"Stand Up", "Se lever", "Aufstehen", "Alzati", "Levantarse", "Levantar-se", "Wstań", "Встать", "일어나기", "立ち上がる", "起身", "Kalk"}},
+        /* Deal */         {{"Deal", "Distribuer", "Geben", "Dai carte", "Repartir", "Dar Cartas", "Rozdaj", "Раздать", "딜", "配る", "发牌", "Dağıt"}},
+        /* IncreaseBet */  {{"Increase Bet", "Augmenter la mise", "Einsatz erhöhen", "Aumenta puntata", "Subir apuesta", "Aumentar Aposta", "Zwiększ stawkę", "Повысить ставку", "베팅 올리기", "ベットを増やす", "加注", "Bahsi Artır"}},
+        /* LowerBet */     {{"Lower Bet", "Baisser la mise", "Einsatz senken", "Riduci puntata", "Bajar apuesta", "Diminuir Aposta", "Zmniejsz stawkę", "Снизить ставку", "베팅 내리기", "ベットを減らす", "减注", "Bahsi Azalt"}},
+        /* Hit */          {{"Hit", "Carte", "Karte", "Carta", "Pedir", "Pedir Carta", "Dobierz", "Ещё", "히트", "ヒット", "要牌", "Kart Çek"}},
+        /* Stand */        {{"Stand", "Rester", "Halten", "Stai", "Plantarse", "Parar", "Pas", "Хватит", "스탠드", "スタンド", "停牌", "Kal"}},
+        /* SplitPair */    {{"Split Pair", "Séparer", "Teilen", "Dividi coppia", "Dividir par", "Dividir Par", "Rozdziel parę", "Сплит", "스플릿", "スプリット", "分牌", "Çifti Böl"}},
+        /* Insure */       {{"Insure", "Assurer", "Versichern", "Assicura", "Asegurar", "Seguro", "Ubezpiecz", "Страховка", "보험", "保険", "买保险", "Sigorta"}},
+        /* Insurance */    {{"Insurance", "Assurance", "Versicherung", "Assicurazione", "Seguro", "Seguro", "Ubezpieczenie", "Страховка", "보험", "インシュランス", "保险", "Sigorta"}},
+        /* DoubleDown */   {{"Double Down", "Doubler", "Verdoppeln", "Raddoppia", "Doblar", "Dobrar Aposta", "Podwój stawkę", "Удвоить", "더블 다운", "ダブルダウン", "加倍下注", "İkiye Katla"}},
+        /* SpinWheel */    {{"Spin Wheel", "Lancer la roue", "Rad drehen", "Gira la ruota", "Girar ruleta", "Girar Roleta", "Zakręć kołem", "Крутить колесо", "룰렛 돌리기", "ホイールを回す", "转动轮盘", "Çarkı Çevir"}},
+        /* RebetLast */    {{"Rebet Last", "Rejouer la mise", "Letzte Wette", "Ripeti puntata", "Repetir apuesta", "Repetir Aposta", "Powtórz zakład", "Повторить ставку", "이전 베팅 반복", "前回のベットを再現", "重复上次下注", "Son Bahsi Tekrarla"}},
+        /* NextBetSpot */  {{"Next Bet Spot", "Case suivante", "Nächstes Feld", "Prossima casella", "Siguiente casilla", "Próxima Casa", "Następne pole", "Следующий сектор", "다음 베팅 위치", "次のベット枠", "下一注区", "Sonraki Bahis Alanı"}},
+        /* RoulGreen */    {{"GREEN", "VERT", "GRÜN", "VERDE", "VERDE", "VERDE", "ZIELONY", "ЗЕЛЁН.", "초록", "緑", "绿", "YEŞİL"}},
+        /* RoulRed */      {{"RED", "ROUGE", "ROT", "ROSSO", "ROJO", "VERMELHO", "CZERWONY", "КРАСН.", "빨강", "赤", "红", "KIRMIZI"}},
+        /* RoulBlack */    {{"BLACK", "NOIR", "SCHWARZ", "NERO", "NEGRO", "PRETO", "CZARNY", "ЧЁРН.", "검정", "黒", "黑", "SİYAH"}},
+        /* RoulEven */     {{"EVEN", "PAIR", "GERADE", "PARI", "PAR", "PAR", "PARZYSTE", "ЧЁТ", "짝수", "偶数", "双数", "ÇİFT"}},
+        /* RoulOdd */      {{"ODD", "IMPAIR", "UNGERADE", "DISPARI", "IMPAR", "ÍMPAR", "NIEPARZ.", "НЕЧЕТ", "홀수", "奇数", "单数", "TEK"}},
+        /* RoulLow */      {{"1-18 LOW", "1-18 MANQUE", "1-18 NIEDRIG", "1-18 BASSO", "1-18 BAJO", "1-18 BAIXO", "1-18 NISKIE", "1-18 МАЛЫЕ", "1-18 로우", "1-18 ロー", "1-18 小", "1-18 DÜŞÜK"}},
+        /* RoulHigh */     {{"19-36 HIGH", "19-36 PASSE", "19-36 HOCH", "19-36 ALTO", "19-36 ALTO", "19-36 ALTO", "19-36 WYS.", "19-36 БОЛЬШ.", "19-36 하이", "19-36 ハイ", "19-36 大", "19-36 YÜKSEK"}},
+        /* RoulD1 */       {{"1st 12", "1re 12", "1. Dutzend", "1ª 12", "1ª Docena", "1ª Dúzia", "1. tuzin", "1-я 12", "1st 12", "1st 12", "第1打", "1. 12"}},
+        /* RoulD2 */       {{"2nd 12", "2e 12", "2. Dutzend", "2ª 12", "2ª Docena", "2ª Dúzia", "2. tuzin", "2-я 12", "2nd 12", "2nd 12", "第2打", "2. 12"}},
+        /* RoulD3 */       {{"3rd 12", "3e 12", "3. Dutzend", "3ª 12", "3ª Docena", "3ª Dúzia", "3. tuzin", "3-я 12", "3rd 12", "3rd 12", "第3打", "3. 12"}},
+        /* FreeSpin */     {{"Free Spin", "Tour gratuit", "Freispiel", "Giro gratis", "Giro gratis", "Giro Grátis", "Darmowy spin", "Бесплатный спин", "무료 스핀", "フリースピン", "免费旋转", "Ücretsiz Çevirme"}},
+        /* PullLever */    {{"Pull Lever", "Tirer le levier", "Hebel ziehen", "Tira la leva", "Tirar palanca", "Puxar Alavanca", "Pociągnij dźwignię", "Дёрнуть рычаг", "레버 당기기", "レバーを引く", "拉动手柄", "Kolu Çek"}},
+        /* RaiseBet */     {{"Raise Bet", "Augmenter mise", "Einsatz erhöhen", "Alza puntata", "Subir apuesta", "Subir Aposta", "Zwiększ stawkę", "Поднять ставку", "베팅 올리기", "ベットを上げる", "提高下注", "Bahsi Yükselt"}},
+        /* LeaveMachine */ {{"Leave Machine", "Quitter la machine", "Automat verlassen", "Lascia slot", "Dejar máquina", "Sair da Máquina", "Odejdź od automatu", "Отойти от автомата", "머신 떠나기", "マシンを離れる", "离开老虎机", "Makineden Ayrıl"}},
+        /* RollDice */     {{"Roll Dice", "Lancer les dés", "Würfeln", "Lancia i dadi", "Tirar dados", "Jogar Dados", "Rzuć kośćmi", "Бросить кости", "주사위 굴리기", "サイコロを振る", "掷骰子", "Zar At"}},
+        /* NextBetZone */  {{"Next Bet Zone", "Zone suivante", "Nächste Zone", "Prossima zona", "Siguiente zona", "Próxima Zona", "Następna strefa", "Следующая зона", "다음 베팅 구역", "次のベットゾーン", "下一投注区", "Sonraki Bahis Bölgesi"}},
+        /* LeaveTable */   {{"Leave Table", "Quitter la table", "Tisch verlassen", "Lascia il tavolo", "Dejar la mesa", "Sair da Mesa", "Odejdź od stołu", "Покинуть стол", "테이블 떠나기", "テーブルを離れる", "离开牌桌", "Masadan Ayrıl"}},
+        /* CrapsPass */    {{"PASS LINE (1:1)", "PASSE (1:1)", "PASS LINE (1:1)", "PASS LINE (1:1)", "LÍNEA DE PASE (1:1)", "PASS LINE (1:1)", "PASS LINE (1:1)", "ПАСС-ЛАЙН (1:1)", "패스 라인 (1:1)", "パスライン (1:1)", "过关线 (1:1)", "PASS LINE (1:1)"}},
+        /* CrapsDontPass */{{"DON'T PASS (1:1)", "NE PASSE PAS (1:1)", "DON'T PASS (1:1)", "DON'T PASS (1:1)", "NO PASE (1:1)", "DON'T PASS (1:1)", "DON'T PASS (1:1)", "ДОНТ-ПАСС (1:1)", "돈트 패스 (1:1)", "ドントパス (1:1)", "不过关线 (1:1)", "DON'T PASS (1:1)"}},
+        /* CrapsField */   {{"FIELD (2:1)", "CHAMP (2:1)", "FIELD (2:1)", "FIELD (2:1)", "CAMPO (2:1)", "FIELD (2:1)", "POLE (2:1)", "ПОЛЕ (2:1)", "필드 (2:1)", "フィールド (2:1)", "场地注 (2:1)", "ALAN (2:1)"}},
+        /* CrapsPlace6 */  {{"PLACE 6 (7:6)", "PLACÉ 6 (7:6)", "PLACE 6 (7:6)", "PLACE 6 (7:6)", "PLAZA 6 (7:6)", "PLACE 6 (7:6)", "PLACE 6 (7:6)", "ПЛЕЙС 6 (7:6)", "플레이스 6 (7:6)", "プレイス 6 (7:6)", "位置注 6 (7:6)", "PLACE 6 (7:6)"}},
+        /* CrapsPlace8 */  {{"PLACE 8 (7:6)", "PLACÉ 8 (7:6)", "PLACE 8 (7:6)", "PLACE 8 (7:6)", "PLAZA 8 (7:6)", "PLACE 8 (7:6)", "PLACE 8 (7:6)", "ПЛЕЙС 8 (7:6)", "플레이스 8 (7:6)", "プレイス 8 (7:6)", "位置注 8 (7:6)", "PLACE 8 (7:6)"}},
+        /* CrapsAny7 */    {{"ANY 7 (4:1)", "TOUT 7 (4:1)", "BELIEBIGE 7 (4:1)", "QUALSIASI 7 (4:1)", "CUALQUIER 7 (4:1)", "QUALQUER 7 (4:1)", "DOWOLNA 7 (4:1)", "ЛЮБАЯ 7 (4:1)", "애니 7 (4:1)", "エニー 7 (4:1)", "任意 7 (4:1)", "HERHANGİ 7 (4:1)"}},
+        /* CrapsAnyCraps */{{"ANY CRAPS (7:1)", "TOUT CRAPS (7:1)", "ANY CRAPS (7:1)", "ANY CRAPS (7:1)", "CUALQUIER CRAPS (7:1)", "QUALQUER CRAPS (7:1)", "ANY CRAPS (7:1)", "ЛЮБОЙ КРЭПС (7:1)", "애니 크랩스 (7:1)", "エニークラップス (7:1)", "任意花旗骰 (7:1)", "HERHANGİ CRAPS (7:1)"}},
+        /* BetPlayer */    {{"Bet Player", "Miser Joueur", "Auf Spieler", "Punta Giocatore", "Apostar Jugador", "Apostar Jogador", "Postaw na Gracza", "На Игрока", "플레이어 베팅", "プレイヤーに賭ける", "押闲家", "Oyuncuya Bahis"}},
+        /* BetBanker */    {{"Bet Banker", "Miser Banquier", "Auf Bank", "Punta Banco", "Apostar Banca", "Apostar Banca", "Postaw na Bank", "На Банкира", "뱅커 베팅", "バンカーに賭ける", "押庄家", "Kasaya Bahis"}},
+        /* BetTie81 */     {{"Bet Tie 8:1", "Miser Égalité 8:1", "Unentschieden 8:1", "Punta Pareggio 8:1", "Empate 8:1", "Empate 8:1", "Remis 8:1", "Ничья 8:1", "타이 8:1 베팅", "タイ 8:1 に賭ける", "押和局 8:1", "Beraberlik 8:1"}},
+        /* Rematch */      {{"Rematch", "Revanche", "Revanche", "Rivincita", "Revancha", "Revanche", "Rewanż", "Реванш", "재대결", "再戦", "再战一局", "Rövanş"}},
+        /* BreakRack */    {{"Break Rack", "Casser", "Anstoß", "Spacca", "Romper", "Estourar", "Rozbij układ", "Разбить пирамиду", "브레이크 샷", "ブレイクショット", "开球", "Açılış Vuruşu"}},
+        /* RaiseWager */   {{"Raise Wager", "Augmenter l'enjeu", "Einsatz erhöhen", "Alza la posta", "Subir apuesta", "Aumentar Aposta", "Podnieś stawkę", "Повысить ставку", "판돈 올리기", "賭け金を上げる", "提高赌注", "Bahsi Artır"}},
+        /* LowerWager */   {{"Lower Wager", "Baisser l'enjeu", "Einsatz senken", "Riduci la posta", "Bajar apuesta", "Diminuir Aposta", "Obniż stawkę", "Снизить ставку", "판돈 내리기", "賭け金を下げる", "降低赌注", "Bahsi Azalt"}},
+        /* PlaceCueBall */ {{"Place Cue Ball", "Placer la blanche", "Weiße platzieren", "Posiziona biglia", "Colocar bola blanca", "Posicionar Bola Branca", "Ustaw białą bilę", "Поставить биток", "수구 배치", "手球を置く", "摆放母球", "Beyaz Topu Yerleştir"}},
+        /* StrikeCueBall */{{"Strike Cue Ball", "Frapper la bille", "Stoßen", "Colpisci biglia", "Golpear bola", "Dar Tacada", "Uderz bilę", "Ударить по битку", "큐볼 치기", "ショットを打つ", "击打母球", "Vuruş Yap"}},
+        /* MorePower */    {{"More Power", "Plus fort", "Mehr Kraft", "Più forza", "Más fuerza", "Mais Força", "Więcej siły", "Сильнее", "파워 증가", "パワーを上げる", "加大力度", "Gücü Artır"}},
+        /* SofterShot */   {{"Softer Shot", "Plus doux", "Sanfterer Stoß", "Colpo leggero", "Más suave", "Mais Suave", "Lżejsze uderzenie", "Слабее", "파워 감소", "弱く打つ", "减小力度", "Yumuşak Vuruş"}},
+        /* SpinFollow */   {{"Topspin", "Effet avant", "Nachläufer", "Effetto avanti", "Efecto adelante", "Efeito Frente", "Rotacja górna", "Накат", "밀어치기", "フォロー", "高杆", "Üst Falso"}},
+        /* SpinDraw */     {{"Backspin", "Rétro", "Rückläufer", "Effetto indietro", "Retroceso", "Efeito Trás", "Rotacja dolna", "Оттяжка", "끌어치기", "ドロー", "低杆", "Alt Falso"}},
+    };
+    uint8_t li = static_cast<uint8_t>(vicefix_i18n::current());
+    if (li >= 12u) li = 0u;
+    size_t ki = static_cast<size_t>(k);
+    return (ki < static_cast<size_t>(CasKey::Count)) ? kTbl[ki].s[li] : "";
+}
 
 enum class ActiveGame : int {
     None      = 0,
@@ -215,34 +300,32 @@ struct CasinoUiController {
         return o;
     }
 
-    static const char* roulette_slot_label(int c, bool american) {
-        if (c == 0) return "0 GREEN (35:1)";
-        if (c == 46 && american) return "00 GREEN (35:1)";
+    static std::string roulette_slot_label(int c, bool american) {
+        if (c == 0) return std::string("0 ") + cas_tr(CasKey::RoulGreen) + " (35:1)";
+        if (c == 46 && american) return std::string("00 ") + cas_tr(CasKey::RoulGreen) + " (35:1)";
         if (c >= 1 && c <= 36) {
-            static thread_local char buf[32];
-            std::snprintf(buf, sizeof(buf), "#%d %s (35:1)", c, RouletteEngine::is_red(c) ? "RED" : "BLK");
-            return buf;
+            return "#" + std::to_string(c) + " " + cas_tr(RouletteEngine::is_red(c) ? CasKey::RoulRed : CasKey::RoulBlack) + " (35:1)";
         }
         switch (c) {
-            case 37: return "RED (1:1)";
-            case 38: return "BLACK (1:1)";
-            case 39: return "EVEN (1:1)";
-            case 40: return "ODD (1:1)";
-            case 41: return "1-18 LOW (1:1)";
-            case 42: return "19-36 HIGH (1:1)";
-            case 43: return "1st 12 (2:1)";
-            case 44: return "2nd 12 (2:1)";
-            case 45: return "3rd 12 (2:1)";
-            default: return "RED (1:1)";
+            case 37: return std::string(cas_tr(CasKey::RoulRed)) + " (1:1)";
+            case 38: return std::string(cas_tr(CasKey::RoulBlack)) + " (1:1)";
+            case 39: return std::string(cas_tr(CasKey::RoulEven)) + " (1:1)";
+            case 40: return std::string(cas_tr(CasKey::RoulOdd)) + " (1:1)";
+            case 41: return std::string(cas_tr(CasKey::RoulLow)) + " (1:1)";
+            case 42: return std::string(cas_tr(CasKey::RoulHigh)) + " (1:1)";
+            case 43: return std::string(cas_tr(CasKey::RoulD1)) + " (2:1)";
+            case 44: return std::string(cas_tr(CasKey::RoulD2)) + " (2:1)";
+            case 45: return std::string(cas_tr(CasKey::RoulD3)) + " (2:1)";
+            default: return std::string(cas_tr(CasKey::RoulRed)) + " (1:1)";
         }
     }
 
     static const char* craps_slot_label(int c) {
-        static constexpr const char* kL[7] = {
-            "PASS LINE (1:1)", "DON'T PASS (1:1)", "FIELD (2:1)",
-            "PLACE 6 (7:6)", "PLACE 8 (7:6)", "ANY 7 (4:1)", "ANY CRAPS (7:1)"
+        static constexpr CasKey kL[7] = {
+            CasKey::CrapsPass, CasKey::CrapsDontPass, CasKey::CrapsField,
+            CasKey::CrapsPlace6, CasKey::CrapsPlace8, CasKey::CrapsAny7, CasKey::CrapsAnyCraps
         };
-        return kL[std::clamp(c, 0, 6)];
+        return cas_tr(kL[std::clamp(c, 0, 6)]);
     }
 
     int64_t current_total_wagered() const {
@@ -258,96 +341,103 @@ struct CasinoUiController {
         }
     }
 
-    // Current native GTA VI bottom-right prompts (`HUD::_UI_PROMPT_*`) ONLY — ZERO custom HUD!
+    // Current native GTA VI bottom-right prompts (`HUD::_UI_PROMPT_*`) ONLY — 12-Language Localized, ZERO custom HUD!
     std::vector<DiegeticPromptSpec> current_prompts() const {
         std::vector<DiegeticPromptSpec> out;
         if (active == ActiveGame::Poker) {
             bool my_turn = poker.is_player_turn();
             if (poker.phase == PokerPhase::Idle || poker.phase == PokerPhase::HandEnd || poker.phase == PokerPhase::Showdown) {
-                out.push_back({kActA, "Deal Next Hand"});
+                out.push_back({kActA, cas_tr(CasKey::DealNextHand)});
             } else if (my_turn) {
                 int64_t to_call = std::max<int64_t>(0, poker.current_bet - poker.seats[0].bet_round);
                 int64_t max_tot = poker.seats[0].bet_round + poker.seats[0].stack;
-                if (to_call <= 0) out.push_back({kActA, "Check"});
-                else out.push_back({kActA, "Call " + PokerEngine::fmt_chips(std::min(to_call, poker.seats[0].stack))});
+                if (to_call <= 0) out.push_back({kActA, cas_tr(CasKey::Check)});
+                else out.push_back({kActA, std::string(cas_tr(CasKey::Call)) + " " + PokerEngine::fmt_chips(std::min(to_call, poker.seats[0].stack))});
                 if (poker.player_raise_amt >= max_tot && poker.seats[0].stack > 0) {
-                    out.push_back({kActY, "All-In " + PokerEngine::fmt_chips(poker.seats[0].stack)});
+                    out.push_back({kActY, std::string(cas_tr(CasKey::AllIn)) + " " + PokerEngine::fmt_chips(poker.seats[0].stack)});
                 } else {
-                    out.push_back({kActY, (to_call > 0 ? "Raise " : "Bet ") + PokerEngine::fmt_chips(poker.player_raise_amt)});
+                    out.push_back({kActY, std::string(cas_tr(to_call > 0 ? CasKey::Raise : CasKey::Bet)) + " " + PokerEngine::fmt_chips(poker.player_raise_amt)});
                 }
-                out.push_back({kActX, "Fold"});
+                out.push_back({kActX, cas_tr(CasKey::Fold)});
             } else if (!poker.seats.empty() && poker.seats[0].folded && !poker.fast_forward) {
                 // RDR2 parity: let folded player fast-forward straight to showdown!
-                out.push_back({kActX, "Skip Hand"});
+                out.push_back({kActX, cas_tr(CasKey::SkipHand)});
             }
-            out.push_back({kActB, "Stand Up"});
+            out.push_back({kActB, cas_tr(CasKey::StandUp)});
         } else if (active == ActiveGame::Blackjack) {
             if (bj.phase == 0 || bj.phase == 3) {
-                out.push_back({kActA, "Deal (" + PokerEngine::fmt_chips(bj.current_wager) + ")"});
-                out.push_back({kActY, "Increase Bet"});
-                out.push_back({kActX, "Lower Bet"});
+                out.push_back({kActA, std::string(cas_tr(CasKey::Deal)) + " (" + PokerEngine::fmt_chips(bj.current_wager) + ")"});
+                out.push_back({kActY, cas_tr(CasKey::IncreaseBet)});
+                out.push_back({kActX, cas_tr(CasKey::LowerBet)});
             } else if (bj.phase == 1) {
-                out.push_back({kActA, "Hit"});
-                out.push_back({kActX, "Stand"});
+                out.push_back({kActA, cas_tr(CasKey::Hit)});
+                out.push_back({kActX, cas_tr(CasKey::Stand)});
                 if (bj.can_split() && bj.can_insure()) {
-                    out.push_back({kActY, "Split Pair / [RB] Insure"});
+                    out.push_back({kActY, std::string(cas_tr(CasKey::SplitPair)) + " / [RB] " + cas_tr(CasKey::Insure)});
                 } else if (bj.can_insure()) {
-                    out.push_back({kActY, "Insurance (" + PokerEngine::fmt_chips(bj.player_hands[0].bet / 2) + ")"});
+                    out.push_back({kActY, std::string(cas_tr(CasKey::Insurance)) + " (" + PokerEngine::fmt_chips(bj.player_hands[0].bet / 2) + ")"});
                 } else if (bj.can_split()) {
-                    out.push_back({kActY, "Split Pair"});
+                    out.push_back({kActY, cas_tr(CasKey::SplitPair)});
                 } else if (bj.can_double()) {
-                    out.push_back({kActY, "Double Down"});
+                    out.push_back({kActY, cas_tr(CasKey::DoubleDown)});
                 }
             }
-            out.push_back({kActB, "Stand Up"});
+            out.push_back({kActB, cas_tr(CasKey::StandUp)});
         } else if (active == ActiveGame::Roulette) {
             if (!roulette.spinning) {
-                out.push_back({kActA, std::string("Bet ") + roulette_slot_label(roulette.cursor, roulette.american) + " (" + PokerEngine::fmt_chips(roulette.chip_denom) + ")"});
+                out.push_back({kActA, std::string(cas_tr(CasKey::Bet)) + " " + roulette_slot_label(roulette.cursor, roulette.american) + " (" + PokerEngine::fmt_chips(roulette.chip_denom) + ")"});
                 if (!roulette.bets.empty()) {
-                    out.push_back({kActY, "Spin Wheel"});
+                    out.push_back({kActY, cas_tr(CasKey::SpinWheel)});
                 } else if (!roulette.last_bets.empty()) {
-                    out.push_back({kActY, "Rebet Last"});
+                    out.push_back({kActY, cas_tr(CasKey::RebetLast)});
                 }
-                out.push_back({kActX, "Next Bet Spot"});
+                out.push_back({kActX, cas_tr(CasKey::NextBetSpot)});
             }
-            out.push_back({kActB, "Stand Up"});
+            out.push_back({kActB, cas_tr(CasKey::StandUp)});
         } else if (active == ActiveGame::Slots) {
             if (!slots.spinning) {
-                out.push_back({kActA, slots.free_spins > 0 ? ("Free Spin (" + std::to_string(slots.free_spins) + ")") : ("Pull Lever (" + PokerEngine::fmt_chips(slots.bet) + ")")});
-                out.push_back({kActY, "Raise Bet"});
-                out.push_back({kActX, "Lower Bet"});
+                out.push_back({kActA, slots.free_spins > 0
+                    ? (std::string(cas_tr(CasKey::FreeSpin)) + " (" + std::to_string(slots.free_spins) + ")")
+                    : (std::string(cas_tr(CasKey::PullLever)) + " (" + PokerEngine::fmt_chips(slots.bet) + ")")});
+                out.push_back({kActY, cas_tr(CasKey::RaiseBet)});
+                out.push_back({kActX, cas_tr(CasKey::LowerBet)});
             }
-            out.push_back({kActB, "Leave Machine"});
+            out.push_back({kActB, cas_tr(CasKey::LeaveMachine)});
         } else if (active == ActiveGame::Craps) {
             if (!craps.rolling) {
-                out.push_back({kActA, std::string("Bet ") + craps_slot_label(craps.cursor) + " (" + PokerEngine::fmt_chips(craps.denom) + ")"});
+                out.push_back({kActA, std::string(cas_tr(CasKey::Bet)) + " " + craps_slot_label(craps.cursor) + " (" + PokerEngine::fmt_chips(craps.denom) + ")"});
                 int64_t tot = 0; for (auto b : craps.bets) tot += b;
-                if (tot > 0) out.push_back({kActY, "Roll Dice"});
-                out.push_back({kActX, "Next Bet Zone"});
+                if (tot > 0) out.push_back({kActY, cas_tr(CasKey::RollDice)});
+                out.push_back({kActX, cas_tr(CasKey::NextBetZone)});
             }
-            out.push_back({kActB, "Leave Table"});
+            out.push_back({kActB, cas_tr(CasKey::LeaveTable)});
         } else if (active == ActiveGame::Baccarat) {
             if (!baccarat.dealing) {
-                out.push_back({kActA, "Bet Player (" + PokerEngine::fmt_chips(baccarat.denom) + ")"});
-                out.push_back({kActX, "Bet Banker (" + PokerEngine::fmt_chips(baccarat.denom) + ")"});
-                out.push_back({kActY, "Bet Tie 8:1 (" + PokerEngine::fmt_chips(baccarat.denom) + ")"});
+                out.push_back({kActA, std::string(cas_tr(CasKey::BetPlayer)) + " (" + PokerEngine::fmt_chips(baccarat.denom) + ")"});
+                out.push_back({kActX, std::string(cas_tr(CasKey::BetBanker)) + " (" + PokerEngine::fmt_chips(baccarat.denom) + ")"});
+                out.push_back({kActY, std::string(cas_tr(CasKey::BetTie81)) + " (" + PokerEngine::fmt_chips(baccarat.denom) + ")"});
             }
-            out.push_back({kActB, "Stand Up"});
+            out.push_back({kActB, cas_tr(CasKey::StandUp)});
         } else if (active == ActiveGame::Pool) {
             if (pool.phase == 0 || pool.phase == 4) {
-                out.push_back({kActA, pool.phase == 4 ? "Rematch" : ("Break Rack (" + PokerEngine::fmt_chips(pool.wager) + ")")});
-                out.push_back({kActY, "Raise Wager"});
-                out.push_back({kActX, "Lower Wager"});
+                out.push_back({kActA, pool.phase == 4
+                    ? std::string(cas_tr(CasKey::Rematch))
+                    : (std::string(cas_tr(CasKey::BreakRack)) + " (" + PokerEngine::fmt_chips(pool.wager) + ")")});
+                out.push_back({kActY, cas_tr(CasKey::RaiseWager)});
+                out.push_back({kActX, cas_tr(CasKey::LowerWager)});
             } else if (pool.phase == 1 && pool.player_turn) {
                 if (pool.ball_in_hand) {
-                    out.push_back({kActA, "Place Cue Ball"});
+                    out.push_back({kActA, cas_tr(CasKey::PlaceCueBall)});
                 } else {
-                    out.push_back({kActA, "Strike Cue Ball (" + std::to_string(static_cast<int>(std::round(pool.power * 100.0f))) + "%)"});
-                    out.push_back({kActY, "More Power"});
-                    out.push_back({kActX, "Softer Shot"});
+                    std::string spin_sfx;
+                    if (pool.spin_y > 0.25f) spin_sfx = std::string(" · ") + cas_tr(CasKey::SpinFollow);
+                    else if (pool.spin_y < -0.25f) spin_sfx = std::string(" · ") + cas_tr(CasKey::SpinDraw);
+                    out.push_back({kActA, std::string(cas_tr(CasKey::StrikeCueBall)) + " (" + std::to_string(static_cast<int>(std::round(pool.power * 100.0f))) + "%" + spin_sfx + ")"});
+                    out.push_back({kActY, cas_tr(CasKey::MorePower)});
+                    out.push_back({kActX, cas_tr(CasKey::SofterShot)});
                 }
             }
-            out.push_back({kActB, "Leave Table"});
+            out.push_back({kActB, cas_tr(CasKey::LeaveTable)});
         }
         return out;
     }
@@ -656,6 +746,12 @@ struct CasinoUiController {
                         pool.aim_angle -= turn * 1.45f * fine * dt; // Right turns CW (-angle), Left turns CCW (+angle)
                         float pdel = ly + (cur_u ? 1.0f : 0.0f) - (cur_d ? 1.0f : 0.0f);
                         if (std::fabs(pdel) > 0.05f) pool.power = std::clamp(pool.power + pdel * 0.65f * dt, 0.12f, 1.0f);
+                        // RB / R1 cycles authentic Cue English: Center -> Topspin Follow -> Backspin Draw
+                        if (edge_rb) {
+                            if (pool.spin_y > 0.25f) pool.spin_y = -1.0f;
+                            else if (pool.spin_y < -0.25f) pool.spin_y = 0.0f;
+                            else pool.spin_y = 1.0f;
+                        }
                     }
                 }
                 if (edge_a) trigger_prompt_action(kActA);
@@ -728,7 +824,7 @@ struct CasinoUiController {
                           (active == ActiveGame::Craps && craps.rolling) ||
                           (active == ActiveGame::Baccarat && baccarat.dealing) ||
                           (active == ActiveGame::Poker && (poker.deal_anim < 1.0f || std::fabs(cam_orbit_yaw) > 0.01f || std::fabs(cam_orbit_pitch) > 0.01f)) ||
-                          (active == ActiveGame::Pool && (pool.phase == 1 || pool.phase == 2));
+                          (active == ActiveGame::Pool && (pool.phase == 1 || pool.phase == 2 || pool.any_pocket_dropping()));
         uint64_t interval = continuous ? 33u : 110u;
         if (force_scene_emit || now - last_scene_emit_ms >= interval) {
             std::string js = build_scene_json();
@@ -846,18 +942,21 @@ struct CasinoUiController {
             }
             ss << "]}";
         } else if (active == ActiveGame::Pool) {
-            char hdr[200];
+            PoolAimPreview aim = pool.compute_aim_preview();
+            char hdr[320];
             std::snprintf(hdr, sizeof(hdr),
-                "\"game\":\"pool\",\"phase\":%d,\"turn\":%s,\"bih\":%s,\"ang\":%.4f,\"pwr\":%.3f,\"strike\":%.3f,\"balls\":[",
+                "\"game\":\"pool\",\"phase\":%d,\"turn\":%s,\"bih\":%s,\"ang\":%.4f,\"pwr\":%.3f,\"spin\":%.2f,\"strike\":%.3f,\"aim\":[%.3f,%.3f,%d,%.3f,%.3f,%.3f,%.3f],\"balls\":[",
                 pool.phase, pool.player_turn ? "true" : "false", pool.ball_in_hand ? "true" : "false",
-                pool.aim_angle, pool.power, pool.strike_anim);
+                pool.aim_angle, pool.power, pool.spin_y, pool.strike_anim,
+                aim.gx, aim.gy, aim.hit_id, aim.ox, aim.oy, aim.tx, aim.ty);
             ss << hdr;
             for (int i = 0; i < 16; ++i) {
                 if (i) ss << ",";
-                char bb[96];
-                std::snprintf(bb, sizeof(bb), "[%.3f,%.3f,%d,%.3f,%.3f]",
+                char bb[128];
+                std::snprintf(bb, sizeof(bb), "[%.3f,%.3f,%d,%.3f,%.3f,%.3f,%.3f,%.3f]",
                     pool.balls[i].x, pool.balls[i].y, pool.balls[i].pocketed ? 1 : 0,
-                    pool.balls[i].vx, pool.balls[i].vy);
+                    pool.balls[i].vx, pool.balls[i].vy,
+                    pool.balls[i].pocket_drop, pool.balls[i].pocket_x, pool.balls[i].pocket_y);
                 ss << bb;
             }
             ss << "]}";

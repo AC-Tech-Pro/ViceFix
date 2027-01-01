@@ -234,6 +234,40 @@ enum class Key : uint16_t {
     SecGameUpdates,
     RowOpenRockstarSaveLoad,
     RowOpenRockstarSettings,
+    // Full 12-Language Settings Row Labels & Common Action Tokens (UI-07)
+    WordOn,
+    WordOff,
+    BtnOpen,
+    BtnImport,
+    BtnCopy,
+    BtnOptimize,
+    BtnView,
+    BtnCalibrate,
+    BtnCheck,
+    SecOptBenchmark,
+    RowApplyRecommended,
+    RowGfxPreset,
+    RowOtherVersion,
+    RowConsoleCalib,
+    RowEnableDlc,
+    RowCompatMode,
+    RowOnlineDefaults,
+    RowAutoUpdate,
+    RowCheckUpdate,
+    RowMasterVol,
+    RowVoiceVol,
+    RowMuteUnfocus,
+    RowAudioDevices,
+    RowRockstarAudioMix,
+    RowCalibrateMouse,
+    RowMouseSens,
+    RowAimSens,
+    RowPrompts,
+    RowStickDz,
+    RowTriggerDz,
+    RowAimCurve,
+    RowVibration,
+    RowTapSprint,
     Count
 };
 
@@ -600,6 +634,72 @@ inline const char* tr(Key k, Lang l) {
         {{"Rockstar Save / Load Menu", "Menu Sauvegarde Rockstar", "Rockstar Speichern/Laden", "Menu Salvataggi Rockstar", "Menú Guardar/Cargar", "Menu Salvar / Carregar", "Menu zapisu Rockstar", "Меню сохранений игры", "Rockstar 저장 / 불러오기", "Rockstar セーブ/ロード", "Rockstar 存档/读档菜单", "Rockstar Kaydet / Yükle"}},
         /* RowOpenRockstarSettings */
         {{"Rockstar Console Settings", "Paramètres console Rockstar", "Rockstar-Konsoleneinstellungen", "Impostazioni console Rockstar", "Ajustes de consola Rockstar", "Ajustes de Console Rockstar", "Ustawienia konsoli Rockstar", "Консольные настройки игры", "Rockstar 콘솔 설정", "Rockstar コンソール設定", "Rockstar 主机原生设置", "Rockstar Konsol Ayarları"}},
+        /* WordOn */
+        {{"On", "Activé", "Ein", "Sì", "Sí", "Ligado", "Wł.", "Вкл.", "켜짐", "オン", "开", "Açık"}},
+        /* WordOff */
+        {{"Off", "Désactivé", "Aus", "No", "No", "Desligado", "Wył.", "Выкл.", "꺼짐", "オフ", "关", "Kapalı"}},
+        /* BtnOpen */
+        {{"OPEN", "OUVRIR", "ÖFFNEN", "APRI", "ABRIR", "ABRIR", "OTWÓRZ", "ОТКРЫТЬ", "열기", "開く", "打开", "AÇ"}},
+        /* BtnImport */
+        {{"IMPORT", "IMPORTER", "IMPORTIEREN", "IMPORTA", "IMPORTAR", "IMPORTAR", "IMPORTUJ", "ИМПОРТ", "가져오기", "読込", "导入", "İÇE AKTAR"}},
+        /* BtnCopy */
+        {{"COPY", "COPIER", "KOPIEREN", "COPIA", "COPIAR", "COPIAR", "KOPIUJ", "КОПИР.", "복사", "コピー", "复制", "KOPYALA"}},
+        /* BtnOptimize */
+        {{"OPTIMIZE", "OPTIMISER", "OPTIMIEREN", "OTTIMIZZA", "OPTIMIZAR", "OTIMIZAR", "OPTYMALIZUJ", "ОПТИМИЗ.", "최적화", "最適化", "一键优化", "OPTİMİZE ET"}},
+        /* BtnView */
+        {{"VIEW", "VOIR", "ANSEHEN", "VEDI", "VER", "VER", "ZOBACZ", "ОБЗОР", "보기", "表示", "查看", "GÖRÜNTÜLE"}},
+        /* BtnCalibrate */
+        {{"CALIBRATE", "CALIBRER", "KALIBRIEREN", "CALIBRA", "CALIBRAR", "CALIBRAR", "KALIBRUJ", "КАЛИБР.", "보정", "調整", "校准", "KALİBRE ET"}},
+        /* BtnCheck */
+        {{"CHECK", "VÉRIFIER", "PRÜFEN", "VERIFICA", "COMPROBAR", "VERIFICAR", "SPRAWDŹ", "ПРОВЕРКА", "확인", "確認", "检查", "DENETLE"}},
+        /* SecOptBenchmark */
+        {{"OPTIMIZATION & BENCHMARK", "OPTIMISATION ET BENCHMARK", "OPTIMIERUNG & BENCHMARK", "OTTIMIZZAZIONE E BENCHMARK", "OPTIMIZACIÓN Y PRUEBA", "OTIMIZAÇÃO E BENCHMARK", "OPTYMALIZACJA I BENCHMARK", "ОПТИМИЗАЦИЯ И БЕНЧМАРК", "최적화 및 벤치마크", "最適化とベンチマーク", "优化与性能测试", "OPTİMİZASYON VE TEST"}},
+        /* RowApplyRecommended */
+        {{"Apply Recommended Settings", "Appliquer les paramètres recommandés", "Empfohlene Einstellungen anwenden", "Applica impostazioni consigliate", "Aplicar ajustes recomendados", "Aplicar Configurações Recomendadas", "Zastosuj zalecane ustawienia", "Применить рекомендуемые настройки", "권장 설정 적용", "推奨設定を適用", "应用推荐画质设置", "Önerilen Ayarları Uygula"}},
+        /* RowGfxPreset */
+        {{"Graphics Quality Preset", "Préréglage de qualité graphique", "Grafik-Qualitätsprofil", "Preimpostazione qualità grafica", "Preajuste de calidad gráfica", "Predefinição de Qualidade Gráfica", "Profil jakości grafiki", "Пресет качества графики", "그래픽 품질 프리셋", "グラフィック品質プリセット", "图形质量预设", "Grafik Kalitesi Ön Ayarı"}},
+        /* RowOtherVersion */
+        {{"Other Installed Version", "Autre version installée", "Andere installierte Version", "Altra versione installata", "Otra versión instalada", "Outro Port Instalado", "Inna zainstalowana wersja", "Другая установленная версия", "다른 설치된 버전", "別のインストール版", "其他已安装版本", "Diğer Kurulu Sürüm"}},
+        /* RowConsoleCalib */
+        {{"Console Calibration (HDR / Safezone / Gamma)", "Calibration console (HDR / Zone sûre / Gamma)", "Konsolen-Kalibrierung (HDR / Safezone / Gamma)", "Calibrazione console (HDR / Area sicura / Gamma)", "Calibración de consola (HDR / Zona segura / Gamma)", "Calibração de Console (HDR / Zona Segura / Gama)", "Kalibracja konsoli (HDR / Strefa / Gamma)", "Калибровка консоли (HDR / Границы / Гамма)", "콘솔 보정 (HDR / 안전 영역 / 감마)", "コンソール調整 (HDR / セーフゾーン / ガンマ)", "主机校准（HDR / 安全区 / 伽马）", "Konsol Kalibrasyonu (HDR / Güvenli Alan / Gama)"}},
+        /* RowEnableDlc */
+        {{"Enable All DLCs & Deluxe Editions", "Activer tous les DLC et éditions Deluxe", "Alle DLCs & Deluxe-Editionen aktivieren", "Attiva tutti i DLC ed Edizioni Deluxe", "Activar todos los DLC y ediciones Deluxe", "Ativar Todas as DLCs e Edições Deluxe", "Włącz wszystkie DLC i edycje Deluxe", "Включить все DLC и издания Deluxe", "모든 DLC 및 디럭스 에디션 활성화", "すべてのDLC・デラックス版を有効化", "启用全部 DLC 与豪华版内容", "Tüm DLC ve Deluxe Sürümleri Etkinleştir"}},
+        /* RowCompatMode */
+        {{"Multiplayer / Online Compatibility Mode", "Mode de compatibilité multijoueur / en ligne", "Mehrspieler- / Online-Kompatibilität", "Modalità compatibilità multigiocatore / online", "Modo de compatibilidad multijugador / online", "Modo de Compatibilidade Online / SixM", "Tryb zgodności sieciowej / SixM", "Режим совместимости с онлайном / SixM", "멀티플레이어 / 온라인 호환 모드", "マルチプレイ・オンライン互換モード", "多人联机 / 线上兼容模式", "Çok Oyunculu / Çevrimiçi Uyumluluk Modu"}},
+        /* RowOnlineDefaults */
+        {{"Use Default Settings in Online Safe Mode", "Paramètres par défaut en mode Online sûr", "Standard-Einstellungen im Online-Schutzmodus", "Usa impostazioni predefinite in modalità Online", "Usar ajustes por defecto en modo Online seguro", "Usar Padrões no Modo Seguro Online", "Ustawienia domyślne w trybie Online", "Стандартные настройки в режиме Online Safe", "온라인 안전 모드에서 기본 설정 사용", "オンライン安全モードで初期設定を使用", "在线安全模式下使用默认设置", "Çevrimiçi Güvenli Modda Varsayılan Ayarlar"}},
+        /* RowAutoUpdate */
+        {{"Auto-Update ViceFix on Game Start", "Mise à jour auto de ViceFix au lancement", "ViceFix beim Spielstart automatisch aktualisieren", "Aggiornamento automatico di ViceFix all'avvio", "Actualizar ViceFix automáticamente al iniciar", "Atualizar ViceFix Automaticamente ao Iniciar", "Automatyczna aktualizacja ViceFix przy starcie", "Автообновление ViceFix при запуске игры", "게임 시작 시 ViceFix 자동 업데이트", "ゲーム起動時に ViceFix を自動更新", "启动游戏时自动检查 ViceFix 更新", "Oyun Başlangıcında ViceFix Otomatik Güncelle"}},
+        /* RowCheckUpdate */
+        {{"Check for ViceFix Updates Now", "Rechercher des mises à jour maintenant", "Jetzt nach ViceFix-Updates suchen", "Controlla aggiornamenti di ViceFix ora", "Buscar actualizaciones de ViceFix ahora", "Verificar Atualizações do ViceFix Agora", "Sprawdź aktualizacje ViceFix teraz", "Проверить обновления ViceFix сейчас", "지금 ViceFix 업데이트 확인", "今すぐ ViceFix の更新を確認", "立即检查 ViceFix 更新", "ViceFix Güncellemelerini Şimdi Denetle"}},
+        /* RowMasterVol */
+        {{"Master Game Volume", "Volume principal du jeu", "Gesamtlautstärke", "Volume principale di gioco", "Volumen general del juego", "Volume Principal do Jogo", "Głośność główna gry", "Общая громкость игры", "마스터 게임 음량", "マスター音量", "游戏主音量", "Ana Oyun Sesi"}},
+        /* RowVoiceVol */
+        {{"ViceFix Voice Volume", "Volume des voix ViceFix", "ViceFix-Sprachlautstärke", "Volume voci ViceFix", "Volumen de voces ViceFix", "Volume das Vozes do ViceFix", "Głośność głosów ViceFix", "Громкость голосов ViceFix", "ViceFix 음성 음량", "ViceFix ボイス音量", "ViceFix 语音音量", "ViceFix Seslendirme Düzeyi"}},
+        /* RowMuteUnfocus */
+        {{"Mute Audio When Unfocused", "Couper le son en arrière-plan", "Ton im Hintergrund stummschalten", "Disattiva audio in background", "Silenciar audio en segundo plano", "Silenciar Áudio em Segundo Plano", "Wycisz dźwięk w tle", "Отключать звук при сворачивании", "창 비활성화 시 음소거", "非アクティブ時にミュート", "窗口失焦时静音", "Odak Dışındayken Sesi Kapat"}},
+        /* RowAudioDevices */
+        {{"Audio Output Device", "Périphérique de sortie audio", "Audio-Ausgabegerät", "Dispositivo di uscita audio", "Dispositivo de salida de audio", "Dispositivo de Saída de Áudio", "Urządzenie wyjściowe audio", "Устройство вывода звука", "오디오 출력 장치", "オーディオ出力デバイス", "音频输出设备", "Ses Çıkış Aygıtı"}},
+        /* RowRockstarAudioMix */
+        {{"Rockstar Console Audio Mix (SFX / Music / Radio / Dialogue)", "Mixage audio console Rockstar (Effets / Musique / Radio)", "Rockstar-Konsolen-Audiomix (SFX / Musik / Radio)", "Mix audio console Rockstar (SFX / Musica / Radio)", "Mezcla de audio de consola Rockstar (SFX / Música / Radio)", "Mix de Áudio Rockstar (SFX / Música / Rádio / Diálogos)", "Mikser audio konsoli Rockstar (SFX / Muzyka / Radio)", "Консольный микшер звука Rockstar (SFX / Музыка / Радио)", "Rockstar 콘솔 오디오 믹스 (효과음 / 음악 / 라디오)", "Rockstar コンソール音響ミキサー (効果音/音楽/ラジオ)", "Rockstar 主机原生混音（音效 / 音乐 / 电台 / 对话）", "Rockstar Konsol Ses Karışımı (SFX / Müzik / Radyo)"}},
+        /* RowCalibrateMouse */
+        {{"Calibrate Mouse to Desktop PPI", "Calibrer la souris sur le bureau", "Maus an Desktop-PPI kalibrieren", "Calibra mouse sui PPI del desktop", "Calibrar ratón al escritorio", "Calibrar Mouse para o PPI da Área de Trabalho", "Kalibruj mysz do pulpitu", "Калибровка мыши под рабочий стол", "바탕화면 PPI에 맞춰 마우스 보정", "デスクトップ PPI にマウスを較正", "按桌面 PPI 校准鼠标灵敏度", "Fareyi Masaüstü PPI Değerine Kalibre Et"}},
+        /* RowMouseSens */
+        {{"Mouse Look Sensitivity", "Sensibilité de la souris", "Maus-Empfindlichkeit", "Sensibilità visuale mouse", "Sensibilidad de cámara (ratón)", "Sensibilidade do Mouse", "Czułość myszy", "Чувствительность мыши", "마우스 시점 감도", "マウス視点感度", "鼠标视角灵敏度", "Fare Bakış Hassasiyeti"}},
+        /* RowAimSens */
+        {{"Aim / ADS Sensitivity", "Sensibilité en visée", "Ziel-Empfindlichkeit", "Sensibilità in mira", "Sensibilidad al apuntar", "Sensibilidade ao Mirar", "Czułość celowania", "Чувствительность прицеливания", "조준 감도", "エイム感度", "瞄准灵敏度", "Nişan Alma Hassasiyeti"}},
+        /* RowPrompts */
+        {{"Button Prompt Icons", "Icônes des touches", "Tastensymbole", "Icone dei comandi", "Iconos de botones", "Ícones de Botões", "Ikony przycisków", "Значки кнопок", "버튼 아이콘 표시", "ボタンアイコン表示", "按键提示图标", "Tuş Simgeleri"}},
+        /* RowStickDz */
+        {{"Analog Stick Deadzone", "Zone morte des sticks", "Stick-Totzone", "Zona morta levette", "Zona muerta de joysticks", "Zona Morta dos Analógicos", "Martwa strefa drążków", "Мёртвая зона стиков", "아날로그 스틱 데드존", "アナログスティック デッドゾーン", "摇杆死区", "Analog Çubuk Ölü Bölgesi"}},
+        /* RowTriggerDz */
+        {{"Trigger Deadzone", "Zone morte des gâchettes", "Trigger-Totzone", "Zona morta grilletti", "Zona muerta de gatillos", "Zona Morta dos Gatilhos", "Martwa strefa spustów", "Мёртвая зона триггеров", "트리거 데드존", "トリガー デッドゾーン", "扳机死区", "Tetik Ölü Bölgesi"}},
+        /* RowAimCurve */
+        {{"Aim Response Curve", "Courbe de réponse de visée", "Ziel-Reaktionskurve", "Curva di risposta mira", "Curva de respuesta de apuntado", "Curva de Resposta de Mira", "Krzywa reakcji celowania", "Кривая отклика прицела", "조준 반응 곡선", "エイム応答曲線", "瞄准响应曲线", "Nişan Tepki Eğrisi"}},
+        /* RowVibration */
+        {{"Controller Vibration", "Vibrations de la manette", "Controller-Vibration", "Vibrazione controller", "Vibración del mando", "Vibração do Controle", "Wibracje kontrolera", "Вибрация геймпада", "컨트롤러 진동", "コントローラー振動", "手柄震动", "Kontrolcü Titreşimi"}},
+        /* RowTapSprint */
+        {{"Tap-to-Sprint Accessibility", "Appuyer une fois pour sprinter", "Einmal tippen zum Sprinten", "Scatto con tocco singolo", "Esprintar con un toque", "Correr com Um Toque", "Sprint jednym naciśnięciem", "Спринт одним нажатием", "한 번 눌러 달리기", "タップでダッシュ", "轻按冲刺辅助功能", "Tek Dokunuşla Koşma"}},
     };
 
     size_t idx = static_cast<size_t>(k);

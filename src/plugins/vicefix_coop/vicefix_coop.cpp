@@ -4,11 +4,13 @@
 // Zero third-party DLL dependencies.
 //
 // Features:
-//   * Host / Join up to 6 players via compact Invite Codes (`VF-<PIN>-<IP>:<PORT>`) auto-copied/pasted via clipboard.
+//   * Host / Join up to 6 players via compact Invite Codes (`VF-<PIN>-<IP>:<PORT>`) with non-blocking RFC 5389
+//     STUN public IP:port discovery + bounded SSDP/UPnP IGD port mapping (graceful LAN IPv4 fallback if offline/CGNAT).
 //   * Host-enforced max player count (2..6), max acceptable ping RTT gate (ms), friendly fire, proximity voice,
-//     live `SessionRules` broadcast, and automatic 1s..10s UDP `JoinReq` retry loop.
+//     auto-detected story stage (`0=prologue..3=epilogue`), live `SessionRules` broadcast, and `JoinReq` retry loop.
 //   * Strict packet authentication: exact PIN match (zero bypass), source `sockaddr_in` IP:port verification on every
-//     post-join packet, bounded `strnlen` extraction on all wire strings, and sanitized JSON ledger storage.
+//     post-join packet, bounded `strnlen` extraction on all wire strings, sanitized JSON ledger storage, per-peer
+//     rate-limited `GameEvent` shared world replication, and host-authoritative BuckMe balance validation.
 //   * 30 Hz kinematic state replication (pos, vel, heading, health, weapon, vehicle model/seat, flags).
 //   * Host-authoritative world sync (clock time, weather hash, main-mission spectate flag, story stage, host cam).
 //   * Real-time phone text messages (`CHAT_TEXT`), BuckMe transfers (`BUCKME_TRANSFER`), and Phone Voice Calls (`PHONE_CALL_CTRL`).
@@ -64,6 +66,19 @@ constexpr float kProximityMaxDist = 35.0f;
 constexpr uint64_t kJoinRetryIntervalMs = 1000;
 constexpr uint64_t kJoinTimeoutMs = 10000;
 constexpr int64_t kMaxSingleBuckMeWire = 100000000LL;
+constexpr int64_t kMaxTrackedBuckMe = 9999999999LL;
+constexpr int kMaxStoryStage = 3; // 0=prologue, 1=midgame, 2=endgame, 3=epilogue
+constexpr uint32_t kStunMagicCookie = 0x2112A442u;
+constexpr uint64_t kWanDiscoveryBudgetMs = 1900;
+constexpr uint64_t kGameEventWindowMs = 2000;
+constexpr int kGameEventMaxPerWindow = 10;
+
+enum class GameEventKind : uint8_t {
+    Wanted       = 1,
+    CasinoAlarm  = 2,
+    DoorUnlock   = 3,
+    WeatherClock = 4,
+};
 
 enum class PktType : uint8_t {
     JoinReq        = 0x01,
@@ -97,6 +112,7 @@ struct JoinReqPkt {
     uint16_t  pin;
     char      name[24];
     char      char_id[20];
+    int64_t   initial_buckme;
 };
 
 struct JoinAckPkt {
@@ -197,6 +213,19 @@ struct CharSavePkt {
     char      char_id[20];
     int64_t   buckme;
     char      props_csv[240];
+};
+
+struct GameEventPkt {
+    PktHeader hdr;
+    uint32_t  event_id;
+    uint8_t   kind;      // GameEventKind: 1=wanted, 2=casino_alarm, 3=door_unlock, 4=weather_clock
+    uint8_t   flags;     // kind-specific bitflags (bit0=active/clear, bit1=silent)
+    int32_t   iarg1;     // wanted stars / alarm stars / clock hour
+    int32_t   iarg2;     // clock minute / extra int
+    uint32_t  uarg1;     // weather hash / clock second
+    float     x, y, z;   // world anchor coords (e.g. unlocked door / heist site)
+    char      tag[48];   // property id, door label, or event source
+    char      from_name[24];
 };
 
 struct VoiceFramePkt {
@@ -485,6 +514,422 @@ bool same_addr(const sockaddr_in& a, const sockaddr_in& b) noexcept {
 }
 
 // ============================================================================
+// WAN Internet Play Helpers: RFC 5389 STUN + Timeout-Bounded SSDP/UPnP IGD
+// ============================================================================
+uint16_t read_be16(const uint8_t* p) noexcept {
+    return static_cast<uint16_t>((static_cast<uint16_t>(p[0]) << 8) | static_cast<uint16_t>(p[1]));
+}
+
+uint32_t read_be32(const uint8_t* p) noexcept {
+    return (static_cast<uint32_t>(p[0]) << 24) |
+           (static_cast<uint32_t>(p[1]) << 16) |
+           (static_cast<uint32_t>(p[2]) << 8)  |
+           static_cast<uint32_t>(p[3]);
+}
+
+void write_be16(uint8_t* p, uint16_t v) noexcept {
+    p[0] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+    p[1] = static_cast<uint8_t>(v & 0xFFu);
+}
+
+void write_be32(uint8_t* p, uint32_t v) noexcept {
+    p[0] = static_cast<uint8_t>((v >> 24) & 0xFFu);
+    p[1] = static_cast<uint8_t>((v >> 16) & 0xFFu);
+    p[2] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+    p[3] = static_cast<uint8_t>(v & 0xFFu);
+}
+
+bool is_private_lan_ipv4(uint32_t h) noexcept {
+    const uint8_t a = static_cast<uint8_t>((h >> 24) & 0xFFu);
+    const uint8_t b = static_cast<uint8_t>((h >> 16) & 0xFFu);
+    if (a == 10u) return true;
+    if (a == 172u && b >= 16u && b <= 31u) return true;
+    if (a == 192u && b == 168u) return true;
+    if (a == 169u && b == 254u) return true;
+    return false;
+}
+
+bool is_public_ipv4(uint32_t h) noexcept {
+    const uint8_t a = static_cast<uint8_t>((h >> 24) & 0xFFu);
+    const uint8_t b = static_cast<uint8_t>((h >> 16) & 0xFFu);
+    if (a == 0u || a == 10u || a == 127u) return false;
+    if (a == 100u && b >= 64u && b <= 127u) return false; // RFC 6598 CGNAT
+    if (a == 169u && b == 254u) return false;             // Link-local
+    if (a == 172u && b >= 16u && b <= 31u) return false;  // RFC 1918
+    if (a == 192u && b == 168u) return false;             // RFC 1918
+    if (a >= 224u) return false;                          // Multicast / reserved
+    return true;
+}
+
+void build_stun_binding_request(const std::array<uint8_t, 12>& tx_id, std::array<uint8_t, 20>& out) noexcept {
+    write_be16(out.data() + 0, 0x0001u); // Binding Request
+    write_be16(out.data() + 2, 0x0000u); // Message Length = 0
+    write_be32(out.data() + 4, kStunMagicCookie);
+    std::memcpy(out.data() + 8, tx_id.data(), 12);
+}
+
+bool parse_stun_binding_response(const uint8_t* data, int len, const std::array<uint8_t, 12>& expected_tx_id,
+                                 std::string& out_ip, uint16_t& out_port) {
+    if (!data || len < 20) return false;
+    if (read_be16(data + 0) != 0x0101u) return false; // Binding Success Response
+    if (read_be32(data + 4) != kStunMagicCookie) return false;
+    if (std::memcmp(data + 8, expected_tx_id.data(), 12) != 0) return false;
+
+    const int msg_len = static_cast<int>(read_be16(data + 2));
+    const int end_off = std::min(len, 20 + msg_len);
+    bool got_xor = false;
+    bool got_mapped = false;
+    uint32_t mapped_ip = 0;
+    uint16_t mapped_port = 0;
+
+    int off = 20;
+    while (off + 4 <= end_off) {
+        const uint16_t attr_type = read_be16(data + off);
+        const uint16_t attr_len = read_be16(data + off + 2);
+        off += 4;
+        if (off + static_cast<int>(attr_len) > end_off) break;
+
+        if ((attr_type == 0x0020u || attr_type == 0x0001u) && attr_len >= 8) {
+            const uint8_t family = data[off + 1];
+            if (family == 0x01u) { // IPv4
+                uint16_t p = read_be16(data + off + 2);
+                uint32_t ip = read_be32(data + off + 4);
+                if (attr_type == 0x0020u) {
+                    p = static_cast<uint16_t>(p ^ static_cast<uint16_t>(kStunMagicCookie >> 16));
+                    ip ^= kStunMagicCookie;
+                    mapped_ip = ip;
+                    mapped_port = p;
+                    got_xor = true;
+                    break; // XOR-MAPPED-ADDRESS is canonical per RFC 5389
+                } else if (!got_xor) {
+                    mapped_ip = ip;
+                    mapped_port = p;
+                    got_mapped = true;
+                }
+            }
+        }
+        const int padded = (static_cast<int>(attr_len) + 3) & ~3;
+        off += padded;
+    }
+
+    if (!got_xor && !got_mapped) return false;
+    if (mapped_port < 1024u || !is_public_ipv4(mapped_ip)) return false;
+
+    in_addr ia{};
+    ia.s_addr = htonl(mapped_ip);
+    char ip_buf[64]{};
+    if (!inet_ntop(AF_INET, &ia, ip_buf, sizeof(ip_buf))) return false;
+    out_ip = ip_buf;
+    out_port = mapped_port;
+    return true;
+}
+
+std::string to_lower_ascii(std::string_view s) {
+    std::string out(s);
+    for (char& c : out) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    return out;
+}
+
+bool parse_http_url_lan(std::string_view url, std::string& out_host, uint16_t& out_port, std::string& out_path) {
+    if (url.size() < 10) return false;
+    if (to_lower_ascii(url.substr(0, 7)) != "http://") return false;
+    std::string_view rest = url.substr(7);
+    auto slash = rest.find('/');
+    std::string_view hostport = (slash == std::string_view::npos) ? rest : rest.substr(0, slash);
+    out_path = (slash == std::string_view::npos) ? "/" : std::string(rest.substr(slash));
+    auto colon = hostport.find(':');
+    std::string host = (colon == std::string_view::npos) ? std::string(hostport) : std::string(hostport.substr(0, colon));
+    uint16_t port = 80;
+    if (colon != std::string_view::npos) {
+        unsigned long pv = std::strtoul(std::string(hostport.substr(colon + 1)).c_str(), nullptr, 10);
+        if (pv == 0 || pv > 65535) return false;
+        port = static_cast<uint16_t>(pv);
+    }
+    in_addr ia{};
+    if (inet_pton(AF_INET, host.c_str(), &ia) != 1) return false;
+    if (!is_private_lan_ipv4(ntohl(ia.s_addr))) return false; // Restrict SSDP HTTP strictly to local LAN router!
+    out_host = std::move(host);
+    out_port = port;
+    return true;
+}
+
+bool tcp_http_request_bounded(const std::string& host, uint16_t port, const std::string& req,
+                              uint64_t deadline_ms, const std::atomic<bool>& cancel, std::string& out_resp) {
+    out_resp.clear();
+    if (cancel.load(std::memory_order_acquire) || now_ms() >= deadline_ms) return false;
+
+    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s == INVALID_SOCKET) return false;
+    u_long nb = 1;
+    ioctlsocket(s, FIONBIO, &nb);
+
+    sockaddr_in dst{};
+    dst.sin_family = AF_INET;
+    dst.sin_port = htons(port);
+    if (inet_pton(AF_INET, host.c_str(), &dst.sin_addr) != 1) {
+        closesocket(s);
+        return false;
+    }
+
+    int cr = connect(s, reinterpret_cast<sockaddr*>(&dst), sizeof(dst));
+    if (cr == SOCKET_ERROR && WSAGetLastError() != WSAEWOULDBLOCK) {
+        closesocket(s);
+        return false;
+    }
+
+    bool connected_ok = (cr == 0);
+    while (!connected_ok && !cancel.load(std::memory_order_acquire)) {
+        uint64_t t = now_ms();
+        if (t >= deadline_ms) break;
+        long slice_ms = static_cast<long>(std::min<uint64_t>(80, deadline_ms - t));
+        fd_set wfds{}, efds{};
+        FD_ZERO(&wfds); FD_ZERO(&efds);
+        FD_SET(s, &wfds); FD_SET(s, &efds);
+        timeval tv{0, slice_ms * 1000};
+        int sel = select(0, nullptr, &wfds, &efds, &tv);
+        if (sel > 0) {
+            int so_err = 0;
+            int opt_len = sizeof(so_err);
+            if (FD_ISSET(s, &wfds) && getsockopt(s, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&so_err), &opt_len) == 0 && so_err == 0) {
+                connected_ok = true;
+            }
+            break;
+        }
+        if (sel < 0) break;
+    }
+
+    if (!connected_ok) {
+        closesocket(s);
+        return false;
+    }
+
+    size_t sent = 0;
+    while (sent < req.size() && !cancel.load(std::memory_order_acquire) && now_ms() < deadline_ms) {
+        int n = send(s, req.data() + sent, static_cast<int>(req.size() - sent), 0);
+        if (n > 0) {
+            sent += static_cast<size_t>(n);
+        } else if (WSAGetLastError() == WSAEWOULDBLOCK) {
+            fd_set wfds{}; FD_ZERO(&wfds); FD_SET(s, &wfds);
+            timeval tv{0, 60000};
+            select(0, nullptr, &wfds, nullptr, &tv);
+        } else {
+            closesocket(s);
+            return false;
+        }
+    }
+    if (sent < req.size()) {
+        closesocket(s);
+        return false;
+    }
+
+    char buf[2048]{};
+    while (!cancel.load(std::memory_order_acquire) && out_resp.size() < 49152) {
+        uint64_t t = now_ms();
+        if (t >= deadline_ms) break;
+        long slice_ms = static_cast<long>(std::min<uint64_t>(80, deadline_ms - t));
+        fd_set rfds{}; FD_ZERO(&rfds); FD_SET(s, &rfds);
+        timeval tv{0, slice_ms * 1000};
+        int sel = select(0, &rfds, nullptr, nullptr, &tv);
+        if (sel > 0 && FD_ISSET(s, &rfds)) {
+            int n = recv(s, buf, sizeof(buf), 0);
+            if (n > 0) {
+                out_resp.append(buf, static_cast<size_t>(n));
+                if (out_resp.find("</Envelope>") != std::string::npos ||
+                    out_resp.find("</s:Envelope>") != std::string::npos ||
+                    out_resp.find("</SOAP-ENV:Envelope>") != std::string::npos ||
+                    out_resp.find("</root>") != std::string::npos) {
+                    break;
+                }
+            } else {
+                break;
+            }
+        } else if (sel < 0) {
+            break;
+        }
+    }
+
+    closesocket(s);
+    return !out_resp.empty();
+}
+
+std::string xml_extract_tag(std::string_view xml, std::string_view tag_name) {
+    std::string lo_xml = to_lower_ascii(xml);
+    std::string open_tok = "<" + to_lower_ascii(tag_name) + ">";
+    std::string close_tok = "</" + to_lower_ascii(tag_name) + ">";
+    auto p1 = lo_xml.find(open_tok);
+    if (p1 == std::string::npos) return "";
+    p1 += open_tok.size();
+    auto p2 = lo_xml.find(close_tok, p1);
+    if (p2 == std::string::npos || p2 <= p1) return "";
+    return sanitize_text(xml.substr(p1, p2 - p1), 256);
+}
+
+bool try_upnp_igd_map(const std::string& lan_ip, uint16_t udp_port, uint64_t deadline_ms,
+                      const std::atomic<bool>& cancel, bool& out_mapped, std::string& out_ext_ip) {
+    out_mapped = false;
+    out_ext_ip.clear();
+    if (cancel.load(std::memory_order_acquire) || now_ms() >= deadline_ms) return false;
+
+    SOCKET ssdp = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (ssdp == INVALID_SOCKET) return false;
+    u_long nb = 1;
+    ioctlsocket(ssdp, FIONBIO, &nb);
+
+    sockaddr_in mcast{};
+    mcast.sin_family = AF_INET;
+    mcast.sin_port = htons(1900);
+    inet_pton(AF_INET, "239.255.255.250", &mcast.sin_addr);
+
+    static constexpr const char* kSsdpTargets[] = {
+        "urn:schemas-upnp-org:device:InternetGatewayDevice:1",
+        "urn:schemas-upnp-org:service:WANIPConnection:1",
+    };
+    for (const char* st : kSsdpTargets) {
+        std::ostringstream req;
+        req << "M-SEARCH * HTTP/1.1\r\n"
+            << "HOST: 239.255.255.250:1900\r\n"
+            << "MAN: \"ssdp:discover\"\r\n"
+            << "MX: 1\r\n"
+            << "ST: " << st << "\r\n\r\n";
+        std::string s = req.str();
+        sendto(ssdp, s.data(), static_cast<int>(s.size()), 0,
+               reinterpret_cast<const sockaddr*>(&mcast), sizeof(mcast));
+    }
+
+    std::string loc_url;
+    uint64_t ssdp_deadline = std::min(deadline_ms, now_ms() + 550);
+    char rbuf[2048]{};
+    while (!cancel.load(std::memory_order_acquire)) {
+        uint64_t t = now_ms();
+        if (t >= ssdp_deadline) break;
+        long slice_ms = static_cast<long>(std::min<uint64_t>(80, ssdp_deadline - t));
+        fd_set rfds{}; FD_ZERO(&rfds); FD_SET(ssdp, &rfds);
+        timeval tv{0, slice_ms * 1000};
+        if (select(0, &rfds, nullptr, nullptr, &tv) > 0 && FD_ISSET(ssdp, &rfds)) {
+            int n = recvfrom(ssdp, rbuf, sizeof(rbuf) - 1, 0, nullptr, nullptr);
+            if (n > 0) {
+                rbuf[n] = '\0';
+                std::string resp(rbuf, static_cast<size_t>(n));
+                std::string lo = to_lower_ascii(resp);
+                auto lp = lo.find("location:");
+                if (lp != std::string::npos) {
+                    lp += 9;
+                    while (lp < resp.size() && (resp[lp] == ' ' || resp[lp] == '\t')) ++lp;
+                    auto le = resp.find_first_of("\r\n", lp);
+                    std::string cand = sanitize_text(
+                        resp.substr(lp, le == std::string::npos ? std::string::npos : le - lp), 256);
+                    if (!cand.empty()) {
+                        loc_url = std::move(cand);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    closesocket(ssdp);
+    if (loc_url.empty()) return false;
+
+    std::string igd_host, desc_path;
+    uint16_t igd_port = 80;
+    if (!parse_http_url_lan(loc_url, igd_host, igd_port, desc_path)) return false;
+
+    std::ostringstream get_req;
+    get_req << "GET " << desc_path << " HTTP/1.1\r\n"
+            << "Host: " << igd_host << ":" << igd_port << "\r\n"
+            << "Connection: close\r\n\r\n";
+    std::string xml_resp;
+    if (!tcp_http_request_bounded(igd_host, igd_port, get_req.str(),
+                                  std::min(deadline_ms, now_ms() + 550), cancel, xml_resp)) {
+        return false;
+    }
+
+    static constexpr const char* kServiceTypes[] = {
+        "urn:schemas-upnp-org:service:WANIPConnection:1",
+        "urn:schemas-upnp-org:service:WANIPConnection:2",
+        "urn:schemas-upnp-org:service:WANPPPConnection:1",
+    };
+    std::string svc_type;
+    std::string ctrl_url;
+    std::string lo_xml = to_lower_ascii(xml_resp);
+    for (const char* st : kServiceTypes) {
+        std::string needle = to_lower_ascii(st);
+        auto pos = lo_xml.find(needle);
+        if (pos == std::string::npos) continue;
+        auto svc_end = lo_xml.find("</service>", pos);
+        std::string_view slice = std::string_view(xml_resp).substr(
+            pos, svc_end == std::string::npos ? std::min<size_t>(1024, xml_resp.size() - pos) : (svc_end - pos));
+        std::string cu = xml_extract_tag(slice, "controlURL");
+        if (!cu.empty()) {
+            svc_type = st;
+            ctrl_url = std::move(cu);
+            break;
+        }
+    }
+    if (ctrl_url.empty()) return false;
+
+    std::string ctrl_host = igd_host;
+    uint16_t ctrl_port = igd_port;
+    std::string ctrl_path = ctrl_url;
+    if (to_lower_ascii(ctrl_url).rfind("http://", 0) == 0) {
+        if (!parse_http_url_lan(ctrl_url, ctrl_host, ctrl_port, ctrl_path)) return false;
+    } else if (!ctrl_path.empty() && ctrl_path[0] != '/') {
+        ctrl_path = "/" + ctrl_path;
+    }
+
+    auto send_soap = [&](const std::string& action, const std::string& body_xml, std::string& resp) -> bool {
+        std::ostringstream env;
+        env << "<?xml version=\"1.0\"?>"
+            << "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" "
+            << "s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\">"
+            << "<s:Body>" << body_xml << "</s:Body></s:Envelope>";
+        std::string body = env.str();
+        std::ostringstream post;
+        post << "POST " << ctrl_path << " HTTP/1.1\r\n"
+             << "Host: " << ctrl_host << ":" << ctrl_port << "\r\n"
+             << "Content-Type: text/xml; charset=\"utf-8\"\r\n"
+             << "Content-Length: " << body.size() << "\r\n"
+             << "SOAPACTION: \"" << svc_type << "#" << action << "\"\r\n"
+             << "Connection: close\r\n\r\n"
+             << body;
+        return tcp_http_request_bounded(ctrl_host, ctrl_port, post.str(),
+                                        std::min(deadline_ms, now_ms() + 450), cancel, resp);
+    };
+
+    std::ostringstream add_body;
+    add_body << "<u:AddPortMapping xmlns:u=\"" << svc_type << "\">"
+             << "<NewRemoteHost></NewRemoteHost>"
+             << "<NewExternalPort>" << udp_port << "</NewExternalPort>"
+             << "<NewProtocol>UDP</NewProtocol>"
+             << "<NewInternalPort>" << udp_port << "</NewInternalPort>"
+             << "<NewInternalClient>" << lan_ip << "</NewInternalClient>"
+             << "<NewEnabled>1</NewEnabled>"
+             << "<NewPortMappingDescription>ViceFix Co-Op</NewPortMappingDescription>"
+             << "<NewLeaseDuration>3600</NewLeaseDuration>"
+             << "</u:AddPortMapping>";
+    std::string map_resp;
+    if (send_soap("AddPortMapping", add_body.str(), map_resp)) {
+        if (map_resp.find("200 OK") != std::string::npos) {
+            out_mapped = true;
+        }
+    }
+
+    if (out_mapped && now_ms() + 180 < deadline_ms && !cancel.load(std::memory_order_acquire)) {
+        std::string ip_resp;
+        std::string ext_body = "<u:GetExternalIPAddress xmlns:u=\"" + svc_type + "\"/>";
+        if (send_soap("GetExternalIPAddress", ext_body, ip_resp)) {
+            std::string ext = xml_extract_tag(ip_resp, "NewExternalIPAddress");
+            in_addr ia{};
+            if (!ext.empty() && inet_pton(AF_INET, ext.c_str(), &ia) == 1 && is_public_ipv4(ntohl(ia.s_addr))) {
+                out_ext_ip = std::move(ext);
+            }
+        }
+    }
+    return out_mapped;
+}
+
+// ============================================================================
 // Persistent Per-Host-World Per-Character JSON Storage (`coop_worlds/<world_id>.json`)
 // ============================================================================
 struct CharWorldRecord {
@@ -628,6 +1073,11 @@ struct RemotePeer {
     uint64_t last_seen_ms = 0;
     uint64_t last_voice_ms = 0;
     int high_ping_strikes = 0;
+    int64_t buckme = 0;
+    bool buckme_known = false;
+    int64_t pending_out_buckme = 0;
+    uint64_t game_ev_window_ms = 0;
+    int game_ev_count = 0;
     std::deque<PeerMixFrame> voice_q;
 };
 
@@ -680,10 +1130,25 @@ struct CoopEngine {
     bool proximity_voice = true;
     std::string world_id = "leonida_main";
     std::string invite_code;
+    std::string lan_invite_code;
+    std::string lan_ip = "127.0.0.1";
+    std::string wan_ip;
+    uint16_t wan_port = 0;
+    bool wan_ready = false;
+    bool upnp_mapped = false;
+    std::atomic<bool> wan_cancel{false};
+    std::thread wan_thread;
+    std::array<uint8_t, 12> stun_tx_id{};
+    std::vector<sockaddr_in> stun_servers;
+    bool stun_pending = false;
+    uint64_t stun_start_ms = 0;
+    size_t stun_next_idx = 0;
     std::string local_name = "Player";
     std::string local_char = "jason";
     std::string host_char_id = "jason";
     sockaddr_in host_addr{};
+    int64_t local_buckme = 0;
+    int64_t local_pending_out_buckme = 0;
 
     // Client JoinReq retry tracking
     bool join_in_progress = false;
@@ -708,6 +1173,10 @@ struct CoopEngine {
     std::atomic<uint32_t> next_buckme_tx_id{1};
     std::vector<PendingBuckMeTx> pending_buckme;
     std::deque<uint64_t> seen_buckme_keys; // (sender_peer << 32) | tx_id
+
+    // Shared World GameEvent tracking (monotonic IDs + deduplication ring)
+    std::atomic<uint32_t> next_game_event_id{1};
+    std::deque<uint64_t> seen_game_events; // (sender_peer << 32) | event_id
 
     // WinMM real-time mic capture (lock-free SPSC ring buffer) + stereo spatial multi-speaker mixer
     std::atomic<bool> mic_enabled{false};
@@ -790,6 +1259,11 @@ struct CoopEngine {
         os << "{\"role\":" << role
            << ",\"connected\":" << (connected ? "true" : "false")
            << ",\"invite_code\":\"" << json_escape(invite_code) << "\""
+           << ",\"lan_invite_code\":\"" << json_escape(lan_invite_code) << "\""
+           << ",\"wan_ready\":" << (wan_ready ? "true" : "false")
+           << ",\"wan_ip\":\"" << json_escape(wan_ip) << "\""
+           << ",\"wan_port\":" << wan_port
+           << ",\"upnp_mapped\":" << (upnp_mapped ? "true" : "false")
            << ",\"port\":" << port
            << ",\"world_id\":\"" << json_escape(world_id) << "\""
            << ",\"host_char\":\"" << json_escape(host_char_id) << "\""
@@ -805,6 +1279,155 @@ struct CoopEngine {
            << ",\"call_peer_id\":" << static_cast<int>(call_peer_id)
            << "}";
         out_events.push_back({"vicefix_coop:status", os.str()});
+    }
+
+    bool send_stun_binding_locked(size_t idx) {
+        if (role != 1 || sock == INVALID_SOCKET || idx >= stun_servers.size()) return false;
+        std::array<uint8_t, 20> req{};
+        build_stun_binding_request(stun_tx_id, req);
+        sendto(sock, reinterpret_cast<const char*>(req.data()), static_cast<int>(req.size()), 0,
+               reinterpret_cast<const sockaddr*>(&stun_servers[idx]), sizeof(sockaddr_in));
+        return true;
+    }
+
+    void apply_wan_endpoint_locked(const std::string& pub_ip, uint16_t pub_port, bool via_upnp) {
+        if (role != 1 || !connected || pub_ip.empty() || pub_port < 1024u) return;
+        const bool changed = (!wan_ready || wan_ip != pub_ip || wan_port != pub_port || (via_upnp && !upnp_mapped));
+        wan_ip = pub_ip;
+        wan_port = pub_port;
+        wan_ready = true;
+        if (via_upnp) upnp_mapped = true;
+        stun_pending = false;
+
+        char pin_hex[16]{};
+        std::snprintf(pin_hex, sizeof(pin_hex), "%04X", pin);
+        invite_code = "VF-" + std::string(pin_hex) + "-" + wan_ip + ":" + std::to_string(wan_port);
+        if (changed) {
+            copy_text_to_clipboard(invite_code);
+            emit_status_locked();
+            std::string via_lbl = upnp_mapped ? "STUN + UPnP" : "STUN";
+            out_events.push_back({"vicefix_coop:notice",
+                "{\"kind\":\"ok\",\"title\":\"WAN Co-Op Ready (" + via_lbl + ")\",\"body\":\"Public Invite Code copied: " +
+                json_escape(invite_code) + "\"}"});
+        }
+    }
+
+    void wan_discovery_worker(uint16_t listen_port, std::string local_ipv4) {
+        const uint64_t deadline = now_ms() + kWanDiscoveryBudgetMs;
+
+        // Phase 1: Resolve STUN servers & send RFC 5389 Binding Request directly on the bound UDP socket!
+        static constexpr const char* kStunHosts[] = { "stun.l.google.com", "stun1.l.google.com" };
+        std::vector<sockaddr_in> resolved;
+        addrinfo hints{};
+        hints.ai_family = AF_INET;
+        hints.ai_socktype = SOCK_DGRAM;
+        hints.ai_protocol = IPPROTO_UDP;
+        for (const char* host_nm : kStunHosts) {
+            if (wan_cancel.load(std::memory_order_acquire) || now_ms() >= deadline) break;
+            addrinfo* res = nullptr;
+            if (getaddrinfo(host_nm, "19302", &hints, &res) == 0 && res != nullptr) {
+                for (addrinfo* cur = res; cur != nullptr; cur = cur->ai_next) {
+                    if (cur->ai_family == AF_INET && cur->ai_addrlen >= sizeof(sockaddr_in)) {
+                        sockaddr_in sa{};
+                        std::memcpy(&sa, cur->ai_addr, sizeof(sockaddr_in));
+                        resolved.push_back(sa);
+                        break;
+                    }
+                }
+                freeaddrinfo(res);
+            }
+        }
+
+        if (!resolved.empty() && !wan_cancel.load(std::memory_order_acquire)) {
+            std::lock_guard<std::mutex> lk(mtx);
+            if (role == 1 && connected && sock != INVALID_SOCKET) {
+                stun_servers = std::move(resolved);
+                uint64_t seed = now_ms() ^ (static_cast<uint64_t>(pin) << 32) ^ 0x9E3779B97F4A7C15ULL;
+                for (size_t i = 0; i < stun_tx_id.size(); ++i) {
+                    seed ^= seed >> 12; seed ^= seed << 25; seed ^= seed >> 27;
+                    stun_tx_id[i] = static_cast<uint8_t>((seed * 2685821657736338717ULL) >> 56);
+                }
+                stun_pending = true;
+                stun_start_ms = now_ms();
+                stun_next_idx = 1;
+                send_stun_binding_locked(0);
+            }
+        }
+
+        // Phase 2: Optional SSDP + UPnP IGD AddPortMapping (strictly bounded within <= 1.9s total budget)
+        if (!wan_cancel.load(std::memory_order_acquire) && now_ms() + 150 < deadline) {
+            bool mapped = false;
+            std::string upnp_ext_ip;
+            try_upnp_igd_map(local_ipv4, listen_port, deadline, wan_cancel, mapped, upnp_ext_ip);
+            if ((mapped || !upnp_ext_ip.empty()) && !wan_cancel.load(std::memory_order_acquire)) {
+                std::lock_guard<std::mutex> lk(mtx);
+                if (role == 1 && connected) {
+                    if (mapped) upnp_mapped = true;
+                    if (!wan_ready && !upnp_ext_ip.empty()) {
+                        apply_wan_endpoint_locked(upnp_ext_ip, listen_port, mapped);
+                    } else if (mapped) {
+                        emit_status_locked();
+                    }
+                }
+            }
+        }
+    }
+
+    bool mark_game_event_seen_locked(uint8_t sender_pid, uint32_t ev_id) {
+        const uint64_t key = (static_cast<uint64_t>(sender_pid) << 32) | static_cast<uint64_t>(ev_id);
+        for (uint64_t k : seen_game_events) {
+            if (k == key) return false;
+        }
+        seen_game_events.push_back(key);
+        while (seen_game_events.size() > 128) seen_game_events.pop_front();
+        return true;
+    }
+
+    bool allow_peer_game_event_locked(uint8_t pid, uint64_t t) noexcept {
+        if (pid < 1 || pid > kMaxPeers || !peers[pid].active) return false;
+        auto& p = peers[pid];
+        if (p.game_ev_window_ms == 0 || t - p.game_ev_window_ms >= kGameEventWindowMs) {
+            p.game_ev_window_ms = t;
+            p.game_ev_count = 1;
+            return true;
+        }
+        if (p.game_ev_count >= kGameEventMaxPerWindow) return false;
+        p.game_ev_count++;
+        return true;
+    }
+
+    void emit_game_event_to_luau_locked(const GameEventPkt& gp, const std::string& from_name, const std::string& tag) {
+        const char* kind_str = "unknown";
+        switch (static_cast<GameEventKind>(gp.kind)) {
+        case GameEventKind::Wanted:       kind_str = "wanted"; break;
+        case GameEventKind::CasinoAlarm:  kind_str = "casino_alarm"; break;
+        case GameEventKind::DoorUnlock:   kind_str = "door_unlock"; break;
+        case GameEventKind::WeatherClock: kind_str = "weather_clock"; break;
+        }
+        std::ostringstream os;
+        os << "{\"event_id\":" << gp.event_id
+           << ",\"from_peer\":" << static_cast<int>(gp.hdr.peer_id)
+           << ",\"from_name\":\"" << json_escape(from_name)
+           << "\",\"kind\":\"" << kind_str
+           << "\",\"flags\":" << static_cast<int>(gp.flags)
+           << ",\"iarg1\":" << gp.iarg1
+           << ",\"iarg2\":" << gp.iarg2
+           << ",\"uarg1\":" << gp.uarg1
+           << ",\"x\":" << gp.x << ",\"y\":" << gp.y << ",\"z\":" << gp.z
+           << ",\"tag\":\"" << json_escape(tag) << "\"}";
+        out_events.push_back({"vicefix_coop:game_event", os.str()});
+    }
+
+    void settle_peer_buckme_delta_locked(uint8_t pid, int64_t delta) {
+        if (pid < 2 || pid > kMaxPeers || !peers[pid].active) return;
+        auto& p = peers[pid];
+        int64_t next_bal = std::clamp<int64_t>(p.buckme + delta, 0, kMaxTrackedBuckMe);
+        p.buckme = next_bal;
+        p.buckme_known = true;
+        if (!is_lucia_char(p.char_id) && !p.char_id.empty()) {
+            auto cur = ledger.get_or_init(p.char_id);
+            ledger.update(p.char_id, next_bal, cur.props_csv);
+        }
     }
 
     void broadcast_session_rules_locked() {
@@ -1091,13 +1714,19 @@ struct CoopEngine {
         // 1. Stop WinMM audio callbacks FIRST so waveInProc is fully quiesced
         stop_audio();
 
-        // 2. Signal network thread to exit and JOIN it BEFORE closing socket!
+        // 2. Cancel & join WAN STUN/UPnP discovery thread cleanly (<= 100ms slice)
+        wan_cancel.store(true, std::memory_order_release);
+        if (wan_thread.joinable()) {
+            wan_thread.join();
+        }
+
+        // 3. Signal network thread to exit and JOIN it BEFORE closing socket!
         running.store(false, std::memory_order_release);
         if (net_thread.joinable()) {
             net_thread.join();
         }
 
-        // 3. Only after network_loop() has exited, close the UDP socket and reset state
+        // 4. Only after worker threads have exited, close the UDP socket and reset state
         std::lock_guard<std::mutex> lk(mtx);
         if (sock != INVALID_SOCKET) {
             closesocket(sock);
@@ -1106,17 +1735,27 @@ struct CoopEngine {
         for (auto& p : peers) p = RemotePeer{};
         pending_buckme.clear();
         seen_buckme_keys.clear();
+        seen_game_events.clear();
+        local_pending_out_buckme = 0;
         role = 0;
         set_connected_locked(false);
         join_in_progress = false;
         local_peer_id = 0;
         set_call_state_locked(0, 0);
         invite_code.clear();
+        lan_invite_code.clear();
+        wan_ip.clear();
+        wan_port = 0;
+        wan_ready = false;
+        upnp_mapped = false;
+        stun_servers.clear();
+        stun_pending = false;
         emit_status_locked();
     }
 
     bool start_host(uint16_t listen_port, int max_p, int max_p_ms, bool ff, bool prox,
-                    uint8_t st_stage, const std::string& hname, const std::string& cid, const std::string& wid) {
+                    uint8_t st_stage, const std::string& hname, const std::string& cid, const std::string& wid,
+                    int64_t host_buckme) {
         stop_session();
         if (!wsa_ready) return false;
 
@@ -1141,6 +1780,7 @@ struct CoopEngine {
         if (safe_cid.empty()) safe_cid = "jason";
         std::string safe_wid = sanitize_ledger_field(wid, 31);
         if (safe_wid.empty()) safe_wid = "leonida_main";
+        std::string local_ipv4 = detect_local_ipv4();
 
         {
             std::lock_guard<std::mutex> lk(mtx);
@@ -1152,28 +1792,42 @@ struct CoopEngine {
             port = listen_port;
             max_players = std::clamp(max_p, 2, kMaxPeers);
             max_ping_ms = std::clamp(max_p_ms, 50, 400);
-            story_stage = static_cast<uint8_t>(std::clamp<int>(st_stage, 0, 2));
+            story_stage = static_cast<uint8_t>(std::clamp<int>(st_stage, 0, kMaxStoryStage));
             friendly_fire = ff;
             proximity_voice = prox;
             local_name = safe_name;
             local_char = safe_cid;
             host_char_id = safe_cid;
             world_id = safe_wid;
+            local_buckme = std::clamp<int64_t>(host_buckme, 0, kMaxTrackedBuckMe);
+            local_pending_out_buckme = 0;
+            lan_ip = local_ipv4;
+            wan_ip.clear();
+            wan_port = 0;
+            wan_ready = false;
+            upnp_mapped = false;
+            stun_servers.clear();
+            stun_pending = false;
             pin = static_cast<uint16_t>((now_ms() ^ 0x5A3Cu) & 0xFFFFu);
             if (pin < 0x1000u) pin += 0x1000u;
 
             char pin_hex[16]{};
             std::snprintf(pin_hex, sizeof(pin_hex), "%04X", pin);
-            invite_code = "VF-" + std::string(pin_hex) + "-" + detect_local_ipv4() + ":" + std::to_string(port);
+            lan_invite_code = "VF-" + std::string(pin_hex) + "-" + lan_ip + ":" + std::to_string(port);
+            invite_code = lan_invite_code;
             copy_text_to_clipboard(invite_code);
             ledger.load(world_id);
             emit_status_locked();
         }
 
         running.store(true, std::memory_order_release);
+        wan_cancel.store(false, std::memory_order_release);
         start_audio();
         net_thread = std::thread([this]() { network_loop(); });
-        push_notice("ok", "Co-Op World Live!", "Invite Code copied to clipboard: " + invite_code);
+        wan_thread = std::thread([this, listen_port, local_ipv4]() {
+            wan_discovery_worker(listen_port, local_ipv4);
+        });
+        push_notice("ok", "Co-Op World Live!", "LAN Invite copied: " + invite_code + " (probing WAN STUN/UPnP...)");
         return true;
     }
 
@@ -1184,12 +1838,13 @@ struct CoopEngine {
         req.pin = pin;
         copy_cstr(req.name, sizeof(req.name), local_name);
         copy_cstr(req.char_id, sizeof(req.char_id), local_char);
+        req.initial_buckme = local_buckme;
         sendto(sock, reinterpret_cast<const char*>(&req), sizeof(req), 0,
                reinterpret_cast<const sockaddr*>(&host_addr), sizeof(host_addr));
     }
 
     bool start_join(const std::string& host_ip, uint16_t target_port, uint16_t target_pin,
-                    const std::string& pname, const std::string& cid) {
+                    const std::string& pname, const std::string& cid, int64_t initial_buckme) {
         stop_session();
         if (!wsa_ready) return false;
         if (target_pin == 0) {
@@ -1227,6 +1882,8 @@ struct CoopEngine {
             host_addr = ha;
             local_name = safe_name;
             local_char = safe_cid;
+            local_buckme = std::clamp<int64_t>(initial_buckme, 0, kMaxTrackedBuckMe);
+            local_pending_out_buckme = 0;
             join_in_progress = true;
             join_start_ms = now_ms();
             last_join_tx_ms = join_start_ms;
@@ -1260,6 +1917,10 @@ struct CoopEngine {
             if (t - it->last_tx_ms >= kBuckMeRetryMs) {
                 if (it->attempts >= kBuckMeMaxAttempts) {
                     if (it->is_relay && role == 1) {
+                        if (it->orig_sender_peer >= 2 && it->orig_sender_peer <= kMaxPeers) {
+                            peers[it->orig_sender_peer].pending_out_buckme =
+                                std::max<int64_t>(0, peers[it->orig_sender_peer].pending_out_buckme - it->pkt.amount);
+                        }
                         BuckMeAckPkt fail_ack{};
                         fail_ack.hdr = {kProtoMagic, static_cast<uint8_t>(PktType::BuckMeAck), local_peer_id, next_seq()};
                         fail_ack.tx_id = it->tx_id;
@@ -1270,6 +1931,7 @@ struct CoopEngine {
                         sendto(sock, reinterpret_cast<const char*>(&fail_ack), sizeof(fail_ack), 0,
                                reinterpret_cast<const sockaddr*>(&it->orig_sender_addr), sizeof(sockaddr_in));
                     } else {
+                        local_pending_out_buckme = std::max<int64_t>(0, local_pending_out_buckme - it->pkt.amount);
                         std::ostringstream os;
                         os << "{\"tx_id\":" << it->tx_id
                            << ",\"ok\":false,\"amount\":" << it->pkt.amount
@@ -1305,6 +1967,15 @@ struct CoopEngine {
                 const auto* hdr = reinterpret_cast<const PktHeader*>(buf);
                 if (hdr->magic == kProtoMagic) {
                     handle_packet(buf, n, from);
+                } else if (n >= 20) {
+                    std::lock_guard<std::mutex> lk(mtx);
+                    if (role == 1 && stun_pending) {
+                        std::string pub_ip;
+                        uint16_t pub_port = 0;
+                        if (parse_stun_binding_response(buf, n, stun_tx_id, pub_ip, pub_port)) {
+                            apply_wan_endpoint_locked(pub_ip, pub_port, false);
+                        }
+                    }
                 }
                 flen = sizeof(from);
                 n = recvfrom(sock, reinterpret_cast<char*>(buf), sizeof(buf), 0,
@@ -1322,9 +1993,16 @@ struct CoopEngine {
                 mix_and_play_voice_tick();
             }
 
-            // Client JoinReq retry loop (every 1s up to 10s until JoinAck / JoinDeny)
+            // Client JoinReq retry loop (every 1s up to 10s) + Host STUN secondary retry (bounded <= 1.9s)
             {
                 std::lock_guard<std::mutex> lk(mtx);
+                if (role == 1 && stun_pending) {
+                    if (t - stun_start_ms >= kWanDiscoveryBudgetMs) {
+                        stun_pending = false;
+                    } else if (stun_next_idx < stun_servers.size() && (t - stun_start_ms) >= 750) {
+                        send_stun_binding_locked(stun_next_idx++);
+                    }
+                }
                 if (role == 2 && !connected && join_in_progress) {
                     if (t - join_start_ms >= kJoinTimeoutMs) {
                         join_in_progress = false;
@@ -1491,6 +2169,15 @@ struct CoopEngine {
             p.last_seen_ms = now_ms();
 
             auto rec = ledger.get_or_init(req_char);
+            if (is_lucia_char(req_char)) {
+                // PH-13: Lucia is excluded from persistent guest ledger disk storage,
+                // but Host still tracks her live session BuckMe balance in RAM for SixM authority!
+                p.buckme = std::clamp<int64_t>(req->initial_buckme, 0, kMaxTrackedBuckMe);
+                p.buckme_known = true;
+            } else {
+                p.buckme = std::clamp<int64_t>(rec.buckme, 0, kMaxTrackedBuckMe);
+                p.buckme_known = true;
+            }
             JoinAckPkt ack{};
             ack.hdr = {kProtoMagic, static_cast<uint8_t>(PktType::JoinAck), 1, next_seq()};
             ack.assigned_peer_id = p.peer_id;
@@ -1526,7 +2213,7 @@ struct CoopEngine {
             max_ping_ms = std::clamp<int>(ack->max_ping_ms, 50, 400);
             friendly_fire = (ack->flags & 1) != 0;
             proximity_voice = (ack->flags & 2) != 0;
-            story_stage = static_cast<uint8_t>(std::clamp<int>(ack->story_stage, 0, 2));
+            story_stage = static_cast<uint8_t>(std::clamp<int>(ack->story_stage, 0, kMaxStoryStage));
             world_id = sanitize_ledger_field(safe_str(ack->world_id), 31);
             local_char = sanitize_char_id(safe_str(ack->assigned_char));
             if (local_char.empty()) local_char = "cal";
@@ -1696,7 +2383,7 @@ struct CoopEngine {
             world_dirty = true;
             bool new_ff = (world_sync.flags & 1) != 0;
             bool new_prox = (world_sync.flags & 2) != 0;
-            uint8_t new_stage = static_cast<uint8_t>(std::clamp<int>(world_sync.story_stage, 0, 2));
+            uint8_t new_stage = static_cast<uint8_t>(std::clamp<int>(world_sync.story_stage, 0, kMaxStoryStage));
             if (new_ff != friendly_fire || new_prox != proximity_voice || new_stage != story_stage) {
                 friendly_fire = new_ff;
                 proximity_voice = new_prox;
@@ -1714,7 +2401,7 @@ struct CoopEngine {
             max_ping_ms = std::clamp<int>(rp->max_ping_ms, 50, 400);
             friendly_fire = (rp->flags & 1) != 0;
             proximity_voice = (rp->flags & 2) != 0;
-            story_stage = static_cast<uint8_t>(std::clamp<int>(rp->story_stage, 0, 2));
+            story_stage = static_cast<uint8_t>(std::clamp<int>(rp->story_stage, 0, kMaxStoryStage));
             emit_status_locked();
             if (prev_ff != friendly_fire) {
                 out_events.push_back({"vicefix_coop:notice",
@@ -1789,13 +2476,34 @@ struct CoopEngine {
             std::string memo_s = sanitize_text(safe_str(bp->memo), 63);
             if (memo_s.empty()) memo_s = "Crew Wire";
 
+            // SixM Host-Authoritative Balance Validation (PH-15 & PH-22):
+            // Verify sender has sufficient available BuckMe in PeerSlot / WorldLedger before crediting or relaying!
+            auto check_host_sender_funds = [&]() -> bool {
+                if (role != 1 || pid < 2 || pid > kMaxPeers || !peers[pid].active) return true;
+                int64_t avail = peers[pid].buckme - peers[pid].pending_out_buckme;
+                if (!peers[pid].buckme_known || bp->amount > avail) {
+                    send_ack(from, 0, "Insufficient BuckMe balance (host rejected).");
+                    return false;
+                }
+                return true;
+            };
+
             // Host-side routing with reliable end-to-end delivery + duplicate-safe ACK
             if (role == 1 && bp->to_peer != local_peer_id) {
                 if (bp->to_peer < 2 || bp->to_peer > kMaxPeers || !peers[bp->to_peer].active) {
                     send_ack(from, 0, "Recipient is no longer connected.");
                     return;
                 }
-                if (mark_buckme_seen_locked(pid, bp->tx_id)) {
+                const uint64_t dedup_key = (static_cast<uint64_t>(pid) << 32) | static_cast<uint64_t>(bp->tx_id);
+                bool already_seen = false;
+                for (uint64_t k : seen_buckme_keys) {
+                    if (k == dedup_key) { already_seen = true; break; }
+                }
+                if (!already_seen) {
+                    // Validate sender funds BEFORE marking tx_id seen so rejected overdrafts are never falsely ACKed!
+                    if (!check_host_sender_funds()) return;
+                    (void)mark_buckme_seen_locked(pid, bp->tx_id);
+                    peers[pid].pending_out_buckme += bp->amount;
                     BuckMePkt relay = *bp;
                     copy_cstr(relay.from_name, sizeof(relay.from_name), sender_name);
                     copy_cstr(relay.memo, sizeof(relay.memo), memo_s);
@@ -1815,7 +2523,7 @@ struct CoopEngine {
                     rtx.orig_sender_addr = from;
                     pending_buckme.push_back(std::move(rtx));
                 } else {
-                    // Already completed previously? Re-ACK idempotently unless still awaiting recipient
+                    // Already accepted previously? Re-ACK idempotently unless still awaiting recipient
                     bool still_pending = false;
                     for (const auto& ptx : pending_buckme) {
                         if (ptx.tx_id == bp->tx_id && ptx.orig_sender_peer == pid) { still_pending = true; break; }
@@ -1826,7 +2534,18 @@ struct CoopEngine {
             }
 
             if (bp->to_peer == local_peer_id) {
-                if (mark_buckme_seen_locked(pid, bp->tx_id)) {
+                const uint64_t dedup_key = (static_cast<uint64_t>(pid) << 32) | static_cast<uint64_t>(bp->tx_id);
+                bool already_seen = false;
+                for (uint64_t k : seen_buckme_keys) {
+                    if (k == dedup_key) { already_seen = true; break; }
+                }
+                if (!already_seen) {
+                    if (role == 1) {
+                        if (!check_host_sender_funds()) return;
+                        settle_peer_buckme_delta_locked(pid, -bp->amount);
+                        local_buckme = std::clamp<int64_t>(local_buckme + bp->amount, 0, kMaxTrackedBuckMe);
+                    }
+                    (void)mark_buckme_seen_locked(pid, bp->tx_id);
                     std::ostringstream os;
                     os << "{\"tx_id\":" << bp->tx_id
                        << ",\"from_peer\":" << static_cast<int>(pid)
@@ -1835,7 +2554,7 @@ struct CoopEngine {
                        << ",\"memo\":\"" << json_escape(memo_s) << "\"}";
                     out_events.push_back({"vicefix_coop:buckme_rx", os.str()});
                 }
-                // Always send ACK (even on retried tx_id) so sender settles cleanly
+                // Always send ACK (even on retried accepted tx_id) so sender settles cleanly
                 send_ack(from, 1, "Confirmed by recipient");
             }
             return;
@@ -1851,15 +2570,31 @@ struct CoopEngine {
                     int64_t amt = it->pkt.amount;
                     uint8_t to_p = it->pkt.to_peer;
                     bool was_relay = it->is_relay;
+                    uint8_t orig_sender = it->orig_sender_peer;
                     sockaddr_in orig_addr = it->orig_sender_addr;
                     pending_buckme.erase(it);
                     if (was_relay && role == 1) {
+                        if (orig_sender >= 2 && orig_sender <= kMaxPeers) {
+                            peers[orig_sender].pending_out_buckme =
+                                std::max<int64_t>(0, peers[orig_sender].pending_out_buckme - amt);
+                            if (ack->ok != 0) {
+                                settle_peer_buckme_delta_locked(orig_sender, -amt);
+                                settle_peer_buckme_delta_locked(to_p, amt);
+                            }
+                        }
                         BuckMeAckPkt fwd = *ack;
                         fwd.hdr.peer_id = local_peer_id;
                         fwd.hdr.seq = next_seq();
                         sendto(sock, reinterpret_cast<const char*>(&fwd), sizeof(fwd), 0,
                                reinterpret_cast<const sockaddr*>(&orig_addr), sizeof(sockaddr_in));
                     } else {
+                        local_pending_out_buckme = std::max<int64_t>(0, local_pending_out_buckme - amt);
+                        if (ack->ok != 0) {
+                            local_buckme = std::max<int64_t>(0, local_buckme - amt);
+                            if (role == 1) {
+                                settle_peer_buckme_delta_locked(to_p, amt);
+                            }
+                        }
                         std::ostringstream os;
                         os << "{\"tx_id\":" << ack->tx_id
                            << ",\"ok\":" << (ack->ok != 0 ? "true" : "false")
@@ -1912,10 +2647,63 @@ struct CoopEngine {
             uint8_t pid = cs->hdr.peer_id;
             if (!verify_peer_source_locked(pid, from)) return;
             std::string cid = sanitize_char_id(safe_str(cs->char_id));
-            // Enforce peer can ONLY save its own assigned character, and never persist Lucia
-            if (cid.empty() || cid != peers[pid].char_id || is_lucia_char(cid)) return;
-            std::string props_s = sanitize_ledger_field(safe_str(cs->props_csv), 239);
-            ledger.update(cid, cs->buckme, props_s);
+            // Enforce peer can ONLY sync its own assigned character!
+            if (cid.empty() || cid != peers[pid].char_id) return;
+            int64_t safe_bal = std::clamp<int64_t>(cs->buckme, 0, kMaxTrackedBuckMe);
+            // Update Host-authoritative tracked balance only when no outgoing wire is in flight
+            if (peers[pid].pending_out_buckme == 0) {
+                peers[pid].buckme = safe_bal;
+                peers[pid].buckme_known = true;
+            }
+            // PH-13: Never persist Lucia to per-host-world guest JSON ledger
+            if (!is_lucia_char(cid)) {
+                std::string props_s = sanitize_ledger_field(safe_str(cs->props_csv), 239);
+                ledger.update(cid, peers[pid].buckme, props_s);
+            }
+            return;
+        }
+
+        if (ptype == PktType::GameEvent && len >= static_cast<int>(sizeof(GameEventPkt))) {
+            const auto* gp = reinterpret_cast<const GameEventPkt*>(data);
+            uint8_t pid = gp->hdr.peer_id;
+            if (pid < 1 || pid > kMaxPeers || pid == local_peer_id) return;
+            if (!verify_peer_source_locked(pid, from)) return;
+            if (gp->event_id == 0 || gp->kind < 1 || gp->kind > 4) return;
+            if (!mark_game_event_seen_locked(pid, gp->event_id)) return;
+
+            const uint64_t now = now_ms();
+            if (role == 1) {
+                if (!allow_peer_game_event_locked(pid, now)) return;
+                // Weather/clock transitions are strictly Host-authoritative (SixM separation)
+                if (gp->kind == static_cast<uint8_t>(GameEventKind::WeatherClock)) return;
+            }
+
+            std::string sender_name = (role == 1 && pid >= 2 && pid <= kMaxPeers)
+                ? peers[pid].name
+                : sanitize_text(safe_str(gp->from_name), 23);
+            if (sender_name.empty()) sender_name = "Crew";
+            std::string tag_s = sanitize_text(safe_str(gp->tag), 47);
+
+            GameEventPkt clean = *gp;
+            if (clean.kind == static_cast<uint8_t>(GameEventKind::Wanted)) {
+                clean.iarg1 = std::clamp<int32_t>(clean.iarg1, 0, 5);
+            } else if (clean.kind == static_cast<uint8_t>(GameEventKind::CasinoAlarm)) {
+                clean.iarg1 = std::clamp<int32_t>(clean.iarg1, 0, 5);
+            } else if (clean.kind == static_cast<uint8_t>(GameEventKind::WeatherClock)) {
+                clean.iarg1 = std::clamp<int32_t>(clean.iarg1, 0, 23);
+                clean.iarg2 = std::clamp<int32_t>(clean.iarg2, 0, 59);
+            }
+            copy_cstr(clean.from_name, sizeof(clean.from_name), sender_name);
+            copy_cstr(clean.tag, sizeof(clean.tag), tag_s);
+
+            if (role == 1) {
+                for (int i = 2; i <= kMaxPeers; ++i) {
+                    if (!peers[i].active || peers[i].peer_id == pid) continue;
+                    sendto(sock, reinterpret_cast<const char*>(&clean), sizeof(clean), 0,
+                           reinterpret_cast<const sockaddr*>(&peers[i].addr), sizeof(sockaddr_in));
+                }
+            }
+            emit_game_event_to_luau_locked(clean, sender_name, tag_s);
             return;
         }
 
@@ -1996,9 +2784,44 @@ struct CoopEngine {
                             int16_t s_in = 12345;
                             int16_t s_out = ulaw_to_pcm16(pcm16_to_ulaw(s_in));
                             bool voice_ok = std::abs(s_in - s_out) < 512;
+
+                            // Verify RFC 5389 STUN XOR-MAPPED-ADDRESS parser on synthetic public 203.0.113.42:27615
+                            std::array<uint8_t, 12> tx = {1,2,3,4,5,6,7,8,9,10,11,12};
+                            uint8_t stun_pkt[32]{};
+                            write_be16(stun_pkt + 0, 0x0101u);
+                            write_be16(stun_pkt + 2, 12u);
+                            write_be32(stun_pkt + 4, kStunMagicCookie);
+                            std::memcpy(stun_pkt + 8, tx.data(), 12);
+                            write_be16(stun_pkt + 20, 0x0020u); // XOR-MAPPED-ADDRESS
+                            write_be16(stun_pkt + 22, 8u);
+                            stun_pkt[24] = 0; stun_pkt[25] = 0x01u; // IPv4
+                            write_be16(stun_pkt + 26, static_cast<uint16_t>(27615u ^ static_cast<uint16_t>(kStunMagicCookie >> 16)));
+                            write_be32(stun_pkt + 28, 0xCB00712Au ^ kStunMagicCookie); // 203.0.113.42
+                            std::string stun_ip; uint16_t stun_port = 0;
+                            bool stun_ok = parse_stun_binding_response(stun_pkt, sizeof(stun_pkt), tx, stun_ip, stun_port) &&
+                                           stun_ip == "203.0.113.42" && stun_port == 27615u;
+
+                            // Verify PktType::GameEvent wire round-trip over loopback UDP
+                            GameEventPkt gev{};
+                            gev.hdr = {kProtoMagic, static_cast<uint8_t>(PktType::GameEvent), 2, 2};
+                            gev.event_id = 77;
+                            gev.kind = static_cast<uint8_t>(GameEventKind::CasinoAlarm);
+                            gev.flags = 1;
+                            gev.iarg1 = 4;
+                            copy_cstr(gev.tag, sizeof(gev.tag), "casino_alarm");
+                            copy_cstr(gev.from_name, sizeof(gev.from_name), "LabGuest");
+                            sendto(sc, reinterpret_cast<const char*>(&gev), sizeof(gev), 0,
+                                   reinterpret_cast<const sockaddr*>(&a), sizeof(a));
+                            GameEventPkt rx_gev{};
+                            int n3 = recvfrom(sh, reinterpret_cast<char*>(&rx_gev), sizeof(rx_gev), 0, nullptr, nullptr);
+                            bool gev_ok = (n3 == static_cast<int>(sizeof(gev)) && rx_gev.event_id == 77 &&
+                                           rx_gev.kind == static_cast<uint8_t>(GameEventKind::CasinoAlarm) &&
+                                           safe_str(rx_gev.tag) == "casino_alarm");
+
                             rtt = static_cast<int>(now_ms() - t0);
-                            ok = voice_ok;
-                            detail = voice_ok ? "UDP JoinReq/JoinAck + Cal $200k/props ledger + u-law codec OK" : "voice codec mismatch";
+                            ok = voice_ok && stun_ok && gev_ok;
+                            detail = ok ? "UDP JoinReq/JoinAck + Cal $200k/props ledger + u-law codec + RFC5389 STUN + GameEvent OK"
+                                        : (!voice_ok ? "voice codec mismatch" : (!stun_ok ? "STUN parser mismatch" : "GameEvent loopback failed"));
                         } else {
                             detail = "JoinAck recv failed";
                         }
@@ -2088,11 +2911,12 @@ void VISE_CALL on_host_start(void*, vise_str_view_t, vise_str_view_t payload) {
     int max_ping = static_cast<int>(j_get_num(j, "max_ping_ms", 180));
     bool ff = j_get_bool(j, "friendly_fire", false);
     bool prox = j_get_bool(j, "proximity_voice", true);
-    uint8_t st = static_cast<uint8_t>(std::clamp<int>(static_cast<int>(j_get_num(j, "story_stage", 1)), 0, 2));
+    uint8_t st = static_cast<uint8_t>(std::clamp<int>(static_cast<int>(j_get_num(j, "story_stage", 1)), 0, kMaxStoryStage));
     std::string hname = j_get_str(j, "host_name", "Host");
     std::string cid = j_get_str(j, "char_id", "jason");
     std::string wid = j_get_str(j, "world_id", "leonida_main");
-    g.start_host(port, max_p, max_ping, ff, prox, st, hname, cid, wid);
+    int64_t bal = static_cast<int64_t>(j_get_num(j, "buckme", 0));
+    g.start_host(port, max_p, max_ping, ff, prox, st, hname, cid, wid, bal);
 }
 
 void VISE_CALL on_join(void*, vise_str_view_t, vise_str_view_t payload) {
@@ -2101,6 +2925,7 @@ void VISE_CALL on_join(void*, vise_str_view_t, vise_str_view_t payload) {
     std::string ip = j_get_str(j, "host", "127.0.0.1");
     uint16_t port = static_cast<uint16_t>(j_get_num(j, "port", 27615));
     uint16_t pin = static_cast<uint16_t>(j_get_num(j, "pin", 0));
+    int64_t bal = static_cast<int64_t>(j_get_num(j, "buckme", 0));
 
     if (!invite.empty()) {
         if (!parse_invite_code(invite, pin, ip, port)) {
@@ -2108,7 +2933,7 @@ void VISE_CALL on_join(void*, vise_str_view_t, vise_str_view_t payload) {
             return;
         }
     }
-    g.start_join(ip, port, pin, j_get_str(j, "player_name", "Guest"), j_get_str(j, "char_id", "cal"));
+    g.start_join(ip, port, pin, j_get_str(j, "player_name", "Guest"), j_get_str(j, "char_id", "cal"), bal);
 }
 
 void VISE_CALL on_paste_invite(void*, vise_str_view_t, vise_str_view_t payload) {
@@ -2116,6 +2941,7 @@ void VISE_CALL on_paste_invite(void*, vise_str_view_t, vise_str_view_t payload) 
     bool auto_join = j_get_bool(j, "auto_join", false);
     std::string pname = j_get_str(j, "player_name", "Guest");
     std::string cid = j_get_str(j, "char_id", "cal");
+    int64_t bal = static_cast<int64_t>(j_get_num(j, "buckme", 0));
 
     std::string clip = read_text_from_clipboard();
     uint16_t pin = 0;
@@ -2136,7 +2962,7 @@ void VISE_CALL on_paste_invite(void*, vise_str_view_t, vise_str_view_t payload) 
         return;
     }
     if (auto_join) {
-        g.start_join(ip, port, pin, pname, cid);
+        g.start_join(ip, port, pin, pname, cid, bal);
     } else {
         g.push_notice("ok", "Invite Code Pasted", "Loaded invite: " + clip);
     }
@@ -2180,6 +3006,9 @@ void VISE_CALL on_update_local(void*, vise_str_view_t, vise_str_view_t payload) 
     g.cam_y = static_cast<float>(j_get_num(j, "cam_y", g.local_state.y));
     g.cam_z = static_cast<float>(j_get_num(j, "cam_z", g.local_state.z));
     g.cam_yaw = static_cast<float>(j_get_num(j, "cam_yaw", 0));
+    if (j.find("\"buckme\"") != std::string_view::npos && g.local_pending_out_buckme == 0) {
+        g.local_buckme = std::clamp<int64_t>(static_cast<int64_t>(j_get_num(j, "buckme", static_cast<double>(g.local_buckme))), 0, kMaxTrackedBuckMe);
+    }
 }
 
 void VISE_CALL on_world_sync(void*, vise_str_view_t, vise_str_view_t payload) {
@@ -2189,7 +3018,7 @@ void VISE_CALL on_world_sync(void*, vise_str_view_t, vise_str_view_t payload) {
     g.world_sync.minute = static_cast<uint8_t>(j_get_num(j, "min", 0));
     g.world_sync.second = static_cast<uint8_t>(j_get_num(j, "sec", 0));
     g.world_sync.mission_active = j_get_bool(j, "mission_active", false) ? 1 : 0;
-    g.world_sync.story_stage = static_cast<uint8_t>(std::clamp<int>(static_cast<int>(j_get_num(j, "story_stage", g.story_stage)), 0, 2));
+    g.world_sync.story_stage = static_cast<uint8_t>(std::clamp<int>(static_cast<int>(j_get_num(j, "story_stage", g.story_stage)), 0, kMaxStoryStage));
     g.story_stage = g.world_sync.story_stage;
     g.world_sync.weather_hash = static_cast<uint32_t>(j_get_num(j, "weather", 0));
     g.world_sync.cam_x = static_cast<float>(j_get_num(j, "cam_x", 0));
@@ -2248,6 +3077,10 @@ void VISE_CALL on_send_buckme(void*, vise_str_view_t, vise_str_view_t payload) {
         emit_fail("Invalid BuckMe transfer amount.");
         return;
     }
+    if (g.role == 1 && amount > (g.local_buckme - g.local_pending_out_buckme)) {
+        emit_fail("Insufficient Host BuckMe balance.");
+        return;
+    }
 
     BuckMePkt pkt{};
     pkt.hdr = {kProtoMagic, static_cast<uint8_t>(PktType::BuckMeTransfer), g.local_peer_id, g.next_seq()};
@@ -2272,6 +3105,7 @@ void VISE_CALL on_send_buckme(void*, vise_str_view_t, vise_str_view_t payload) {
     }
 
     uint64_t now = now_ms();
+    g.local_pending_out_buckme += amount;
     sendto(g.sock, reinterpret_cast<const char*>(&pkt), sizeof(pkt), 0,
            reinterpret_cast<const sockaddr*>(&dst), sizeof(sockaddr_in));
 
@@ -2329,18 +3163,63 @@ void VISE_CALL on_voice_cfg(void*, vise_str_view_t, vise_str_view_t payload) {
 void VISE_CALL on_char_save(void*, vise_str_view_t, vise_str_view_t payload) {
     auto j = vise::view(payload);
     std::string cid = sanitize_char_id(j_get_str(j, "char_id", g.local_char));
-    if (cid.empty() || is_lucia_char(cid)) return; // PH-13: Lucia excluded from guest ledger
-    int64_t bal = static_cast<int64_t>(j_get_num(j, "buckme", 25000));
+    if (cid.empty()) return;
+    int64_t bal = std::clamp<int64_t>(static_cast<int64_t>(j_get_num(j, "buckme", 25000)), 0, kMaxTrackedBuckMe);
     std::string props = sanitize_ledger_field(j_get_str(j, "props", ""), 239);
     std::lock_guard<std::mutex> lk(g.mtx);
     if (g.role == 1) {
-        g.ledger.update(cid, bal, props);
+        if (!is_lucia_char(cid)) {
+            g.ledger.update(cid, bal, props);
+        }
     } else if (g.role == 2 && g.connected && g.sock != INVALID_SOCKET) {
+        // Send balance sync (Host persists non-Lucia to JSON ledger and tracks Lucia in RAM only per PH-13!)
         CharSavePkt pkt{};
         pkt.hdr = {kProtoMagic, static_cast<uint8_t>(PktType::CharSaveSync), g.local_peer_id, g.next_seq()};
         copy_cstr(pkt.char_id, sizeof(pkt.char_id), cid);
         pkt.buckme = bal;
-        copy_cstr(pkt.props_csv, sizeof(pkt.props_csv), props);
+        if (!is_lucia_char(cid)) {
+            copy_cstr(pkt.props_csv, sizeof(pkt.props_csv), props);
+        }
+        sendto(g.sock, reinterpret_cast<const char*>(&pkt), sizeof(pkt), 0,
+               reinterpret_cast<const sockaddr*>(&g.host_addr), sizeof(sockaddr_in));
+    }
+}
+
+void VISE_CALL on_game_event(void*, vise_str_view_t, vise_str_view_t payload) {
+    auto j = vise::view(payload);
+    std::lock_guard<std::mutex> lk(g.mtx);
+    if (!g.connected || g.sock == INVALID_SOCKET) return;
+
+    std::string kind_s = j_get_str(j, "kind", "");
+    uint8_t kind = 0;
+    if (kind_s == "wanted") kind = static_cast<uint8_t>(GameEventKind::Wanted);
+    else if (kind_s == "casino_alarm") kind = static_cast<uint8_t>(GameEventKind::CasinoAlarm);
+    else if (kind_s == "door_unlock") kind = static_cast<uint8_t>(GameEventKind::DoorUnlock);
+    else if (kind_s == "weather_clock") kind = static_cast<uint8_t>(GameEventKind::WeatherClock);
+    if (kind == 0) return;
+    if (g.role == 2 && kind == static_cast<uint8_t>(GameEventKind::WeatherClock)) return;
+
+    GameEventPkt pkt{};
+    pkt.hdr = {kProtoMagic, static_cast<uint8_t>(PktType::GameEvent), g.local_peer_id, g.next_seq()};
+    pkt.event_id = g.next_game_event_id.fetch_add(1, std::memory_order_relaxed);
+    pkt.kind = kind;
+    pkt.flags = static_cast<uint8_t>(std::clamp<int>(static_cast<int>(j_get_num(j, "flags", 0)), 0, 255));
+    pkt.iarg1 = static_cast<int32_t>(j_get_num(j, "iarg1", 0));
+    pkt.iarg2 = static_cast<int32_t>(j_get_num(j, "iarg2", 0));
+    pkt.uarg1 = static_cast<uint32_t>(j_get_num(j, "uarg1", 0));
+    pkt.x = static_cast<float>(j_get_num(j, "x", 0));
+    pkt.y = static_cast<float>(j_get_num(j, "y", 0));
+    pkt.z = static_cast<float>(j_get_num(j, "z", 0));
+    copy_cstr(pkt.tag, sizeof(pkt.tag), sanitize_text(j_get_str(j, "tag", ""), 47));
+    copy_cstr(pkt.from_name, sizeof(pkt.from_name), g.local_name);
+
+    if (g.role == 1) {
+        for (int i = 2; i <= kMaxPeers; ++i) {
+            if (!g.peers[i].active) continue;
+            sendto(g.sock, reinterpret_cast<const char*>(&pkt), sizeof(pkt), 0,
+                   reinterpret_cast<const sockaddr*>(&g.peers[i].addr), sizeof(sockaddr_in));
+        }
+    } else if (g.role == 2) {
         sendto(g.sock, reinterpret_cast<const char*>(&pkt), sizeof(pkt), 0,
                reinterpret_cast<const sockaddr*>(&g.host_addr), sizeof(sockaddr_in));
     }
@@ -2353,7 +3232,7 @@ void VISE_CALL on_host_cfg(void*, vise_str_view_t, vise_str_view_t payload) {
     g.max_ping_ms = std::clamp(static_cast<int>(j_get_num(j, "max_ping_ms", g.max_ping_ms)), 50, 400);
     g.friendly_fire = j_get_bool(j, "friendly_fire", g.friendly_fire);
     g.proximity_voice = j_get_bool(j, "proximity_voice", g.proximity_voice);
-    g.story_stage = static_cast<uint8_t>(std::clamp<int>(static_cast<int>(j_get_num(j, "story_stage", g.story_stage)), 0, 2));
+    g.story_stage = static_cast<uint8_t>(std::clamp<int>(static_cast<int>(j_get_num(j, "story_stage", g.story_stage)), 0, kMaxStoryStage));
     if (g.role == 1) {
         g.broadcast_session_rules_locked();
     }
@@ -2384,6 +3263,7 @@ void VISE_CALL on_cmd(void* u, vise_str_view_t ev, vise_str_view_t payload) {
     else if (op == "call_ctrl")        on_call_ctrl(u, ev, payload);
     else if (op == "voice_cfg")        on_voice_cfg(u, ev, payload);
     else if (op == "char_save")        on_char_save(u, ev, payload);
+    else if (op == "game_event")       on_game_event(u, ev, payload);
     else if (op == "host_cfg")         on_host_cfg(u, ev, payload);
     else if (op == "status_req")       on_status_req(u, ev, payload);
     else if (op == "loopback_selftest") on_selftest(u, ev, payload);

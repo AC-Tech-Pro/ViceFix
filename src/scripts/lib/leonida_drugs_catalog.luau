@@ -248,6 +248,81 @@ M.DEALERS = {
 	},
 } :: { DealerSite }
 
+-- Exact RPF9-decoded GTA VI 1.0.2.1 native `con_deal` / `contact_dealer` & `dealer_summon`
+-- street resale & vehicle-trunk drop-off zones (`americasstory000/{contact_dealer,dealer_summon,int_plnsh_deal_speedzone}/all.zmt`)!
+-- Always resells strictly <= 70% of buy price via `M.sell_price(drug, zone.sell_mult)`.
+export type ConDealZone = {
+	id: string,
+	name: string,
+	buyer_name: string,
+	x: number, y: number, z: number,
+	radius: number,
+	sell_mult: number,
+	allow_trunk: boolean,
+	stock: { string },
+}
+
+M.CON_DEAL_ZONES = {
+	-- Tyrone Russo's Contact Dealer Apartment & Trunk Parking Zone (`con_deal` / `sn_11_contact_dealer_apartment`)
+	{
+		id = "con_tyrone_apt", name = "Tyrone's Suburbs North Drop-Off", buyer_name = "Tyrone Russo (Trunk Drop)",
+		x = -813.63, y = 1420.13, z = 7.10, radius = 26.0, sell_mult = 0.68, allow_trunk = true,
+		stock = { "cocaine", "weed", "lean", "molly", "meth", "shrooms", "acid" },
+	},
+	-- All 9 native `dealer_summon/all.zmt` street drop-off zones across Leonida
+	{
+		id = "ds_vice_beach", name = "Vice Beach Deal Spot", buyer_name = "Beach Connect (Drop-Off)",
+		x = 1499.38, y = 516.86, z = 4.20, radius = 24.0, sell_mult = 0.66, allow_trunk = true,
+		stock = { "cocaine", "weed", "molly", "lean", "acid", "shrooms", "meth" },
+	},
+	{
+		id = "ds_downtown_w", name = "Downtown West Drop-Off", buyer_name = "Midtown Broker (Drop-Off)",
+		x = -1204.16, y = 107.91, z = 10.50, radius = 24.0, sell_mult = 0.65, allow_trunk = true,
+		stock = { "cocaine", "weed", "molly", "lean", "acid", "shrooms", "meth" },
+	},
+	{
+		id = "ds_belville", name = "Belville North Deal Zone", buyer_name = "Belville Contact (Drop-Off)",
+		x = -1367.08, y = 2871.87, z = 14.50, radius = 26.0, sell_mult = 0.64, allow_trunk = true,
+		stock = { "cocaine", "weed", "lean", "molly", "meth", "shrooms", "acid" },
+	},
+	{
+		id = "ds_hamlet_s", name = "Hamlet South Drop-Off", buyer_name = "Hamlet Connect (Drop-Off)",
+		x = -2614.84, y = -3287.87, z = 6.70, radius = 26.0, sell_mult = 0.63, allow_trunk = true,
+		stock = { "weed", "lean", "cocaine", "meth", "molly", "shrooms", "acid" },
+	},
+	{
+		id = "ds_hamlet_strip", name = "Hamlet Strip Trunk Drop", buyer_name = "Strip Buyer (Drop-Off)",
+		x = -2681.58, y = -3436.41, z = 6.62, radius = 24.0, sell_mult = 0.64, allow_trunk = true,
+		stock = { "weed", "lean", "cocaine", "meth", "molly", "shrooms", "acid" },
+	},
+	{
+		id = "ds_watson_lake", name = "Watson Lake / Ambrosia Drop", buyer_name = "Ambrosia Runner (Drop-Off)",
+		x = -4784.63, y = -3221.61, z = 6.40, radius = 28.0, sell_mult = 0.62, allow_trunk = true,
+		stock = { "meth", "weed", "shrooms", "acid", "cocaine", "lean", "molly" },
+	},
+	{
+		id = "ds_kelly_county", name = "Kelly County North Drop-Off", buyer_name = "Dook's County Drop",
+		x = -2970.24, y = 3977.06, z = 24.00, radius = 28.0, sell_mult = 0.61, allow_trunk = true,
+		stock = { "meth", "shrooms", "acid", "weed", "cocaine", "lean", "molly" },
+	},
+	{
+		id = "ds_gellhorn_nw", name = "Port Gellhorn NW Drop-Off", buyer_name = "Gellhorn Contact (Drop-Off)",
+		x = -6869.29, y = 3736.35, z = 14.00, radius = 28.0, sell_mult = 0.61, allow_trunk = true,
+		stock = { "meth", "cocaine", "acid", "shrooms", "weed", "lean", "molly" },
+	},
+	{
+		id = "ds_capri_w", name = "West Coast Capri Drop-Off", buyer_name = "West Coast Broker (Drop-Off)",
+		x = -6807.14, y = 376.64, z = 6.00, radius = 26.0, sell_mult = 0.65, allow_trunk = true,
+		stock = { "cocaine", "molly", "acid", "weed", "lean", "shrooms", "meth" },
+	},
+	-- Native Stash Plane Deal Speedzone (`int_plnsh_deal_speedzone/all.zmt`)
+	{
+		id = "ds_airstrip_stash", name = "Airstrip Stash Drop-Off", buyer_name = "Cartel Drop Contact",
+		x = -5892.00, y = -2458.00, z = 2.00, radius = 32.0, sell_mult = 0.67, allow_trunk = true,
+		stock = { "cocaine", "meth", "weed", "acid", "molly", "lean", "shrooms" },
+	},
+} :: { ConDealZone }
+
 function M.buy_price(drug: DrugDef, dealer_mult: number): number
 	return math.max(25, math.floor(drug.base_buy * dealer_mult + 0.5))
 end

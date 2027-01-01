@@ -143,15 +143,39 @@ inline std::vector<AudioDeviceInfo> enumerate_output_devices() {
     return out;
 }
 
-// Applies Master Volume and/or Mute state across ALL active render endpoints hosting this game PID!
-inline void apply_process_audio_state(int vol_0_100, bool apply_vol, bool apply_mute, bool muted) {
+// Applies Master Volume and/or Mute state across active render endpoints hosting this game PID.
+// When `target_device` matches a specific active WASAPI endpoint friendly name, applies strictly
+// to that selected device (falling back to all active endpoints when `"default"` or not matched).
+inline void apply_process_audio_state(int vol_0_100, bool apply_vol, bool apply_mute, bool muted,
+                                      const std::string& target_device = "default") {
     float scalar = std::clamp(static_cast<float>(vol_0_100) / 100.0f, 0.0f, 1.0f);
     HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     bool need_uninit = (co == S_OK || co == S_FALSE);
     DWORD my_pid = GetCurrentProcessId();
+    const bool filter_specific = (!target_device.empty() && vicefix_gfx::lo_str(target_device) != "default");
 
-    auto touch_device = [&](IMMDevice* dev) {
-        if (!dev) return;
+    auto get_friendly = [](IMMDevice* dev) -> std::string {
+        std::string out;
+        IPropertyStore* ps = nullptr;
+        if (dev && SUCCEEDED(dev->OpenPropertyStore(STGM_READ, &ps)) && ps) {
+            PROPVARIANT pv;
+            PropVariantInit(&pv);
+            if (SUCCEEDED(ps->GetValue(PKEY_Device_FriendlyName, &pv)) && pv.vt == VT_LPWSTR && pv.pwszVal) {
+                int n = WideCharToMultiByte(CP_UTF8, 0, pv.pwszVal, -1, nullptr, 0, nullptr, nullptr);
+                if (n > 1) {
+                    out.resize(static_cast<size_t>(n - 1));
+                    WideCharToMultiByte(CP_UTF8, 0, pv.pwszVal, -1, out.data(), n, nullptr, nullptr);
+                }
+            }
+            PropVariantClear(&pv);
+            ps->Release();
+        }
+        return out;
+    };
+
+    auto touch_device = [&](IMMDevice* dev) -> bool {
+        if (!dev) return false;
+        bool touched = false;
         IAudioSessionManager2* mgr = nullptr;
         if (SUCCEEDED(dev->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(&mgr))) && mgr) {
             IAudioSessionEnumerator* sen = nullptr;
@@ -170,6 +194,7 @@ inline void apply_process_audio_state(int vol_0_100, bool apply_vol, bool apply_
                                     if (apply_vol) sav->SetMasterVolume(scalar, nullptr);
                                     if (apply_mute) sav->SetMute(muted ? TRUE : FALSE, nullptr);
                                     sav->Release();
+                                    touched = true;
                                 }
                             }
                             ctrl2->Release();
@@ -181,6 +206,7 @@ inline void apply_process_audio_state(int vol_0_100, bool apply_vol, bool apply_
             }
             mgr->Release();
         }
+        return touched;
     };
 
     IMMDeviceEnumerator* en = nullptr;
@@ -189,11 +215,25 @@ inline void apply_process_audio_state(int vol_0_100, bool apply_vol, bool apply_
         if (SUCCEEDED(en->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &col)) && col) {
             UINT cnt = 0;
             col->GetCount(&cnt);
-            for (UINT i = 0; i < cnt && i < 24u; ++i) {
-                IMMDevice* dev = nullptr;
-                if (SUCCEEDED(col->Item(i, &dev)) && dev) {
-                    touch_device(dev);
-                    dev->Release();
+            bool hit_specific = false;
+            if (filter_specific) {
+                for (UINT i = 0; i < cnt && i < 24u; ++i) {
+                    IMMDevice* dev = nullptr;
+                    if (SUCCEEDED(col->Item(i, &dev)) && dev) {
+                        if (get_friendly(dev) == target_device) {
+                            hit_specific = touch_device(dev) || hit_specific;
+                        }
+                        dev->Release();
+                    }
+                }
+            }
+            if (!filter_specific || !hit_specific) {
+                for (UINT i = 0; i < cnt && i < 24u; ++i) {
+                    IMMDevice* dev = nullptr;
+                    if (SUCCEEDED(col->Item(i, &dev)) && dev) {
+                        touch_device(dev);
+                        dev->Release();
+                    }
                 }
             }
             col->Release();
@@ -209,8 +249,8 @@ inline void apply_process_audio_state(int vol_0_100, bool apply_vol, bool apply_
     if (need_uninit) CoUninitialize();
 }
 
-inline void apply_process_master_volume(int vol_0_100) {
-    apply_process_audio_state(vol_0_100, true, false, false);
+inline void apply_process_master_volume(int vol_0_100, const std::string& target_device = "default") {
+    apply_process_audio_state(vol_0_100, true, false, false, target_device);
 }
 
 // Live tick helper called from `mod_manager_bridge.cpp` — mutes game audio when window is unfocused!
@@ -225,7 +265,7 @@ inline void tick_focus_mute(HWND game_hwnd, const AudioSettings& cfg) {
     if (!cfg.mute_on_unfocus) {
         if (rt.initialized && rt.last_muted) {
             rt.last_muted = false;
-            apply_process_audio_state(cfg.vol_master, false, true, false);
+            apply_process_audio_state(cfg.vol_master, false, true, false, cfg.output_device);
         }
         rt.initialized = true;
         return;
@@ -241,7 +281,7 @@ inline void tick_focus_mute(HWND game_hwnd, const AudioSettings& cfg) {
     if (!rt.initialized || should_mute != rt.last_muted) {
         rt.initialized = true;
         rt.last_muted = should_mute;
-        apply_process_audio_state(cfg.vol_master, false, true, should_mute);
+        apply_process_audio_state(cfg.vol_master, false, true, should_mute, cfg.output_device);
     }
 }
 
@@ -312,10 +352,10 @@ inline void save_audio(const AudioSettings& a) {
         << "police_scanner = " << (a.police_scanner ? "1" : "0") << "\r\n"
         << "menu_music = " << (a.menu_music ? "1" : "0") << "\r\n"
         << "radio_in_frontend = " << (a.radio_in_frontend ? "1" : "0") << "\r\n";
-    apply_process_master_volume(a.vol_master);
+    apply_process_master_volume(a.vol_master, a.output_device);
     if (!a.mute_on_unfocus && focus_mute_rt().last_muted) {
         focus_mute_rt().last_muted = false;
-        apply_process_audio_state(a.vol_master, false, true, false);
+        apply_process_audio_state(a.vol_master, false, true, false, a.output_device);
     }
 }
 

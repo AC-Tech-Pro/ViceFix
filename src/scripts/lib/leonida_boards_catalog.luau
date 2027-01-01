@@ -3,9 +3,10 @@
 --
 -- Pure data catalog decoupled for SixM client/server portability:
 --   * Verified GTA VI 1.0.2.1 surfboard props (`prop_am_surfboard_01a/02a/03a`) and shop wall props.
---   * Verified GTA VI 1.0.2.1 compact single board (`prop_am_boogie_board_01a` for clean single-deck
---     rideable street board mesh — avoiding bulky multi-deck shop display racks!) while keeping
---     `mint_skateboards_dsp_01a..04a` strictly for dynamic shop detection!
+--   * Custom compiled ViceFix single-deck wheeled skateboards (`vf_board_skate_cruiser`,
+--     `vf_board_skate_street`, `vf_board_skate_pro` via `tools/board_assets/build_skateboard.py`)
+--     with automatic fallback to `prop_am_boogie_board_01a` if `board_stream` is not staged yet,
+--     while keeping `mint_skateboards_dsp_01a..04a` strictly for dynamic shop detection!
 --   * Dedicated Ocean Beach Surf Shop & Downtown Skate Shop PLUS dynamic detection at EVERY shop
 --     rendering a surfboard or skateboard anywhere across Leonida!
 --   * Home Board Deposits aligned 1:1 with ALL 18 verified `leonida_safehouses.luau` residences
@@ -21,6 +22,7 @@ export type BoardDef = {
 	price: number,
 	sell_price: number,
 	model: string,
+	fallback_model: string?,
 	tint_index: number,
 	speed: number,     -- 1..10
 	stability: number, -- 1..10 (balance forgiveness)
@@ -49,9 +51,9 @@ M.SKATE_SHOP_DETECT_PROPS = {
 	"0xC0DA43028B231511", -- vise-validate: model-hash (nm05_clt1b_branding_skateboards)
 }
 
--- Catalog verified: GTA VI 1.0.2.1 has NO standalone single-deck skateboard `.zdr` (only
--- `mint_skateboards_dsp_01a..04a` multi-board retail racks). `prop_am_boogie_board_01a` is the
--- cleanest single compact board mesh in `catalog.db` (~1.05m flat single deck), tinted per tier!
+-- Custom ViceFix wheeled single-deck skateboards compiled by `tools/board_assets/build_skateboard.py`
+-- (`build/board_stream/stream/addon/vf_board_skate_*.zdr` + `vf_boards_types.ztyp` + BC7 textures),
+-- with automatic fallback to `prop_am_boogie_board_01a` (`0xD876E4DA700CA52D`) if stream isn't staged!
 M.BOARDS = {
 	-- SURFBOARDS (Real GTA VI 1.0.2.1 `am_beach.rpf` surfboard models!)
 	{
@@ -75,27 +77,30 @@ M.BOARDS = {
 		speed = 10, stability = 5, agility = 10,
 		desc = "Competition carbon-stringer shortboard. Demands real balance, rewarding skilled surfers with vertical lip snaps and big airs.",
 	},
-	-- SKATEBOARDS (Single compact rideable deck mesh `prop_am_boogie_board_01a` — no bulky multi-deck shop racks!)
+	-- SKATEBOARDS (Custom centered single-deck wheeled `.zdr` models with concave maple deck, 2 metal trucks & 4 urethane wheels!)
 	{
 		id = "skate_cruiser", kind = "skate", name = "Vice Boardwalk Cruiser 8.5\"", brand = "Palm Rollers",
 		price = 280, sell_price = 160, tint_index = 0,
-		model = "0xD876E4DA700CA52D", -- vise-validate: model-hash (prop_am_boogie_board_01a)
+		model = "0x0E1B825320D38032", -- vise-validate: model-hash (vf_board_skate_cruiser)
+		fallback_model = "0xD876E4DA700CA52D", -- vise-validate: model-hash (prop_am_boogie_board_01a)
 		speed = 7, stability = 9, agility = 6,
-		desc = "Soft 78A urethane cruiser wheels for smooth boardwalk carving and steady manuals.",
+		desc = "Wide retro fishtail cruiser with soft 78A teal urethane wheels for smooth boardwalk carving and steady manuals.",
 	},
 	{
 		id = "skate_street_maple", kind = "skate", name = "7-Ply Street Deck 8.0\"", brand = "Midtown Concrete",
-		price = 540, sell_price = 310, tint_index = 2,
-		model = "0xD876E4DA700CA52D", -- vise-validate: model-hash (prop_am_boogie_board_01a)
+		price = 540, sell_price = 310, tint_index = 0,
+		model = "0x33473B870EFE8F10", -- vise-validate: model-hash (vf_board_skate_street)
+		fallback_model = "0xD876E4DA700CA52D", -- vise-validate: model-hash (prop_am_boogie_board_01a)
 		speed = 8, stability = 7, agility = 8,
-		desc = "Balanced twin-kick Canadian maple street setup tuned for crisp ollies, kickflips, and ledge grinds.",
+		desc = "Balanced twin-kick Canadian maple street setup with raw silver trucks tuned for crisp ollies, kickflips, and 50-50 rail grinds.",
 	},
 	{
 		id = "skate_pro_carbon", kind = "skate", name = "Leonida Pro Hollow-Ti 7.75\"", brand = "Vice Skate Lab",
-		price = 1250, sell_price = 740, tint_index = 5,
-		model = "0xD876E4DA700CA52D", -- vise-validate: model-hash (prop_am_boogie_board_01a)
+		price = 1250, sell_price = 740, tint_index = 0,
+		model = "0xA4AD01FAFF020A27", -- vise-validate: model-hash (vf_board_skate_pro)
+		fallback_model = "0xD876E4DA700CA52D", -- vise-validate: model-hash (prop_am_boogie_board_01a)
 		speed = 10, stability = 6, agility = 10,
-		desc = "Featherweight titanium-truck competition deck with explosive pop and blazing flip rotation.",
+		desc = "Featherweight carbon-gold deck with anodized titanium trucks, explosive pop, and blazing flip rotation.",
 	},
 } :: { BoardDef }
 
@@ -127,13 +132,13 @@ M.SHOPS = {
 	{
 		id = "shop_downtown_skate", kind = "skate",
 		name = "Midtown Concrete Skate Shop", keeper = "Zeke Cruz",
-		model = "0x89CE90F5A669ABBC", -- vise-validate: model-hash (s_m_x_aa_shopkeeperconveniencestorefranchise_00)
+		model = "0xF1B508C8730603AF", -- vise-validate: model-hash (a_m_y_aa_skatewear_casual_mixed_mid_00)
 		x = -912.40, y = 128.50, z = 11.00, h = 3.10,
 	},
 	{
 		id = "shop_beach_skate", kind = "both",
 		name = "Vice Boardwalk Surf & Skate", keeper = "Skye Navarro",
-		model = "0xE20B19E5DA026C07", -- vise-validate: model-hash (s_f_x_aa_shopkeeperconveniencestorefranchise_00)
+		model = "0x0FFFDD3E009C810B", -- vise-validate: model-hash (a_f_y_aa_skatewear_casual_mixed_mid_00)
 		x = 1915.20, y = 1560.40, z = 12.60, h = 4.50,
 	},
 } :: { BoardShopDef }

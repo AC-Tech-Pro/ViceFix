@@ -37,11 +37,14 @@ local LUCIA_HASH = "0x0D55AC9A19F4487A" -- vise-validate: model-hash
 local PERSCHAR_JASON = 0x072B3FF4
 local PERSCHAR_LUCIA = 0xD058819F
 local WEAPON_UNARMED = 0xA2719263
+local WEAPON_ACQUIRE_REASON = 0xE5191663
 local FIRING_PATTERN_FULL_AUTO = 0xC6EE6B4C
+local DOOR_FLAGS_PERMANENTLY_LOCKED = 0x01000001
 local CAMERA_TYPE = vise.joaat("DEFAULT_SCRIPTED_CAMERA")
 local ROT_ZYX = 2
 local MAX_MENU_ROWS = 12
 local COOP_STORAGE_ORIGIN = "vicefix_coop_vm"
+local COOP_EVENT_ORIGIN = "vicefix_coop_net"
 
 -- Non-colliding KBM hotkeys (`F9` avoids `F6` NativeFirstPerson.ini collision!)
 local KEY_F9     = 0x78
@@ -203,6 +206,7 @@ type CoopSettings = {
 	mic_enabled: boolean,
 	ptt_mode: boolean,
 	story_stage: number,
+	story_stage_override: boolean,
 	last_invite: string,
 	preferred_char: string,
 }
@@ -217,6 +221,7 @@ local cfg: CoopSettings = {
 	mic_enabled = true,
 	ptt_mode = true,
 	story_stage = 1,
+	story_stage_override = false,
 	last_invite = "VF-1000-127.0.0.1:27615",
 	preferred_char = "cal",
 }
@@ -240,6 +245,10 @@ type VisitorSnapshot = {
 	y: number,
 	z: number,
 	char_before: string,
+	weapon_hash: number?,
+	ammo_type: number?,
+	ammo_count: number?,
+	clip_ammo: number?,
 	owned_homes: { [string]: boolean }?,
 	storage_v2: string?,
 }
@@ -569,11 +578,49 @@ end
 local function save_visitor_snapshot()
 	local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
 	local px, py, pz = 0.0, 0.0, 0.0
+	local snap_weapon: number? = nil
+	local snap_ammo_type: number? = nil
+	local snap_ammo_count: number? = nil
+	local snap_clip_ammo: number? = nil
 	if exists(ped) then
-		local x, y, z = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, false)
+		local p = ped :: string
+		local x, y, z = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", p, false)
 		if x and y and z then px, py, pz = x, y, z end
 		if visitor_orig_ped == nil then
-			visitor_orig_ped = ped :: string
+			visitor_orig_ped = p
+		end
+		-- PH-20 / NR-12: Snapshot equipped weapon hash, ammo type, reserve ammo & clip ammo!
+		local weap = ncall("WEAPON::GET_SELECTED_PED_WEAPON", "h->u32", p)
+		if type(weap) == "number" and weap ~= 0 then
+			snap_weapon = weap
+			if weap ~= WEAPON_UNARMED then
+				local guid = buffer.create(16)
+				local has_guid = ncall("WEAPON::_GET_CURRENT_PED_WEAPON_GUID", "h,buf->b", p, guid) == true
+				local atype: number = 0
+				if has_guid then
+					atype = tonumber(ncall("WEAPON::_GET_CURRENT_AMMO_TYPE_FROM_GUID", "h,buf->u32", p, guid)) or 0
+				end
+				if atype == 0 then
+					atype = tonumber(ncall("WEAPON::GET_PED_AMMO_TYPE_FROM_WEAPON", "h,u32->u32", p, weap)) or 0
+				end
+				if atype == 0 then
+					atype = tonumber(ncall("WEAPON::_GET_DEFAULT_AMMO_TYPE_FOR_WEAPON", "u32->u32", weap)) or 0
+				end
+				if atype ~= 0 then
+					snap_ammo_type = atype
+					local ac = ncall("WEAPON::GET_PED_AMMO_BY_TYPE", "h,u32->i32", p, atype)
+					if type(ac) == "number" and ac >= 0 then
+						snap_ammo_count = math.floor(ac)
+					end
+				end
+				if has_guid then
+					local loaded = buffer.create(4)
+					if ncall("WEAPON::GET_AMMO_IN_CLIP_BY_INVENTORY_UID", "h,buf,buf->b", p, loaded, guid) == true then
+						local clip_v = buffer.readi32(loaded, 0)
+						if clip_v >= 0 then snap_clip_ammo = clip_v end
+					end
+				end
+			end
 		end
 	end
 	local ok_h, oh = pcall(vise.storage.get, "owned_homes")
@@ -584,6 +631,10 @@ local function save_visitor_snapshot()
 		wallet = get_wallet(),
 		x = px, y = py, z = pz,
 		char_before = who_is_player(),
+		weapon_hash = snap_weapon,
+		ammo_type = snap_ammo_type,
+		ammo_count = snap_ammo_count,
+		clip_ammo = snap_clip_ammo,
 		owned_homes = if ok_h then clone_bool_map(oh) else nil,
 		storage_v2 = if ok_s and type(st) == "string" then st else nil,
 	}
@@ -626,15 +677,49 @@ local function restore_visitor_snapshot()
 
 		table.clear(guest_props_set)
 		local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
-		if exists(ped) and (snap.x ~= 0.0 or snap.y ~= 0.0) then
-			ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", ped, snap.x, snap.y, snap.z, false, false, false, 0.0)
-			ncall("ENTITY::SET_ENTITY_VISIBLE", "h,b->", ped, true)
-			ncall("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", ped, false)
-			ncall("ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", ped, false)
+		if exists(ped) then
+			local p = ped :: string
+			if snap.x ~= 0.0 or snap.y ~= 0.0 then
+				ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", p, snap.x, snap.y, snap.z, false, false, false, 0.0)
+				ncall("ENTITY::SET_ENTITY_VISIBLE", "h,b->", p, true)
+				ncall("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", p, false)
+				ncall("ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", p, false)
+			end
+			-- PH-20 / NR-12: Restore visitor's exact equipped weapon & reserve/clip ammo!
+			local rw = snap.weapon_hash
+			if type(rw) == "number" and rw ~= 0 then
+				if rw ~= WEAPON_UNARMED then
+					ncall("WEAPON::SET_CURRENT_PED_WEAPON", "h,u32,b,i32,b,b,i32->", p, rw, true, 0, false, false, 0)
+					local after_w = tonumber(ncall("WEAPON::GET_SELECTED_PED_WEAPON", "h->u32", p)) or 0
+					if after_w ~= rw then
+						local give_n = if type(snap.ammo_count) == "number" and snap.ammo_count >= 0 then math.floor(snap.ammo_count) else 60
+						ncall("WEAPON::_GIVE_WEAPON_COLLECTION_TO_PED", "h,u32,u32->", p, rw, give_n)
+						ncall("WEAPON::SET_CURRENT_PED_WEAPON", "h,u32,b,i32,b,b,i32->", p, rw, true, 0, false, false, 0)
+					end
+					local atype = if type(snap.ammo_type) == "number" then snap.ammo_type else 0
+					if atype == 0 then
+						atype = tonumber(ncall("WEAPON::GET_PED_AMMO_TYPE_FROM_WEAPON", "h,u32->u32", p, rw)) or 0
+					end
+					if atype == 0 then
+						atype = tonumber(ncall("WEAPON::_GET_DEFAULT_AMMO_TYPE_FOR_WEAPON", "u32->u32", rw)) or 0
+					end
+					if atype ~= 0 and type(snap.ammo_count) == "number" and snap.ammo_count >= 0 then
+						ncall("WEAPON::SET_PED_AMMO_BY_TYPE", "h,u32,i32,u32->", p, atype, math.floor(snap.ammo_count), WEAPON_ACQUIRE_REASON)
+					end
+					if type(snap.clip_ammo) == "number" and snap.clip_ammo >= 0 then
+						local guid = buffer.create(16)
+						if ncall("WEAPON::_GET_CURRENT_PED_WEAPON_GUID", "h,buf->b", p, guid) == true then
+							ncall("WEAPON::SET_AMMO_IN_CLIP", "h,buf,i32->b", p, guid, math.floor(snap.clip_ammo))
+						end
+					end
+				else
+					ncall("WEAPON::SET_CURRENT_PED_WEAPON", "h,u32,b,i32,b,b,i32->", p, WEAPON_UNARMED, true, 0, false, false, 0)
+				end
+			end
 		end
 		visitor_snap = nil
 		pcall(vise.storage.set, SNAPSHOT_KEY, { active = false })
-		notice("Returned to Local World", "Your personal character, Wallet, BuckMe & properties were restored untouched.")
+		notice("Returned to Local World", "Your personal character, Wallet, BuckMe, weapon/ammo & properties were restored untouched.")
 	end
 end
 
@@ -642,7 +727,9 @@ end
 -- Live Session State, Remote Peer Rendering & Smooth Spectate Mode
 -- ============================================================================
 type SessionStatus = {
-	role: number, connected: boolean, invite_code: string, port: number, world_id: string,
+	role: number, connected: boolean, invite_code: string, lan_invite_code: string,
+	wan_ready: boolean, wan_ip: string, wan_port: number, upnp_mapped: boolean,
+	port: number, world_id: string,
 	host_char: string, story_stage: number,
 	local_peer_id: number, peer_count: number, max_players: number, max_ping_ms: number,
 	friendly_fire: boolean, proximity_voice: boolean, mic_active: boolean,
@@ -650,7 +737,9 @@ type SessionStatus = {
 }
 
 local status: SessionStatus = {
-	role = 0, connected = false, invite_code = "", port = 27615, world_id = "",
+	role = 0, connected = false, invite_code = "", lan_invite_code = "",
+	wan_ready = false, wan_ip = "", wan_port = 0, upnp_mapped = false,
+	port = 27615, world_id = "",
 	host_char = "jason", story_stage = 1,
 	local_peer_id = 0, peer_count = 0, max_players = 6, max_ping_ms = 180,
 	friendly_fire = false, proximity_voice = true, mic_active = false,
@@ -695,6 +784,32 @@ local world_tx_accum = 0.0
 local last_synced_weather = 0
 local pending_paste_auto_join = false
 
+-- PH-12: Auto-detected Host story stage state (manual override still supported in Host Rules!)
+local auto_story_stage: number = 1
+local story_ach_stage: number = 0
+local story_final_mission_done: boolean = false
+local story_probe_accum: number = 13.5 -- probe shortly after entering world, then every 15s
+
+-- PH-10 / PH-14: Shared World GameEvent state (wanted, casino alarm, shared doors, weather/clock)
+type SharedDoorRec = { x: number, y: number, z: number, label: string, unlocked_local: boolean }
+local shared_unlocked_doors: { [string]: SharedDoorRec } = {}
+local last_local_wanted: number = 0
+local wanted_poll_accum: number = 0.0
+local wanted_suppress_t: number = 0.0
+local last_host_weather: number = 0
+local last_host_clock_min: number = -1
+local last_guest_synced_buckme: number = -1
+
+-- PH-14 / PH-16: Real 3D Phone Contacts registry for connected Co-Op peers
+type PeerContactRec = {
+	mode: "gameui" | "bridge",
+	id: number,
+	name: string,
+	subtitle: string,
+}
+local peer_contacts: { [number]: PeerContactRec } = {}
+local contact_sync_accum: number = 0.0
+
 local spectating = false
 local spectate_cam: number? = nil
 local spec_tgt_x, spec_tgt_y, spec_tgt_z = 0.0, 0.0, 10.0
@@ -734,6 +849,213 @@ local function sync_remote_friendly_fire()
 		if exists(vis.ped) and vis.last_invincible ~= inv then
 			vis.last_invincible = inv
 			ncall("ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", vis.ped, inv)
+		end
+	end
+end
+
+-- ============================================================================
+-- PH-12: Auto-Detected Host Story Stage (`prologue` / `midgame` / `endgame` / `epilogue`)
+-- ============================================================================
+local function apply_detected_story_stage(stage: number)
+	local clamped = math.clamp(math.floor(stage), 0, 3)
+	auto_story_stage = clamped
+	if not cfg.story_stage_override and cfg.story_stage ~= clamped then
+		cfg.story_stage = clamped
+		save_cfg()
+		if status.role == 1 and status.connected then
+			emit("vicefix_coop:host_cfg", {
+				max_players = cfg.max_players,
+				max_ping_ms = cfg.max_ping_ms,
+				friendly_fire = cfg.friendly_fire,
+				proximity_voice = cfg.proximity_voice,
+				story_stage = cfg.story_stage,
+			})
+		end
+	end
+end
+
+local function probe_gta_story_stage()
+	local best = story_ach_stage
+	if story_final_mission_done then
+		best = 3
+	end
+	if best < 3 then
+		-- Probe native GTA VI 1.0.2.1 story progression signals (all binary-verified & pcall-safe!)
+		local j_unlk = ncall("PLAYER::_IS_STORY_CHARACTER_UNLOCKED", "u32->b", PERSCHAR_JASON) == true
+		local l_unlk = ncall("PLAYER::_IS_STORY_CHARACTER_UNLOCKED", "u32->b", PERSCHAR_LUCIA) == true
+		local partner = ncall("PLAYER::_GET_PARTNER_PED", "->h")
+		if (j_unlk and l_unlk) or exists(partner) then
+			best = math.max(best, 1)
+		end
+		-- Count unlocked mission news stories across story progression (AUDIO::IS_MISSION_NEWS_STORY_UNLOCKED)
+		local unlocked_news = 0
+		for idx = 0, 24 do
+			if ncall("AUDIO::IS_MISSION_NEWS_STORY_UNLOCKED", "i32->b", idx) == true then
+				unlocked_news += 1
+			end
+		end
+		if unlocked_news >= 18 then
+			best = math.max(best, 3)
+		elseif unlocked_news >= 10 then
+			best = math.max(best, 2)
+		elseif unlocked_news >= 3 then
+			best = math.max(best, 1)
+		end
+	end
+	apply_detected_story_stage(best)
+end
+
+-- ============================================================================
+-- PH-10 / PH-14: Safe Shared Door Unlock Helper (NR-17 Compliant!)
+-- ============================================================================
+local function try_unlock_shared_door_near(x: number, y: number, z: number): boolean
+	if x == 0.0 and y == 0.0 and z == 0.0 then return false end
+	local ok, did = pcall(vise.native.call, "VISE::_DOOR_FIND_NEAREST", "f32,f32,f32,f32->u64", x, y, z, 10.0)
+	if ok and type(did) == "string" and did ~= "" and did ~= "0x0" and did ~= "0x0000000000000000" then
+		local ok2, found, flags = pcall(vise.native.call, "VISE::_DOOR_GET_INFO", "u64->b,u32,f32,f32", did)
+		if ok2 and found == true and flags ~= DOOR_FLAGS_PERMANENTLY_LOCKED then
+			ncall("OBJECT::_REQUEST_SET_DOOR_FLAGS", "u64,b,i32,i32,i32->", did, true, 1, 0, 0)
+			return true
+		end
+	end
+	return false
+end
+
+-- ============================================================================
+-- PH-14 / PH-16: Real 3D Phone Contacts Integration for Live Crew Calling
+-- ============================================================================
+local open_peer_actions_menu: (RemotePeerState) -> ()
+
+local function dial_or_answer_peer(pid: number)
+	local p = remote_peers[pid]
+	if p == nil or not status.connected then
+		notice("Co-Op Phone", "Crew member is no longer connected.")
+		return
+	end
+	if status.call_state == 2 and status.call_peer_id == pid then
+		emit("vicefix_coop:call_ctrl", { action = 2, target_peer = pid })
+		show_native_call(p.name, "Connected (PC Mic)", "connected")
+		play_snd("select")
+		notice("Call Connected", "Speaking live with " .. p.name .. " via PC microphone.")
+	elseif status.call_state == 3 and status.call_peer_id == pid then
+		emit("vicefix_coop:call_ctrl", { action = 4, target_peer = pid })
+		end_native_call()
+		play_snd("back")
+		notice("Co-Op Phone", "Call with " .. p.name .. " ended.")
+	else
+		emit("vicefix_coop:call_ctrl", { action = 1, target_peer = pid })
+		show_native_call(p.name, "Calling...", "ringing")
+		play_snd("select")
+		notice("Co-Op Phone", "Dialing " .. p.name .. "...")
+	end
+end
+
+local function bridge_phone_api(): any
+	local gui = (vise :: any).gameui
+	if type(gui) ~= "table" then return nil end
+	if type(gui.available) == "function" then
+		local ok_av, av = pcall(gui.available)
+		if not (ok_av and av == true) then return nil end
+	end
+	if type(gui.phone) == "table" then return gui.phone end
+	return nil
+end
+
+local function remove_peer_phone_contact(pid: number)
+	local rec = peer_contacts[pid]
+	if rec == nil then return end
+	peer_contacts[pid] = nil
+	if rec.mode == "gameui" then
+		if ok_gui and type(GameUI) == "table" and type(GameUI.phone) == "table" and type(GameUI.phone.remove) == "function" then
+			pcall(GameUI.phone.remove, "contact", rec.id)
+		end
+	else
+		local bp = bridge_phone_api()
+		if bp ~= nil and type(bp.contact_remove) == "function" then
+			pcall(bp.contact_remove, rec.id)
+		end
+	end
+end
+
+local function clear_all_peer_phone_contacts()
+	local ids: { number } = {}
+	for pid in pairs(peer_contacts) do table.insert(ids, pid) end
+	for _, pid in ipairs(ids) do
+		remove_peer_phone_contact(pid)
+	end
+end
+
+local function register_peer_phone_contact(p: RemotePeerState)
+	local ch = Roster.get(p.char_id)
+	local subtitle = "Co-Op · " .. (if ch ~= nil then ch.name else string.upper(p.char_id))
+	local existing = peer_contacts[p.id]
+	if existing ~= nil then
+		if existing.name == p.name and existing.subtitle == subtitle then return end
+		remove_peer_phone_contact(p.id)
+	end
+
+	local pid_cap = p.id
+	-- Path 1: Canonical VISE `GameUI.phone.contact(...)` facade
+	if ok_gui and type(GameUI) == "table" and type(GameUI.phone) == "table" and type(GameUI.phone.contact) == "function" then
+		local ok_c, cid = pcall(GameUI.phone.contact, {
+			name = p.name,
+			subtitle = subtitle,
+			on_call = function(_contact_id: number)
+				dial_or_answer_peer(pid_cap)
+			end,
+		})
+		if ok_c and type(cid) == "number" and cid > 0 then
+			peer_contacts[p.id] = { mode = "gameui", id = cid, name = p.name, subtitle = subtitle }
+			return
+		end
+	end
+
+	-- Path 2: Direct VISE native phone bridge (`vise.gameui.phone.contact_add` / `contact_poll`)
+	local bp = bridge_phone_api()
+	if bp ~= nil and type(bp.contact_add) == "function" then
+		local ok_b, cid = pcall(bp.contact_add, p.name, subtitle, nil, nil, true)
+		if ok_b and type(cid) == "number" and cid > 0 then
+			peer_contacts[p.id] = { mode = "bridge", id = cid, name = p.name, subtitle = subtitle }
+		end
+	end
+end
+
+local function tick_peer_phone_contacts(dt: number)
+	if not status.connected then
+		if next(peer_contacts) ~= nil then clear_all_peer_phone_contacts() end
+		return
+	end
+	contact_sync_accum += dt
+	if contact_sync_accum >= 1.5 then
+		contact_sync_accum = 0.0
+		for pid, rp in pairs(remote_peers) do
+			if peer_contacts[pid] == nil then
+				register_peer_phone_contact(rp)
+			end
+		end
+		for pid in pairs(peer_contacts) do
+			if remote_peers[pid] == nil then
+				remove_peer_phone_contact(pid)
+			end
+		end
+	end
+
+	-- Poll direct-bridge contacts (`gameui` contacts are already polled inside `GameUI.update()`)
+	local bp = bridge_phone_api()
+	if bp == nil or type(bp.contact_poll) ~= "function" then return end
+	for pid, rec in pairs(peer_contacts) do
+		if rec.mode == "bridge" then
+			local ok_p, ev = pcall(bp.contact_poll, rec.id)
+			if ok_p and type(ev) == "table" then
+				if ev.kind == "call" then
+					dial_or_answer_peer(pid)
+				elseif ev.kind == "select" then
+					local rp = remote_peers[pid]
+					if rp ~= nil and not menu_active then
+						open_peer_actions_menu(rp)
+					end
+				end
+			end
 		end
 	end
 end
@@ -798,6 +1120,7 @@ local function tick_spectate_interp(dt: number)
 end
 
 local function cleanup_remote_visual(pid: number)
+	remove_peer_phone_contact(pid)
 	local vis = remote_vis[pid]
 	if vis == nil then return end
 	Focus.unregister(vis.focus_id)
@@ -809,10 +1132,17 @@ local function cleanup_remote_visual(pid: number)
 end
 
 local function cleanup_all_remotes()
+	clear_all_peer_phone_contacts()
 	for pid in pairs(remote_vis) do
 		cleanup_remote_visual(pid)
 	end
 	table.clear(remote_peers)
+	table.clear(shared_unlocked_doors)
+	last_local_wanted = 0
+	wanted_suppress_t = 0.0
+	last_host_weather = 0
+	last_host_clock_min = -1
+	last_guest_synced_buckme = -1
 end
 
 -- ============================================================================
@@ -883,10 +1213,179 @@ local function start_kbm_typing(mode: "sms" | "invite", target_peer: number, tar
 	end
 end
 
--- Controller-friendly composable Phrase Builder (PH-17: lets gamepad players compose
--- custom messages seamlessly via native D-Pad menus alongside instant KBM free-texting!)
+-- Controller-friendly Free-Text Character Composer & Phrase Builder (`PH-17`:
+-- lets gamepad players compose arbitrary custom messages & invite codes via native
+-- D-Pad `GameUI.menu` screens <= 12 rows alongside instant KBM free-texting!)
 local open_text_composer_menu: (number, string) -> ()
+local open_join_invite_menu: () -> ()
 local open_controller_phrase_builder: (number, string, string) -> ()
+local open_controller_freetext_composer: ("sms" | "invite", number, string, string, boolean) -> ()
+
+local function open_char_group_submenu(
+	mode: "sms" | "invite",
+	target_peer: number,
+	target_name: string,
+	draft: string,
+	uppercase: boolean,
+	group_id: string
+)
+	local max_len = if mode == "invite" then 40 else 180
+	local grp: any = nil
+	for _, g in ipairs(Roster.CHAR_GROUPS) do
+		if g.id == group_id then grp = g; break end
+	end
+	if grp == nil then
+		open_controller_freetext_composer(mode, target_peer, target_name, draft, uppercase)
+		return
+	end
+
+	local choices: { string } = {}
+	local actions: { () -> () } = {}
+	local is_letter_group = (group_id == "af" or group_id == "gl" or group_id == "mr" or group_id == "sz")
+	for _, raw_ch in ipairs(grp.chars) do
+		local ch_add = if is_letter_group and not uppercase and mode == "sms"
+			then string.lower(raw_ch)
+			else raw_ch
+		table.insert(choices, "Insert [ " .. ch_add .. " ]")
+		table.insert(actions, function()
+			local next_d = if #draft < max_len then (draft .. ch_add) else draft
+			play_snd("select")
+			notice("Draft -> " .. target_name, if #next_d > 0 then next_d else "(empty)")
+			open_controller_freetext_composer(mode, target_peer, target_name, next_d, uppercase)
+		end)
+	end
+
+	-- Keep every submenu strictly <= 12 rows (`MAX_MENU_ROWS`)
+	if group_id == "num" then
+		table.insert(choices, "Symbols (! ? . , - : $ /)")
+		table.insert(actions, function()
+			open_char_group_submenu(mode, target_peer, target_name, draft, uppercase, "sym")
+		end)
+	elseif group_id == "sym" then
+		table.insert(choices, "Numbers (0 – 9)")
+		table.insert(actions, function()
+			open_char_group_submenu(mode, target_peer, target_name, draft, uppercase, "num")
+		end)
+		table.insert(choices, "Backspace")
+		table.insert(actions, function()
+			local next_d = if #draft > 0 then string.sub(draft, 1, #draft - 1) else ""
+			play_snd("back")
+			open_controller_freetext_composer(mode, target_peer, target_name, next_d, uppercase)
+		end)
+	else
+		if mode == "sms" then
+			table.insert(choices, "Insert [ Space ]")
+			table.insert(actions, function()
+				local next_d = if #draft < max_len then (draft .. " ") else draft
+				play_snd("select")
+				open_controller_freetext_composer(mode, target_peer, target_name, next_d, uppercase)
+			end)
+		end
+		table.insert(choices, "Backspace")
+		table.insert(actions, function()
+			local next_d = if #draft > 0 then string.sub(draft, 1, #draft - 1) else ""
+			play_snd("back")
+			open_controller_freetext_composer(mode, target_peer, target_name, next_d, uppercase)
+		end)
+	end
+
+	table.insert(choices, "Back to Composer")
+	table.insert(actions, function()
+		open_controller_freetext_composer(mode, target_peer, target_name, draft, uppercase)
+	end)
+	show_native_menu(grp.label .. " — " .. (if #draft > 0 then draft else "(empty)"), choices, actions)
+end
+
+open_controller_freetext_composer = function(
+	mode: "sms" | "invite",
+	target_peer: number,
+	target_name: string,
+	draft: string,
+	uppercase: boolean
+)
+	local max_len = if mode == "invite" then 40 else 180
+	local preview = if #draft > 34 then ("..." .. string.sub(draft, #draft - 31)) else draft
+	local send_lbl = if #draft > 0
+		then ((if mode == "invite" then "JOIN: \"" else "SEND: \"") .. preview .. "\"")
+		else "Draft: (empty — pick letters below)"
+
+	-- Strictly 11 rows <= MAX_MENU_ROWS (12)!
+	local choices: { string } = {
+		send_lbl,
+		"Letters A – F",
+		"Letters G – L",
+		"Letters M – R",
+		"Letters S – Z",
+		"Numbers & Symbols (0–9 ! ? . : -)",
+		if mode == "invite" then "Insert Dash [ - ] / Colon [ : ]" else "Space",
+		"Backspace",
+		"Case: " .. (if uppercase or mode == "invite" then "UPPERCASE" else "lowercase") .. " (Toggle)",
+		"Clear Draft",
+		"Back",
+	}
+	local actions: { () -> () } = {
+		function()
+			if #draft == 0 then
+				open_char_group_submenu(mode, target_peer, target_name, draft, uppercase, "af")
+				return
+			end
+			if mode == "invite" then
+				local code = string.upper(draft)
+				cfg.last_invite = code
+				save_cfg()
+				save_visitor_snapshot()
+				emit("vicefix_coop:join", {
+					invite = code,
+					player_name = cfg.player_name,
+					char_id = cfg.preferred_char,
+					buckme = get_buckme(),
+				})
+				play_snd("select")
+				notice("Joining Invite Code", code)
+			else
+				emit("vicefix_coop:send_text", { to_peer = target_peer, text = draft })
+				play_snd("select")
+				notice("SMS Sent -> " .. target_name, draft)
+			end
+		end,
+		function() open_char_group_submenu(mode, target_peer, target_name, draft, uppercase, "af") end,
+		function() open_char_group_submenu(mode, target_peer, target_name, draft, uppercase, "gl") end,
+		function() open_char_group_submenu(mode, target_peer, target_name, draft, uppercase, "mr") end,
+		function() open_char_group_submenu(mode, target_peer, target_name, draft, uppercase, "sz") end,
+		function() open_char_group_submenu(mode, target_peer, target_name, draft, uppercase, "num") end,
+		function()
+			if mode == "invite" then
+				open_char_group_submenu(mode, target_peer, target_name, draft, uppercase, "sym")
+			else
+				local next_d = if #draft < max_len then (draft .. " ") else draft
+				play_snd("select")
+				open_controller_freetext_composer(mode, target_peer, target_name, next_d, uppercase)
+			end
+		end,
+		function()
+			local next_d = if #draft > 0 then string.sub(draft, 1, #draft - 1) else ""
+			play_snd("back")
+			open_controller_freetext_composer(mode, target_peer, target_name, next_d, uppercase)
+		end,
+		function()
+			open_controller_freetext_composer(mode, target_peer, target_name, draft, not uppercase)
+		end,
+		function()
+			local reset_d = if mode == "invite" then "VF-" else ""
+			open_controller_freetext_composer(mode, target_peer, target_name, reset_d, uppercase)
+		end,
+		function()
+			if mode == "invite" then
+				open_join_invite_menu()
+			else
+				open_text_composer_menu(target_peer, target_name)
+			end
+		end,
+	}
+	local hdr = (if mode == "invite" then "D-PAD INVITE: " else "D-PAD TEXT: ")
+		.. (if #preview > 0 then preview else string.upper(target_name))
+	show_native_menu(hdr, choices, actions)
+end
 
 local function open_phrase_pack_menu(target_peer: number, target_name: string, draft: string, pack_key: "actions" | "locations" | "crew", title: string)
 	local pack: { string } = (Roster.PHRASE_PACKS :: any)[pack_key] or {}
@@ -958,14 +1457,16 @@ local function open_more_quick_texts_menu(target_peer: number, target_name: stri
 end
 
 open_text_composer_menu = function(target_peer: number, target_name: string)
-	-- Strictly <= 11 rows (1 KBM + 1 Controller Builder + 1 More Replies + 8 Quick Texts = 11 <= MAX_MENU_ROWS)
+	-- Strictly 12 rows (1 KBM + 1 D-Pad Free-Text + 1 Phrase Picker + 1 More Replies + 8 Quick Texts = 12 == MAX_MENU_ROWS)
 	local choices: { string } = {
 		"Type Free Text Now (PC Keyboard Instant)",
-		"Build Custom Message (Controller Phrase Picker)",
+		"Controller Free-Text Composer (A–Z / 0–9)",
+		"Controller Phrase Builder (Actions / Places)",
 		"More Quick Replies (Page 2 ->)",
 	}
 	local actions: { () -> () } = {
 		function() start_kbm_typing("sms", target_peer, target_name) end,
+		function() open_controller_freetext_composer("sms", target_peer, target_name, "", true) end,
 		function() open_controller_phrase_builder(target_peer, target_name, "") end,
 		function() open_more_quick_texts_menu(target_peer, target_name) end,
 	}
@@ -1002,6 +1503,18 @@ local function open_buckme_menu(target_peer: number, target_name: string)
 			if cur_avail < a then
 				play_snd("back"); notice("BuckMe", "Insufficient available BuckMe balance."); return
 			end
+			-- Sync latest balance to Host before wire so Host-authoritative check reflects earned cash
+			if status.role == 2 and pending_buckme_reserved() == 0 then
+				local live_bal = get_buckme()
+				if live_bal ~= last_guest_synced_buckme then
+					last_guest_synced_buckme = live_bal
+					emit("vicefix_coop:char_save", {
+						char_id = active_char_id,
+						buckme = live_bal,
+						props = if active_char_id ~= "lucia" then collect_guest_props_csv() else "",
+					})
+				end
+			end
 			-- Atomic pending transfer (PH-15): do NOT deduct cash until BuckMeAck confirms delivery!
 			next_wire_tx_id += 1
 			local tx = next_wire_tx_id
@@ -1020,7 +1533,7 @@ local function open_buckme_menu(target_peer: number, target_name: string)
 	show_native_menu("BUCKME TRANSFER — " .. string.upper(target_name), choices, actions)
 end
 
-local function open_peer_actions_menu(p: RemotePeerState)
+open_peer_actions_menu = function(p: RemotePeerState)
 	local in_call = (status.call_state == 3 and status.call_peer_id == p.id)
 	local choices: { string } = {
 		if in_call then "Hang Up Phone Call" else ("Call " .. p.name .. " (Real-Time PC Mic)"),
@@ -1030,14 +1543,7 @@ local function open_peer_actions_menu(p: RemotePeerState)
 	}
 	local actions: { () -> () } = {
 		function()
-			emit("vicefix_coop:call_ctrl", { action = if in_call then 4 else 1, target_peer = p.id })
-			if in_call then
-				end_native_call()
-			else
-				show_native_call(p.name, "Calling...", "ringing")
-			end
-			play_snd("select")
-			notice("Co-Op Phone", if in_call then "Call ended." else ("Calling " .. p.name .. "..."))
+			dial_or_answer_peer(p.id)
 		end,
 		function() open_text_composer_menu(p.id, p.name) end,
 		function() open_buckme_menu(p.id, p.name) end,
@@ -1091,10 +1597,11 @@ local function open_crew_list_menu()
 	show_native_menu("CONNECTED CO-OP CREW", choices, actions)
 end
 
-local function open_join_invite_menu()
+open_join_invite_menu = function()
 	local choices: { string } = {
 		"Paste Invite Code from Clipboard & Join",
-		"Type Invite Code (Keyboard): VF-XXXX-IP:PORT",
+		"Type Invite Code (PC Keyboard): VF-XXXX-IP:PORT",
+		"Enter Invite Code (Controller D-Pad)",
 		"Join Last Invite (" .. cfg.last_invite .. ")",
 		"Back to Co-Op Hub",
 	}
@@ -1107,8 +1614,16 @@ local function open_join_invite_menu()
 			start_kbm_typing("invite", 0, "Invite Code")
 		end,
 		function()
+			open_controller_freetext_composer("invite", 0, "Invite Code", "VF-", true)
+		end,
+		function()
 			save_visitor_snapshot()
-			emit("vicefix_coop:join", { invite = cfg.last_invite, player_name = cfg.player_name, char_id = cfg.preferred_char })
+			emit("vicefix_coop:join", {
+				invite = cfg.last_invite,
+				player_name = cfg.player_name,
+				char_id = cfg.preferred_char,
+				buckme = get_buckme(),
+			})
 		end,
 		function() open_coop_menu() end,
 	}
@@ -1116,12 +1631,11 @@ local function open_join_invite_menu()
 end
 
 local function open_rules_and_voice_menu()
-	local stage_names = { [0] = "Act 1 (Keys)", [1] = "Act 2 (Vice City)", [2] = "Act 3 (Late Story)" }
-	local st_lbl = stage_names[cfg.story_stage] or "Act 2"
+	local st_lbl = Roster.stage_label(cfg.story_stage) .. (if cfg.story_stage_override then " [Manual]" else " [Auto]")
 	local choices: { string } = {
 		string.format("Max Players: %d  (Cycle 2–6)", cfg.max_players),
 		string.format("Max Acceptable Ping: %dms  (Cycle)", cfg.max_ping_ms),
-		"Host Story Stage: " .. st_lbl .. "  (Cycle)",
+		"Host Story Stage: " .. st_lbl,
 		"Friendly Fire: " .. (if cfg.friendly_fire then "ON" else "OFF"),
 		"Physical Mic: " .. (if cfg.mic_enabled then "ON" else "MUTED"),
 		"Mic Mode: " .. (if cfg.ptt_mode then "Push-to-Talk [N]" else "Open Mic"),
@@ -1152,14 +1666,24 @@ local function open_rules_and_voice_menu()
 			notice("Co-Op Rules", "Host Max Ping gate set to " .. tostring(cfg.max_ping_ms) .. "ms")
 		end,
 		function()
-			cfg.story_stage = (cfg.story_stage + 1) % 3
+			-- Cycle cleanly: Auto -> Prologue (0) -> Midgame (1) -> Endgame (2) -> Epilogue (3) -> Auto
+			if not cfg.story_stage_override then
+				cfg.story_stage_override = true
+				cfg.story_stage = 0
+			elseif cfg.story_stage < 3 then
+				cfg.story_stage += 1
+			else
+				cfg.story_stage_override = false
+				cfg.story_stage = auto_story_stage
+			end
 			save_cfg()
 			emit("vicefix_coop:host_cfg", {
 				max_players = cfg.max_players, max_ping_ms = cfg.max_ping_ms,
 				friendly_fire = cfg.friendly_fire, proximity_voice = cfg.proximity_voice,
 				story_stage = cfg.story_stage,
 			})
-			notice("Co-Op Roster Stage", "Unlocked crew roster for " .. (stage_names[cfg.story_stage] or "Act 2"))
+			local mode_tag = if cfg.story_stage_override then "Manual Override" else "Auto-Detected"
+			notice("Co-Op Roster Stage (" .. mode_tag .. ")", Roster.stage_label(cfg.story_stage))
 		end,
 		function()
 			cfg.friendly_fire = not cfg.friendly_fire; save_cfg()
@@ -1221,12 +1745,14 @@ open_coop_menu = function()
 		table.insert(choices, string.format("Host Shared World (Up to %d Players · UDP %d)", cfg.max_players, cfg.port))
 		table.insert(actions, function()
 			active_char_id = who_is_player()
+			probe_gta_story_stage()
 			emit("vicefix_coop:host_start", {
 				port = cfg.port, max_players = cfg.max_players, max_ping_ms = cfg.max_ping_ms,
 				friendly_fire = cfg.friendly_fire, proximity_voice = cfg.proximity_voice,
 				story_stage = cfg.story_stage,
 				host_name = cfg.player_name, char_id = active_char_id,
 				world_id = "world_" .. active_char_id .. "_main",
+				buckme = get_buckme(),
 			})
 			if not Discovery.has_seen("vicefix_coop_first") then
 				Discovery.trigger({
@@ -1271,7 +1797,8 @@ open_coop_menu = function()
 		table.insert(choices, "Group Crew Text Chat (" .. tostring(remote_cnt) .. " Friends)")
 		table.insert(actions, function() open_text_composer_menu(0, "All Crew") end)
 		if status.role == 1 then
-			table.insert(choices, "Copy Invite Code (" .. status.invite_code .. ")")
+			local net_tag = if status.wan_ready then (if status.upnp_mapped then "WAN+UPnP" else "WAN") else "LAN"
+			table.insert(choices, "Copy Invite Code [" .. net_tag .. "] (" .. status.invite_code .. ")")
 			table.insert(actions, function() emit("vicefix_coop:copy_invite", {}) end)
 		end
 		table.insert(choices, "Session Rules & Voice Settings")
@@ -1291,6 +1818,11 @@ if vise and vise.events and vise.events.on then
 		status.role = tonumber(p.role) or 0
 		status.connected = p.connected == true
 		status.invite_code = tostring(p.invite_code or "")
+		status.lan_invite_code = tostring(p.lan_invite_code or "")
+		status.wan_ready = p.wan_ready == true
+		status.wan_ip = tostring(p.wan_ip or "")
+		status.wan_port = tonumber(p.wan_port) or 0
+		status.upnp_mapped = p.upnp_mapped == true
 		status.port = tonumber(p.port) or 27615
 		status.world_id = tostring(p.world_id or "")
 		status.host_char = tostring(p.host_char or status.host_char)
@@ -1322,6 +1854,7 @@ if vise and vise.events and vise.events.on then
 					invite = cfg.last_invite,
 					player_name = cfg.player_name,
 					char_id = cfg.preferred_char,
+					buckme = get_buckme(),
 				})
 			end
 		end
@@ -1352,7 +1885,7 @@ if vise and vise.events and vise.events.on then
 		for _, item in ipairs(arr) do
 			if type(item) == "table" and type(item.id) == "number" then
 				seen[item.id] = true
-				remote_peers[item.id] = {
+				local rp: RemotePeerState = {
 					id = item.id, name = tostring(item.name or "Crew"), char_id = tostring(item.char_id or "cal"),
 					x = tonumber(item.x) or 0, y = tonumber(item.y) or 0, z = tonumber(item.z) or 0,
 					vx = tonumber(item.vx) or 0, vy = tonumber(item.vy) or 0, vz = tonumber(item.vz) or 0,
@@ -1361,6 +1894,9 @@ if vise and vise.events and vise.events.on then
 					veh_hash = tostring(item.veh_hash or "0"), veh_seat = tonumber(item.veh_seat) or -1,
 					ping = tonumber(item.ping) or 0, talking = item.talking == true,
 				}
+				remote_peers[item.id] = rp
+				-- PH-14 / PH-16: Keep active peer registered in GTA VI's real 3D Phone Contacts app!
+				register_peer_phone_contact(rp)
 			end
 		end
 		for pid in pairs(remote_peers) do
@@ -1397,11 +1933,13 @@ if vise and vise.events and vise.events.on then
 		if active_char_id ~= "lucia" then
 			local bal = tonumber(d.buckme) or 25000
 			set_buckme(bal)
+			last_guest_synced_buckme = bal
 			apply_guest_props_to_storage(props_csv)
 			notice("Joined " .. tostring(d.host_name or "Host") .. "'s World!",
 				string.format("Playing as %s • Persistent BuckMe: $%d", string.upper(active_char_id), bal))
 		else
 			table.clear(guest_props_set)
+			last_guest_synced_buckme = get_buckme()
 			notice("Joined " .. tostring(d.host_name or "Host") .. "'s World!",
 				"Playing as LUCIA alongside " .. tostring(d.host_name or "Host") .. "!")
 		end
@@ -1478,6 +2016,188 @@ if vise and vise.events and vise.events.on then
 	pcall(vise.events.on, "vicefix_coop:notice", function(d: any)
 		if type(d) ~= "table" then return end
 		notice(tostring(d.title or "Co-Op"), tostring(d.body or ""))
+	end)
+
+	-- PH-12: Auto-detect Host story stage dynamically from `vicefix:story_progress` & achievements!
+	pcall(vise.events.on, "vicefix:story_progress", function(p: any)
+		if type(p) ~= "table" then return end
+		if p.final_mission_done == true or p.best_ending == true then
+			story_final_mission_done = true
+			story_ach_stage = 3
+			apply_detected_story_stage(3)
+			return
+		end
+		if type(p.stage) == "string" then
+			local st = Roster.stage_from_name(p.stage)
+			if st ~= nil then
+				story_ach_stage = math.max(story_ach_stage, st)
+				apply_detected_story_stage(story_ach_stage)
+				return
+			end
+		elseif type(p.stage) == "number" then
+			story_ach_stage = math.max(story_ach_stage, math.clamp(math.floor(p.stage), 0, 3))
+			apply_detected_story_stage(story_ach_stage)
+			return
+		elseif type(p.chapter) == "number" then
+			local ch_n = math.floor(p.chapter)
+			local mapped = if ch_n >= 5 then 3 elseif ch_n == 4 then 2 elseif ch_n >= 2 then 1 else 0
+			story_ach_stage = math.max(story_ach_stage, mapped)
+			apply_detected_story_stage(story_ach_stage)
+		end
+	end)
+
+	pcall(vise.events.on, "vicefix:achievement_unlocked", function(p: any)
+		if type(p) ~= "table" or type(p.id) ~= "number" then return end
+		local id = math.floor(p.id)
+		-- Official GTA VI story chapter & milestone achievement IDs (`vicefix_achievements.hpp` IDs 1..12)
+		if id == 6 then
+			story_final_mission_done = true
+			story_ach_stage = 3
+		elseif id == 5 or id == 11 or id == 12 then
+			story_ach_stage = math.max(story_ach_stage, 2)
+		elseif id == 3 or id == 4 or id == 8 or id == 9 or id == 10 then
+			story_ach_stage = math.max(story_ach_stage, 1)
+		end
+		if story_ach_stage > auto_story_stage then
+			apply_detected_story_stage(story_ach_stage)
+		end
+	end)
+
+	-- PH-10 / PH-14: Outbound Shared World Event capture (Casino/Heist Alarms & Door Unlocks)
+	local function forward_alarm_event(p: any, default_tag: string)
+		if not status.connected then return end
+		if type(p) == "table" and p.origin == COOP_EVENT_ORIGIN then return end
+		local active = if type(p) == "table" and p.active ~= nil then (p.active == true) else true
+		local silent = type(p) == "table" and p.silent == true
+		local stars = if type(p) == "table" and type(p.star_target) == "number" then math.clamp(math.floor(p.star_target), 0, 5) else (if active then 3 else 0)
+		local flags = (if active then 1 else 0) + (if silent then 2 else 0)
+		local px, py, pz = 0.0, 0.0, 0.0
+		local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
+		if exists(ped) then
+			local x, y, z = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, false)
+			if x and y and z then px, py, pz = x, y, z end
+		end
+		emit("vicefix_coop:game_event", {
+			kind = "casino_alarm",
+			flags = flags,
+			iarg1 = stars,
+			x = px, y = py, z = pz,
+			tag = if type(p) == "table" and type(p.source) == "string" then p.source else default_tag,
+		})
+	end
+
+	pcall(vise.events.on, "vicefix:casino_alarm_state", function(p: any) forward_alarm_event(p, "casino_alarm") end)
+	pcall(vise.events.on, "vicefix:casino_alarm", function(p: any) forward_alarm_event(p, "casino_alarm") end)
+	pcall(vise.events.on, "leonida:heist_alarm", function(p: any) forward_alarm_event(p, "heist_alarm") end)
+
+	local function forward_door_unlock_event(p: any, fallback_label: string)
+		if not status.connected then return end
+		if type(p) == "table" and (p.origin == COOP_EVENT_ORIGIN or p.origin == COOP_STORAGE_ORIGIN) then return end
+		local dx, dy, dz = 0.0, 0.0, 0.0
+		if type(p) == "table" and type(p.x) == "number" and type(p.y) == "number" and type(p.z) == "number" then
+			dx, dy, dz = p.x, p.y, p.z
+		else
+			local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
+			if exists(ped) then
+				local x, y, z = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, false)
+				if x and y and z then dx, dy, dz = x, y, z end
+			end
+		end
+		if dx == 0.0 and dy == 0.0 and dz == 0.0 then return end
+		local lbl = fallback_label
+		if type(p) == "table" then
+			if type(p.name) == "string" and #p.name > 0 then lbl = p.name
+			elseif type(p.id) == "string" and #p.id > 0 then lbl = p.id end
+		end
+		emit("vicefix_coop:game_event", {
+			kind = "door_unlock",
+			flags = 1,
+			x = dx, y = dy, z = dz,
+			tag = lbl,
+		})
+	end
+
+	pcall(vise.events.on, "leonida:hotel_checked_in", function(p: any) forward_door_unlock_event(p, "Hotel Suite") end)
+	pcall(vise.events.on, "leonida:homestead_owned", function(p: any)
+		if type(p) == "table" and type(p.ids) == "table" and #p.ids > 0 then
+			forward_door_unlock_event(p, "Safehouse")
+		end
+	end)
+	pcall(vise.events.on, "leonida:door_unlock", function(p: any) forward_door_unlock_event(p, "Shared Door") end)
+	pcall(vise.events.on, "vicefix:door_unlock", function(p: any) forward_door_unlock_event(p, "Shared Door") end)
+
+	-- PH-10 / PH-14: Inbound Shared World GameEvent handler (from Host / Peers)
+	pcall(vise.events.on, "vicefix_coop:game_event", function(ev: any)
+		if type(ev) ~= "table" or not status.connected then return end
+		local kind = tostring(ev.kind or "")
+		local from_nm = tostring(ev.from_name or "Crew")
+		local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
+
+		if kind == "wanted" then
+			local stars = math.clamp(math.floor(tonumber(ev.iarg1) or 0), 0, 5)
+			local is_clear = bit32.band(tonumber(ev.flags) or 0, 1) ~= 0
+			if exists(ped) then
+				local cur_w = tonumber(ncall("PLAYER::GET_PLAYER_WANTED_LEVEL", "h->i32", ped)) or 0
+				if is_clear and stars == 0 then
+					wanted_suppress_t = 2.0
+					last_local_wanted = 0
+					ncall("PLAYER::CLEAR_PLAYER_WANTED_LEVEL", "h->", ped)
+					notice("Co-Op Wanted Cleared", from_nm .. " shook VCPD — crew wanted level cleared.")
+				elseif stars > cur_w then
+					wanted_suppress_t = 2.0
+					last_local_wanted = stars
+					ncall("PLAYER::SET_PLAYER_WANTED_LEVEL", "h,i32->", ped, stars)
+					notice("Crew Wanted Escalation!", string.format("%s triggered %d-Star VCPD heat!", from_nm, stars))
+				end
+			end
+		elseif kind == "casino_alarm" then
+			local fl = tonumber(ev.flags) or 0
+			local active = bit32.band(fl, 1) ~= 0
+			local silent = bit32.band(fl, 2) ~= 0
+			local stars = math.clamp(math.floor(tonumber(ev.iarg1) or 3), 0, 5)
+			local payload = {
+				active = active,
+				silent = silent,
+				star_target = stars,
+				origin = COOP_EVENT_ORIGIN,
+				from_name = from_nm,
+			}
+			pcall(vise.events.emit, "vicefix:casino_alarm_state", payload)
+			pcall(vise.events.emit, "vicefix:casino_alarm", payload)
+			pcall(vise.events.emit, "leonida:heist_alarm", payload)
+			if active then
+				if not silent and stars > 0 and exists(ped) then
+					local cur_w = tonumber(ncall("PLAYER::GET_PLAYER_WANTED_LEVEL", "h->i32", ped)) or 0
+					if stars > cur_w then
+						wanted_suppress_t = 2.0
+						last_local_wanted = stars
+						ncall("PLAYER::SET_PLAYER_WANTED_LEVEL", "h,i32->", ped, stars)
+					end
+				end
+				notice("Co-Op Heist Alarm!", from_nm .. (if silent then " tripped silent heist security!" else " triggered the Casino/Heist Alarm!"))
+			end
+		elseif kind == "door_unlock" then
+			local dx = tonumber(ev.x) or 0.0
+			local dy = tonumber(ev.y) or 0.0
+			local dz = tonumber(ev.z) or 0.0
+			local lbl = tostring(ev.tag or "Shared Door")
+			if dx ~= 0.0 or dy ~= 0.0 or dz ~= 0.0 then
+				local key = string.format("%d_%d_%d", math.floor(dx), math.floor(dy), math.floor(dz))
+				local done_now = try_unlock_shared_door_near(dx, dy, dz)
+				shared_unlocked_doors[key] = { x = dx, y = dy, z = dz, label = lbl, unlocked_local = done_now }
+				notice("Shared Door Unlocked", from_nm .. " unlocked " .. lbl .. " for the crew.")
+			end
+		elseif kind == "weather_clock" and status.role == 2 then
+			local hr = math.clamp(math.floor(tonumber(ev.iarg1) or 12), 0, 23)
+			local mn = math.clamp(math.floor(tonumber(ev.iarg2) or 0), 0, 59)
+			local sc = math.clamp(math.floor(tonumber(ev.flags) or 0), 0, 59)
+			local wh = math.floor(tonumber(ev.uarg1) or 0)
+			ncall("CLOCK::SET_CLOCK_TIME", "i32,i32,i32,b->", hr, mn, sc, false)
+			if wh ~= 0 and wh ~= last_synced_weather then
+				last_synced_weather = wh
+				ncall("MISC::SET_CURR_WEATHER_STATE", "u32,u32,f32,b->", wh, wh, 0.0, false)
+			end
+		end
 	end)
 end
 
@@ -1768,7 +2488,12 @@ local function poll_kbm_typing()
 				cfg.last_invite = code
 				save_cfg()
 				save_visitor_snapshot()
-				emit("vicefix_coop:join", { invite = code, player_name = cfg.player_name, char_id = cfg.preferred_char })
+				emit("vicefix_coop:join", {
+					invite = code,
+					player_name = cfg.player_name,
+					char_id = cfg.preferred_char,
+					buckme = get_buckme(),
+				})
 				play_snd("select")
 				notice("Joining Invite Code", code)
 			else
@@ -1847,6 +2572,16 @@ vise.on_tick(function(dt: number)
 	Focus.tick(step, menu_active or spectating)
 	tick_local_character_swap(step)
 	tick_spectate_interp(step)
+	tick_peer_phone_contacts(step)
+
+	-- PH-12: Periodically auto-detect Host story stage (when offline or hosting)
+	if status.role ~= 2 then
+		story_probe_accum += step
+		if story_probe_accum >= 15.0 then
+			story_probe_accum = 0.0
+			probe_gta_story_stage()
+		end
+	end
 
 	if typing_active then
 		poll_kbm_typing()
@@ -1920,7 +2655,53 @@ vise.on_tick(function(dt: number)
 				veh_hash = vh, veh_seat = vseat,
 				cam_x = cx or px, cam_y = cy or py, cam_z = cz or pz,
 				cam_yaw = cyaw or hd,
+				buckme = get_buckme(),
 			})
+		end
+	end
+
+	-- PH-10 / PH-14: Poll local wanted-level escalation & apply shared unlocked doors in range
+	if wanted_suppress_t > 0.0 then
+		wanted_suppress_t = math.max(0.0, wanted_suppress_t - step)
+	end
+	wanted_poll_accum += step
+	if wanted_poll_accum >= 0.50 then
+		wanted_poll_accum = 0.0
+		local cur_w = tonumber(ncall("PLAYER::GET_PLAYER_WANTED_LEVEL", "h->i32", ped)) or 0
+		if wanted_suppress_t <= 0.0 then
+			if cur_w > last_local_wanted then
+				emit("vicefix_coop:game_event", {
+					kind = "wanted",
+					flags = 0,
+					iarg1 = cur_w,
+					tag = "wanted_escalate",
+				})
+			elseif status.role == 1 and cur_w == 0 and last_local_wanted > 0 then
+				emit("vicefix_coop:game_event", {
+					kind = "wanted",
+					flags = 1,
+					iarg1 = 0,
+					tag = "wanted_clear",
+				})
+			end
+		end
+		last_local_wanted = cur_w
+
+		-- Re-apply any shared crew unlocked doors when streaming into 32m range
+		if next(shared_unlocked_doors) ~= nil then
+			local px, py, pz = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, false)
+			if px and py and pz then
+				for _, drec in pairs(shared_unlocked_doors) do
+					if not drec.unlocked_local then
+						local d2 = (px - drec.x) ^ 2 + (py - drec.y) ^ 2
+						if d2 <= 32.0 * 32.0 then
+							if try_unlock_shared_door_near(drec.x, drec.y, drec.z) then
+								drec.unlocked_local = true
+							end
+						end
+					end
+				end
+			end
 		end
 	end
 
@@ -1943,6 +2724,23 @@ vise.on_tick(function(dt: number)
 				cam_x = cx or 0.0, cam_y = cy or 0.0, cam_z = cz or 10.0,
 				cam_pitch = cp or 0.0, cam_yaw = cyaw or 0.0,
 			})
+
+			-- PH-10 / PH-14: Broadcast immediate `GameEvent` on live weather changes or significant clock jumps (>= 20m)
+			local total_min = (hr :: number) * 60 + (mn :: number)
+			local min_jump = if last_host_clock_min >= 0 then math.abs(total_min - last_host_clock_min) else 0
+			if min_jump > 720 then min_jump = 1440 - min_jump end
+			if (weather_hash ~= 0 and last_host_weather ~= 0 and weather_hash ~= last_host_weather) or min_jump >= 20 then
+				emit("vicefix_coop:game_event", {
+					kind = "weather_clock",
+					flags = sc,
+					iarg1 = hr,
+					iarg2 = mn,
+					uarg1 = weather_hash,
+					tag = "world_transition",
+				})
+			end
+			if weather_hash ~= 0 then last_host_weather = weather_hash :: number end
+			last_host_clock_min = total_min
 		end
 	end
 
@@ -1961,16 +2759,17 @@ vise.on_tick(function(dt: number)
 				notice("BuckMe Transfer Timed Out", string.format("No confirmation from %s — your $%d was kept safe.", w.target_name, w.amount))
 			end
 		end
-		if active_char_id ~= "lucia" then
-			char_save_accum += step
-			if char_save_accum >= 8.0 then
-				char_save_accum = 0.0
-				emit("vicefix_coop:char_save", {
-					char_id = active_char_id,
-					buckme = get_buckme(),
-					props = collect_guest_props_csv(),
-				})
-			end
+		-- Sync guest balance & properties periodically (Host persists non-Lucia to JSON & tracks Lucia in RAM only per PH-13!)
+		char_save_accum += step
+		if char_save_accum >= 8.0 then
+			char_save_accum = 0.0
+			local cur_bal = get_buckme()
+			last_guest_synced_buckme = cur_bal
+			emit("vicefix_coop:char_save", {
+				char_id = active_char_id,
+				buckme = cur_bal,
+				props = if active_char_id ~= "lucia" then collect_guest_props_csv() else "",
+			})
 		end
 	elseif status.role == 1 then
 		-- Host-side pending BuckMe safety watchdog

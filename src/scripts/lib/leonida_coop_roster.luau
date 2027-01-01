@@ -9,7 +9,9 @@
 --     `cs_nastydimez_baelux`, `cs_nastydimez_roxyrashad`, `cs_raul`) shares the exact same full gameplay
 --     biped skeleton (`43803930f036c164` male / `b7339b00658b88c9` female) and gameplay locomotion clip set
 --     (`0xC1D51AF7`) as standard freeroam peds, plus a verified `fallback_model` if a kit fails to stream.
---   * Characters unlock organically based on host story stage (`0` = Keys/Act 1, `1` = Vice City/Act 2, `2` = Late Story).
+--   * Characters unlock organically based on host story stage:
+--     `0` = prologue (Keys / Act 1), `1` = midgame (Vice City / Act 2),
+--     `2` = endgame (Late Story / Act 3), `3` = epilogue (Post-Campaign).
 --   * Per PH-13, Lucia (`persist_ledger = false`) is excluded from separate per-host-world guest ledger storage.
 
 local Roster = {}
@@ -211,6 +213,42 @@ Roster.PHRASE_PACKS = {
 		"— check GPS!",
 	},
 }
+
+-- Canonical host story stages (`PH-12`: auto-detected from `vicefix:story_progress` & progression natives)
+Roster.STORY_STAGES = {
+	[0] = { key = "prologue", label = "Prologue (Keys / Act 1)" },
+	[1] = { key = "midgame",  label = "Midgame (Vice City / Act 2)" },
+	[2] = { key = "endgame",  label = "Endgame (Late Story / Act 3)" },
+	[3] = { key = "epilogue", label = "Epilogue (Post-Campaign)" },
+}
+
+-- Controller D-Pad free-text composer character groups (`PH-17`: every submenu strictly <= 12 rows!)
+Roster.CHAR_GROUPS = {
+	{ id = "af",  label = "Letters A – F",       chars = { "A", "B", "C", "D", "E", "F" } },
+	{ id = "gl",  label = "Letters G – L",       chars = { "G", "H", "I", "J", "K", "L" } },
+	{ id = "mr",  label = "Letters M – R",       chars = { "M", "N", "O", "P", "Q", "R" } },
+	{ id = "sz",  label = "Letters S – Z",       chars = { "S", "T", "U", "V", "W", "X", "Y", "Z" } },
+	{ id = "num", label = "Numbers 0 – 9",       chars = { "0", "1", "2", "3", "4", "5", "6", "7", "8", "9" } },
+	{ id = "sym", label = "Punctuation ! ? . :", chars = { "!", "?", ".", ",", "-", ":", "$", "/" } },
+}
+
+function Roster.stage_name(stage: number): string
+	local info = Roster.STORY_STAGES[math.clamp(math.floor(stage), 0, 3)]
+	return if info ~= nil then info.key else "midgame"
+end
+
+function Roster.stage_label(stage: number): string
+	local info = Roster.STORY_STAGES[math.clamp(math.floor(stage), 0, 3)]
+	return if info ~= nil then info.label else "Midgame (Vice City / Act 2)"
+end
+
+function Roster.stage_from_name(name: string): number?
+	local lo = string.lower(name)
+	for idx, info in pairs(Roster.STORY_STAGES) do
+		if info.key == lo then return idx end
+	end
+	return nil
+end
 
 function Roster.get(id: string): CrewChar?
 	for _, c in ipairs(Roster.CHARACTERS) do

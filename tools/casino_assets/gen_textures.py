@@ -51,53 +51,71 @@ def add_subtle_grain(img: Image.Image, amp: int = 6, seed: int = 42) -> Image.Im
     return img
 
 
-# 1. Grand Foyer Floor: Polished Obsidian & Cream Italian Marble + Gold Art Deco Sunburst
+# 1. Grand Foyer Floor: Polished Calacatta Cream & Nero Marquina Marble + Double-Beveled Brass & 32-Ray Sunburst
 def gen_marble_foyer(out_dir: str) -> str:
-    img = Image.new("RGB", (SZ, SZ), (22, 20, 26))
+    img = Image.new("RGB", (SZ, SZ), (20, 18, 24))
     dr = ImageDraw.Draw(img)
-    gold = (212, 174, 82)
-    gold_hi = (242, 212, 125)
-    cream = (224, 216, 202)
-    obsidian = (24, 22, 30)
-    slate = (38, 34, 46)
+    gold = (218, 178, 84)
+    gold_hi = (248, 220, 134)
+    gold_dk = (144, 110, 42)
+    cream = (228, 220, 206)
+    obsidian = (22, 20, 28)
+    slate = (34, 30, 42)
 
-    # Diagonal checkered luxury marble slabs (128px tiles)
+    # Diagonal checkered luxury Italian marble slabs (128px tiles) with layered branching mineral veining
     step = 128
     for gy in range(0, SZ, step):
         for gx in range(0, SZ, step):
             is_light = ((gx // step + gy // step) % 2) == 0
-            base = (196, 188, 174) if is_light else obsidian
-            dr.rectangle((gx + 3, gy + 3, gx + step - 4, gy + step - 4), fill=base, outline=gold, width=2)
-            # Subtle marble veining
-            rng = random.Random(gx * 17 + gy * 31)
-            vein_col = (165, 155, 142) if is_light else (58, 52, 66)
-            for _ in range(4):
-                x0 = gx + rng.randint(8, step - 8)
-                y0 = gy + rng.randint(8, step - 8)
+            base = (204, 196, 182) if is_light else obsidian
+            inner = (214, 206, 192) if is_light else (28, 26, 36)
+            dr.rectangle((gx + 2, gy + 2, gx + step - 3, gy + step - 3), fill=base, outline=gold, width=2)
+            dr.rectangle((gx + 7, gy + 7, gx + step - 8, gy + step - 8), fill=inner, outline=gold_dk, width=1)
+            # Layered organic primary + feathery secondary Calacatta / Marquina veining
+            rng = random.Random(gx * 17 + gy * 31 + 7)
+            vein_pri = (164, 154, 138) if is_light else (64, 58, 74)
+            vein_sec = (182, 173, 158) if is_light else (46, 42, 54)
+            vein_gld = (196, 166, 98) if is_light else (106, 84, 42)
+            for vi in range(5):
+                x0 = gx + rng.randint(10, step - 10)
+                y0 = gy + rng.randint(10, step - 10)
                 pts = [(x0, y0)]
-                for _ in range(5):
-                    x0 = max(gx + 5, min(gx + step - 5, x0 + rng.randint(-28, 28)))
-                    y0 = max(gy + 5, min(gy + step - 5, y0 + rng.randint(-28, 28)))
+                for seg in range(6):
+                    x0 = max(gx + 6, min(gx + step - 6, x0 + rng.randint(-24, 24)))
+                    y0 = max(gy + 6, min(gy + step - 6, y0 + rng.randint(-24, 24)))
                     pts.append((x0, y0))
-                dr.line(pts, fill=vein_col, width=2)
-            # Corner gold diamond inlays
-            dr.polygon([(gx, gy - 8), (gx + 8, gy), (gx, gy + 8), (gx - 8, gy)], fill=gold)
+                    # Feathery hairline offshoot vein
+                    if seg in (2, 4):
+                        bx = max(gx + 6, min(gx + step - 6, x0 + rng.randint(-18, 18)))
+                        by = max(gy + 6, min(gy + step - 6, y0 + rng.randint(-18, 18)))
+                        dr.line([(x0, y0), (bx, by)], fill=vein_sec, width=1)
+                dr.line(pts, fill=vein_pri, width=2 if vi < 2 else 1)
+                if vi == 0:
+                    dr.line([(p[0] + 1, p[1] + 1) for p in pts], fill=vein_gld, width=1)
+            # Subtle warm polish diagonal sheen band across slab
+            dr.line([(gx + 14, gy + 18), (gx + step - 18, gy + step - 14)],
+                    fill=(222, 215, 204) if is_light else (36, 33, 44), width=3)
+            # Corner brushed-brass Art Deco diamond inlays
+            dr.polygon([(gx, gy - 9), (gx + 9, gy), (gx, gy + 9), (gx - 9, gy)], fill=gold, outline=gold_dk)
+            dr.polygon([(gx, gy - 4), (gx + 4, gy), (gx, gy + 4), (gx - 4, gy)], fill=gold_hi)
 
-    # Central Art Deco Sunburst Medallion
+    # Central Art Deco 32-Ray Sunburst Compass Medallion
     cx, cy = SZ // 2, SZ // 2
-    dr.ellipse((cx - 260, cy - 260, cx + 260, cy + 260), fill=obsidian, outline=gold_hi, width=10)
-    dr.ellipse((cx - 236, cy - 236, cx + 236, cy + 236), fill=(94, 18, 30), outline=gold, width=4)
-    # 24 golden sunburst rays
-    for i in range(24):
-        a = i * math.pi / 12.0
-        a1 = a - 0.05
-        a2 = a + 0.05
-        r_out = 226 if (i % 2 == 0) else 190
+    dr.ellipse((cx - 270, cy - 270, cx + 270, cy + 270), fill=obsidian, outline=gold_dk, width=6)
+    dr.ellipse((cx - 260, cy - 260, cx + 260, cy + 260), fill=obsidian, outline=gold_hi, width=8)
+    dr.ellipse((cx - 240, cy - 240, cx + 240, cy + 240), fill=(92, 16, 28), outline=gold, width=4)
+    dr.ellipse((cx - 224, cy - 224, cx + 224, cy + 224), outline=gold_dk, width=2)
+    for i in range(32):
+        a = i * math.pi / 16.0
+        a1 = a - 0.042
+        a2 = a + 0.042
+        r_out = 228 if (i % 2 == 0) else 188
         p0 = (cx + math.cos(a) * r_out, cy + math.sin(a) * r_out)
-        p1 = (cx + math.cos(a1) * 115, cy + math.sin(a1) * 115)
-        p2 = (cx + math.cos(a2) * 115, cy + math.sin(a2) * 115)
-        dr.polygon([p0, p1, p2], fill=gold if i % 2 == 0 else (155, 118, 48))
-    dr.ellipse((cx - 122, cy - 122, cx + 122, cy + 122), fill=slate, outline=gold_hi, width=6)
+        p1 = (cx + math.cos(a1) * 116, cy + math.sin(a1) * 116)
+        p2 = (cx + math.cos(a2) * 116, cy + math.sin(a2) * 116)
+        dr.polygon([p0, p1, p2], fill=gold_hi if i % 4 == 0 else (gold if i % 2 == 0 else (152, 114, 46)))
+    dr.ellipse((cx - 126, cy - 126, cx + 126, cy + 126), fill=slate, outline=gold_hi, width=6)
+    dr.ellipse((cx - 114, cy - 114, cx + 114, cy + 114), outline=gold_dk, width=2)
     f1 = load_font(38, True)
     f2 = load_font(32, True)
     dr.text((cx, cy - 24), "VICE CITY", fill=gold_hi, font=f1, anchor="mm")
@@ -108,192 +126,264 @@ def gen_marble_foyer(out_dir: str) -> str:
     return path
 
 
-# 2. Main Gaming Hall Carpet: Royal Crimson, Burgundy & Antique Gold Art Deco Geometry
+# 2. Main Gaming Hall Carpet: Plush Royal Crimson Velvet Weave & Art Deco Gold Filigree
 def gen_carpet_main(out_dir: str) -> str:
-    img = Image.new("RGB", (SZ, SZ), (86, 14, 24))
+    img = Image.new("RGB", (SZ, SZ), (82, 12, 22))
     dr = ImageDraw.Draw(img)
-    deep = (64, 10, 18)
-    gold = (196, 154, 66)
+    deep = (58, 8, 16)
+    crimson_hi = (104, 20, 32)
+    gold = (206, 164, 72)
+    gold_hi = (238, 202, 108)
     gold_dim = (138, 96, 36)
-    plum = (52, 14, 34)
+    plum = (50, 12, 30)
 
-    # Repeating 128px Art Deco fan & diamond motif
+    # Fine diagonal velvet pile twill across entire carpet
+    for s in range(-SZ, SZ * 2, 8):
+        dr.line([(s, 0), (s + SZ, SZ)], fill=(74, 10, 19), width=1)
+        dr.line([(s + 4, 0), (s + 4 + SZ, SZ)], fill=(92, 16, 26), width=1)
+
+    # Repeating 128px Bellagio Art Deco fan & beveled diamond motif
     cell = 128
     for cy in range(0, SZ, cell):
         for cx in range(0, SZ, cell):
             mx, my = cx + cell // 2, cy + cell // 2
-            dr.rectangle((cx + 2, cy + 2, cx + cell - 2, cy + cell - 2), fill=(82, 13, 23), outline=deep, width=3)
-            # Diamond medallion
+            dr.rectangle((cx + 2, cy + 2, cx + cell - 2, cy + cell - 2), outline=deep, width=3)
+            dr.rectangle((cx + 5, cy + 5, cx + cell - 5, cy + cell - 5), outline=gold_dim, width=1)
+            # Layered velvet diamond medallion
             dr.polygon([(mx, cy + 8), (cx + cell - 8, my), (mx, cy + cell - 8), (cx + 8, my)],
                        fill=plum, outline=gold, width=3)
-            dr.polygon([(mx, cy + 24), (cx + cell - 24, my), (mx, cy + cell - 24), (cx + 24, my)],
-                       fill=(96, 18, 28), outline=gold_dim, width=2)
-            # Art Deco corner chevrons
+            dr.polygon([(mx, cy + 22), (cx + cell - 22, my), (mx, cy + cell - 22), (cx + 22, my)],
+                       fill=crimson_hi, outline=gold_dim, width=2)
+            # Internal Art Deco sun-ray cross threads
+            for k in range(8):
+                a = k * math.pi / 4.0
+                r_ray = 34 if (k % 2 == 0) else 22
+                dr.line([(mx, my), (mx + math.cos(a) * r_ray, my + math.sin(a) * r_ray)], fill=gold_dim, width=1)
+            # Stepped Art Deco corner chevrons
             for dx, dy in [(-1, -1), (1, -1), (-1, 1), (1, 1)]:
-                x0 = mx + dx * 48
-                y0 = my + dy * 48
+                x0 = mx + dx * 50
+                y0 = my + dy * 50
                 dr.line([(x0, my + dy * 28), (x0, y0), (mx + dx * 28, y0)], fill=gold, width=2)
-            # Center gold rosette
+                dr.line([(x0 - dx * 7, my + dy * 34), (x0 - dx * 7, y0 - dy * 7), (mx + dx * 34, y0 - dy * 7)],
+                        fill=gold_dim, width=1)
+            # Center gold rosette with bright brass pinpoint
             dr.ellipse((mx - 12, my - 12, mx + 12, my + 12), fill=gold, outline=deep, width=2)
+            dr.ellipse((mx - 5, my - 5, mx + 5, my + 5), fill=gold_hi)
 
     path = os.path.join(out_dir, "vf_cas_tex_carpet_main.png")
-    add_subtle_grain(img, 8, 102).save(path)
+    add_subtle_grain(img, 7, 102).save(path)
     return path
 
 
-# 3. VIP Billionaires' Salon Carpet: Sovereign Obsidian, Deep Emerald & Champagne Gold
+# 3. VIP Billionaires' Salon Carpet: Sovereign Obsidian, Deep Emerald Velvet & Champagne Gold Filigree
 def gen_carpet_vip(out_dir: str) -> str:
-    img = Image.new("RGB", (SZ, SZ), (14, 34, 28))
+    img = Image.new("RGB", (SZ, SZ), (12, 30, 24))
     dr = ImageDraw.Draw(img)
-    emerald = (18, 52, 40)
-    dark = (10, 22, 20)
-    gold = (222, 186, 92)
-    brass = (158, 124, 54)
+    emerald = (18, 54, 42)
+    emerald_hi = (26, 72, 56)
+    dark = (9, 20, 18)
+    gold = (228, 192, 98)
+    gold_hi = (250, 224, 142)
+    brass = (156, 122, 52)
+
+    # Woven velvet diagonal pile grain
+    for s in range(-SZ, SZ * 2, 8):
+        dr.line([(s, 0), (s + SZ, SZ)], fill=(10, 24, 20), width=1)
+        dr.line([(s + 4, 0), (s + 4 + SZ, SZ)], fill=(16, 38, 30), width=1)
 
     cell = 128
     for cy in range(0, SZ, cell):
         for cx in range(0, SZ, cell):
             mx, my = cx + cell // 2, cy + cell // 2
-            dr.rectangle((cx, cy, cx + cell, cy + cell), fill=dark, outline=brass, width=2)
-            # Interlocking octagons + gold filigree
+            dr.rectangle((cx, cy, cx + cell, cy + cell), outline=brass, width=2)
+            dr.rectangle((cx + 5, cy + 5, cx + cell - 5, cy + cell - 5), outline=(42, 34, 20), width=1)
+            # Interlocking double-beveled octagons + champagne gold filigree
             r = 54
             oct_pts = [(mx + r * math.cos(i * math.pi / 4 + math.pi / 8),
                         my + r * math.sin(i * math.pi / 4 + math.pi / 8)) for i in range(8)]
             dr.polygon(oct_pts, fill=emerald, outline=gold, width=3)
-            r2 = 30
+            r_mid = 43
+            oct_m = [(mx + r_mid * math.cos(i * math.pi / 4 + math.pi / 8),
+                      my + r_mid * math.sin(i * math.pi / 4 + math.pi / 8)) for i in range(8)]
+            dr.polygon(oct_m, fill=emerald_hi, outline=brass, width=1)
+            r2 = 28
             oct2 = [(mx + r2 * math.cos(i * math.pi / 4),
                      my + r2 * math.sin(i * math.pi / 4)) for i in range(8)]
-            dr.polygon(oct2, fill=dark, outline=brass, width=2)
-            dr.ellipse((mx - 10, my - 10, mx + 10, my + 10), fill=gold)
+            dr.polygon(oct2, fill=dark, outline=gold, width=2)
+            # Corner champagne-gold Art Deco stars
+            for dx, dy in [(-1, -1), (1, -1), (-1, 1), (1, 1)]:
+                sx, sy = mx + dx * 52, my + dy * 52
+                dr.polygon([(sx, sy - 6), (sx + 6, sy), (sx, sy + 6), (sx - 6, sy)], fill=brass)
+            dr.ellipse((mx - 10, my - 10, mx + 10, my + 10), fill=gold, outline=dark, width=2)
+            dr.ellipse((mx - 4, my - 4, mx + 4, my + 4), fill=gold_hi)
 
     path = os.path.join(out_dir, "vf_cas_tex_carpet_vip.png")
-    add_subtle_grain(img, 7, 103).save(path)
+    add_subtle_grain(img, 6, 103).save(path)
     return path
 
 
-# 4. Main Luxury Wall: Fluted Walnut Wainscoting + Warm Cream/Taupe Art Deco Panels + Brass Trim
+# 4. Main Luxury Wall: Hand-Rubbed Fluted Walnut Wainscoting + Silk Damask Panels + Brushed Brass Trim
 def gen_wall_luxury(out_dir: str) -> str:
     img = Image.new("RGB", (SZ, SZ), (54, 34, 24))
     dr = ImageDraw.Draw(img)
-    gold = (214, 174, 78)
-    gold_dk = (140, 106, 40)
-    walnut_a = (62, 36, 22)
-    walnut_b = (44, 24, 14)
-    plaster = (186, 170, 148)
-    plaster_sh = (158, 142, 120)
+    gold = (220, 180, 82)
+    gold_hi = (248, 220, 132)
+    gold_dk = (138, 104, 38)
+    walnut_a = (66, 38, 22)
+    walnut_b = (42, 22, 13)
+    walnut_hi = (88, 54, 34)
+    plaster = (190, 174, 152)
 
-    # Bottom 35% (y=660..1024): Dark fluted walnut wainscoting + marble baseboard
+    # Bottom 35% (y=660..1024): Rich hand-rubbed fluted walnut wainscoting with wood grain streaks
     dr.rectangle((0, 660, SZ, SZ), fill=walnut_a)
+    rng_w = random.Random(404)
     for x in range(0, SZ, 16):
-        dr.rectangle((x, 680, x + 7, 960), fill=walnut_b)
-        dr.line([(x + 8, 680), (x + 8, 960)], fill=(78, 48, 30), width=1)
-    # Dark obsidian baseboard (y=960..1024)
-    dr.rectangle((0, 960, SZ, SZ), fill=(26, 22, 28))
-    dr.rectangle((0, 956, SZ, 966), fill=gold)
-    # Chair rail brass band (y=648..676)
-    dr.rectangle((0, 648, SZ, 676), fill=walnut_b)
-    dr.rectangle((0, 650, SZ, 658), fill=gold)
-    dr.rectangle((0, 670, SZ, 676), fill=gold_dk)
+        dr.rectangle((x, 680, x + 7, 956), fill=walnut_b)
+        dr.line([(x + 8, 680), (x + 8, 956)], fill=walnut_hi, width=1)
+        dr.line([(x + 12, 680), (x + 12, 956)], fill=(54, 30, 18), width=1)
+        # Subtle vertical organic walnut grain streaks inside each flute
+        for _ in range(2):
+            gx = x + rng_w.randint(1, 14)
+            gy0 = rng_w.randint(686, 860)
+            dr.line([(gx, gy0), (gx, min(952, gy0 + rng_w.randint(40, 110)))],
+                    fill=(76, 46, 28) if gx % 2 == 0 else (34, 18, 10), width=1)
+    # Recessed wainscot frame bands + dark obsidian marble baseboard (y=956..1024)
+    dr.rectangle((0, 682, SZ, 690), fill=(32, 16, 10))
+    dr.rectangle((0, 956, SZ, SZ), fill=(24, 20, 28))
+    dr.rectangle((0, 952, SZ, 962), fill=gold)
+    dr.line([(0, 954), (SZ, 954)], fill=gold_hi, width=2)
+    # Beveled brass & walnut chair rail (y=646..678)
+    dr.rectangle((0, 646, SZ, 678), fill=walnut_b)
+    dr.rectangle((0, 648, SZ, 658), fill=gold)
+    dr.line([(0, 650), (SZ, 650)], fill=gold_hi, width=2)
+    dr.rectangle((0, 670, SZ, 677), fill=gold_dk)
 
-    # Upper 60% (y=80..648): Warm Art Deco plaster wall with framed velvet/gold recessed bays
-    dr.rectangle((0, 80, SZ, 648), fill=plaster)
+    # Upper 60% (y=80..646): Warm Art Deco plaster wall with framed crimson silk damask recessed bays
+    dr.rectangle((0, 80, SZ, 646), fill=plaster)
     for bx in range(0, SZ, 256):
-        # Vertical brass fluted pilaster every 256px
-        dr.rectangle((bx, 80, bx + 28, 648), fill=walnut_b, outline=gold, width=2)
-        dr.line([(bx + 14, 80), (bx + 14, 648)], fill=gold, width=3)
-        # Framed decorative panel
-        dr.rectangle((bx + 46, 128, bx + 238, 608), fill=(110, 26, 36), outline=gold, width=4)
-        dr.rectangle((bx + 58, 140, bx + 226, 596), fill=(92, 20, 30), outline=gold_dk, width=2)
-        # Art Deco gold fan at top of each panel
+        # Fluted walnut & brushed brass pilaster every 256px
+        dr.rectangle((bx, 80, bx + 30, 646), fill=walnut_b, outline=gold, width=2)
+        dr.line([(bx + 9, 80), (bx + 9, 646)], fill=gold_dk, width=2)
+        dr.line([(bx + 15, 80), (bx + 15, 646)], fill=gold_hi, width=2)
+        dr.line([(bx + 21, 80), (bx + 21, 646)], fill=gold_dk, width=2)
+        # Double-beveled framed crimson velvet bay
+        dr.rectangle((bx + 44, 124, bx + 240, 610), fill=(116, 26, 36), outline=gold, width=4)
+        dr.rectangle((bx + 56, 136, bx + 228, 598), fill=(90, 18, 28), outline=gold_dk, width=2)
+        # Subtle woven silk damask diamond lattice inside panel
+        for dy in range(152, 588, 24):
+            for dx in range(bx + 68, bx + 222, 24):
+                dr.polygon([(dx, dy - 6), (dx + 6, dy), (dx, dy + 6), (dx - 6, dy)], outline=(108, 28, 38))
+        # Art Deco layered gold sunburst fan at top of each bay
         cx = bx + 142
-        for k in range(-3, 4):
-            ang = -math.pi / 2 + k * 0.24
-            dr.line([(cx, 240), (cx + math.cos(ang) * 72, 240 + math.sin(ang) * 72)], fill=gold, width=3)
-        dr.arc((cx - 72, 168, cx + 72, 312), 195, 345, fill=gold, width=3)
-        # Warm brass sconce glow in center
-        dr.ellipse((cx - 18, 340, cx + 18, 396), fill=(248, 226, 152), outline=gold, width=3)
-        dr.rectangle((cx - 8, 396, cx + 8, 430), fill=gold)
+        for k in range(-4, 5):
+            ang = -math.pi / 2 + k * 0.21
+            dr.line([(cx, 242), (cx + math.cos(ang) * 74, 242 + math.sin(ang) * 74)],
+                    fill=gold_hi if k % 2 == 0 else gold, width=3)
+        dr.arc((cx - 74, 168, cx + 74, 316), 192, 348, fill=gold_hi, width=3)
+        dr.arc((cx - 52, 190, cx + 52, 294), 195, 345, fill=gold_dk, width=2)
+        # Warm graduated frosted-alabaster brass sconce glow
+        dr.ellipse((cx - 34, 326, cx + 34, 412), fill=(118, 44, 42))
+        dr.ellipse((cx - 24, 334, cx + 24, 404), fill=(176, 114, 72))
+        dr.ellipse((cx - 17, 342, cx + 17, 396), fill=(252, 232, 162), outline=gold_hi, width=3)
+        dr.rectangle((cx - 8, 396, cx + 8, 434), fill=gold, outline=gold_dk, width=1)
+        dr.polygon([(cx - 14, 434), (cx + 14, 434), (cx, 450)], fill=gold_dk)
 
-    # Top crown molding (y=0..80)
+    # Top crown molding (y=0..80) with shadowed dentils
     dr.rectangle((0, 0, SZ, 80), fill=walnut_b)
     dr.rectangle((0, 68, SZ, 82), fill=gold)
-    dr.rectangle((0, 18, SZ, 28), fill=gold_dk)
-    # Repeating gold dentils along crown
+    dr.line([(0, 70), (SZ, 70)], fill=gold_hi, width=2)
+    dr.rectangle((0, 16, SZ, 26), fill=gold_dk)
     for x in range(8, SZ, 32):
-        dr.rectangle((x, 36, x + 16, 60), fill=gold)
+        dr.rectangle((x + 2, 38, x + 18, 62), fill=(26, 12, 8))
+        dr.rectangle((x, 36, x + 16, 60), fill=gold, outline=gold_hi, width=1)
 
     path = os.path.join(out_dir, "vf_cas_tex_wall_luxury.png")
     add_subtle_grain(img, 5, 104).save(path)
     return path
 
 
-# 5. VIP Salon Wall: Nero Marquina Black Marble + Gilded Art Deco Columns & Sovereign Crest
+# 5. VIP Salon Wall: Polished Nero Marquina Black Marble + Fluted Gilded Columns & Sovereign Emerald Niches
 def gen_wall_vip(out_dir: str) -> str:
-    img = Image.new("RGB", (SZ, SZ), (18, 18, 24))
+    img = Image.new("RGB", (SZ, SZ), (16, 16, 22))
     dr = ImageDraw.Draw(img)
-    gold = (232, 194, 94)
-    gold_dk = (148, 114, 44)
+    gold = (234, 196, 96)
+    gold_hi = (252, 228, 146)
+    gold_dk = (146, 112, 42)
     rng = random.Random(505)
 
-    # White/gold diagonal marble veins on obsidian stone
-    for _ in range(38):
+    # Multi-branch white & champagne-gold diagonal mineral veins on obsidian stone
+    for _ in range(44):
         x0 = rng.randint(0, SZ)
-        y0 = rng.randint(80, 960)
+        y0 = rng.randint(80, 956)
         pts = [(x0, y0)]
         for _ in range(8):
-            x0 += rng.randint(-45, 55)
-            y0 += rng.randint(-30, 50)
+            x0 += rng.randint(-42, 54)
+            y0 += rng.randint(-28, 48)
             pts.append((x0, y0))
-        dr.line(pts, fill=(46, 42, 52), width=2)
-        if rng.random() < 0.35:
-            dr.line(pts, fill=(108, 86, 42), width=1)
+        dr.line(pts, fill=(48, 44, 56), width=2)
+        if rng.random() < 0.42:
+            dr.line([(p[0] + 1, p[1]) for p in pts], fill=(122, 96, 46), width=1)
 
-    # Fluted gold pilasters + emerald silk inset arches
+    # Fluted gilded pilasters + emerald silk inset arches with brass filigree
     for bx in range(0, SZ, 256):
-        dr.rectangle((bx, 70, bx + 32, 960), fill=(28, 24, 30), outline=gold, width=3)
-        for fx in range(bx + 8, bx + 28, 8):
-            dr.line([(fx, 70), (fx, 960)], fill=gold_dk, width=2)
-        # Emerald silk inset bay
-        dr.rectangle((bx + 54, 140, bx + 234, 880), fill=(14, 42, 34), outline=gold, width=4)
-        # Sunray gold lines inside bay
+        dr.rectangle((bx, 70, bx + 34, 956), fill=(26, 22, 28), outline=gold, width=3)
+        for fx in range(bx + 7, bx + 30, 7):
+            dr.line([(fx, 70), (fx, 956)], fill=gold_dk, width=2)
+            dr.line([(fx + 2, 70), (fx + 2, 956)], fill=gold_hi, width=1)
+        # Double-framed emerald velvet inset bay
+        dr.rectangle((bx + 52, 136, bx + 236, 886), fill=(12, 42, 34), outline=gold, width=4)
+        dr.rectangle((bx + 62, 146, bx + 226, 876), fill=(16, 52, 42), outline=gold_dk, width=2)
+        # Sunray gold filigree inside bay
         cx, cy = bx + 144, 510
-        for i in range(16):
-            a = i * math.pi / 8.0
-            dr.line([(cx, cy), (cx + math.cos(a) * 80, cy + math.sin(a) * 180)], fill=gold_dk, width=2)
-        dr.ellipse((cx - 34, cy - 34, cx + 34, cy + 34), fill=(22, 20, 26), outline=gold, width=4)
+        for i in range(20):
+            a = i * math.pi / 10.0
+            dr.line([(cx, cy), (cx + math.cos(a) * 80, cy + math.sin(a) * 185)],
+                    fill=gold if i % 2 == 0 else gold_dk, width=2 if i % 2 == 0 else 1)
+        dr.ellipse((cx - 38, cy - 38, cx + 38, cy + 38), fill=(20, 18, 24), outline=gold_hi, width=4)
+        dr.ellipse((cx - 24, cy - 24, cx + 24, cy + 24), fill=(14, 44, 36), outline=gold, width=2)
 
-    # Crown & baseboard
-    dr.rectangle((0, 0, SZ, 76), fill=(24, 20, 26))
-    dr.rectangle((0, 64, SZ, 78), fill=gold)
-    dr.rectangle((0, 956, SZ, SZ), fill=(16, 14, 20))
-    dr.rectangle((0, 952, SZ, 962), fill=gold)
+    # Crown & marble baseboard
+    dr.rectangle((0, 0, SZ, 76), fill=(22, 18, 24))
+    dr.rectangle((0, 62, SZ, 78), fill=gold)
+    dr.line([(0, 65), (SZ, 65)], fill=gold_hi, width=2)
+    dr.rectangle((0, 954, SZ, SZ), fill=(14, 12, 18))
+    dr.rectangle((0, 950, SZ, 960), fill=gold)
+    dr.line([(0, 952), (SZ, 952)], fill=gold_hi, width=2)
 
     path = os.path.join(out_dir, "vf_cas_tex_wall_vip.png")
     add_subtle_grain(img, 4, 105).save(path)
     return path
 
 
-# 6. Gilded Coffered Casino Ceiling with Warm Champagne Cove Glow
+# 6. Gilded Coffered Casino Ceiling with Multi-Step Warm Champagne Cove Glow
 def gen_ceiling_gold(out_dir: str) -> str:
     img = Image.new("RGB", (SZ, SZ), (44, 34, 30))
     dr = ImageDraw.Draw(img)
-    gold = (218, 178, 84)
-    cove = (248, 224, 158)
+    gold = (222, 182, 86)
+    gold_hi = (248, 222, 138)
+    gold_dk = (142, 108, 42)
+    cove = (250, 228, 166)
+    cove_mid = (226, 206, 166)
     plaster = (196, 182, 158)
-    beam = (54, 34, 24)
+    beam = (50, 30, 20)
 
-    # 4x4 coffered ceiling bays
+    # 4x4 deeply coffered ceiling bays with recessed shadow cornice + warm cove glow gradient
     cell = 256
     for cy in range(0, SZ, cell):
         for cx in range(0, SZ, cell):
             dr.rectangle((cx, cy, cx + cell, cy + cell), fill=beam, outline=gold, width=4)
-            # Warm recessed cove glow frame
-            dr.rectangle((cx + 22, cy + 22, cx + cell - 22, cy + cell - 22), fill=cove, outline=gold, width=3)
-            dr.rectangle((cx + 36, cy + 36, cx + cell - 36, cy + cell - 36), fill=plaster, outline=gold, width=3)
-            # Center gold medallion rosette (chandelier mount!)
+            dr.rectangle((cx + 12, cy + 12, cx + cell - 12, cy + cell - 12), outline=gold_dk, width=2)
+            # Multi-step warm cove light frame
+            dr.rectangle((cx + 22, cy + 22, cx + cell - 22, cy + cell - 22), fill=cove, outline=gold_hi, width=3)
+            dr.rectangle((cx + 34, cy + 34, cx + cell - 34, cy + cell - 34), fill=cove_mid, outline=gold, width=2)
+            dr.rectangle((cx + 46, cy + 46, cx + cell - 46, cy + cell - 46), fill=plaster, outline=gold_dk, width=2)
+            # Center gold chandelier rosette with Art Deco petals
             mx, my = cx + cell // 2, cy + cell // 2
-            dr.ellipse((mx - 42, my - 42, mx + 42, my + 42), fill=(110, 24, 34), outline=gold, width=4)
-            dr.ellipse((mx - 18, my - 18, mx + 18, my + 18), fill=cove, outline=gold, width=2)
+            for i in range(12):
+                a = i * math.pi / 6.0
+                dr.line([(mx, my), (mx + math.cos(a) * 52, my + math.sin(a) * 52)], fill=gold, width=2)
+            dr.ellipse((mx - 42, my - 42, mx + 42, my + 42), fill=(108, 22, 32), outline=gold_hi, width=4)
+            dr.ellipse((mx - 20, my - 20, mx + 20, my + 20), fill=cove, outline=gold, width=2)
 
     path = os.path.join(out_dir, "vf_cas_tex_ceiling_gold.png")
     add_subtle_grain(img, 4, 106).save(path)
@@ -302,19 +392,24 @@ def gen_ceiling_gold(out_dir: str) -> str:
 
 # 7. Back-of-House Architectural Slate & Brushed Antique-Brass Paneling (Luxury, ZERO Hazard Stripes!)
 def gen_vault_steel(out_dir: str) -> str:
-    img = Image.new("RGB", (SZ, SZ), (44, 48, 56))
+    img = Image.new("RGB", (SZ, SZ), (40, 44, 52))
     dr = ImageDraw.Draw(img)
-    brass = (182, 148, 76)
-    brass_dk = (118, 94, 46)
-    # Sleek charcoal architectural slate & satin bronze-framed panels
+    brass = (188, 154, 80)
+    brass_hi = (224, 192, 114)
+    brass_dk = (116, 92, 44)
+    # Brushed executive charcoal architectural slate panels with bevel shadows & warm satin-bronze trim
     for y in range(0, SZ, 256):
         for x in range(0, SZ, 256):
-            dr.rectangle((x + 3, y + 3, x + 253, y + 253), fill=(52, 56, 66), outline=(30, 34, 42), width=4)
-            dr.rectangle((x + 12, y + 12, x + 244, y + 244), outline=(70, 76, 88), width=2)
+            dr.rectangle((x + 3, y + 3, x + 253, y + 253), fill=(50, 54, 64), outline=(26, 30, 38), width=4)
+            dr.rectangle((x + 12, y + 12, x + 244, y + 244), outline=(68, 74, 86), width=2)
             dr.rectangle((x + 18, y + 18, x + 238, y + 238), outline=brass_dk, width=1)
-    # Subtle brushed antique-brass plinth trim along bottom 28px (no yellow/black caution stripes!)
-    dr.rectangle((0, SZ - 28, SZ, SZ), fill=(34, 36, 44))
-    dr.rectangle((0, SZ - 32, SZ, SZ - 26), fill=brass)
+            # Subtle brushed metallic horizontal micro-sheen
+            for sy in range(y + 26, y + 232, 12):
+                dr.line([(x + 24, sy), (x + 232, sy)], fill=(54, 59, 70), width=1)
+    # Refined brushed antique-brass plinth trim along bottom 28px (ZERO yellow/black hazard stripes!)
+    dr.rectangle((0, SZ - 28, SZ, SZ), fill=(30, 32, 40))
+    dr.rectangle((0, SZ - 32, SZ, SZ - 25), fill=brass)
+    dr.line([(0, SZ - 31), (SZ, SZ - 31)], fill=brass_hi, width=1)
     dr.rectangle((0, SZ - 6, SZ, SZ), fill=brass_dk)
     path = os.path.join(out_dir, "vf_cas_tex_vault_steel.png")
     add_subtle_grain(img, 5, 107).save(path)
@@ -633,8 +728,12 @@ def gen_wheel_slot_chips_atlas(out_dir: str) -> str:
     dr.rectangle((680, 860, 848, 1024), fill=(22, 22, 28))
     dr.ellipse((690, 868, 838, 1016), fill=(24, 24, 30), outline=(238, 234, 224), width=6)
     dr.text((764, 942), "OFF", fill=(248, 246, 238), font=load_font(42, True), anchor="mm")
-    # Right (848..1024): Pure pearl ivory swatch for Roulette Ball
-    dr.rectangle((848, 860, 1024, 1024), fill=(248, 244, 232))
+    # Right (848..1024): Pearl ivory swatch (848..932) + 4 crisp diegetic 3D marker/lever swatches (934..1024)!
+    dr.rectangle((848, 860, 932, 1024), fill=(248, 244, 232))  # Pearl Ivory (Roulette Ball)
+    dr.rectangle((934, 860, 978, 940), fill=(255, 212, 68), outline=(255, 244, 178), width=4)  # Glowing Gold (Hover Ring / Aim Line)
+    dr.rectangle((980, 860, 1024, 940), fill=(224, 28, 44), outline=(255, 140, 118), width=4)  # Glossy Ruby Crimson (Slot Knob / High Power)
+    dr.rectangle((934, 942, 978, 1024), fill=(214, 220, 228), outline=(245, 248, 252), width=3) # Polished Chrome (Slot Lever Arm)
+    dr.rectangle((980, 942, 1024, 1024), fill=(52, 232, 142), outline=(186, 255, 216), width=4) # Glowing Emerald (Pool Target Path / Soft Power)
 
     path = os.path.join(out_dir, "vf_cas_tex_wheel_slot_chips.png")
     add_subtle_grain(img, 3, 111).save(path)

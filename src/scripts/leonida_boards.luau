@@ -40,16 +40,25 @@ local TWO_PI = math.pi * 2.0
 local DEG2RAD = math.pi / 180.0
 local BONE_R_HAND = 57005
 
--- Verified GTA VI 1.0.2.1 gender-matched animations for surfing & skateboarding phases
+-- Verified GTA VI 1.0.2.1 gender-matched animations for carry, surfing & skateboarding phases
 local DICT_SURF_PADDLE   = vise.joaat("gameplay@locomotion@swim@surface@1arm_sidestroke@normal@unarmed@rh@walk")
+local DICT_SURF_POPUP    = vise.joaat("gameplay@locomotion@male_generic@combat@prone_front@getup@to_idle")
 local DICT_SURF_CROUCH_F = vise.joaat("gameplay@locomotion@female_generic@cover@crouching@idle@stance_left_wide")
 local DICT_SURF_CROUCH_M = vise.joaat("gameplay@locomotion@male_generic@cover@crouching@idle@stance_left_wide")
 local DICT_SKATE_STANCE_F = vise.joaat("gameplay@locomotion@female_generic@cover@crouching@idle@stance_right_wide")
 local DICT_SKATE_STANCE_M = vise.joaat("gameplay@locomotion@male_generic@cover@crouching@idle@stance_right_wide")
 local DICT_AIR_JUMP      = vise.joaat("gameplay@locomotion@airborne@jump@freefall@normal@unarmed@idle")
+local DICT_CARRY_UNDERARM = vise.joaat("gameplay@interaction_prop@carry@special_loco@clutch_bag@rh@walk")
+local DICT_CARRY_1H_M    = vise.joaat("gameplay@locomotion@male_generic@carry@heavy@standing@one_hand@rh@walk")
+local DICT_CARRY_1H_F    = vise.joaat("gameplay@locomotion@female_generic@carry@heavy@standing@one_hand@rh@walk")
 local CLIP_BASE = vise.joaat("base")
 local CLIP_IDLE = vise.joaat("idle")
 local CLIP_WALK = vise.joaat("walk")
+local AF_UPPER_LOOP = 49 -- AF_LOOPING (1) | AF_UPPERBODY (16) | AF_SECONDARY (32) -> arms carry, legs walk freely!
+
+-- Binary-verified GTA VI 1.0.2.1 SHAPETEST raycast flags (World Map 1 | Props/Objects 16 = 17)
+-- NOTE: Uses GET_SHAPE_TEST_RESULT (never GET_SHAPE_TEST_RESULT_INCLUDING_MATERIAL!)
+local SHAPETEST_WORLD_OBJ = 17
 
 -- Native Controls (KBM + Xbox + DualSense)
 local INP_SPRINT   = vise.joaat("INPUT_SPRINT")
@@ -97,6 +106,37 @@ local function local_ground_z(x: number, y: number, ref_z: number): number?
 		end
 	end
 	return nil
+end
+
+-- Binary-verified GTA VI 1.0.2.1 synchronous 3D raycast (`START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE`
+-- at RVA 0x04462E00 + 6-arg `GET_SHAPE_TEST_RESULT` at RVA 0x0445F390) for real rail/ledge/ramp collision!
+local function probe_los_ray(
+	x1: number, y1: number, z1: number,
+	x2: number, y2: number, z2: number,
+	ignore_ent: string?,
+	flags: number?
+): (boolean, number, number, number, number, number, number, string?)
+	local ign = if ignore_ent ~= nil and #ignore_ent == 16 then ignore_ent else NO_ENTITY
+	local h = ncall("SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE", "v3,v3,i32,h,i32->i32",
+		x1, y1, z1, x2, y2, z2, flags or SHAPETEST_WORLD_OBJ, ign, 7)
+	if type(h) ~= "number" or h == 0 then
+		return false, 0, 0, 0, 0, 0, 1, nil
+	end
+	local b_hit  = buffer.create(8)
+	local b_end  = buffer.create(16)
+	local b_norm = buffer.create(16)
+	local b_ent  = buffer.create(16)
+	local status = ncall("SHAPETEST::GET_SHAPE_TEST_RESULT", "i32,buf,buf,buf,buf,b->i32",
+		h, b_hit, b_end, b_norm, b_ent, false)
+	if status == 2 and buffer.readi32(b_hit, 0) ~= 0 then
+		local hx, hy, hz = buffer.readf32(b_end, 0), buffer.readf32(b_end, 4), buffer.readf32(b_end, 8)
+		local nx, ny, nz = buffer.readf32(b_norm, 0), buffer.readf32(b_norm, 4), buffer.readf32(b_norm, 8)
+		local hit_ent = buffer.readstring(b_ent, 0, 16)
+		if hx == hx and hy == hy and hz == hz then
+			return true, hx, hy, hz, nx, ny, nz, (if hit_ent ~= NO_ENTITY then hit_ent else nil)
+		end
+	end
+	return false, 0, 0, 0, 0, 0, 1, nil
 end
 
 local function get_water_h(x: number, y: number, z: number): (boolean, number, number)
@@ -154,7 +194,7 @@ local function delete_ent_safe(h: string?)
 	ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", h)
 end
 
-local function play_scripted_anim(ent: string, dict_hash: number, clip_hash: number, dur_ms: number, loop_flag: boolean?)
+local function play_scripted_anim(ent: string, dict_hash: number, clip_hash: number, dur_ms: number, loop_flag: boolean?, anim_flags: number?)
 	if not exists(ent) then return end
 	if ncall("STREAMING::HAS_ANIM_DICT_LOADED", "u32->b", dict_hash) ~= true then
 		ncall("STREAMING::REQUEST_ANIM_DICT", "u32->", dict_hash)
@@ -169,6 +209,9 @@ local function play_scripted_anim(ent: string, dict_hash: number, clip_hash: num
 	buffer.writef32(params, 0x20, 0.22)
 	buffer.writef32(params, 0x24, 0.25)
 	buffer.writei32(params, 0x28, dur_ms)
+	if type(anim_flags) == "number" and anim_flags ~= 0 then
+		buffer.writeu32(params, 0x2C, anim_flags)
+	end
 	buffer.writef32(params, 0x50, -1.0)
 	buffer.writeu8(params, 0x88, if loop_flag then 1 else 0)
 	ncall("TASK::PLAY_ENTITY_SCRIPTED_ANIM", "h,sbuf->", ent, params)
@@ -219,6 +262,8 @@ end
 -- ============================================================================
 type ObjSpawnJob = {
 	model: string,
+	fallback_model: string?,
+	switched_fallback: boolean?,
 	tint: number,
 	x: number, y: number, z: number,
 	t: number,
@@ -232,7 +277,8 @@ local function spawn_board_prop_async(board_id: string, x: number, y: number, z:
 	if bd == nil then return end
 	ncall("STREAMING::REQUEST_MODEL", "u64,b->", bd.model, false)
 	table.insert(obj_queue, {
-		model = bd.model, tint = bd.tint_index, x = x, y = y, z = z, t = 0.0, req = nil, on_ready = on_ready,
+		model = bd.model, fallback_model = bd.fallback_model, switched_fallback = false,
+		tint = bd.tint_index, x = x, y = y, z = z, t = 0.0, req = nil, on_ready = on_ready,
 	})
 end
 
@@ -251,6 +297,13 @@ local function tick_obj_queue(dt: number)
 				else
 					done = true
 				end
+			elseif j.fallback_model ~= nil and not j.switched_fallback and j.t >= 1.6 then
+				-- Graceful fallback if custom `board_stream` addon hasn't been staged yet
+				ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", j.model)
+				j.model = j.fallback_model
+				j.switched_fallback = true
+				j.t = 0.0
+				ncall("STREAMING::REQUEST_MODEL", "u64,b->", j.model, false)
 			elseif j.t >= 5.0 then
 				ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", j.model)
 				done = true
@@ -261,7 +314,9 @@ local function tick_obj_queue(dt: number)
 				ncall("VISE::_CREATE_RELEASE", "u32->b", j.req)
 				ncall("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", ent, true, true)
 				ncall("ENTITY::SET_ENTITY_COLLISION", "h,b,b,b->", ent, false, false, false)
-				ncall("OBJECT::SET_OBJECT_TINT_INDEX", "h,i32->", ent, j.tint)
+				if j.tint ~= nil and j.tint > 0 then
+					ncall("OBJECT::SET_OBJECT_TINT_INDEX", "h,i32->", ent, j.tint)
+				end
 				pcall(j.on_ready, ent :: string)
 				done = true
 			elseif (ok_r and (res_code == 0 or res_code == 3)) or j.t >= 6.0 then
@@ -442,6 +497,7 @@ end)
 local carried_board_id: string? = nil
 local carried_ent: string? = nil
 local carry_gen = 0
+local carry_anim_t = 0.0
 local roof_veh: string? = nil
 local roof_board_id: string? = nil
 local roof_ent: string? = nil
@@ -457,7 +513,9 @@ local surf = {
 	board_id = nil :: string?,
 	ent = nil :: string?,
 	gen = 0,
-	phase = "paddle", -- "paddle" | "riding"
+	phase = "paddle", -- "paddle" | "popup" | "riding"
+	popup_t = 0.0,
+	carve_surge = 0.0,
 	speed = 0.0,
 	heading = 0.0,    -- RADIANS!
 	balance = 0.0,    -- -1.0 .. +1.0
@@ -482,6 +540,9 @@ local skate = {
 	airborne = false,
 	grinding = false,
 	grind_t = 0.0,
+	grind_z = 0.0,
+	grind_yaw = 0.0,  -- RADIANS! (0 = 50-50 inline lock, +/-1.28 rad = Boardslide!)
+	slope_pitch = 0.0, -- RADIANS! (smoothed 3D surface pitch from SHAPETEST normal)
 	ollie_charge = 0.0,
 	flip_pitch = 0.0, -- RADIANS!
 	flip_roll = 0.0,  -- RADIANS!
@@ -503,9 +564,30 @@ end
 
 local function drop_carried_board()
 	carry_gen += 1
+	carry_anim_t = 0.0
 	delete_ent_safe(carried_ent)
 	carried_ent = nil
 	carried_board_id = nil
+	local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
+	if exists(ped) then
+		ncall("TASK::STOP_ANIM_PLAYBACK", "h,i32,b->", ped, 0, true)
+	end
+end
+
+local function maintain_carry_arm_pose(ped: string, dt: number)
+	if carried_board_id == nil or carried_ent == nil or not exists(carried_ent) then return end
+	local bd = Cat.BY_ID[carried_board_id]
+	if bd == nil then return end
+	carry_anim_t -= dt
+	if carry_anim_t > 0.0 then return end
+	carry_anim_t = 1.65
+	local who = current_protagonist()
+	-- Under-arm right-hand tuck for surfboards & skateboards; upper-body secondary flag (49) keeps legs 100% free!
+	local dict = if bd.kind == "surf"
+		then DICT_CARRY_UNDERARM
+		else (if who == "lucia" then DICT_CARRY_1H_F else DICT_CARRY_1H_M)
+	ncall("STREAMING::REQUEST_ANIM_DICT", "u32->", dict)
+	play_scripted_anim(ped, dict, CLIP_WALK, 2200, true, AF_UPPER_LOOP)
 end
 
 local function carry_board(board_id: string)
@@ -519,17 +601,25 @@ local function carry_board(board_id: string)
 	if not (px and py and pz) then return end
 
 	carried_board_id = board_id
+	carry_anim_t = 0.0
 	local my_gen = carry_gen
+	local who = current_protagonist()
+	local carry_dict = if bd.kind == "surf"
+		then DICT_CARRY_UNDERARM
+		else (if who == "lucia" then DICT_CARRY_1H_F else DICT_CARRY_1H_M)
+	ncall("STREAMING::REQUEST_ANIM_DICT", "u32->", carry_dict)
+
 	spawn_board_prop_async(board_id, px, py, pz + 0.8, function(o: string)
 		if my_gen ~= carry_gen or not exists(ped) then delete_ent_safe(o); return end
 		carried_ent = o
 		-- Attach directly to character's real right-hand bone (`SKEL_R_Hand = 57005`); binary-verified radians!
 		local bone = ncall("PED::GET_PED_BONE_INDEX", "h,i32->i32", ped, BONE_R_HAND)
 		if type(bone) ~= "number" or bone < 0 then bone = 0 end
-		local ox, oy, oz = if bd.kind == "surf" then 0.14 else 0.12, 0.04, -0.02
-		local rx, ry, rz = if bd.kind == "surf" then 1.32 else 1.44, 0.18, 0.0
+		local ox, oy, oz = if bd.kind == "surf" then 0.14 else 0.10, 0.04, if bd.kind == "surf" then -0.02 else -0.04
+		local rx, ry, rz = if bd.kind == "surf" then 1.32 else 1.52, 0.18, 0.0
 		ncall("ENTITY::ATTACH_ENTITY_TO_ENTITY", "h,h,i32,v3,v3,b,b,b,b,i32->",
 			o, ped, bone, ox, oy, oz, rx, ry, rz, false, false, false, false, 2)
+		play_scripted_anim(ped :: string, carry_dict, CLIP_WALK, 2200, true, AF_UPPER_LOOP)
 	end)
 	play_snd("select")
 	notice("Carrying " .. bd.name,
@@ -708,6 +798,7 @@ start_surfing = function(board_id: string)
 
 	local surf_crouch_dict = if current_protagonist() == "lucia" then DICT_SURF_CROUCH_F else DICT_SURF_CROUCH_M
 	ncall("STREAMING::REQUEST_ANIM_DICT", "u32->", DICT_SURF_PADDLE)
+	ncall("STREAMING::REQUEST_ANIM_DICT", "u32->", DICT_SURF_POPUP)
 	ncall("STREAMING::REQUEST_ANIM_DICT", "u32->", surf_crouch_dict)
 
 	spawn_board_prop_async(board_id, px, py, pz, function(o: string)
@@ -733,6 +824,8 @@ start_surfing = function(board_id: string)
 		surf.board_id = board_id
 		surf.ent = o
 		surf.phase = "paddle"
+		surf.popup_t = 0.0
+		surf.carve_surge = 0.0
 		surf.speed = 2.5
 		surf.heading = ph
 		surf.balance = 0.0
@@ -790,30 +883,46 @@ local function tick_surfing(ped: string, step: number)
 			surf.anim_t = 1.6
 			play_scripted_anim(ped, DICT_SURF_PADDLE, CLIP_WALK, 2200, true)
 		end
-		if jump and (wave_amp > 0.05 or surf.speed > 3.0) then
-			surf.phase = "riding"
-			surf.speed = math.max(8.5, surf.speed + 5.5 + bd.speed * 0.45)
+		if jump and (wave_amp > 0.04 or surf.speed > 2.6) then
+			-- Stage 2: Authentic animated prone-to-standing POP-UP transition onto the wave face!
+			surf.phase = "popup"
+			surf.popup_t = 0.0
+			surf.speed = math.max(7.2, surf.speed + 4.4 + bd.speed * 0.35)
 			surf.balance = 0.0
-			surf.anim_t = 0.0
-			-- Re-attach standing/crouching athletic surf carve stance on board!
-			ncall("ENTITY::ATTACH_ENTITY_TO_ENTITY", "h,h,i32,v3,v3,b,b,b,b,i32->",
-				ped, surf.ent, 0, 0.0, 0.0, 0.92, 0.0, 0.0, 0.0, false, false, false, false, 2)
-			play_scripted_anim(ped, surf_crouch_dict, CLIP_IDLE, 2400, true)
+			surf.carve_surge = 0.0
+			play_scripted_anim(ped, DICT_SURF_POPUP, CLIP_BASE, 680, false)
 			play_snd("select")
-			notice("UP ON THE WAVE!", "Carve Left/Right · Pump forward · [Space / X] Lip Snap Cutback!")
+		end
+	elseif surf.phase == "popup" then
+		surf.popup_t += step
+		local frac = math.clamp(surf.popup_t / 0.52, 0.0, 1.0)
+		local smooth = frac * frac * (3.0 - 2.0 * frac)
+		local z_rise = 0.48 + (0.92 - 0.48) * smooth
+		ncall("ENTITY::ATTACH_ENTITY_TO_ENTITY", "h,h,i32,v3,v3,b,b,b,b,i32->",
+			ped, surf.ent, 0, 0.0, 0.0, z_rise, 0.0, 0.0, 0.0, false, false, false, false, 2)
+		surf.speed = math.min(11.5 + bd.speed * 0.65, surf.speed + (3.2 + wave_amp * 5.0) * step)
+		surf.heading = wrap_rad(surf.heading + lr * (46.0 * DEG2RAD) * step)
+		if frac >= 1.0 then
+			surf.phase = "riding"
+			surf.anim_t = 0.0
+			play_scripted_anim(ped, surf_crouch_dict, CLIP_IDLE, 2400, true)
+			notice("UP ON THE WAVE!", "Carve Left/Right · Pump [W] down the line · [Space / X] Lip Snap Cutback!")
 		end
 	else
 		surf.ride_time += step
-		local wave_push = math.max(0.0, slope_fwd) * 18.0 + wave_amp * 6.5 + (if ud > 0.2 then 2.6 else 0.0)
-		local drag = 1.65 + math.abs(lr) * 1.15
-		local max_v = 10.5 + bd.speed * 0.85 + prof * 4.2
+		-- Down-the-line rail pumping & steep wave-face speed surge
+		local pump_boost = if ud > 0.25 and math.abs(lr) > 0.18 then 3.6 + prof * 1.4 else (if ud > 0.2 then 2.4 else 0.0)
+		local wave_push = math.max(0.0, slope_fwd) * 19.0 + wave_amp * 7.2 + pump_boost
+		local drag = 1.55 + math.abs(lr) * 1.05
+		local max_v = 11.0 + bd.speed * 0.88 + prof * 4.5
 		surf.speed = math.clamp(surf.speed + (wave_push - drag) * step, 2.0, max_v)
-		local carve_rate_rad = (54.0 + bd.agility * 5.2 + prof * 22.0) * DEG2RAD
+		local carve_rate_rad = (56.0 + bd.agility * 5.4 + prof * 24.0) * DEG2RAD
 		surf.heading = wrap_rad(surf.heading + lr * carve_rate_rad * step)
+		surf.carve_surge = math.max(0.0, surf.carve_surge - step * 2.2)
 
-		local perturb = (slope_lat * 1.45 - lr * 0.55) * (1.28 - bd.stability * 0.055 - prof * 0.35)
+		local perturb = (slope_lat * 1.45 - lr * 0.55) * (1.26 - bd.stability * 0.055 - prof * 0.35)
 		surf.balance = surf.balance + perturb * step
-		surf.balance = surf.balance * math.max(0.0, 1.0 - step * (0.65 + prof * 0.55))
+		surf.balance = surf.balance * math.max(0.0, 1.0 - step * (0.68 + prof * 0.55))
 		if math.abs(surf.balance) > 1.05 then
 			stop_surfing(true)
 			return
@@ -825,12 +934,16 @@ local function tick_surfing(ped: string, step: number)
 			play_scripted_anim(ped, surf_crouch_dict, CLIP_IDLE, 2400, true)
 		end
 
-		if jump and surf.speed > 7.5 then
-			surf.wave_score += 5.5
-			award_proficiency("surf", 2.4 + prof * 0.8, "Lip Snap Cutback!")
+		if jump and surf.speed > 7.2 then
+			surf.wave_score += 5.8
+			surf.carve_surge = 1.0
+			surf.heading = wrap_rad(surf.heading + (if lr >= 0 then 0.38 else -0.38))
+			play_scripted_anim(ped, DICT_AIR_JUMP, CLIP_BASE, 700, false)
+			surf.anim_t = 0.65
+			award_proficiency("surf", 2.4 + prof * 0.8, if wave_amp > 0.28 then "Vertical Lip Snap!" else "Rail Cutback!")
 			play_snd("select")
 		else
-			surf.wave_score += step * (0.7 + math.abs(lr) * 0.8)
+			surf.wave_score += step * (0.75 + math.abs(lr) * 0.85)
 		end
 
 		if surf.speed <= 2.3 and surf.ride_time > 3.0 then
@@ -848,9 +961,10 @@ local function tick_surfing(ped: string, step: number)
 
 	local nx, ny = bx + fx * surf.speed * step, by + fy * surf.speed * step
 	local _, nwh = get_water_h(nx, ny, bz + 4.0)
-	local pitch_rad = math.clamp(math.atan2(wh_f - wh, 1.4), -24.0 * DEG2RAD, 24.0 * DEG2RAD)
-	local roll_rad  = math.clamp((surf.balance * 28.0 + lr * 18.0) * DEG2RAD, -35.0 * DEG2RAD, 35.0 * DEG2RAD)
-	ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", surf.ent, nx, ny, nwh + 0.06, false, false, false, 0.0)
+	local nose_pop = if surf.phase == "popup" then -6.0 * DEG2RAD else (surf.carve_surge * 14.0 * DEG2RAD)
+	local pitch_rad = math.clamp(math.atan2(wh_f - wh, 1.4) + nose_pop, -26.0 * DEG2RAD, 28.0 * DEG2RAD)
+	local roll_rad  = math.clamp((surf.balance * 28.0 + lr * 22.0) * DEG2RAD, -38.0 * DEG2RAD, 38.0 * DEG2RAD)
+	ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", surf.ent, nx, ny, nwh + 0.06 + surf.carve_surge * 0.16, false, false, false, 0.0)
 	ncall("ENTITY::SET_ENTITY_ROTATION", "h,v3,i32,b->", surf.ent, pitch_rad, roll_rad, surf.heading, 2, true)
 
 	if surf.cam ~= nil then
@@ -946,6 +1060,10 @@ start_skateboarding = function(board_id: string)
 		skate.z_off = 0.0
 		skate.airborne = false
 		skate.grinding = false
+		skate.grind_t = 0.0
+		skate.grind_z = gz + 0.08
+		skate.grind_yaw = 0.0
+		skate.slope_pitch = 0.0
 		skate.ollie_charge = 0.0
 		skate.flip_pitch = 0.0
 		skate.flip_roll = 0.0
@@ -1001,12 +1119,15 @@ local function tick_skateboarding(ped: string, step: number)
 		if jump then
 			skate.ollie_charge = math.min(1.0, skate.ollie_charge + step * 2.2)
 		elseif skate.prev_jump and skate.ollie_charge > 0.05 then
+			local was_grind = skate.grinding
 			skate.airborne = true
-			skate.vz = 4.6 + skate.ollie_charge * (2.2 + prof * 1.4)
-			skate.z_off = 0.05
+			skate.grinding = false
+			skate.grind_yaw = 0.0
+			skate.vz = 4.6 + skate.ollie_charge * (2.2 + prof * 1.4) + (if was_grind then 0.6 else 0.0)
+			skate.z_off = 0.06
 			skate.ollie_charge = 0.0
-			skate.trick_name = "Ollie"
-			skate.combo_xp = 1.2
+			skate.trick_name = if was_grind then "Grind Pop-Out" else "Ollie"
+			skate.combo_xp = math.max(skate.combo_xp, if was_grind then 2.8 else 1.2)
 			play_scripted_anim(ped, DICT_AIR_JUMP, CLIP_BASE, 1200, false)
 			play_snd("select")
 		end
@@ -1057,42 +1178,90 @@ local function tick_skateboarding(ped: string, step: number)
 		local nx, ny = bx + fx * skate.speed * step, by + fy * skate.speed * step
 		local gz = local_ground_z(nx, ny, bz) or bz
 		local base_z = bz - skate.z_off
-		local step_diff = gz - base_z
 
-		-- Ramp slope launch & curb/rail/ledge edge probe via real world collision ground probes!
-		local gz_ahead = local_ground_z(nx + fx * 0.95, ny + fy * 0.95, gz) or gz
-		local gz_left  = local_ground_z(nx - rx * 0.60, ny - ry * 0.60, gz) or gz
-		local gz_right = local_ground_z(nx + rx * 0.60, ny + ry * 0.60, gz) or gz
-		local slope_up = gz_ahead - gz
-		local edge_drop = math.max(gz - gz_left, gz - gz_right)
+		-- Binary-verified 3D SHAPETEST raycasts:
+		--   1) Center vertical ray catches real 3D rails, benches, concrete ledges, and skatepark props!
+		--   2) Forward-down ray reads true 3D ramp/kicker slope & surface normal!
+		--   3) Lateral left/right rays confirm thin rail / elevated ledge drop-off edges!
+		local c_hit, _, _, c_hz, _, _, _, c_ent = probe_los_ray(nx, ny, bz + 0.65, nx, ny, gz - 0.35, skate.ent, SHAPETEST_WORLD_OBJ)
+		local f_hit, _, _, f_hz, fnx, fny, fnz, _ = probe_los_ray(
+			nx + fx * 0.90, ny + fy * 0.90, bz + 1.10,
+			nx + fx * 0.90, ny + fy * 0.90, gz - 0.60,
+			skate.ent, SHAPETEST_WORLD_OBJ
+		)
+		local l_hit, _, _, l_hz = probe_los_ray(nx - rx * 0.55, ny - ry * 0.55, bz + 0.55, nx - rx * 0.55, ny - ry * 0.55, gz - 0.55, skate.ent, SHAPETEST_WORLD_OBJ)
+		local r_hit, _, _, r_hz = probe_los_ray(nx + rx * 0.55, ny + ry * 0.55, bz + 0.55, nx + rx * 0.55, ny + ry * 0.55, gz - 0.55, skate.ent, SHAPETEST_WORLD_OBJ)
 
-		if not skate.airborne and skate.speed > 6.5 and slope_up > 0.24 and slope_up < 1.10 then
-			-- Natural kicker/ramp launch into air!
+		local surf_z = if c_hit and c_hz >= gz - 0.05 then c_hz else gz
+		local surf_ahead_z = if f_hit then f_hz else (local_ground_z(nx + fx * 0.90, ny + fy * 0.90, surf_z) or surf_z)
+		local side_low_z = math.min(if l_hit then l_hz else gz, if r_hit then r_hz else gz)
+		local rail_raise = surf_z - side_low_z
+		local slope_up = surf_ahead_z - surf_z
+		local hit_prop = (c_ent ~= nil and c_ent ~= ped and c_ent ~= skate.ent)
+
+		-- Real ramp slope pitch from 3D surface normal when riding on concrete banks/quarterpipes
+		local target_pitch = 0.0
+		if not skate.airborne and not skate.grinding and f_hit and fnz > 0.45 and fnz < 0.99 then
+			local slope_dot = -(fnx * fx + fny * fy)
+			target_pitch = math.clamp(math.atan2(slope_dot, fnz), -28.0 * DEG2RAD, 32.0 * DEG2RAD)
+		end
+		skate.slope_pitch = skate.slope_pitch + (target_pitch - skate.slope_pitch) * math.min(1.0, step * 10.0)
+
+		-- Detect real 3D rail/ledge/curb grind lock (descending onto elevated rail/prop OR riding thin edge)
+		local on_rail_surface = (hit_prop and (surf_z - gz) > 0.12 and (surf_z - gz) < 1.35)
+			or (rail_raise > 0.18 and rail_raise < 1.35)
+
+		if not skate.airborne and not skate.grinding and skate.speed > 5.8 and slope_up > 0.22 and slope_up < 1.20 and (not f_hit or fnz < 0.96) then
+			-- Natural 3D ramp / kicker launch scaled by real surface normal steepness!
+			local steep = if f_hit then math.clamp(1.0 - fnz, 0.05, 0.55) else 0.18
 			skate.airborne = true
-			skate.vz = math.min(7.2, 3.6 + slope_up * 3.8 + skate.speed * 0.16)
-			skate.z_off = 0.06
+			skate.vz = math.min(7.8, 3.8 + slope_up * 3.6 + steep * 4.5 + skate.speed * 0.17)
+			skate.z_off = 0.08
 			skate.trick_name = "Ramp Air"
-			skate.combo_xp = math.max(skate.combo_xp, 1.8)
+			skate.combo_xp = math.max(skate.combo_xp, 2.2)
 			play_scripted_anim(ped, DICT_AIR_JUMP, CLIP_BASE, 1100, false)
-		elseif (skate.airborne and step_diff > 0.15 and step_diff < 1.15 and skate.vz < 0.8)
-			or (skate.speed > 4.2 and edge_drop > 0.22 and edge_drop < 1.35) then
+			play_snd("select")
+		elseif on_rail_surface and skate.speed > 3.6 and ((skate.airborne and skate.vz <= 1.2 and math.abs((base_z + skate.z_off) - surf_z) < 0.55) or skate.grinding or (not skate.airborne and rail_raise > 0.24)) then
+			-- Lock cleanly onto the rail / ledge surface for 50-50 or Boardslide Grind!
+			local entering = not skate.grinding
 			skate.grinding = true
+			skate.airborne = false
+			skate.vz = 0.0
+			skate.z_off = 0.0
+			skate.flip_pitch = 0.0
+			skate.flip_roll = 0.0
+			skate.grind_z = surf_z + 0.06
 			skate.grind_t += step
-			skate.combo_xp += step * 2.6
-			skate.trick_name = if math.abs(lr) > 0.35 then "Boardslide Grind" else "50-50 Ledge Grind"
+			skate.combo_xp += step * 3.2
+			local target_gyaw = if math.abs(lr) > 0.30 then (if lr > 0 then 1.28 else -1.28) else 0.0
+			skate.grind_yaw = skate.grind_yaw + (target_gyaw - skate.grind_yaw) * math.min(1.0, step * 12.0)
+			skate.trick_name = if math.abs(skate.grind_yaw) > 0.55 then "Boardslide Grind" else "50-50 Rail Grind"
+			if entering then play_snd("select") end
 			local surf_crouch_dict = if who == "lucia" then DICT_SURF_CROUCH_F else DICT_SURF_CROUCH_M
 			play_scripted_anim(ped, surf_crouch_dict, CLIP_IDLE, 1400, true)
 		else
-			skate.grinding = false
+			if skate.grinding then
+				if skate.grind_t >= 0.45 and skate.combo_xp > 0 then
+					award_proficiency("skate", math.min(6.5, skate.combo_xp),
+						string.format("%s (%.1fs)!", skate.trick_name, skate.grind_t))
+					skate.combo_xp = 0.0
+				end
+				skate.grinding = false
+				skate.grind_t = 0.0
+			end
+			skate.grind_yaw = skate.grind_yaw * math.max(0.0, 1.0 - step * 14.0)
 		end
 
-		ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", skate.ent, nx, ny, gz + 0.08 + skate.z_off, false, false, false, 0.0)
-		ncall("ENTITY::SET_ENTITY_ROTATION", "h,v3,i32,b->", skate.ent, skate.flip_pitch, skate.flip_roll, skate.heading, 2, true)
+		local final_z = if skate.grinding then skate.grind_z else (surf_z + 0.06 + skate.z_off)
+		local final_pitch = if skate.airborne then skate.flip_pitch else skate.slope_pitch
+		local final_yaw = wrap_rad(skate.heading + skate.grind_yaw)
+		ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", skate.ent, nx, ny, final_z, false, false, false, 0.0)
+		ncall("ENTITY::SET_ENTITY_ROTATION", "h,v3,i32,b->", skate.ent, final_pitch, skate.flip_roll, final_yaw, 2, true)
 
 		if skate.cam ~= nil then
-			local cx, cy, cz = nx - fx * 3.8, ny - fy * 3.8, gz + 1.85 + skate.z_off * 0.4
+			local cx, cy, cz = nx - fx * 3.8, ny - fy * 3.8, final_z + 1.75 + skate.z_off * 0.35
 			ncall("CAMERA::SET_CAM_COORD", "i32,v3,b->", skate.cam, cx, cy, cz, false)
-			ncall("CAMERA::POINT_CAM_AT_COORD", "i32,v3->", skate.cam, nx + fx * 2.0, ny + fy * 2.0, gz + 1.05)
+			ncall("CAMERA::POINT_CAM_AT_COORD", "i32,v3->", skate.cam, nx + fx * 2.0, ny + fy * 2.0, final_z + 0.95)
 		end
 	end
 end
@@ -1235,7 +1404,7 @@ local function ensure_shop_decor(sh: Cat.BoardShopDef, gz: number)
 		local ph = wrap_rad(sh.h + dp.dh)
 		ncall("STREAMING::REQUEST_MODEL", "u64,b->", dp.model, false)
 		table.insert(obj_queue, {
-			model = dp.model, x = px, y = py, z = pz, t = 0.0, req = nil,
+			model = dp.model, tint = 0, x = px, y = py, z = pz, t = 0.0, req = nil,
 			on_ready = function(ent: string)
 				if not shop_display_started[sid] then delete_ent_safe(ent); return end
 				ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", ent, ph)
@@ -1303,10 +1472,31 @@ local function scan_dynamic_board_props(px: number, py: number, pz: number)
 end
 
 -- ============================================================================
--- Main Tick Loop
+-- Main Tick Loop (with Clean Online Safe / SixM Story-Mode Edge Teardown!)
 -- ============================================================================
 local scan_t = 0.0
 local prev_drop_ctx = false
+local story_was_active = false
+
+local function teardown_story_world()
+	if active_menu_owner ~= nil then G.ui_release(active_menu_owner); active_menu_owner = nil end
+	prof_bar.active = false
+	stop_surfing(false)
+	stop_skateboarding(false)
+	drop_carried_board()
+	clear_loose_board()
+	delete_ent_safe(roof_ent); roof_ent = nil; roof_veh = nil; roof_board_id = nil
+	for _, sh in ipairs(Cat.SHOPS) do
+		cleanup_shop_decor(sh.id)
+		shop_spawned[sh.id] = nil
+		shop_handles[sh.id] = nil
+	end
+	dyn_shop_ent = nil
+	veh_focus_handle = nil
+	deposit_focus_id = nil
+	Focus.clear_all()
+	pcall(function() npc_cast:cleanup() end)
+end
 
 vise.on_tick(function(dt: number)
 	local step = if dt > 0 and dt < 0.5 then dt else 1 / 60
@@ -1321,7 +1511,14 @@ vise.on_tick(function(dt: number)
 	npc_cast:tick(step)
 	Focus.tick(step, surf.active or skate.active or (active_menu_owner ~= nil))
 
-	if not G.is_story_mode() then return end
+	if not G.is_story_mode() then
+		if story_was_active then
+			story_was_active = false
+			teardown_story_world()
+		end
+		return
+	end
+	story_was_active = true
 
 	local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
 	if not exists(ped) then return end
@@ -1329,7 +1526,7 @@ vise.on_tick(function(dt: number)
 	if surf.active then tick_surfing(ped :: string, step); return end
 	if skate.active then tick_skateboarding(ped :: string, step); return end
 
-	-- Carrying board behavior: auto-stow if player gets into vehicle; wade into ocean to surf; [E/Context] drops skateboard!
+	-- Carrying board behavior: maintain upper-body carry pose while walking; auto-stow in vehicles; wade into ocean to surf; [E/Context] drops skateboard!
 	if carried_board_id ~= nil then
 		local in_veh = ncall("PED::IS_PED_IN_ANY_VEHICLE", "h,b->b", ped, false) == true
 		if in_veh then
@@ -1341,6 +1538,7 @@ vise.on_tick(function(dt: number)
 				notice("Board Stowed", "Stowed board safely while riding in a vehicle without roof racks.")
 			end
 		else
+			maintain_carry_arm_pose(ped :: string, step)
 			local bd = Cat.BY_ID[carried_board_id]
 			local px, py, pz = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, true)
 			if bd ~= nil and px and py and pz then

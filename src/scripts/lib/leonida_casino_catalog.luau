@@ -74,9 +74,9 @@ CasinoCatalog.CUSTOM = {
 		"0xD43213B21B03D184", -- vise-validate: model-hash (vf_cas_arch_ceiling)
 		"0xD4F2EE4D496AFEA5", -- vise-validate: model-hash (vf_cas_arch_bar_back)
 	},
-	-- 31 Compact Centered Solid Box Collision Slabs `{ m, lx, ly, dz }` covering ALL floors,
-	-- exterior/interior walls, Foyer divider, BOH partitions, Cashier Cage, Main Bar + returns + back-bar,
-	-- & VIP Mini-Bar! (ZERO degenerate tris, ZERO offset phBoundBox, ZERO walk-through walls!)
+	-- 33 Compact Centered Solid Box Collision Slabs `{ m, lx, ly, dz }` matching `manifest.json` 1:1!
+	-- Covers ALL floors, exterior/interior walls, Foyer divider, BOH partitions, Cashier Cage + staff jamb,
+	-- Main Bar + returns + back-bar, & VIP Mini-Bar + back credenza! (ZERO walk-through walls!)
 	arch_col = {
 		{ m = "0x5E813E7081B6BBCB", lx =  5.950, ly =  -0.250, dz = -0.175 }, -- vise-validate: model-hash (vf_cas_col_floor_foyer)
 		{ m = "0xFD4E4B2D165A06F8", lx = 18.500, ly =  -0.450, dz = -0.175 }, -- vise-validate: model-hash (vf_cas_col_floor_main1)
@@ -100,15 +100,17 @@ CasinoCatalog.CUSTOM = {
 		{ m = "0x9B3DCADCE3D0F6CF", lx =  4.050, ly = -11.850, dz =  3.400 }, -- vise-validate: model-hash (vf_cas_col_boh_w)
 		{ m = "0x847882FA7C7C8F33", lx = 14.000, ly = -11.850, dz =  3.400 }, -- vise-validate: model-hash (vf_cas_col_boh_m)
 		{ m = "0x30012AAD203CF125", lx = 37.850, ly = -11.850, dz =  3.400 }, -- vise-validate: model-hash (vf_cas_col_boh_e)
-		{ m = "0xF0AA7B7B2005CB06", lx = 15.000, ly = -17.200, dz =  2.300 }, -- vise-validate: model-hash (vf_cas_col_boh_p1_s)
-		{ m = "0x093223989F72E922", lx = 15.000, ly = -12.375, dz =  2.300 }, -- vise-validate: model-hash (vf_cas_col_boh_p1_n)
+		{ m = "0xF0AA7B7B2005CB06", lx = 15.000, ly = -17.250, dz =  2.300 }, -- vise-validate: model-hash (vf_cas_col_boh_p1_s)
+		{ m = "0x093223989F72E922", lx = 15.000, ly = -12.325, dz =  2.300 }, -- vise-validate: model-hash (vf_cas_col_boh_p1_n)
 		{ m = "0x361819D67219B135", lx = 26.500, ly = -15.700, dz =  2.300 }, -- vise-validate: model-hash (vf_cas_col_boh_east)
 		{ m = "0x530D4E9E1DB76933", lx =  5.750, ly =   3.520, dz =  1.275 }, -- vise-validate: model-hash (vf_cas_col_cage)
+		{ m = "0xC1AD526A4C66A2E3", lx = 11.150, ly =   3.520, dz =  1.275 }, -- vise-validate: model-hash (vf_cas_col_cage_jamb)
 		{ m = "0xDEA3C754E1C0A1F7", lx = 19.000, ly =   6.600, dz =  0.570 }, -- vise-validate: model-hash (vf_cas_col_bar)
 		{ m = "0x64CC07B5793539B9", lx = 14.325, ly =   8.100, dz =  0.540 }, -- vise-validate: model-hash (vf_cas_col_bar_ret_w)
 		{ m = "0xBFBCC905412A48DF", lx = 23.675, ly =   8.100, dz =  0.540 }, -- vise-validate: model-hash (vf_cas_col_bar_ret_e)
 		{ m = "0xBF3E648B81BE52E0", lx = 19.000, ly =  10.310, dz =  1.425 }, -- vise-validate: model-hash (vf_cas_col_bar_back)
 		{ m = "0x80BB21CFE79DB0A3", lx = 44.500, ly =   8.250, dz =  0.570 }, -- vise-validate: model-hash (vf_cas_col_vip_bar)
+		{ m = "0xFCBD471D3A39605C", lx = 44.500, ly =  10.450, dz =  0.560 }, -- vise-validate: model-hash (vf_cas_col_vip_bar_back)
 	},
 	-- All 14 Grand Main Hall, Foyer & VIP Pillar local coordinates (paired with `col_pillar`!)
 	pillars = {
@@ -137,6 +139,12 @@ CasinoCatalog.CUSTOM = {
 	slot_cab_5reel    = "0x891300CC4D4CD621", -- vise-validate: model-hash (vf_cas_slot_cab_5reel — Leonida Gold 5-Reel!)
 	slot_cab_vip      = "0x05CEE28B3C991049", -- vise-validate: model-hash (vf_cas_slot_cab_vip — Diamond Vault!)
 	slot_reel         = "0x7ADF78ABB17BD665", -- vise-validate: model-hash (vf_cas_slot_reel)
+	slot_lever        = "0x30F12D37E6EFDDDC", -- vise-validate: model-hash (vf_cas_slot_lever — animated 3D pull arm!)
+	hover_marker      = "0x63C645C22E49445E", -- vise-validate: model-hash (vf_cas_hover_marker — Roulette/Craps felt ring!)
+	aim_dot           = "0x0ADF58666F72D1E6", -- vise-validate: model-hash (vf_cas_aim_dot — Pool cue sightline bead!)
+	aim_dot_tgt       = "0x8098C2332D4080BB", -- vise-validate: model-hash (vf_cas_aim_dot_tgt — Pool target path bead!)
+	aim_ghost         = "0xC75C99E7DD6C164F", -- vise-validate: model-hash (vf_cas_aim_ghost — Pool ghost-ball ring!)
+	power_pip         = "0x8683A9E0305CDE7C", -- vise-validate: model-hash (vf_cas_power_pip — Pool diegetic power pip!)
 	col_pillar        = "0x1FA4EA5373852731", -- vise-validate: model-hash (vf_cas_col_pillar)
 	col_tbl_poker     = "0xBE15E2A1EA02FA8F", -- vise-validate: model-hash (vf_cas_col_tbl_poker)
 	col_tbl_poker_vip = "0xCED8EC208E6B5C54", -- vise-validate: model-hash (vf_cas_col_tbl_poker_vip — 3.10m x 1.76m!)
@@ -278,6 +286,11 @@ CasinoCatalog.MODELS = {
 		cash_strap        = "0x96CBFC2474941578", -- vise-validate: model-hash (prop_am_com_cash_strap_bagged_01a)
 		cash_cart         = "0x8EEF7C3D86C744D8", -- vise-validate: model-hash (prop_am_trolley_cart_01a)
 		bank_display      = "0x88E17947D430D802", -- vise-validate: model-hash (prop_am_display_bank_01a)
+		-- Real GTA VI 1.0.2.1 Swinging Commercial/Industrial Security Staff Doors (`am_door_standard.ztyp`)
+		door_sec_l        = "0xA70817A75FE5F89F", -- vise-validate: model-hash (prop_am_door_comind_10a_l — 1.01m x 2.20m)
+		door_sec_r        = "0x2ADDCE83D669498E", -- vise-validate: model-hash (prop_am_door_comind_10a_r — 1.02m x 2.20m)
+		door_cage_l       = "0xB64F58F2540610D5", -- vise-validate: model-hash (prop_am_door_comind_03a_nrrw_l — 0.84m x 2.20m)
+		door_cage_r       = "0xBA246A898B74A795", -- vise-validate: model-hash (prop_am_door_comind_03a_nrrw_r — 0.85m x 2.20m)
 	},
 	peds = {
 		teller_f          = "0x3E75EEB143493024", -- vise-validate: model-hash (s_f_x_aa_banktellerhigh_00)
@@ -706,6 +719,37 @@ CasinoCatalog.SECURITY = {
 		loot_min = 180000, loot_max = 450000,
 		grace_window_sec = 70.0,
 	},
+	-- 4 Physical Swinging & Lockable Security/Staff Double Doors (ZERO open naked holes — `CA-02`, `CA-13`!)
+	doors = {
+		{
+			id = "boh_west", name_key = "door_boh_sec",
+			lx_l = 6.00, ly_l = -11.85, lx_r = 8.00, ly_r = -11.85,
+			mid_lx = 7.00, mid_ly = -11.85, rel_h = 0.0,
+			model_l = CasinoCatalog.MODELS.props.door_sec_l,
+			model_r = CasinoCatalog.MODELS.props.door_sec_r,
+		},
+		{
+			id = "boh_east", name_key = "door_boh_mgr",
+			lx_l = 20.00, ly_l = -11.85, lx_r = 22.00, ly_r = -11.85,
+			mid_lx = 21.00, mid_ly = -11.85, rel_h = 0.0,
+			model_l = CasinoCatalog.MODELS.props.door_sec_l,
+			model_r = CasinoCatalog.MODELS.props.door_sec_r,
+		},
+		{
+			id = "boh_office", name_key = "door_mgr_office",
+			lx_l = 15.00, ly_l = -14.90, lx_r = 15.00, ly_r = -12.90,
+			mid_lx = 15.00, mid_ly = -13.90, rel_h = 1.5708,
+			model_l = CasinoCatalog.MODELS.props.door_sec_l,
+			model_r = CasinoCatalog.MODELS.props.door_sec_r,
+		},
+		{
+			id = "cage_staff", name_key = "door_cage_staff",
+			lx_l = 9.16, ly_l = 3.52, lx_r = 10.84, ly_r = 3.52,
+			mid_lx = 10.00, mid_ly = 3.52, rel_h = 0.0,
+			model_l = CasinoCatalog.MODELS.props.door_cage_l,
+			model_r = CasinoCatalog.MODELS.props.door_cage_r,
+		},
+	},
 	-- 6 Live Sweeping, LOS-Gated & Shootable Interior CCTV Cameras
 	cameras = {
 		{ id = "cam_foyer",  label = "Entry Foyer CCTV",         lx = 11.0, ly =  -0.5, dz = 4.8, rel_h =  1.5708, range = 13.0, fov_deg = 62 },
@@ -741,5 +785,209 @@ CasinoCatalog.SECURITY = {
 		},
 	},
 }
+
+-- ============================================================================
+-- RPF-Verified Vanilla `nm_38_hd_6_45_63.zmap` Foyer Fake-Interior Props to Hide (`CA-01`)
+-- Suppressed cleanly via binary-verified `ENTITY::CREATE_MODEL_HIDE_EXCLUDING_SCRIPT_OBJECTS`!
+-- ============================================================================
+CasinoCatalog.VANILLA_FOYER_HIDES = {
+	{ model = "0x7B1996480C3DE582", x = -153.53, y = 3107.07, z = 1.91, r = 12.0 }, -- vise-validate: model-hash (prefab_am_fakeint_reception_5m)
+	{ model = "0xE13BD226694D5667", x = -157.07, y = 3104.31, z = 1.94, r = 14.0 }, -- vise-validate: model-hash (prefab_am_fakeint_hotel_high_10m)
+	{ model = "0x7E35D004D06E2F86", x = -154.65, y = 3105.57, z = 1.95, r =  8.0 }, -- vise-validate: model-hash (prop_am_bench_11a)
+	{ model = "0x145A982B5AE4C33A", x = -156.30, y = 3110.85, z = 1.94, r =  6.0 }, -- vise-validate: model-hash (prop_am_sign_wetfloor_01a)
+}
+
+-- ============================================================================
+-- `audio.rpf/core.metadata.rpf`-Verified GTA VI 1.0.2.1 Ambient Speech Contexts (`CA-10`, `NR-05`)
+-- Exact `atPartialStringHash` hashes verified against 52.4MB of GTA VI speech metadata!
+-- ============================================================================
+CasinoCatalog.SPEECH_CTXS = {
+	dealer_greet = { 0x9770CD6D, 0x01E3EA55, 0x9123729A, 0x9C023ECA, 0xDD552858 }, -- shop_greet -> greet_evening -> greet_friendly -> generic_greet -> generic_hi
+	dealer_pay   = { 0x3B20E312, 0x625544E0, 0x82D7C4BE, 0x9123729A },             -- shop_thanks -> shop_buy -> generic_thanks -> greet_friendly
+	bartender    = { 0x9770CD6D, 0x3B20E312, 0x9123729A, 0x9C023ECA },             -- shop_greet -> shop_thanks -> greet_friendly -> generic_greet
+	bouncer_ok   = { 0x21CCBD90, 0x9123729A, 0x9C023ECA },                         -- bouncer_greet -> greet_friendly -> generic_greet
+	bouncer_deny = { 0x2BF5BEB4, 0x70BADF2A, 0x7544FF0B },                         -- get_out -> move_along -> challenge_threaten
+	patron_win   = { 0x75F41023, 0x9123729A, 0x9C023ECA },                         -- generic_cheer -> greet_friendly -> generic_greet
+	patron_lose  = { 0xD24FF087, 0x535A7DD8, 0xA6B1F3DE },                         -- generic_curse_high -> generic_insult_med -> generic_whatever
+	patron_bluff = { 0x7544FF0B, 0xEE74EB76, 0x9C023ECA },                         -- challenge_threaten -> combat_taunt -> generic_greet
+	patron_chat  = { 0x9123729A, 0x9C023ECA, 0x4A71E319, 0x01E3EA55 },             -- greet_friendly -> generic_greet -> generic_hows_it_going -> greet_evening
+	guard_warn   = { 0xE9EF5C63, 0x7544FF0B, 0x2BF5BEB4, 0x70BADF2A },             -- draw_gun -> challenge_threaten -> get_out -> move_along
+	guard_combat = { 0x7F43037E, 0xEE74EB76, 0xACD43665, 0x7544FF0B },             -- generic_war_cry -> combat_taunt -> cover_me -> challenge_threaten
+	panic_scream = { 0xCC882343, 0x3780E306, 0x2AA99E7A, 0x15D35A6F, 0x032B1553 }, -- generic_frightened_high -> generic_shocked_high -> scream_panic -> generic_frightened -> fight_run
+	player_reply = { 0x9123729A, 0x82D7C4BE, 0x9C023ECA },                         -- greet_friendly -> generic_thanks -> generic_greet
+} :: { [string]: { number } }
+
+-- ============================================================================
+-- 12-Language Casino Focus, Cashier, Bar, VIP & Heist Localization (`CA-16`, `NR-13`)
+-- ============================================================================
+CasinoCatalog.L10N = {
+	role_vip = {
+		en = "Sovereign VIP", fr = "Salon VIP Souverain", de = "Sovereign VIP", it = "VIP Sovereign",
+		es = "VIP Soberano", pt = "VIP Soberano", pl = "VIP Sovereign", ru = "VIP-зал",
+		ko = "소버린 VIP", ja = "ソブリンVIP", zh = "至尊贵宾厅", tr = "Sovereign VIP",
+	},
+	role_chip_exchange = {
+		en = "Chip Exchange", fr = "Change de jetons", de = "Chip-Wechsel", it = "Cambio fiches",
+		es = "Cambio de fichas", pt = "Câmbio de Fichas", pl = "Wymiana żetonów", ru = "Обмен фишек",
+		ko = "칩 교환소", ja = "チップ交換", zh = "筹码兑换", tr = "Fiş Değişimi",
+	},
+	cashier_exchange = {
+		en = "Exchange Chips / Cash Out", fr = "Échanger / Encaisser les jetons", de = "Chips wechseln / Auszahlen", it = "Cambia fiches / Incassa",
+		es = "Cambiar fichas / Cobrar", pt = "Trocar Fichas / Sacar", pl = "Wymień / Wypłać żetony", ru = "Обменять / Обналичить фишки",
+		ko = "칩 교환 / 현금화", ja = "チップ交換・換金", zh = "兑换筹码 / 提现", tr = "Fiş Al / Nakde Çevir",
+	},
+	cashier_quick_100k = {
+		en = "Quick Buy $100K Chips", fr = "Achat rapide 100 K$ jetons", de = "Schnellkauf 100.000 $ Chips", it = "Acquisto rapido 100K $",
+		es = "Compra rápida $100K fichas", pt = "Compra Rápida $100K em Fichas", pl = "Szybki zakup 100 tys. $", ru = "Быстро купить $100K фишек",
+		ko = "$100K 칩 빠른 구매", ja = "$100K チップ即時購入", zh = "快速购买 $100K 筹码", tr = "Hızlı $100K Fiş Al",
+	},
+	cashier_rob = {
+		en = "Rob Cashier Cage", fr = "Braquer la caisse", de = "Kasse ausrauben", it = "Rapina la cassa",
+		es = "Asaltar la caja", pt = "Assaltar o Caixa", pl = "Obraduj kasę", ru = "Ограбить кассу",
+		ko = "캐셔 창구 털기", ja = "キャッシャーを強盗", zh = "抢劫收银台", tr = "Kasayı Soy",
+	},
+	role_luxury_bar = {
+		en = "Luxury Bar", fr = "Bar de luxe", de = "Luxusbar", it = "Bar di lusso",
+		es = "Bar de lujo", pt = "Bar de Luxo", pl = "Luksusowy bar", ru = "Элитный бар",
+		ko = "럭셔리 바", ja = "高級バー", zh = "奢华酒吧", tr = "Lüks Bar",
+	},
+	bar_menu = {
+		en = "Luxury Drinks Menu (6 Drinks)", fr = "Carte des boissons (6 choix)", de = "Getränkekarte (6 Drinks)", it = "Menu drink (6 scelte)",
+		es = "Carta de bebidas (6 tragos)", pt = "Cardápio de Drinks (6 Opções)", pl = "Menu drinków (6 pozycji)", ru = "Меню напитков (6 позиций)",
+		ko = "럭셔리 드링크 메뉴 (6종)", ja = "ドリンクメニュー（6種）", zh = "奢华酒水单（6款）", tr = "Lüks İçecek Menüsü (6 İçecek)",
+	},
+	bar_vice_sunset = {
+		en = "Order Vice Sunset ($35)", fr = "Commander Vice Sunset (35 $)", de = "Vice Sunset bestellen (35 $)", it = "Ordina Vice Sunset (35 $)",
+		es = "Pedir Vice Sunset ($35)", pt = "Pedir Vice Sunset ($35)", pl = "Zamów Vice Sunset (35 $)", ru = "Заказать Vice Sunset ($35)",
+		ko = "바이스 선셋 주문 ($35)", ja = "バイス・サンセット ($35)", zh = "点一杯罪城日落 ($35)", tr = "Vice Sunset Sipariş Et ($35)",
+	},
+	bar_sit = {
+		en = "Sit at Barstool", fr = "S'asseoir au bar", de = "Am Barhocker sitzen", it = "Siediti al bancone",
+		es = "Sentarse en la barra", pt = "Sentar no Balcão", pl = "Usiądź przy barze", ru = "Сесть за барную стойку",
+		ko = "바 스툴에 앉기", ja = "バースツールに座る", zh = "坐在吧台高脚凳", tr = "Bar Taburesine Otur",
+	},
+	vip_bar_name = {
+		en = "Sovereign VIP Bar", fr = "Bar VIP Souverain", de = "Sovereign VIP-Bar", it = "Bar VIP Sovereign",
+		es = "Bar VIP Soberano", pt = "Bar VIP Soberano", pl = "Bar VIP Sovereign", ru = "VIP-бар Sovereign",
+		ko = "소버린 VIP 바", ja = "ソブリンVIPバー", zh = "至尊贵宾酒吧", tr = "Sovereign VIP Bar",
+	},
+	vip_bar_menu = {
+		en = "VIP Drinks & Bottle Service", fr = "Boissons VIP et bouteilles", de = "VIP-Drinks & Flaschenservice", it = "Drink VIP e bottiglie",
+		es = "Bebidas VIP y botellas", pt = "Drinks VIP e Garrafas", pl = "Drinki VIP i butelki", ru = "VIP-напитки и шампанское",
+		ko = "VIP 드링크 및 보틀 서비스", ja = "VIPドリンク＆ボトル", zh = "贵宾酒水与开瓶服务", tr = "VIP İçecek ve Şişe Servisi",
+	},
+	vip_champagne = {
+		en = "1974 Sovereign Champagne ($5K)", fr = "Champagne Souverain 1974 (5 K$)", de = "1974 Sovereign Champagner (5K $)", it = "Champagne Sovereign 1974 (5K $)",
+		es = "Champán Soberano 1974 ($5K)", pt = "Champagne Soberano 1974 ($5K)", pl = "Szampan Sovereign 1974 (5K $)", ru = "Шампанское 1974 Sovereign ($5K)",
+		ko = "1974 소버린 샴페인 ($5K)", ja = "1974 ソブリンシャンパン ($5K)", zh = "1974 至尊香槟 ($5K)", tr = "1974 Sovereign Şampanya ($5K)",
+	},
+	vip_bouncer_name = {
+		en = "Sovereign VIP Bouncer", fr = "Videur VIP Souverain", de = "Sovereign VIP-Türsteher", it = "Buttafuori VIP Sovereign",
+		es = "Guardia VIP Soberano", pt = "Segurança VIP Soberano", pl = "Ochroniarz VIP Sovereign", ru = "Вышибала VIP-зала",
+		ko = "소버린 VIP 바운서", ja = "ソブリンVIPバウンサー", zh = "至尊贵宾厅保安", tr = "Sovereign VIP Güvenliği",
+	},
+	vip_status = {
+		en = "Check VIP Membership Status", fr = "Vérifier statut VIP", de = "VIP-Status prüfen", it = "Verifica stato VIP",
+		es = "Ver estado de socio VIP", pt = "Verificar Status VIP", pl = "Sprawdź status VIP", ru = "Проверить статус VIP",
+		ko = "VIP 멤버십 상태 확인", ja = "VIP会員ステータス確認", zh = "查看贵宾会员等级", tr = "VIP Üyelik Durumunu Gör",
+	},
+	vip_buy_pass = {
+		en = "Purchase VIP Salon Pass ($25,000)", fr = "Acheter pass Salon VIP (25 000 $)", de = "VIP-Salon-Pass kaufen (25.000 $)", it = "Acquista Pass VIP (25.000 $)",
+		es = "Comprar pase Salón VIP ($25,000)", pt = "Comprar Passe VIP ($25.000)", pl = "Kup przepustkę VIP (25 000 $)", ru = "Купить пропуск VIP ($25,000)",
+		ko = "VIP 살롱 패스 구매 ($25,000)", ja = "VIPサロンパス購入 ($25,000)", zh = "购买贵宾厅通行证 ($25,000)", tr = "VIP Salon Kartı Al ($25.000)",
+	},
+	atm_balance = {
+		en = "Check BuckMe & Chips Balance", fr = "Solde BuckMe et jetons", de = "BuckMe- & Chip-Kontostand", it = "Saldo BuckMe e fiches",
+		es = "Consultar BuckMe y fichas", pt = "Ver Saldo BuckMe e Fichas", pl = "Sprawdź saldo BuckMe i żetonów", ru = "Баланс BuckMe и фишек",
+		ko = "BuckMe 및 칩 잔액 확인", ja = "BuckMe・チップ残高確認", zh = "查询 BuckMe 与筹码余额", tr = "BuckMe ve Fiş Bakiyesi",
+	},
+	atm_buy_25k = {
+		en = "Buy $25,000 Chips", fr = "Acheter 25 000 $ en jetons", de = "25.000 $ Chips kaufen", it = "Acquista 25.000 $ fiches",
+		es = "Comprar $25,000 en fichas", pt = "Comprar $25.000 em Fichas", pl = "Kup 25 000 $ w żetonach", ru = "Купить $25,000 фишек",
+		ko = "$25,000 칩 구매", ja = "$25,000 チップ購入", zh = "购买 $25,000 筹码", tr = "$25.000 Fiş Satın Al",
+	},
+	atm_pry = {
+		en = "Pry Open ATM Cassette", fr = "Forcer la cassette du distributeur", de = "Geldautomat-Kassette aufbrechen", it = "Scassina cassetta bancomat",
+		es = "Forzar casete del cajero", pt = "Arrombar Gaveta do Caixa", pl = "Wyważ kasetę bankomatu", ru = "Вскрыть кассету банкомата",
+		ko = "ATM 현금함 뜯기", ja = "ATMカセットをこじ開ける", zh = "撬开 ATM 钞箱", tr = "ATM Kasetini Zorla Aç",
+	},
+	hostess_ask = {
+		en = "Ask About Casino & VIP Salon", fr = "Infos sur le casino et le VIP", de = "Über Casino & VIP-Salon fragen", it = "Chiedi del casinò e del VIP",
+		es = "Preguntar sobre casino y VIP", pt = "Perguntar sobre Cassino e VIP", pl = "Zapytaj o kasyno i strefę VIP", ru = "Спросить о казино и VIP-зале",
+		ko = "카지노 및 VIP 살롱 문의", ja = "カジノとVIPサロンについて聞く", zh = "询问赌场与贵宾厅", tr = "Kumarhane ve VIP Hakkında Sor",
+	},
+	fuse_cut = {
+		en = "Cut Alarm & Camera Feed", fr = "Couper l'alarme et les caméras", de = "Alarm & Kameras abschalten", it = "Taglia allarme e telecamere",
+		es = "Cortar alarma y cámaras", pt = "Cortar Alarme e Câmeras", pl = "Odetnij alarm i kamery", ru = "Отключить сигнализацию и камеры",
+		ko = "경보 및 CCTV 회선 절단", ja = "警報・防犯カメラを遮断", zh = "切断警报与监控线路", tr = "Alarm ve Kamera Hattını Kes",
+	},
+	fuse_done = {
+		en = "Security Feed Cut", fr = "Sécurité neutralisée", de = "Sicherheit deaktiviert", it = "Sicurezza disattivata",
+		es = "Seguridad desactivada", pt = "Segurança Desativada", pl = "Zabezpieczenia wyłączone", ru = "Охрана отключена",
+		ko = "보안 회선 차단됨", ja = "セキュリティ遮断済み", zh = "安保线路已切断", tr = "Güvenlik Hattı Kesildi",
+	},
+	safe_open = {
+		en = "Safe Open", fr = "Coffre ouvert", de = "Tresor offen", it = "Cassaforte aperta",
+		es = "Caja fuerte abierta", pt = "Cofre Aberto", pl = "Sejf otwarty", ru = "Сейф открыт",
+		ko = "금고 열림", ja = "金庫開放済み", zh = "保险箱已打开", tr = "Kasa Açık",
+	},
+	loot_take = {
+		en = "Grab Cash Bundle", fr = "Prendre les liasses", de = "Bargeldbündel nehmen", it = "Prendi mazzette",
+		es = "Tomar fajos de efectivo", pt = "Pegar Maço de Dinheiro", pl = "Zabierz paczkę gotówki", ru = "Забрать пачку денег",
+		ko = "현금 다발 챙기기", ja = "札束を奪う", zh = "拿取现金捆", tr = "Nakit Destesini Al",
+	},
+	door_boh_sec = {
+		en = "Security Ops Door", fr = "Porte de la sécurité", de = "Sicherheitszentrale-Tür", it = "Porta sala sicurezza",
+		es = "Puerta de Seguridad", pt = "Porta da Central de Segurança", pl = "Drzwi ochrony", ru = "Дверь поста охраны",
+		ko = "보안실 출입문", ja = "セキュリティ室ドア", zh = "安保控制室门", tr = "Güvenlik Odası Kapısı",
+	},
+	door_boh_mgr = {
+		en = "Staff Security Door", fr = "Porte réservée au personnel", de = "Personalsicherheitstür", it = "Porta sicurezza staff",
+		es = "Puerta de personal", pt = "Porta Restrita de Segurança", pl = "Drzwi dla personelu", ru = "Служебная дверь охраны",
+		ko = "직원 전용 보안문", ja = "関係者専用セキュリティドア", zh = "员工安保门", tr = "Personel Güvenlik Kapısı",
+	},
+	door_mgr_office = {
+		en = "Manager Office Door", fr = "Porte du bureau du directeur", de = "Bürotür des Managers", it = "Porta ufficio direttore",
+		es = "Puerta oficina del gerente", pt = "Porta do Escritório do Gerente", pl = "Drzwi biura menedżera", ru = "Дверь кабинета управляющего",
+		ko = "매니저 사무실 문", ja = "支配人室ドア", zh = "经理办公室门", tr = "Müdür Odası Kapısı",
+	},
+	door_cage_staff = {
+		en = "Cashier Cage Staff Door", fr = "Porte de service de la caisse", de = "Kassen-Personaltür", it = "Porta staff della cassa",
+		es = "Puerta de servicio de caja", pt = "Porta Interna do Caixa", pl = "Drzwi służbowe kasy", ru = "Служебная дверь кассы",
+		ko = "캐셔 직원 출입문", ja = "キャッシャー業務用ドア", zh = "收银台员工门", tr = "Kasa Personel Kapısı",
+	},
+	door_hack = {
+		en = "Hack Security Keypad", fr = "Pirater le digicode", de = "Sicherheitspanel hacken", it = "Hackera tastierino",
+		es = "Hackear teclado de seguridad", pt = "Hackear Painel de Segurança", pl = "Zhakuj zamek szyfrowy", ru = "Взломать кодовый замок",
+		ko = "보안 키패드 해킹", ja = "セキュリティキーパッドをハック", zh = "破解安保密码锁", tr = "Güvenlik Panelini Hackle",
+	},
+	door_keycard = {
+		en = "Unlock With Security Keycard", fr = "Déverrouiller (carte d'accès)", de = "Mit Schlüsselkarte öffnen", it = "Sblocca con tessera",
+		es = "Abrir con tarjeta de seguridad", pt = "Destrancar com Cartão de Acesso", pl = "Otwórz kartą dostępu", ru = "Открыть ключ-картой охраны",
+		ko = "보안 키카드로 잠금 해제", ja = "セキュリティカードで解錠", zh = "使用安保门禁卡解锁", tr = "Güvenlik Kartıyla Kilidi Aç",
+	},
+	door_push = {
+		en = "Push Door Open", fr = "Ouvrir la porte", de = "Tür aufdrücken", it = "Spingi la porta",
+		es = "Empujar puerta", pt = "Abrir Porta", pl = "Otwórz drzwi", ru = "Толкнуть дверь",
+		ko = "문 밀어 열기", ja = "ドアを押し開ける", zh = "推开门", tr = "Kapıyı İt",
+	},
+	door_close = {
+		en = "Close Security Door", fr = "Fermer la porte", de = "Tür schließen", it = "Chiudi porta",
+		es = "Cerrar puerta", pt = "Fechar Porta", pl = "Zamknij drzwi", ru = "Закрыть дверь",
+		ko = "문 닫기", ja = "ドアを閉める", zh = "关门", tr = "Kapıyı Kapat",
+	},
+	role_sec_door = {
+		en = "Restricted Access", fr = "Accès restreint", de = "Zutritt verboten", it = "Accesso riservato",
+		es = "Acceso restringido", pt = "Acesso Restrito", pl = "Strefa zastrzeżona", ru = "Служебный доступ",
+		ko = "출입 제한 구역", ja = "立入禁止", zh = "限制区域", tr = "Kısıtlı Erişim",
+	},
+} :: { [string]: { [string]: string } }
+
+function CasinoCatalog.tr(key: string, lang: string?): string
+	local row = CasinoCatalog.L10N[key]
+	if row == nil then return key end
+	local l = if type(lang) == "string" and lang ~= "" then lang else "en"
+	return row[l] or row.en or key
+end
 
 return CasinoCatalog

@@ -291,7 +291,7 @@ pub fn apply_release_zip_from_path(
             if ent.is_dir() {
                 continue;
             }
-            let rel = ent.name().replace('\\', "/");
+            let rel = ent.name()?.replace('\\', "/");
             if rel.is_empty() || rel.contains("..") {
                 continue;
             }
@@ -532,7 +532,7 @@ pub fn refresh_signed_manifest(dir: &Path) -> Result<PackSummary> {
             if ent.is_dir() {
                 continue;
             }
-            let rel = ent.name().replace('\\', "/");
+            let rel = ent.name()?.replace('\\', "/");
             if rel.is_empty() || rel == "manifest.json" {
                 continue;
             }

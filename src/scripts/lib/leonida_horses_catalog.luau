@@ -20,12 +20,41 @@ M.MODEL_HORSE_GENERIC = "0x3221ACA0CDC1F58D" -- vise-validate: model-hash (crm_h
 M.PROP_SADDLE         = "0x9C8840F875FD8CDC" -- vise-validate: model-hash (crm_horse_generic_m_00_saddle_00)
 M.PROP_BLANKET        = "0xF10BF8B3ACB760C0" -- vise-validate: model-hash (crm_horse_generic_m_00_blanket_00)
 
--- Verified GTA VI 1.0.2.1 paddock & race starting-gate scenery props
+-- Verified GTA VI 1.0.2.1 paddock, stable & car-race-parity starting-gate/finish-arch props
 M.PROP_HAYBALE_1      = "0x94A3F84147AE8483" -- vise-validate: model-hash (prop_am_haybale_01a)
 M.PROP_HAYBALE_2      = "0x55BC8C6F52ED91CC" -- vise-validate: model-hash (prop_am_haybale_02a)
 M.PROP_FENCE_1        = "0x6AB7A2B58F06DC47" -- vise-validate: model-hash (prop_am_fence_rail_01a)
 M.PROP_FENCE_2        = "0xD7B7F2CBBEB3F80E" -- vise-validate: model-hash (prop_am_fence_rail_02a)
 M.PROP_TROUGH         = "0xCA2AECA3A57C8C7D" -- vise-validate: model-hash (prop_am_livestock_trough_01a)
+M.PROP_RACE_ARCH      = "0x57B87BD03A369D20" -- vise-validate: model-hash (prop_am_inflatable_arch_01a)
+M.PROP_START_GATE     = "0xC52F209463FA6991" -- vise-validate: model-hash (prop_am_gate_arched_01a_frame)
+M.PROP_RACE_POLE      = "0x9CD197585281F3EB" -- vise-validate: model-hash (prop_am_horse_pole_01a)
+M.PROP_SADDLERACK     = "0xAE49C27000BB7FD5" -- vise-validate: model-hash (prefab_am_saddlerack_01)
+M.PROP_SADDLEBAG      = "0xDD8AE069395A9438" -- vise-validate: model-hash (prop_am_backpack_01b)
+
+-- Verified GTA VI 1.0.2.1 grandstand & railside cheering spectator ped pool
+M.SPECTATOR_MODELS = {
+	"0x84A9F662ACAE3344", -- vise-validate: model-hash (a_m_x_aa_golfer_sport_mixed_mid_00)
+	"0x71458D0B04B43BE6", -- vise-validate: model-hash (a_f_x_aa_activewear_sport_mixed_mid_00)
+	"0x6D3A69E9DF2C549D", -- vise-validate: model-hash (s_m_x_aa_shopkeeperartisanal_00)
+	"0xCC2CBFF93FF06366", -- vise-validate: model-hash (s_f_x_aa_shopkeeperartisanal_00)
+	"0x20475260A0FE9FC9", -- vise-validate: model-hash (s_f_x_aa_shopkeeperthrifthip_00)
+	"0xFFFEE4DEEF28B002", -- vise-validate: model-hash (s_m_x_aa_shopkeeperthrifthip_00)
+}
+
+-- Pre-race rival banter & Elena Morales starting-gate countdown calls
+M.RIVAL_BANTER = {
+	"Keep your stirrups tight — my bloodline eats Vice City dirt for breakfast!",
+	"Hope you brought a lighter saddle, friend. Turn two is where pretenders fade.",
+	"Grandstand's packed to the rafters today — don't blink when the gate pops!",
+	"You're looking at the rail favorite. Try to stay out of my dust down the backstretch!",
+}
+M.COUNTDOWN_CALLS = {
+	[3] = "THREE! Hands on the reins, riders — hold steady at the gate!",
+	[2] = "TWO! Crowd's on their feet — lock into the stirrups!",
+	[1] = "ONE! Deep breath, lean forward...",
+	[0] = "AND THEY'RE OFF! Drive hard into the first turn!",
+}
 
 -- Verified GTA VI 1.0.2.1 equestrian & athletic rival jockey ped models (zero gym-tights XXL!)
 M.JOCKEY_MODELS = {
@@ -110,6 +139,10 @@ export type SaddleDef = {
 	handling_bonus: number,
 	stamina_drain_mult: number,
 	tint_index: number,
+	blanket_tint: number,
+	use_blanket: boolean,
+	has_pack: boolean,
+	pack_tint: number,
 	blanket_z: number,
 	saddle_z: number,
 	desc: string,
@@ -119,38 +152,44 @@ M.SADDLES = {
 	{
 		id = "ranch_stock", name = "Ranch Leather Saddle", price = 0,
 		speed_bonus = 0, stamina_bonus = 0, accel_bonus = 0, handling_bonus = 0, stamina_drain_mult = 1.00,
-		tint_index = 0, blanket_z = 0.24, saddle_z = 0.27,
-		desc = "Standard broken-in working leather saddle.",
+		tint_index = 0, blanket_tint = 0, use_blanket = false, has_pack = false, pack_tint = 0,
+		blanket_z = 0.24, saddle_z = 0.27,
+		desc = "Standard broken-in bare leather working saddle (minimalist stock rig).",
 	},
 	{
 		id = "glades_trail", name = "Glades Trail Saddle", price = 3200,
 		speed_bonus = 0, stamina_bonus = 1, accel_bonus = 0, handling_bonus = 1, stamina_drain_mult = 0.88,
-		tint_index = 1, blanket_z = 0.245, saddle_z = 0.275,
-		desc = "Balanced padded tree that eases fatigue on long cross-county rides.",
+		tint_index = 1, blanket_tint = 3, use_blanket = true, has_pack = true, pack_tint = 1,
+		blanket_z = 0.245, saddle_z = 0.275,
+		desc = "Padded trail saddle with woven blanket and rear cantle trail pack for cross-county rides.",
 	},
 	{
 		id = "gellhorn_endurance", name = "Gellhorn Endurance Tack", price = 7800,
 		speed_bonus = 1, stamina_bonus = 2, accel_bonus = 0, handling_bonus = 1, stamina_drain_mult = 0.78,
-		tint_index = 2, blanket_z = 0.25, saddle_z = 0.28,
-		desc = "Ventilated endurance rig built for multi-lap dirt and turf stamina management.",
+		tint_index = 2, blanket_tint = 5, use_blanket = true, has_pack = true, pack_tint = 4,
+		blanket_z = 0.25, saddle_z = 0.28,
+		desc = "Ventilated endurance rig with high-vis quilted blanket and hydration saddle pack.",
 	},
 	{
 		id = "vice_racing_lite", name = "Vice Racing Ultralight", price = 16500,
 		speed_bonus = 2, stamina_bonus = 0, accel_bonus = 2, handling_bonus = 1, stamina_drain_mult = 0.85,
-		tint_index = 3, blanket_z = 0.235, saddle_z = 0.265,
-		desc = "Featherweight jockey saddle trimmed for explosive gate launches and straight-line pace.",
+		tint_index = 3, blanket_tint = 7, use_blanket = true, has_pack = false, pack_tint = 0,
+		blanket_z = 0.235, saddle_z = 0.265,
+		desc = "Stripped featherweight jockey saddle over a bright Turf Club racing cloth for explosive gate launches.",
 	},
 	{
 		id = "cuban_silver", name = "Little Cuba Silver-Studded", price = 28000,
 		speed_bonus = 1, stamina_bonus = 2, accel_bonus = 1, handling_bonus = 2, stamina_drain_mult = 0.72,
-		tint_index = 4, blanket_z = 0.255, saddle_z = 0.285,
-		desc = "Hand-tooled championship leather with sterling stirrups and balanced grip.",
+		tint_index = 4, blanket_tint = 2, use_blanket = true, has_pack = true, pack_tint = 6,
+		blanket_z = 0.255, saddle_z = 0.285,
+		desc = "Hand-tooled silver-accent championship leather with crimson blanket and show saddlebag.",
 	},
 	{
 		id = "sovereign_derby", name = "Sovereign Derby Carbon-Leather", price = 62000,
 		speed_bonus = 3, stamina_bonus = 2, accel_bonus = 3, handling_bonus = 2, stamina_drain_mult = 0.62,
-		tint_index = 5, blanket_z = 0.25, saddle_z = 0.28,
-		desc = "Bespoke carbon-tree Grand Derby tack — peak speed, burst acceleration, and stamina efficiency.",
+		tint_index = 6, blanket_tint = 1, use_blanket = true, has_pack = false, pack_tint = 0,
+		blanket_z = 0.25, saddle_z = 0.28,
+		desc = "Bespoke championship obsidian-gold Grand Derby tack — peak speed, burst acceleration, and stamina efficiency.",
 	},
 } :: { SaddleDef }
 

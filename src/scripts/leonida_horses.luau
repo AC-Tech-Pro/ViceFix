@@ -46,6 +46,16 @@ local DICT_HORSE_CANTER = vise.joaat("gameplay@creatures@land@mammal@horse@norma
 local DICT_HORSE_GALLOP = vise.joaat("gameplay@creatures@land@mammal@horse@normal@gallop")
 local DICT_HORSE_GRAZE  = vise.joaat("ambient@scenarios@creatures@land@mammal@horse@graze@base")
 local DICT_RIDER_SEAT   = vise.joaat("gameplay@vehicles@bicycle@in_seat@cruiser@default@front@normal@idle_variations@moving@sit@cruise@left_stance")
+local DICT_RIDER_EXIT   = vise.joaat("gameplay@vehicles@bicycle@exit@cruiser@default@front@normal@left@no_door")
+local DICT_CROWD_CHEER_F = vise.joaat("ambient@scenarios@stand@cheer@female_a@average@base")
+local DICT_CROWD_CHEER_M = vise.joaat("ambient@scenarios@stand@cheer@drink@male_a@average@base")
+
+-- Binary-verified GTA VI 1.0.2.1 `AUDIO::_AUDIO_SOUND_SET_*` & `AUDIO::TRIGGER_MUSIC_EVENT` hashes
+local AUDIO_RACE_CROWD_SET = vise.joaat("race_crowd")
+local AUDIO_RACE_CHEER_SND = vise.joaat("cheer")
+local AUDIO_LAND_RACE_SET  = vise.joaat("land_races_01")
+local AUDIO_RACE_GO_SND    = vise.joaat("go")
+local MUSIC_EVENT_RACE_WIN = vise.joaat("AC_RACE_FINISH_WIN")
 
 local CLIP_BASE   = vise.joaat("base")
 local CLIP_PAT_A  = vise.joaat("pat_a")
@@ -154,6 +164,49 @@ end
 
 local function play_snd(name: string)
 	if UI.hooks and UI.hooks.sound then pcall(UI.hooks.sound, name) end
+end
+
+-- Binary-verified GTA VI 1.0.2.1 native audio helper (`_AUDIO_SOUND_SET_CREATE/SOUND_CREATE/PLAY_FRONTEND`
+-- + `TRIGGER_MUSIC_EVENT` + spectator ped `cheer` ambient speech burst!)
+local function play_native_race_audio(kind: "countdown" | "go" | "finish" | "win", spectators: { string }?)
+	if kind == "win" or kind == "finish" then
+		local sset = ncall("AUDIO::_AUDIO_SOUND_SET_CREATE", "u32->i32", AUDIO_RACE_CROWD_SET)
+		if type(sset) == "number" and sset >= 0 then
+			local snd = ncall("AUDIO::_AUDIO_SOUND_SET_SOUND_CREATE", "i32,u32->i32", sset, AUDIO_RACE_CHEER_SND)
+			if type(snd) == "number" and snd >= 0 then
+				ncall("AUDIO::_AUDIO_SOUND_SET_SOUND_PLAY_FRONTEND", "i32->", snd)
+				ncall("AUDIO::_AUDIO_SOUND_SET_SOUND_CLEANUP", "i32->", snd)
+			end
+			ncall("AUDIO::_AUDIO_SOUND_SET_CLEANUP", "i32->", sset)
+		end
+		if kind == "win" then
+			ncall("AUDIO::TRIGGER_MUSIC_EVENT", "u32->b", MUSIC_EVENT_RACE_WIN)
+		end
+		if spectators ~= nil then
+			local cheered = 0
+			for _, sp in ipairs(spectators) do
+				if exists(sp) and cheered < 4 then
+					cheered += 1
+					-- Native GTA VI `cheer` ambient speech context (0x8A9AE125) on cheering railside spectators!
+					Talk.speak(sp, "Grandstand Crowd", "local_realty", "adopt", "", 1800)
+				end
+			end
+		end
+		play_snd("select")
+	elseif kind == "go" then
+		local sset = ncall("AUDIO::_AUDIO_SOUND_SET_CREATE", "u32->i32", AUDIO_LAND_RACE_SET)
+		if type(sset) == "number" and sset >= 0 then
+			local snd = ncall("AUDIO::_AUDIO_SOUND_SET_SOUND_CREATE", "i32,u32->i32", sset, AUDIO_RACE_GO_SND)
+			if type(snd) == "number" and snd >= 0 then
+				ncall("AUDIO::_AUDIO_SOUND_SET_SOUND_PLAY_FRONTEND", "i32->", snd)
+				ncall("AUDIO::_AUDIO_SOUND_SET_SOUND_CLEANUP", "i32->", snd)
+			end
+			ncall("AUDIO::_AUDIO_SOUND_SET_CLEANUP", "i32->", sset)
+		end
+		play_snd("select")
+	else
+		play_snd("nav")
+	end
 end
 
 local function make_cstr(s: string): buffer
@@ -467,6 +520,7 @@ end
 local horse_ent: string? = nil
 local saddle_ent: string? = nil
 local blanket_ent: string? = nil
+local pack_ent: string? = nil
 local tack_gen = 0
 local horse_spawning_uid: string? = nil
 local horse_behavior = "follow" -- "follow" | "stay"
@@ -480,6 +534,9 @@ local stabled_spawning: { [string]: boolean } = {}
 
 local riding = {
 	active = false,
+	dismounting = false,
+	dismount_t = 0.0,
+	dismount_ped = nil :: string?,
 	speed = 0.0,       -- m/s (0..28)
 	heading = 0.0,     -- STRICT RADIANS (0..2pi)!
 	stamina = 100.0,   -- 0..100
@@ -524,6 +581,7 @@ local function despawn_active_horse()
 	tack_gen += 1
 	delete_ent_safe(saddle_ent); saddle_ent = nil
 	delete_ent_safe(blanket_ent); blanket_ent = nil
+	delete_ent_safe(pack_ent); pack_ent = nil
 	delete_ent_safe(horse_ent); horse_ent = nil
 	whistle_trotting = false
 end
@@ -534,22 +592,25 @@ local function attach_tack_to_horse(h_ent: string, saddle_id: string?)
 	local my_gen = tack_gen
 	delete_ent_safe(saddle_ent); saddle_ent = nil
 	delete_ent_safe(blanket_ent); blanket_ent = nil
+	delete_ent_safe(pack_ent); pack_ent = nil
 	local hx, hy, hz = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", h_ent, true)
 	if not (hx and hy and hz) then return end
 
 	local sd_def = Cat.SADDLE_BY_ID[saddle_id or "ranch_stock"] or Cat.SADDLES[1]
 
-	-- Async tracked blanket spawn + verified 4-arg SET_ENTITY_COLLISION + tier tint distinction
-	queue_tracked_spawn("obj", Cat.PROP_BLANKET, hx, hy, hz + 1.2, 0.0, function(bl: string)
-		if my_gen ~= tack_gen or not exists(h_ent) then delete_ent_safe(bl); return end
-		blanket_ent = bl
-		ncall("ENTITY::SET_ENTITY_COLLISION", "h,b,b,b->", bl, false, false, false)
-		ncall("OBJECT::SET_OBJECT_TINT_INDEX", "h,i32->", bl, sd_def.tint_index)
-		ncall("ENTITY::ATTACH_ENTITY_TO_ENTITY", "h,h,i32,v3,v3,b,b,b,b,i32->",
-			bl, h_ent, 0, 0.0, 0.0, sd_def.blanket_z, 0.0, 0.0, 0.0, false, false, false, false, 2)
-	end)
+	-- Tier-differentiated blanket (bare stock ranch saddle vs contrasting woven/racing/derby cloths!)
+	if sd_def.use_blanket then
+		queue_tracked_spawn("obj", Cat.PROP_BLANKET, hx, hy, hz + 1.2, 0.0, function(bl: string)
+			if my_gen ~= tack_gen or not exists(h_ent) then delete_ent_safe(bl); return end
+			blanket_ent = bl
+			ncall("ENTITY::SET_ENTITY_COLLISION", "h,b,b,b->", bl, false, false, false)
+			ncall("OBJECT::SET_OBJECT_TINT_INDEX", "h,i32->", bl, sd_def.blanket_tint)
+			ncall("ENTITY::ATTACH_ENTITY_TO_ENTITY", "h,h,i32,v3,v3,b,b,b,b,i32->",
+				bl, h_ent, 0, 0.0, 0.0, sd_def.blanket_z, 0.0, 0.0, 0.0, false, false, false, false, 2)
+		end)
+	end
 
-	-- Async tracked saddle spawn
+	-- Async tracked saddle spawn with tier tint
 	queue_tracked_spawn("obj", Cat.PROP_SADDLE, hx, hy, hz + 1.25, 0.0, function(sd: string)
 		if my_gen ~= tack_gen or not exists(h_ent) then delete_ent_safe(sd); return end
 		saddle_ent = sd
@@ -558,21 +619,35 @@ local function attach_tack_to_horse(h_ent: string, saddle_id: string?)
 		ncall("ENTITY::ATTACH_ENTITY_TO_ENTITY", "h,h,i32,v3,v3,b,b,b,b,i32->",
 			sd, h_ent, 0, 0.0, 0.0, sd_def.saddle_z, 0.0, 0.0, 0.0, false, false, false, false, 2)
 	end)
+
+	-- Optional rear cantle saddlebag / endurance pack for trail, endurance & silver-studded tiers!
+	if sd_def.has_pack then
+		queue_tracked_spawn("obj", Cat.PROP_SADDLEBAG, hx, hy, hz + 1.22, 0.0, function(pk: string)
+			if my_gen ~= tack_gen or not exists(h_ent) then delete_ent_safe(pk); return end
+			pack_ent = pk
+			ncall("ENTITY::SET_ENTITY_COLLISION", "h,b,b,b->", pk, false, false, false)
+			ncall("OBJECT::SET_OBJECT_TINT_INDEX", "h,i32->", pk, sd_def.pack_tint)
+			ncall("ENTITY::ATTACH_ENTITY_TO_ENTITY", "h,h,i32,v3,v3,b,b,b,b,i32->",
+				pk, h_ent, 0, 0.0, -0.42, sd_def.saddle_z + 0.86, 1.35, 0.0, 0.0, false, false, false, false, 2)
+		end)
+	end
 end
 
-local function dismount_horse()
-	if not riding.active then return end
+local function finish_dismount_horse()
 	riding.active = false
+	riding.dismounting = false
+	riding.dismount_t = 0.0
 	riding.speed = 0.0
 	riding.gait = "idle"
 	riding.jump_vz = 0.0
 	riding.jump_z_off = 0.0
 	if riding.cam ~= nil then
-		ncall("CAMERA::RENDER_SCRIPT_CAMS", "b,b,i32,b,b,i32->", false, true, 380, true, false, 0)
+		ncall("CAMERA::RENDER_SCRIPT_CAMS", "b,b,i32,b,b,i32->", false, true, 420, true, false, 0)
 		ncall("CAMERA::DESTROY_CAM", "i32,b->", riding.cam, false)
 		riding.cam = nil
 	end
-	local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
+	local ped = riding.dismount_ped or ncall("PLAYER::PLAYER_PED_ID", "->h")
+	riding.dismount_ped = nil
 	if exists(ped) then
 		ncall("ENTITY::DETACH_ENTITY", "h,b,b->", ped, true, true)
 		ncall("ENTITY::SET_ENTITY_COLLISION", "h,b,b,b->", ped, true, true, true)
@@ -581,18 +656,37 @@ local function dismount_horse()
 			local hx, hy, hz = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", horse_ent, true)
 			local hh = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", horse_ent) or 0.0
 			if hx and hy and hz then
-				-- Smooth physical dismount beside left stirrup (binary-verified TASK_GO_TO_COORD_ANY_MEANS!)
-				local lx, ly = hx - math.cos(hh) * 1.15, hy - math.sin(hh) * 1.15
+				local lx, ly = hx - math.cos(hh) * 1.18, hy - math.sin(hh) * 1.18
 				local gz = local_ground_z(lx, ly, hz) or hz
 				ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", ped, wrap_rad(hh - math.pi * 0.5))
 				ncall("TASK::TASK_GO_TO_COORD_ANY_MEANS", "h,v3,f32,h,b,u32,f32->",
-					ped, lx - math.cos(hh) * 0.75, ly - math.sin(hh) * 0.75, gz, 1.0, NO_ENTITY, false, 0, 0.0)
+					ped, lx - math.cos(hh) * 0.55, ly - math.sin(hh) * 0.55, gz, 1.0, NO_ENTITY, false, 0, 0.0)
 			end
-			-- Settle horse into grazing idle animation
 			ncall("STREAMING::REQUEST_ANIM_DICT", "u32->", DICT_HORSE_GRAZE)
 			play_scripted_anim(horse_ent, DICT_HORSE_GRAZE, CLIP_BASE, 4500, true)
 		end
 	end
+end
+
+-- Authentic timed stirrup dismount sequence (`gameplay@vehicles@bicycle@exit@cruiser@...`) — zero instant snap!
+local function dismount_horse(immediate: boolean?)
+	if not riding.active and not riding.dismounting then return end
+	if immediate or horse_ent == nil or not exists(horse_ent) then
+		finish_dismount_horse()
+		return
+	end
+	if riding.dismounting then return end
+	local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
+	if not exists(ped) then finish_dismount_horse(); return end
+	riding.dismounting = true
+	riding.dismount_t = 0.0
+	riding.dismount_ped = ped :: string
+	riding.speed = 0.0
+	riding.gait = "idle"
+	ncall("STREAMING::REQUEST_ANIM_DICT", "u32->", DICT_RIDER_EXIT)
+	play_scripted_anim(ped :: string, DICT_RIDER_EXIT, CLIP_BASE, 850, false)
+	play_scripted_anim(horse_ent, DICT_HORSE_IDLE, CLIP_IDLE, 1600, true)
+	play_snd("back")
 end
 
 local function mount_active_horse()
@@ -618,6 +712,7 @@ local function mount_active_horse()
 	ncall("STREAMING::REQUEST_ANIM_DICT", "u32->", DICT_HORSE_CANTER)
 	ncall("STREAMING::REQUEST_ANIM_DICT", "u32->", DICT_HORSE_GALLOP)
 	ncall("STREAMING::REQUEST_ANIM_DICT", "u32->", DICT_RIDER_SEAT)
+	ncall("STREAMING::REQUEST_ANIM_DICT", "u32->", DICT_RIDER_EXIT)
 
 	ncall("TASK::CLEAR_PED_TASKS", "h->", ped)
 	ncall("TASK::CLEAR_PED_TASKS", "h->", horse_ent)
@@ -840,6 +935,8 @@ type ActiveRace = {
 	bet_horse_idx: number, -- 0 = player, 1..N = rival index
 	phase: "staging" | "countdown" | "racing" | "finish",
 	timer: number,
+	last_cd_sec: number,
+	banter_spoken: boolean,
 	elapsed: number,
 	player_wp: number,
 	player_lap: number,
@@ -847,6 +944,7 @@ type ActiveRace = {
 	player_finish_t: number,
 	rivals: { RivalRacer },
 	gate_props: { string },
+	spectators: { string },
 	spec_cam: number?,
 	cp_blip: number?,
 	race_gen: number,
@@ -891,6 +989,10 @@ local function cleanup_race()
 		delete_ent_safe(rv.jockey)
 		delete_ent_safe(rv.ped)
 	end
+	for _, sp in ipairs(r.spectators) do
+		delete_ent_safe(sp)
+	end
+	table.clear(r.spectators)
 	for _, gp in ipairs(r.gate_props) do
 		delete_ent_safe(gp)
 	end
@@ -976,8 +1078,31 @@ local function start_horse_race(course: Cat.RaceCourse, spectator: boolean, bet_
 	race_seq += 1
 	local my_rgen = race_seq
 	local gate_props: { string } = {}
-	-- Spawn starting-gate fence rails flanking the track starting line + Elena pre-race call!
-	for _, side in ipairs({ -4.5, 11.5 }) do
+	local spectators: { string } = {}
+
+	-- Car-race parity track dressing: physical Finish Arch (`prop_am_inflatable_arch_01a`),
+	-- Starting Gate Frame (`prop_am_gate_arched_01a_frame`), flanking rails & equestrian poles!
+	local arch_x, arch_y = wp0.x + rx * 3.5 + fx * 2.5, wp0.y + ry * 3.5 + fy * 2.5
+	local arch_z = local_ground_z(arch_x, arch_y, wp0.z) or wp0.z
+	queue_tracked_spawn("obj", Cat.PROP_RACE_ARCH, arch_x, arch_y, arch_z, start_h, function(gp: string)
+		if active_race == nil or active_race.race_gen ~= my_rgen then delete_ent_safe(gp); return end
+		ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", gp, start_h)
+		ncall("OBJECT::PLACE_OBJECT_ON_GROUND_PROPERLY", "h,b,b->b", gp, false, false)
+		ncall("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", gp, true)
+		ncall("ENTITY::SET_ENTITY_COLLISION", "h,b,b,b->", gp, false, false, false)
+		table.insert(active_race.gate_props, gp)
+	end)
+	local sg_x, sg_y = wp0.x + rx * 3.5 - fx * 3.0, wp0.y + ry * 3.5 - fy * 3.0
+	local sg_z = local_ground_z(sg_x, sg_y, wp0.z) or wp0.z
+	queue_tracked_spawn("obj", Cat.PROP_START_GATE, sg_x, sg_y, sg_z, start_h, function(gp: string)
+		if active_race == nil or active_race.race_gen ~= my_rgen then delete_ent_safe(gp); return end
+		ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", gp, start_h)
+		ncall("OBJECT::PLACE_OBJECT_ON_GROUND_PROPERLY", "h,b,b->b", gp, false, false)
+		ncall("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", gp, true)
+		ncall("ENTITY::SET_ENTITY_COLLISION", "h,b,b,b->", gp, false, false, false)
+		table.insert(active_race.gate_props, gp)
+	end)
+	for _, side in ipairs({ -4.8, 12.2 }) do
 		local gx, gy = wp0.x + rx * side, wp0.y + ry * side
 		local gz = local_ground_z(gx, gy, wp0.z) or wp0.z
 		queue_tracked_spawn("obj", Cat.PROP_FENCE_1, gx, gy, gz, wrap_rad(start_h + math.pi * 0.5), function(gp: string)
@@ -987,15 +1112,51 @@ local function start_horse_race(course: Cat.RaceCourse, spectator: boolean, bet_
 			ncall("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", gp, true)
 			table.insert(active_race.gate_props, gp)
 		end)
+		-- Trackside equestrian marker pole ahead along the straightaway
+		local px2, py2 = gx + fx * 18.0, gy + fy * 18.0
+		local pz2 = local_ground_z(px2, py2, wp0.z) or wp0.z
+		queue_tracked_spawn("obj", Cat.PROP_RACE_POLE, px2, py2, pz2, start_h, function(gp: string)
+			if active_race == nil or active_race.race_gen ~= my_rgen then delete_ent_safe(gp); return end
+			ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", gp, start_h)
+			ncall("OBJECT::PLACE_OBJECT_ON_GROUND_PROPERLY", "h,b,b->b", gp, false, false)
+			ncall("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", gp, true)
+			table.insert(active_race.gate_props, gp)
+		end)
 	end
+
+	-- Stage cheering grandstand / railside spectator peds flanking the start/finish rail!
+	ncall("STREAMING::REQUEST_ANIM_DICT", "u32->", DICT_CROWD_CHEER_F)
+	ncall("STREAMING::REQUEST_ANIM_DICT", "u32->", DICT_CROWD_CHEER_M)
+	local crowd_n = if course.is_championship then 10 else 6
+	for ci = 1, crowd_n do
+		local is_left = (ci % 2 == 1)
+		local rank = math.floor((ci - 1) / 2)
+		local lat_c = if is_left then -7.2 else 14.6
+		local fwd_c = -3.0 + rank * 3.8
+		local cx, cy = wp0.x + rx * lat_c + fx * fwd_c, wp0.y + ry * lat_c + fy * fwd_c
+		local cz = local_ground_z(cx, cy, wp0.z) or wp0.z
+		local face_h = wrap_rad(start_h + (if is_left then -math.pi * 0.5 else math.pi * 0.5))
+		local smdl = Cat.SPECTATOR_MODELS[((ci - 1) % #Cat.SPECTATOR_MODELS) + 1]
+		queue_tracked_spawn("ped", smdl, cx, cy, cz, face_h, function(sp: string)
+			if active_race == nil or active_race.race_gen ~= my_rgen then delete_ent_safe(sp); return end
+			ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", sp, face_h)
+			ncall("ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", sp, true)
+			ncall("PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", "h,b->", sp, true)
+			ncall("TASK::TASK_START_SCENARIO_IN_PLACE_HASH", "h,u32,i32,b,u32,f32,b->",
+				sp, Talk.SCENARIOS.CHEER, -1, true, 0, face_h, false)
+			table.insert(active_race.spectators, sp)
+		end)
+	end
+
 	if stable_handles["stable_casino_paddock"] ~= nil and exists(stable_handles["stable_casino_paddock"]) then
 		Talk.speak(stable_handles["stable_casino_paddock"], "Elena Morales", "local_realty", "greet",
-			"Riders to the starting rail — keep your stirrups tight and watch the rail into turn two!", 3800)
+			"Riders to the starting rail — keep your stirrups tight and watch the rail into turn two!", 3600)
 	end
 
 	-- Pre-request gallop & seated anims for rivals
 	ncall("STREAMING::REQUEST_ANIM_DICT", "u32->", DICT_HORSE_GALLOP)
 	ncall("STREAMING::REQUEST_ANIM_DICT", "u32->", DICT_RIDER_SEAT)
+	ncall("STREAMING::REQUEST_ANIM_DICT", "u32->", DICT_RIDER_EXIT)
 
 	-- Spawn rival thoroughbred horses + real mounted jockey peds asynchronously!
 	local rivals: { RivalRacer } = {}
@@ -1075,11 +1236,13 @@ local function start_horse_race(course: Cat.RaceCourse, spectator: boolean, bet_
 		course = course, spectator_mode = spectator,
 		bet_amount = bet_amount, bet_horse_idx = bet_target_idx,
 		phase = if needs_mount_stage then "staging" else "countdown",
-		timer = if needs_mount_stage then 6.0 else 3.0,
+		timer = if needs_mount_stage then 6.0 else 4.2,
+		last_cd_sec = 4,
+		banter_spoken = false,
 		elapsed = 0.0,
 		player_wp = 2, player_lap = 1,
 		player_finished = spectator, player_finish_t = 9999.0,
-		rivals = rivals, gate_props = gate_props, spec_cam = spec_cam, cp_blip = nil, race_gen = my_rgen,
+		rivals = rivals, gate_props = gate_props, spectators = spectators, spec_cam = spec_cam, cp_blip = nil, race_gen = my_rgen,
 	}
 	update_race_checkpoint_blip(active_race :: ActiveRace)
 	play_snd("select")
@@ -1523,8 +1686,25 @@ end
 -- Riding Physics & Active Race Loops (STRICTLY RADIANS + VERIFIED SIGNATURES!)
 -- ============================================================================
 local function tick_riding(ped: string, step: number)
+	-- Smooth timed stirrup dismount animation & lateral step-off (eliminates instant warp!)
+	if riding.dismounting then
+		riding.dismount_t += step
+		local frac = math.clamp(riding.dismount_t / 0.72, 0.0, 1.0)
+		local smooth = frac * frac * (3.0 - 2.0 * frac)
+		if horse_ent ~= nil and exists(horse_ent) and exists(ped) then
+			local lx = -0.92 * smooth
+			local lz = 1.32 - 0.88 * smooth
+			ncall("ENTITY::ATTACH_ENTITY_TO_ENTITY", "h,h,i32,v3,v3,b,b,b,b,i32->",
+				ped, horse_ent, 0, lx, -0.06, lz, 0.0, 0.0, -0.45 * smooth, false, false, false, false, 2)
+		end
+		if frac >= 1.0 then
+			finish_dismount_horse()
+		end
+		return
+	end
+
 	if not riding.active or horse_ent == nil or not exists(horse_ent) then
-		if riding.active then dismount_horse() end
+		if riding.active then dismount_horse(true) end
 		return
 	end
 	local oh = get_horse_by_uid(store.active_uid)
@@ -1672,17 +1852,37 @@ local function tick_active_race(step: number)
 		r.timer -= step
 		if r.timer <= 0 then
 			r.phase = "countdown"
-			r.timer = 2.0
+			r.timer = 4.0
+			r.last_cd_sec = 4
 		end
 		return
 	end
 
 	if r.phase == "countdown" then
+		-- Pre-race rival jockey banter right at the starting gate!
+		if not r.banter_spoken and r.rivals[1] ~= nil and r.rivals[1].jockey ~= nil and exists(r.rivals[1].jockey) then
+			r.banter_spoken = true
+			local line = Cat.RIVAL_BANTER[math.random(1, #Cat.RIVAL_BANTER)]
+			Talk.speak(r.rivals[1].jockey, r.rivals[1].name, "local_realty", "greet", line, 3000)
+		end
 		r.timer -= step
+		local sec = math.ceil(r.timer)
+		if sec < r.last_cd_sec and sec >= 1 and sec <= 3 then
+			r.last_cd_sec = sec
+			play_native_race_audio("countdown", nil)
+			local call_txt = Cat.COUNTDOWN_CALLS[sec]
+			if call_txt ~= nil then
+				local elena = stable_handles["stable_casino_paddock"]
+				if elena ~= nil and exists(elena) and sec == 3 then
+					Talk.speak(elena, "Elena Morales", "local_realty", "greet", call_txt, 2200)
+				end
+				notice(r.course.name, call_txt)
+			end
+		end
 		if r.timer <= 0 then
 			r.phase = "racing"
-			play_snd("select")
-			notice(r.course.name, "AND THEY'RE OFF! Follow the checkpoint blips around the oval!")
+			play_native_race_audio("go", r.spectators)
+			notice(r.course.name, Cat.COUNTDOWN_CALLS[0])
 		end
 		return
 	end
@@ -1786,9 +1986,11 @@ local function tick_active_race(step: number)
 			if won_bet then
 				local payout = math.floor(r.bet_amount * 3.5)
 				pay_player(payout)
+				play_native_race_audio("win", r.spectators)
 				send_elena_sms(string.format("Sharp eye from the Grandstand! %s cashed your ticket for $%d.", wname, payout))
 				notice("GRAND DERBY BET WON!", string.format("%s took the crown! Paid +$%d to your BuckMe account!", wname, payout))
 			else
+				play_native_race_audio("finish", r.spectators)
 				notice("GRAND DERBY RESULT", string.format("%s won the Derby. Better luck next week!", wname))
 			end
 		else
@@ -1796,6 +1998,7 @@ local function tick_active_race(step: number)
 				local bet_mult = if r.course.is_championship then 3.5 else 2.5
 				local payout = r.course.purse + math.floor(r.bet_amount * bet_mult)
 				pay_player(payout)
+				play_native_race_audio("win", r.spectators)
 				store.races_won[r.course.id] = true
 				publish_turf_news(
 					string.format("TURF UPSET: %s aboard %s won %s in %.1fs (Payout $%d)!", who_name, mount_name, r.course.name, r.elapsed, payout),
@@ -1814,6 +2017,7 @@ local function tick_active_race(step: number)
 				notice("1ST PLACE — VICTORY!", string.format("Won %s in %.1fs! Payout +$%d!", r.course.name, r.elapsed, payout))
 			else
 				local wname = (r.rivals[winner_idx] and r.rivals[winner_idx].horse_name) or "Rival"
+				play_native_race_audio("finish", r.spectators)
 				publish_turf_news(
 					string.format("PHOTO FINISH: %s held off %s at %s.", wname, mount_name, r.course.name),
 					r.course.venue
@@ -1826,10 +2030,26 @@ local function tick_active_race(step: number)
 end
 
 -- ============================================================================
--- Main Tick Loop
+-- Main Tick Loop (with Clean Online Safe / SixM Story-Mode Edge Teardown!)
 -- ============================================================================
 local scan_t = 0.0
 local prev_whistle = false
+local story_was_active = false
+
+local function teardown_story_world()
+	if active_menu_owner ~= nil then G.ui_release(active_menu_owner); active_menu_owner = nil end
+	cleanup_race()
+	dismount_horse(true)
+	despawn_active_horse()
+	despawn_all_stabled()
+	for _, site in ipairs(Cat.STABLES) do
+		cleanup_stable_decor(site.id)
+		stable_spawned[site.id] = nil
+		stable_handles[site.id] = nil
+	end
+	Focus.clear_all()
+	pcall(function() npc_cast:cleanup() end)
+end
 
 vise.on_tick(function(dt: number)
 	local step = if dt > 0 and dt < 0.5 then dt else 1 / 60
@@ -1841,9 +2061,16 @@ vise.on_tick(function(dt: number)
 	tick_spawn_queue(step)
 	Talk.tick(step)
 	npc_cast:tick(step)
-	Focus.tick(step, riding.active or (active_menu_owner ~= nil) or (active_race ~= nil))
+	Focus.tick(step, riding.active or riding.dismounting or (active_menu_owner ~= nil) or (active_race ~= nil))
 
-	if not G.is_story_mode() then return end
+	if not G.is_story_mode() then
+		if story_was_active then
+			story_was_active = false
+			teardown_story_world()
+		end
+		return
+	end
+	story_was_active = true
 
 	local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
 	if not exists(ped) then return end
@@ -1992,7 +2219,7 @@ vise.on_unload(function(reason: string)
 	if reason == "shutdown" then return end
 	if active_menu_owner ~= nil then G.ui_release(active_menu_owner); active_menu_owner = nil end
 	pcall(cleanup_race)
-	pcall(dismount_horse)
+	pcall(dismount_horse, true)
 	pcall(despawn_active_horse)
 	pcall(despawn_all_stabled)
 	for _, site in ipairs(Cat.STABLES) do

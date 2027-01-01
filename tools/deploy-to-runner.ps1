@@ -181,4 +181,18 @@ if (Test-Path (Join-Path $casStreamSrc 'stream\addon')) {
   Write-Host "[Deploy] Synced Vice City Casino 3D architecture, doorways & $($texFiles.Count) BC7 textures -> $RunnerDir\mods\"
 }
 
+# 8. Compiled Custom Wheeled Skateboard 3D Drawable & Texture Stream Assets (if built)
+$boardStreamSrc = Join-Path $RepoRoot 'build\board_stream'
+if (Test-Path (Join-Path $boardStreamSrc 'stream\addon')) {
+  $dstAddon = Join-Path $RunnerDir 'mods\stream\addon'
+  $dstTex   = Join-Path $RunnerDir 'mods\textures\vicefix_boards'
+  New-Item -ItemType Directory -Force -Path $dstAddon, $dstTex | Out-Null
+  Get-ChildItem $dstAddon -Filter 'vf_board*' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+  Get-ChildItem $dstTex   -Filter '*.dgtex'   -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+  $bTexFiles = @(Get-ChildItem (Join-Path $boardStreamSrc 'textures\vicefix_boards\*.dgtex') -ErrorAction SilentlyContinue)
+  Copy-Item (Join-Path $boardStreamSrc 'stream\addon\vf_board*') $dstAddon -Force
+  Copy-Item (Join-Path $boardStreamSrc 'textures\vicefix_boards\*.dgtex') $dstTex -Force
+  Write-Host "[Deploy] Synced custom wheeled Skateboard 3D drawables & $($bTexFiles.Count) textures -> $RunnerDir\mods\"
+}
+
 Write-Host "[ViceFix] Deployment to $RunnerDir complete."

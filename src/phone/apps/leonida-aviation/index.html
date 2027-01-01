@@ -223,12 +223,21 @@
     if (focused && focused.classList) focused.classList.add('pk-focus');
   });
 
+  const L12 = {
+    cancel: { en:'Cancel', fr:'Annuler', de:'Abbrechen', it:'Annulla', es:'Cancelar', pt:'Cancelar', pl:'Anuluj', ru:'Отмена', ko:'취소', ja:'キャンセル', zh:'取消', tr:'İptal' },
+    confirm:{ en:'Confirm', fr:'Confirmer', de:'Bestätigen', it:'Conferma', es:'Confirmar', pt:'Confirmar', pl:'Potwierdź', ru:'Подтвердить', ko:'확인', ja:'確認', zh:'确认', tr:'Onayla' },
+    after:  { en:'after', fr:'après', de:'danach', it:'dopo', es:'después', pt:'após', pl:'po', ru:'после', ko:'잔액', ja:'残高', zh:'余额', tr:'sonra' },
+    low:    { en:'not enough', fr:'solde insuffisant', de:'nicht genug', it:'fondi insufficienti', es:'fondos insuficientes', pt:'saldo insuficiente', pl:'za mało środków', ru:'недостаточно', ko:'잔액 부족', ja:'残高不足', zh:'余额不足', tr:'yetersiz bakiye' },
+  };
+  const tr = (k) => { const lg = (last && last.lang) || 'en'; return (L12[k] && (L12[k][lg] || L12[k].en)) || k; };
+
   function confirmSheet({ k, t, d, amount, yes, danger }) {
     setText($('sh-k'), k); setText($('sh-t'), t); setText($('sh-d'), d);
     setText($('sh-amount'), amount != null ? dollars(amount) : ''); show($('sh-amount'), amount != null);
     const bal = last ? (last.bank || 0) : 0;
-    setText($('sh-bal'), amount != null ? (bal >= amount ? `BuckMe ${dollars(bal)} · after ${dollars(bal - amount)}` : `BuckMe ${dollars(bal)} · not enough`) : '');
-    setText($('sh-yes'), yes || 'Confirm');
+    setText($('sh-bal'), amount != null ? (bal >= amount ? `BuckMe ${dollars(bal)} · ${tr('after')} ${dollars(bal - amount)}` : `BuckMe ${dollars(bal)} · ${tr('low')}`) : '');
+    setText($('sh-no'), tr('cancel'));
+    setText($('sh-yes'), yes || tr('confirm'));
     $('sh-yes').style.background = danger ? '#C62D3A' : '';
     return new Promise((resolve) => {
       const btn = danger ? $('sh-no') : $('sh-yes');
