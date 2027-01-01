@@ -6529,6 +6529,24 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
 
                 add_hdr(tr(Key::SecAudioBehavior));
                 {
+                    SetRow r; r.kind = "toggle"; r.role = "aud_police_scan";
+                    r.label = tr(Key::RowPoliceScanner);
+                    r.desc = "Enables or mutes GTA VI's native VCPD police scanner and crime dispatch radio chatter in real time.";
+                    r.controls = "Applies immediately via native GTA VI audio engine.";
+                    r.bool_val = a.police_scanner;
+                    r.val_text = a.police_scanner ? tr(Key::WordOn) : tr(Key::WordOff);
+                    rows.push_back(std::move(r));
+                }
+                {
+                    SetRow r; r.kind = "toggle"; r.role = "aud_radio_music";
+                    r.label = tr(Key::RowRadioMusicOnly);
+                    r.desc = "Plays uninterrupted music tracks on your currently tuned radio station, skipping DJ chatter and commercials.";
+                    r.controls = "Applies immediately to the active radio station.";
+                    r.bool_val = a.radio_music_only;
+                    r.val_text = a.radio_music_only ? tr(Key::WordOn) : tr(Key::WordOff);
+                    rows.push_back(std::move(r));
+                }
+                {
                     SetRow rc; rc.kind = "action"; rc.role = "open_vanilla";
                     rc.label = tr(Key::RowRockstarAudioMix);
                     rc.desc = "Opens GTA VI's built-in Audio tab directly for per-channel SFX, Music, Radio, and Dialogue sliders, speaker layout, and radio options.";
@@ -6864,6 +6882,7 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
                     } else if (r.role == "aud_mute_bg")       a.mute_on_unfocus = !a.mute_on_unfocus;
                     else if (r.role == "aud_flight_mus")      { a.disable_flight_music = !a.disable_flight_music; g_audio_flags_dirty.store(true, std::memory_order_release); }
                     else if (r.role == "aud_police_scan")     { a.police_scanner = !a.police_scanner; g_audio_flags_dirty.store(true, std::memory_order_release); }
+                    else if (r.role == "aud_radio_music")     { a.radio_music_only = !a.radio_music_only; g_audio_flags_dirty.store(true, std::memory_order_release); }
                     else if (r.role == "aud_menu_mus")        { a.menu_music = !a.menu_music; g_audio_flags_dirty.store(true, std::memory_order_release); }
                     else if (r.role == "aud_fe_radio")        { a.radio_in_frontend = !a.radio_in_frontend; g_audio_flags_dirty.store(true, std::memory_order_release); }
                     else if (r.role == "vol_master")          a.vol_master = std::clamp(a.vol_master + step * 5, 0, 100);
@@ -6956,6 +6975,9 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
             doc.detail.extra_text = r.controls;
             if ((cur_tab == 0 || cur_tab == 1) && r.role == "port_key") {
                 doc.load_impact = vicefix_opt::classify_setting_load(r.key);
+                std::lock_guard<std::mutex> dlk(g_gfx_ui.mtx);
+                doc.load_impact.vram_delta_mb = vicefix_opt::estimate_setting_vram_delta_mb(
+                    g_gfx_ui.defs, r.key, static_cast<int>(sw), static_cast<int>(sh), g_gfx_ui.gpu_caps);
             }
         }
     }
@@ -6983,8 +7005,11 @@ static void draw_mods_browser_overlay(const vise_draw_api_v1* d) {
     rw = (rw / 3u) * 3u;
     gta6ui::UiLayout L = gta6ui::compute_layout(static_cast<float>(rw), static_cast<float>(rh), false, true);
 
+    using vicefix_i18n::Key;
+    using vicefix_i18n::tr;
     const std::vector<std::string> TAB_NAMES = {
-        "ALL MODS", "INSTALLED", "VEHICLES", "GAMEPLAY", "AUDIO & HUD", "TRUSTED SOURCES"
+        tr(Key::BrowserAll), tr(Key::BrowserInstalled), tr(Key::BrowserVehicles),
+        tr(Key::BrowserGameplay), tr(Key::BrowserAudioHud), tr(Key::BrowserSources)
     };
     static constexpr const char* kCatFilters[6] = { "all", "all", "vehicles", "gameplay", "audio_hud", "" };
 

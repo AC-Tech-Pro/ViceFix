@@ -227,26 +227,29 @@ def generate_all_meshes(out_dir: str) -> dict:
     # Grand Entry Foyer Columns
     for col_y in (-7.2, 3.0):
         ob.box(6.2 - 0.35, col_y - 0.35, 0.0, 6.2 + 0.35, col_y + 0.35, H, u_tile=2.0, v_tile=H)
-    # Full-span solid East architectural backing wall (u=53.68..54.02, Y=-12.15..+11.20) inside `vf_cas_arch_walls_main`:
-    # guarantees zero exterior night-sky/horizon bleed when viewing East from the Entry Foyer MLO room (`u=0..11`)!
-    ob.box(53.68, -12.15, 0.0, 54.02, 11.20, H, u_tile=4.5, v_tile=H)
-    save_vis("vf_cas_arch_walls_main", ob, "vf_cas_tex_wall_luxury", 220.0)
+    # Full-span solid East, North-VIP & South-VIP light-tight architectural backing walls inside `vf_cas_arch_walls_main`:
+    # placed 15cm OUTSIDE `vf_cas_arch_walls_vip` (zero Z-fighting inside VIP!) so viewing East from the Entry Foyer
+    # ALWAYS has 100% solid architectural enclosure with ZERO exterior night-sky/horizon slit past the colonnade!
+    ob.box(53.68, -12.35, 0.0, 54.02, 11.40, H, u_tile=4.5, v_tile=H)
+    ob.box(39.40, 11.12, 0.0, 54.02, 11.40, H, u_tile=4.5, v_tile=H)
+    ob.box(39.40, -12.35, 0.0, 54.02, -12.08, H, u_tile=4.5, v_tile=H)
+    save_vis("vf_cas_arch_walls_main", ob, "vf_cas_tex_wall_luxury", 260.0)
 
     # 6. VIP Sovereign Billionaires' Salon Walls & Grand Gold Archway (u=39.50..53.50, Y=-12.0..+11.0)
     ob = ObjBuilder()
     # West VIP Salon Divider with Grand Velvet-Roped Double Archway (Y=-5.5..+0.5, h=4.50)
     _wall_with_opening(ob, "y", 39.50, 0.46, -12.00, 11.00, H, [(-5.5, 0.5, 4.50)], u_tile=4.0)
     # East outer wall (u=53.50, Y=-12.0..+11.0) — solid nero-marquina gold wall!
-    ob.box(53.30, -12.00, 0.0, 53.70, 11.00, H, u_tile=4.5, v_tile=H)
+    ob.box(53.30, -12.00, 0.0, 53.64, 11.00, H, u_tile=4.5, v_tile=H)
     # North outer VIP wall (Y=+11.00, u=39.50..53.50)
-    ob.box(39.50, 10.85, 0.0, 53.50, 11.20, H, u_tile=4.5, v_tile=H)
+    ob.box(39.50, 10.80, 0.0, 53.50, 11.08, H, u_tile=4.5, v_tile=H)
     # South VIP wall (Y=-12.00, u=39.50..53.50)
-    ob.box(39.50, -12.15, 0.0, 53.50, -11.80, H, u_tile=4.5, v_tile=H)
+    ob.box(39.50, -12.04, 0.0, 53.50, -11.78, H, u_tile=4.5, v_tile=H)
     # 4 Sovereign Gold Corner Pillars inside VIP Salon
     for px in (42.5, 51.0):
         for py in (-9.0, 7.5):
             ob.box(px - 0.42, py - 0.42, 0.0, px + 0.42, py + 0.42, H, u_tile=2.0, v_tile=H)
-    save_vis("vf_cas_arch_walls_vip", ob, "vf_cas_tex_wall_vip", 220.0)
+    save_vis("vf_cas_arch_walls_vip", ob, "vf_cas_tex_wall_vip", 260.0)
 
     # 7. Armored Cashier Cage + Back-of-House Security Ops (Room 6A) + Manager Executive Office (Room 6B)
     #    (Honors EX-12: Room 6B seals solidly at u=26.50 with zero unintegrated Vault Chamber!)

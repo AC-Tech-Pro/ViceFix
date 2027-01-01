@@ -268,6 +268,14 @@ enum class Key : uint16_t {
     RowAimCurve,
     RowVibration,
     RowTapSprint,
+    RowPoliceScanner,
+    RowRadioMusicOnly,
+    BrowserAll,
+    BrowserInstalled,
+    BrowserVehicles,
+    BrowserGameplay,
+    BrowserAudioHud,
+    BrowserSources,
     Count
 };
 
@@ -700,6 +708,22 @@ inline const char* tr(Key k, Lang l) {
         {{"Controller Vibration", "Vibrations de la manette", "Controller-Vibration", "Vibrazione controller", "Vibración del mando", "Vibração do Controle", "Wibracje kontrolera", "Вибрация геймпада", "컨트롤러 진동", "コントローラー振動", "手柄震动", "Kontrolcü Titreşimi"}},
         /* RowTapSprint */
         {{"Tap-to-Sprint Accessibility", "Appuyer une fois pour sprinter", "Einmal tippen zum Sprinten", "Scatto con tocco singolo", "Esprintar con un toque", "Correr com Um Toque", "Sprint jednym naciśnięciem", "Спринт одним нажатием", "한 번 눌러 달리기", "タップでダッシュ", "轻按冲刺辅助功能", "Tek Dokunuşla Koşma"}},
+        /* RowPoliceScanner */
+        {{"Police Scanner & Dispatch Reports", "Scanner et radio de police", "Polizeifunk & Einsatzmeldungen", "Scanner polizia e segnalazioni", "Escáner policial y reportes", "Rádio Policial e Ocorrências", "Skaner i komunikaty policji", "Полицейский сканер и сводки", "경찰 무전 및 신고 방송", "警察無線・通報アナウンス", "警用频道与调度播报", "Polis Telsizi ve Anonslar"}},
+        /* RowRadioMusicOnly */
+        {{"Radio Music Only (Skip DJ Talk)", "Radio musique seule (sans DJ)", "Nur Radiomusik (ohne DJ-Talk)", "Solo musica in radio (senza DJ)", "Solo música en radio (sin DJ)", "Apenas Música no Rádio (Sem DJ)", "Tylko muzyka w radiu (bez DJ)", "Только музыка на радио (без DJ)", "라디오 음악 전용 (DJ 멘트 생략)", "ラジオ音楽のみ（DJトーク省略）", "电台纯音乐模式（跳过主持人对话）", "Radyoda Yalnızca Müzik (DJ Yok)"}},
+        /* BrowserAll */
+        {{"ALL MODS", "TOUS LES MODS", "ALLE MODS", "TUTTE LE MOD", "TODOS LOS MODS", "TODOS OS MODS", "WSZYSTKIE MODY", "ВСЕ МОДЫ", "전체 모드", "すべてのMOD", "全部模组", "TÜM MODLAR"}},
+        /* BrowserInstalled */
+        {{"INSTALLED", "INSTALLÉS", "INSTALLIERT", "INSTALLATE", "INSTALADOS", "INSTALADOS", "ZAINSTALOWANE", "УСТАНОВЛЕННЫЕ", "설치됨", "導入済み", "已安装", "YÜKLÜ"}},
+        /* BrowserVehicles */
+        {{"VEHICLES", "VÉHICULES", "FAHRZEUGE", "VEICOLI", "VEHÍCULOS", "VEÍCULOS", "POJAZDY", "ТРАНСПОРТ", "이동 수단", "乗り物", "载具", "ARAÇLAR"}},
+        /* BrowserGameplay */
+        {{"GAMEPLAY", "GAMEPLAY", "GAMEPLAY", "GAMEPLAY", "JUGABILIDAD", "JOGABILIDADE", "ROZGRYWKA", "ГЕЙМПЛЕЙ", "게임플레이", "ゲームプレイ", "游戏玩法", "OYNANIŞ"}},
+        /* BrowserAudioHud */
+        {{"AUDIO & HUD", "AUDIO & ATH", "AUDIO & HUD", "AUDIO E HUD", "AUDIO Y HUD", "ÁUDIO E HUD", "AUDIO I HUD", "ЗВУК И HUD", "오디오 및 HUD", "音声とHUD", "音频与界面", "SES VE HUD"}},
+        /* BrowserSources */
+        {{"TRUSTED SOURCES", "SOURCES FIABLES", "VERTRAUTE QUELLEN", "FONTI AFFIDABILI", "FUENTES CONFIABLES", "FONTES APROVADAS", "ZAUFANE ŹRÓDŁA", "ИСТОЧНИКИ", "신뢰할 수 있는 출처", "承認済みソース", "可信来源", "GÜVENİLİR KAYNAKLAR"}},
     };
 
     size_t idx = static_cast<size_t>(k);

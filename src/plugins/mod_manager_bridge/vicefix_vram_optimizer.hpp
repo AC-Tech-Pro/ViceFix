@@ -294,6 +294,42 @@ inline gta6ui::UiLoadImpact classify_setting_load(const std::string& key) {
     return imp;
 }
 
+// Live per-setting VRAM impact delta (MB above its baseline/lowest tier) for `Settings > Graphics` (`UI-16`).
+inline float estimate_setting_vram_delta_mb(const std::vector<vicefix_gfx::SettingDef>& defs,
+                                            const std::string& key,
+                                            int client_w, int client_h,
+                                            const GpuCaps& caps) {
+    if (key.empty() || defs.empty()) return 0.0f;
+    std::string k = vicefix_gfx::lo_str(key);
+    bool found = false;
+    std::vector<vicefix_gfx::SettingDef> base_defs = defs;
+    for (auto& d : base_defs) {
+        if (vicefix_gfx::lo_str(d.key) == k) {
+            found = true;
+            if (k == "dlss_nr" || k == "neural_rendering" || k == "frame_generation" || k == "rt_gi_ultra" ||
+                k == "rt_dynamic_shadows" || k == "ray_reconstruction" || k == "hdr") {
+                d.value = "off";
+            } else if (k == "lod_scale" || k == "draw_scale") {
+                d.value = "1.0";
+            } else if (k == "upscaler_mode") {
+                d.value = "performance";
+            } else if (k == "resolution") {
+                d.value = "1920x1080";
+            } else {
+                d.value = "low";
+            }
+            break;
+        }
+    }
+    if (!found) return 0.0f;
+    // Use pure model difference (without DXGI current-usage damping) so the delta reflects true setting cost!
+    GpuCaps pure_caps = caps;
+    pure_caps.current_usage_mb = 0.0f;
+    float cur_mb  = estimate_vram_mb(defs, client_w, client_h, pure_caps);
+    float base_mb = estimate_vram_mb(base_defs, client_w, client_h, pure_caps);
+    return std::round((cur_mb - base_mb) / 5.0f) * 5.0f;
+}
+
 // Attached Windows Monitor Enumeration (List 4 Item 23)
 struct MonitorItem {
     std::string raw_id;   // "primary", "0", "1", ...

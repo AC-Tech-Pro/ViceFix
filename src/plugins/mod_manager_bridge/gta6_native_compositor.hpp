@@ -700,7 +700,8 @@ public:
         const float tw = W - tx - right_room;
         draw_text_cond(to_upper_w(banner_lbl), tx, 15.0f, 13.5f, DWRITE_FONT_WEIGHT_BOLD,
                        col_f(253, 138, 180, 0.98f), tw, DWRITE_TEXT_ALIGNMENT_LEADING);
-        draw_text_cond(to_upper_w(title), tx, 33.0f, 23.0f, DWRITE_FONT_WEIGHT_BOLD,
+        const float title_sz = (title.size() > 24u) ? 16.5f : ((title.size() > 19u) ? 19.5f : 23.0f);
+        draw_text_cond(to_upper_w(title), tx, 36.0f, title_sz, DWRITE_FONT_WEIGHT_BOLD,
                        col_f(249, 249, 249, 1.0f), tw, DWRITE_TEXT_ALIGNMENT_LEADING);
         if (!body.empty()) {
             draw_text_body(utf8_to_w(body), tx, 67.0f, 14.5f, DWRITE_FONT_WEIGHT_REGULAR,
@@ -1848,7 +1849,7 @@ private:
         Item items[3] = {{"CPU LOAD", imp.cpu}, {"GPU LOAD", imp.gpu}, {"VRAM LOAD", imp.vram}};
         const float gap = 12.0f * u;
         const float cw = (w - gap * 2.0f) / 3.0f;
-        const float ch = 56.0f * u;
+        const float ch = 58.0f * u;
         for (int i = 0; i < 3; ++i) {
             int lv = std::clamp(items[i].lvl, 0, 4);
             float cx = x + i * (cw + gap);
@@ -1857,11 +1858,21 @@ private:
             brush_->SetColor(col_f(255, 255, 255, 0.10f * ea));
             rt_->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx, y, cx + cw, y + ch), 3.0f, 3.0f), brush_, 1.0f);
             draw_text_cond(utf8_to_w(items[i].name), cx + 10.0f * u, y + 7.0f * u, 12.5f * u, DWRITE_FONT_WEIGHT_BOLD,
-                           col_f(192, 190, 204, 0.88f * ea), cw - 20.0f * u, DWRITE_TEXT_ALIGNMENT_LEADING);
-            draw_text_cond(utf8_to_w(kTierNames[lv]), cx + cw - 10.0f * u, y + 7.0f * u, 12.5f * u, DWRITE_FONT_WEIGHT_BOLD,
-                           col_hex(kTierCols[lv], ea), cw * 0.56f, DWRITE_TEXT_ALIGNMENT_TRAILING);
+                           col_f(192, 190, 204, 0.88f * ea), cw * 0.54f, DWRITE_TEXT_ALIGNMENT_LEADING);
+            // UI-16: Show live real-time VRAM MB cost delta on the VRAM LOAD card when non-zero!
+            std::string rval = kTierNames[lv];
+            uint32_t rcol = kTierCols[lv];
+            if (i == 2 && std::fabs(imp.vram_delta_mb) >= 15.0f) {
+                char dbuf[32];
+                int dmb = static_cast<int>(std::lround(imp.vram_delta_mb));
+                std::snprintf(dbuf, sizeof(dbuf), "%+d MB", dmb);
+                rval = dbuf;
+                rcol = (dmb > 450) ? 0xEC4E58u : (dmb > 0 ? 0xF5C758u : 0x4CDA98u);
+            }
+            draw_text_cond(utf8_to_w(rval), cx + cw - 10.0f * u, y + 7.0f * u, 12.5f * u, DWRITE_FONT_WEIGHT_BOLD,
+                           col_hex(rcol, ea), cw * 0.56f, DWRITE_TEXT_ALIGNMENT_TRAILING);
             // 4 crisp segmented load pips
-            const float pip_y = y + 33.0f * u;
+            const float pip_y = y + 34.0f * u;
             const float pip_h = 8.0f * u;
             const float pip_gap = 4.0f * u;
             const float pip_w = (cw - 20.0f * u - pip_gap * 3.0f) * 0.25f;
@@ -2093,16 +2104,31 @@ private:
             }
             psc->Release();
         }
-        // Subtle radial accent wash inside unlocked medallions
+        // Subtle radial accent wash + Art Deco specular top-left rim gleam inside unlocked medallions
         if (unlocked) {
-            brush_->SetColor(col_hex(hex, 0.13f * ea));
-            rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), plate_r * 0.84f, plate_r * 0.84f), brush_);
+            brush_->SetColor(col_hex(hex, 0.15f * ea));
+            rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), plate_r * 0.86f, plate_r * 0.86f), brush_);
+            // Brushed top-left metallic sheen highlight
+            brush_->SetColor(col_f(255, 255, 255, 0.12f * ea));
+            rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx - plate_r * 0.24f, cy - plate_r * 0.30f),
+                                           plate_r * 0.42f, plate_r * 0.24f), brush_);
         }
-        // Outer metallic rim + delicate recessed inner bevel
-        brush_->SetColor(col_hex(hex, unlocked ? (0.92f * ea) : (0.38f * ea)));
-        rt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), plate_r, plate_r), brush_, sw * 1.15f);
-        brush_->SetColor(col_hex(hex, unlocked ? (0.34f * ea) : (0.16f * ea)));
+        // Outer metallic rim + recessed inner pinstripe bezel + 4 cardinal Art Deco micro-ticks on large medallions
+        brush_->SetColor(col_hex(hex, unlocked ? (0.94f * ea) : (0.38f * ea)));
+        rt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), plate_r, plate_r), brush_, sw * 1.18f);
+        brush_->SetColor(col_hex(hex, unlocked ? (0.38f * ea) : (0.16f * ea)));
         rt_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), plate_r * 0.82f, plate_r * 0.82f), brush_, sw * 0.65f);
+        if (unlocked && r >= 15.0f) {
+            brush_->SetColor(col_hex(hex, 0.62f * ea));
+            for (int ti = 0; ti < 4; ++ti) {
+                float a = static_cast<float>(ti) * 1.5707963f;
+                float x0 = cx + std::cos(a) * (plate_r * 0.83f);
+                float y0 = cy + std::sin(a) * (plate_r * 0.83f);
+                float x1 = cx + std::cos(a) * (plate_r * 0.94f);
+                float y1 = cy + std::sin(a) * (plate_r * 0.94f);
+                rt_->DrawLine(D2D1::Point2F(x0, y0), D2D1::Point2F(x1, y1), brush_, sw * 0.85f);
+            }
+        }
 
         // 2. Locked state: crisp minimal Rockstar hairline padlock
         if (!unlocked) {

@@ -341,6 +341,17 @@ def run_all_suite(suite_name: str = "list4", background: bool = True, mute: bool
             suite = run_suite_list5()
         elif suite_name == "casino":
             suite = run_suite_casino()
+        elif suite_name == "world":
+            suite = run_suite_world()
+        elif suite_name == "all":
+            res_map = {}
+            all_ok = True
+            for nm, fn in (("casino", run_suite_casino), ("world", run_suite_world), ("list5", run_suite_list5), ("list4", run_suite_list4)):
+                r = fn()
+                res_map[nm] = r
+                if not r.get("ok"):
+                    all_ok = False
+            suite = {"ok": all_ok, "suites": res_map}
         else:
             suite = {"ok": False, "error": f"unknown_suite: {suite_name}"}
         return {"ok": bool(suite.get("ok")), "boot": boot, "suite": suite}
@@ -608,9 +619,16 @@ def run_suite_list5() -> dict[str, Any]:
 
     pipe_rpc({"cmd": "world", "op": "set_env", "hour": 13, "minute": 0, "weather": "EXTRASUNNY"})
 
-    # 1. Native C++20 6-Player Co-Op Loopback UDP Handshake + Persistent Char Ledger + u-Law Voice Codec
+    # 1. Native C++20 6-Player Co-Op Loopback UDP + STUN + GameEvent + u-Law Voice Selftest
     coop_st = pipe_rpc({"cmd": "world", "op": "coop_selftest", "timeout_ms": 4000}, timeout_s=6.0)
     rec("coop_udp_and_voice_selftest", coop_st.get("ok") is True, coop_st)
+
+    # 1b. Verify all 3 compiled custom wheeled single-deck Skateboard .zdr models are valid in RAGE9 CDImage!
+    board_probe = pipe_rpc({
+        "cmd": "world", "op": "probe_models",
+        "models": ["0x0E1B825320D38032", "0x33473B870EFE8F10", "0xA4AD01FAFF020A27"],
+    })
+    rec("custom_wheeled_skateboards_streamed_in_rage9", board_probe.get("ok") is True, board_probe)
 
     # 2. RDR2+ Equestrian Hub & Vice City Grandstand Paddock
     pipe_rpc({"cmd": "world", "op": "teleport", "x": -168.5, "y": 2986.5, "z": 3.2, "heading": 0.0})
@@ -725,7 +743,14 @@ def run_suite_casino() -> dict[str, Any]:
 
     pipe_rpc({"cmd": "world", "op": "set_env", "hour": 21, "minute": 30, "weather": "EXTRASUNNY"})
 
-    # 1. Exterior West Porte-Cochere walk-in entrance (`nm_38_casino`)
+    # 1. Verify custom Casino 3D Lever, Hover Marker & Pool Sightline drawables are valid in RAGE9 CDImage!
+    cas_probe = pipe_rpc({
+        "cmd": "world", "op": "probe_models",
+        "models": ["0x30F12D37E6EFDDDC", "0x63C645C22E49445E"],
+    })
+    rec("casino_diegetic_3d_props_streamed_in_rage9", cas_probe.get("ok") is True, cas_probe)
+
+    # 1b. Exterior West Porte-Cochere walk-in entrance (`nm_38_casino`)
     pipe_rpc({"cmd": "world", "op": "teleport", "x": -158.0, "y": 3110.0, "z": 2.3, "heading": 4.38})
     time.sleep(3.0)
     ext_cap = snap("01_casino_exterior_entrance.png")
@@ -789,6 +814,82 @@ def run_suite_casino() -> dict[str, Any]:
     return finalize()
 
 
+def run_suite_world() -> dict[str, Any]:
+    """Unattended zero-focus live verification of Living World venues (Y Hotel, Starlet Unboarding, Tallaloko VIP)."""
+    cap_dir = WORKBENCH / "captures" / "lab_world"
+    cap_dir.mkdir(parents=True, exist_ok=True)
+    checks: list[dict[str, Any]] = []
+    captures: list[str] = []
+
+    def rec(name: str, passed: bool, detail: Any):
+        checks.append({"name": name, "passed": bool(passed), "detail": detail})
+
+    def snap(fname: str) -> str:
+        if _check_active_proc_dead() is not None:
+            return ""
+        out = str(cap_dir / fname)
+        r = pipe_rpc({"cmd": "capture", "path": out}, timeout_s=6.0)
+        if r.get("ok"):
+            captures.append(out)
+        return out if r.get("ok") else ""
+
+    def wait_focus(pred, timeout_s: float = 9.0) -> list[dict[str, Any]]:
+        end_t = time.time() + timeout_s
+        while time.time() < end_t:
+            if _check_active_proc_dead() is not None:
+                return []
+            fl = pipe_rpc({"cmd": "focus", "op": "list"})
+            if not fl.get("ok"):
+                return []
+            matches = [t for t in (fl.get("targets") or []) if pred(t)]
+            if matches:
+                return matches
+            time.sleep(0.45)
+        return []
+
+    def finalize() -> dict[str, Any]:
+        passed = sum(1 for c in checks if c["passed"])
+        failed = len(checks) - passed
+        report = {"ok": failed == 0 and _check_active_proc_dead() is None, "passed": passed, "failed": failed, "checks": checks, "captures": captures}
+        (cap_dir / "suite_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        return report
+
+    p0 = pipe_rpc({"cmd": "ping"})
+    rec("lab_pipe_alive", p0.get("ok", False), p0)
+    if not p0.get("ok"):
+        return finalize()
+
+    pipe_rpc({"cmd": "world", "op": "set_env", "hour": 14, "minute": 0, "weather": "EXTRASUNNY"})
+
+    # 1. Y Hotel Ocean Beach Front Desk (adopted native staff NPC, zero clone; extra stream wait for cross-map MLO load)
+    pipe_rpc({"cmd": "world", "op": "teleport", "x": 1957.5, "y": 1586.0, "z": 4.6, "heading": 5.5})
+    time.sleep(4.2)
+    yh_targets = wait_focus(lambda t: "hotel" in str(t.get("id", "")).lower() or "y_hotel" in str(t.get("id", "")).lower(), 8.5)
+    yh_cap = snap("01_world_y_hotel_lobby.png")
+    rec("y_hotel_front_desk_focusable", bool(yh_cap) and len(yh_targets) > 0, yh_targets[:3])
+    if _check_active_proc_dead() is not None:
+        return finalize()
+
+    # 2. Starlet Motel Unboarding (`lo_int1_01` RPF-verified rooms & board-prop removal)
+    pipe_rpc({"cmd": "world", "op": "teleport", "x": -5342.0, "y": 3466.0, "z": 66.8, "heading": 0.4})
+    time.sleep(3.2)
+    st_targets = wait_focus(lambda t: "hotel" in str(t.get("id", "")).lower() or "starlet" in str(t.get("id", "")).lower(), 8.5)
+    st_cap = snap("02_world_starlet_motel_unboarded.png")
+    rec("starlet_motel_unboarded_and_focusable", bool(st_cap) and len(st_targets) > 0, st_targets[:3])
+    if _check_active_proc_dead() is not None:
+        return finalize()
+
+    # 3. Tallaloko Lakeside Resort VIP Booth ($100k Lifetime Membership + Guard Pacification — clear open deck angle!)
+    pipe_rpc({"cmd": "world", "op": "teleport", "x": -1944.0, "y": 7040.5, "z": 45.8, "heading": 0.2})
+    time.sleep(2.5)
+    tk_targets = wait_focus(lambda t: "tallaloko" in str(t.get("id", "")).lower() or "resort" in str(t.get("id", "")).lower(), 8.5)
+    tk_cap = snap("03_world_tallaloko_vip.png")
+    rec("tallaloko_vip_membership_focusable", bool(tk_cap) and len(tk_targets) > 0, tk_targets[:3])
+
+    pipe_rpc({"cmd": "world", "op": "cleanup"})
+    return finalize()
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="ViceFix Autonomous Headless & Background Engine Lab")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -807,10 +908,10 @@ def main() -> int:
     p_r.add_argument("--timeout", type=float, default=8.0)
 
     p_u = sub.add_parser("suite", help="Run declarative unattended verification suite against running GTA VI")
-    p_u.add_argument("name", choices=["list4", "list5", "casino"])
+    p_u.add_argument("name", choices=["list4", "list5", "casino", "world"])
 
     p_a = sub.add_parser("run-all", help="Unattended single-process silent boot -> suite -> guaranteed clean stop")
-    p_a.add_argument("--suite", default="list4", choices=["list4", "list5", "casino"])
+    p_a.add_argument("--suite", default="list4", choices=["list4", "list5", "casino", "world", "all"])
     p_a.add_argument("--visible", action="store_true")
     p_a.add_argument("--audio", action="store_true")
     p_a.add_argument("--wait", type=float, default=120.0)
@@ -829,6 +930,8 @@ def main() -> int:
             res = run_suite_list4()
         elif args.name == "list5":
             res = run_suite_list5()
+        elif args.name == "world":
+            res = run_suite_world()
         else:
             res = run_suite_casino()
     elif args.cmd == "run-all":

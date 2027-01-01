@@ -76,13 +76,13 @@ export type HotelDef = {
 	amenities: string,
 }
 
--- Verified GTA VI 1.0.2.1 Starlet Motel (`lo_int1_01`) boarded-window IPL hashes & exact board props
--- extracted directly from `levels.rpf/.../lo_int1_01_lo_int1_01_boarded_windows.zmap`!
-local STARLET_BOARD_IPLS: { number } = {
-	0xDA69885D, -- lo_int1_01_lo_int1_01_boarded_windows
-	0x42FE6302, -- lo_int1_01_lo_int1_01_boarded_windows_lod
-	0xB20AD7FE, -- lo_int1_01_lo_int1_01_boarded_windows_slod
-	0x00D53B71, -- lo_int1_01_lo_int1_01_boarded_windows_instances_0
+-- Verified GTA VI 1.0.2.1 Starlet Motel (`lo_int1_01`) boarded-window IPL 64-bit `name64` hashes
+-- (`STREAMING::REMOVE_IPL_HASH` at `+0x04469D61` loads `mov rcx, qword ptr [rax]` -> `u64`!)
+local STARLET_BOARD_IPLS: { string } = {
+	"0xE75F06E18B4E2116", -- vise-validate: model-hash (lo_int1_01_lo_int1_01_boarded_windows)
+	"0x2B7870D1CF1FE97B", -- vise-validate: model-hash (lo_int1_01_lo_int1_01_boarded_windows_lod)
+	"0x0860F5C8E82552C7", -- vise-validate: model-hash (lo_int1_01_lo_int1_01_boarded_windows_slod)
+	"0x39C9E1AF453DEE3C", -- vise-validate: model-hash (lo_int1_01_lo_int1_01_boarded_windows_instances_0)
 }
 local STARLET_BOARD_HIDES: { { x: number, y: number, z: number, r: number, model: string } } = {
 	{ x = -5343.55, y = 3449.12, z = 65.77, r = 4.0, model = "0x2BC3482E20BFE3FF" }, -- vise-validate: model-hash
@@ -499,23 +499,25 @@ local hotel_outfit_idx = 0
 local starlet_unboarded = false
 
 -- Genuine Starlet Motel (`lo_int1_01`) Unboarding:
--- Unloads `lo_int1_01_lo_int1_01_boarded_windows` IPL hashes via binary-verified `REMOVE_IPL_HASH("u32->")`
+-- Unloads `lo_int1_01_lo_int1_01_boarded_windows` IPL 64-bit hashes via binary-verified `REMOVE_IPL_HASH("u64->")`
 -- AND hides all 13 boarded-window/door props via binary-verified `CREATE_MODEL_HIDE("v3,f32,u64,b,b->")`!
 local function set_starlet_unboarded(active: boolean)
 	if active == starlet_unboarded then return end
 	starlet_unboarded = active
 	if active then
 		for _, ipl_h in ipairs(STARLET_BOARD_IPLS) do
-			if ncall("STREAMING::IS_IPL_ACTIVE_HASH", "u32->b", ipl_h) == true then
-				ncall("STREAMING::REMOVE_IPL_HASH", "u32->", ipl_h)
+			if ncall("STREAMING::IS_IPL_ACTIVE_HASH", "u64->b", ipl_h) == true then
+				ncall("STREAMING::REMOVE_IPL_HASH", "u64->", ipl_h)
+			else
+				ncall("STREAMING::REMOVE_IPL_HASH", "u64->", ipl_h)
 			end
 		end
 		for _, bh in ipairs(STARLET_BOARD_HIDES) do
-			ncall("ENTITY::CREATE_MODEL_HIDE", "v3,f32,u64,b,b->", bh.x, bh.y, bh.z, bh.r, bh.model, false, false)
+			ncall("ENTITY::CREATE_MODEL_HIDE", "v3,f32,u64,b,b->", bh.x, bh.y, bh.z, math.max(bh.r, 12.0), bh.model, false, false)
 		end
 	else
 		for _, bh in ipairs(STARLET_BOARD_HIDES) do
-			ncall("ENTITY::REMOVE_MODEL_HIDE", "v3,f32,u64,b->", bh.x, bh.y, bh.z, bh.r, bh.model, false)
+			ncall("ENTITY::REMOVE_MODEL_HIDE", "v3,f32,u64,b->", bh.x, bh.y, bh.z, math.max(bh.r, 12.0), bh.model, false)
 		end
 	end
 end

@@ -30,8 +30,8 @@ CasinoCatalog.ANCHOR = {
 	BLIP_X = -153.2,
 	BLIP_Y = 3108.2,
 	BLIP_Z = 2.0,
-	STREAM_RADIUS = 145.0,
-	DESPAWN_RADIUS = 185.0,
+	STREAM_RADIUS = 112.0,
+	DESPAWN_RADIUS = 136.0,
 }
 
 -- Pure local-to-world transform matching `tools/casino_assets/gen_meshes.py` to 0.000mm!
@@ -258,10 +258,27 @@ CasinoCatalog.MODELS = {
 		rope_velvet       = "0x326DDC52DAE1DEF2", -- vise-validate: model-hash (prop_am_barrier_rope_02a)
 		menu_stand        = "0xB054222222DBFAC4", -- vise-validate: model-hash (prop_am_menu_stand_capriclub_01a)
 		chandelier        = "0x3B2B52B8AB50E9AD", -- vise-validate: model-hash (prop_am_light_chandelier_01a)
+		chandelier_b      = "0xBAB573AACDCD6367", -- vise-validate: model-hash (prop_am_light_chandelier_02a)
+		chandelier_flush  = "0x5E2FDE6ACF19F464", -- vise-validate: model-hash (prop_am_light_chandelier_semiflush_01a)
 		pendant_pool      = "0xE8525D149C8E7DD1", -- vise-validate: model-hash (prop_am_light_pendant_shade_03a)
 		floor_lamp        = "0xF36FF3BC44C71648", -- vise-validate: model-hash (prop_am_light_floor_club_shade_02a)
+		palm_lamp         = "0x91163A9F91F242B6", -- vise-validate: model-hash (prop_am_light_floor_palm_lamp_01a)
+		sconce_orb        = "0x115F59397EF64BE0", -- vise-validate: model-hash (prop_am_light_sconce_orb_01a)
+		sconce_halfmoon   = "0x051D2DDD2CB7AAB5", -- vise-validate: model-hash (prop_am_light_sconce_halfmoon_01a)
 		neon_cocktail     = "0x6A5596901FF3D2A2", -- vise-validate: model-hash (prop_am_sign_neon_cocktail_01a)
 		sculpture_a       = "0x73D36601F1E0066B", -- vise-validate: model-hash (prop_am_art_sculpture_01a)
+		art_vase          = "0x8D31EAEBD91600D9", -- vise-validate: model-hash (prop_am_art_vase_01a)
+		coffee_tbl_a      = "0xF46ACB8DB271CB9A", -- vise-validate: model-hash (prop_am_table_coffee_01a)
+		coffee_tbl_b      = "0x024D6B14B96B0D5D", -- vise-validate: model-hash (prop_am_table_coffee_02a)
+		champagne_cooler  = "0x284DF2EE84C33BB3", -- vise-validate: model-hash (prop_am_champagne_bleuterd_cooler_01a)
+		whiskey_macbeth   = "0xC5E84297A0F683A4", -- vise-validate: model-hash (prop_am_whiskey_macbeth_bottle_01a)
+		whiskey_richards  = "0xDBB6B07A4CD8A2AA", -- vise-validate: model-hash (prop_am_whiskey_richards_bottle_01a)
+		server_rack_a     = "0x0E1CE2A605967815", -- vise-validate: model-hash (prop_am_server_01a)
+		server_rack_b     = "0x8E00E7BD58804666", -- vise-validate: model-hash (prop_am_server_02a)
+		server_rack_c     = "0xDBD931C574195CD2", -- vise-validate: model-hash (prop_am_server_05a)
+		filing_cab_a      = "0x501705C758335EA7", -- vise-validate: model-hash (prop_am_cabinet_filing_01a)
+		filing_cab_b      = "0x4FC96C490907213E", -- vise-validate: model-hash (prop_am_cabinet_filing_02a)
+		filing_box_a      = "0xBAAF036788A33500", -- vise-validate: model-hash (prop_am_box_filing_01a)
 		bar_spirits_a     = "0xEDB1C2C240F20CC3", -- vise-validate: model-hash (prop_am_bar_display_spirits_01a)
 		bar_spirits_b     = "0x3C96436133391438", -- vise-validate: model-hash (prop_am_bar_display_spirits_02a)
 		bar_ice           = "0x9A38DE8F1B3246F3", -- vise-validate: model-hash (prop_am_bar_ice_01a)
@@ -669,27 +686,30 @@ CasinoCatalog.LIVING_ROUTES = {
 	},
 } :: { LivingRouteDef }
 
--- Rich Warm Bellagio-Grade Interior Chandelier & Tabletop Lighting Rig!
+-- Rich Warm Bellagio-Grade Fixture-Anchored Interior Chandelier, Sconce & Tabletop Lighting Rig!
 CasinoCatalog.LIGHTS = {
-	-- Grand Entry Foyer & Cashier Cage
-	{ lx =  6.0, ly = -3.0, dz = 4.5, r = 255, g = 222, b = 158, range = 18.0, intensity = 16.0 },
-	{ lx =  6.0, ly =  6.2, dz = 3.8, r = 255, g = 236, b = 194, range = 13.0, intensity = 14.0 },
-	-- Main Gaming Hall
-	{ lx = 14.4, ly = -3.5, dz = 4.2, r = 255, g = 182, b = 146, range = 16.0, intensity = 14.0 },
-	{ lx = 20.5, ly = -2.5, dz = 3.4, r = 255, g = 220, b = 152, range = 14.0, intensity = 16.0 },
-	{ lx = 26.0, ly = -2.5, dz = 3.4, r = 255, g = 220, b = 152, range = 14.0, intensity = 16.0 },
-	{ lx = 31.5, ly = -2.5, dz = 3.4, r = 255, g = 218, b = 148, range = 14.0, intensity = 16.0 },
-	{ lx = 36.2, ly = -2.5, dz = 3.4, r = 255, g = 218, b = 148, range = 14.0, intensity = 16.0 },
+	-- Grand Entry Foyer (anchored to Crystal Chandelier + Palm Lamps + Cashier Cage bulkhead)
+	{ lx =  6.0, ly = -3.0, dz = 5.2, r = 255, g = 224, b = 166, range = 20.0, intensity = 22.0 },
+	{ lx =  5.5, ly =  1.2, dz = 3.2, r = 255, g = 210, b = 148, range = 13.0, intensity = 14.0 },
+	{ lx =  6.0, ly =  6.5, dz = 3.9, r = 255, g = 238, b = 198, range = 15.0, intensity = 17.0 },
+	-- Main Gaming Hall (anchored to Crystal Chandeliers & Colonnade Sconces)
+	{ lx = 14.4, ly = -3.5, dz = 4.6, r = 255, g = 186, b = 144, range = 17.0, intensity = 16.0 },
+	{ lx = 20.5, ly = -2.5, dz = 5.1, r = 255, g = 222, b = 156, range = 17.0, intensity = 20.0 },
+	{ lx = 26.0, ly = -2.5, dz = 5.1, r = 255, g = 222, b = 156, range = 17.0, intensity = 20.0 },
+	{ lx = 31.5, ly = -2.5, dz = 5.1, r = 255, g = 220, b = 152, range = 17.0, intensity = 20.0 },
+	{ lx = 36.2, ly = -2.5, dz = 4.6, r = 255, g = 218, b = 148, range = 16.0, intensity = 18.0 },
 	-- Cocktail Bar & 8-Ball Pool Parlor
-	{ lx = 19.0, ly =  7.8, dz = 3.8, r = 255, g = 178, b = 128, range = 14.0, intensity = 15.0 },
-	{ lx = 32.5, ly =  7.8, dz = 3.0, r = 245, g = 255, b = 232, range = 12.0, intensity = 15.0 },
-	-- Sovereign Billionaires' VIP Salon
-	{ lx = 47.0, ly = -2.5, dz = 3.1, r = 255, g = 222, b = 144, range = 16.0, intensity = 22.0 },
-	{ lx = 43.2, ly =  3.6, dz = 3.6, r = 255, g = 212, b = 142, range = 14.0, intensity = 14.0 },
-	{ lx = 49.5, ly = -8.0, dz = 3.6, r = 255, g = 212, b = 142, range = 14.0, intensity = 14.0 },
-	-- Back-of-House Room 6A Security Ops & Room 6B Manager's Executive Office
-	{ lx =  8.5, ly = -15.6, dz = 3.4, r = 195, g = 230, b = 255, range = 14.0, intensity = 14.0 },
-	{ lx = 20.5, ly = -15.6, dz = 3.4, r = 255, g = 230, b = 182, range = 14.0, intensity = 16.0 },
+	{ lx = 19.0, ly =  7.8, dz = 3.8, r = 255, g = 184, b = 132, range = 15.0, intensity = 18.0 },
+	{ lx = 32.5, ly =  7.8, dz = 3.1, r = 246, g = 255, b = 234, range = 13.0, intensity = 17.0 },
+	-- Sovereign Billionaires' VIP Salon (Golden Crystal Chandelier + Table Canopies + VIP Bar)
+	{ lx = 47.0, ly = -2.5, dz = 5.1, r = 255, g = 224, b = 148, range = 18.0, intensity = 24.0 },
+	{ lx = 43.2, ly =  3.6, dz = 4.2, r = 255, g = 214, b = 146, range = 15.0, intensity = 18.0 },
+	{ lx = 49.5, ly = -8.0, dz = 4.2, r = 255, g = 214, b = 146, range = 15.0, intensity = 18.0 },
+	{ lx = 44.5, ly =  8.2, dz = 3.6, r = 255, g = 198, b = 138, range = 12.0, intensity = 14.0 },
+	-- Back-of-House Room 6A Security Ops (crisp cool tactical monitors + ceiling semi-flush) & Room 6B Manager Office (warm brass desk + safe spotlight)
+	{ lx =  8.5, ly = -15.6, dz = 3.8, r = 205, g = 236, b = 255, range = 16.0, intensity = 22.0 },
+	{ lx = 20.5, ly = -15.6, dz = 3.8, r = 255, g = 234, b = 190, range = 16.0, intensity = 24.0 },
+	{ lx = 21.5, ly = -17.8, dz = 2.6, r = 255, g = 222, b = 164, range = 10.0, intensity = 16.0 },
 }
 
 -- ============================================================================
@@ -788,13 +808,14 @@ CasinoCatalog.SECURITY = {
 
 -- ============================================================================
 -- RPF-Verified Vanilla `nm_38_hd_6_45_63.zmap` Foyer Fake-Interior Props to Hide (`CA-01`)
--- Suppressed cleanly via binary-verified `ENTITY::CREATE_MODEL_HIDE_EXCLUDING_SCRIPT_OBJECTS`!
+-- Suppressed cleanly via binary-verified `ENTITY::CREATE_MODEL_HIDE("v3,f32,u64,b,b->", ..., false, false)`!
 -- ============================================================================
 CasinoCatalog.VANILLA_FOYER_HIDES = {
-	{ model = "0x7B1996480C3DE582", x = -153.53, y = 3107.07, z = 1.91, r = 12.0 }, -- vise-validate: model-hash (prefab_am_fakeint_reception_5m)
-	{ model = "0xE13BD226694D5667", x = -157.07, y = 3104.31, z = 1.94, r = 14.0 }, -- vise-validate: model-hash (prefab_am_fakeint_hotel_high_10m)
-	{ model = "0x7E35D004D06E2F86", x = -154.65, y = 3105.57, z = 1.95, r =  8.0 }, -- vise-validate: model-hash (prop_am_bench_11a)
-	{ model = "0x145A982B5AE4C33A", x = -156.30, y = 3110.85, z = 1.94, r =  6.0 }, -- vise-validate: model-hash (prop_am_sign_wetfloor_01a)
+	{ model = "0x7B1996480C3DE582", x = -153.53, y = 3107.07, z = 1.91, r = 28.0 }, -- vise-validate: model-hash (prefab_am_fakeint_reception_5m)
+	{ model = "0xE13BD226694D5667", x = -157.07, y = 3104.31, z = 1.94, r = 28.0 }, -- vise-validate: model-hash (prefab_am_fakeint_hotel_high_10m)
+	{ model = "0x7E35D004D06E2F86", x = -154.65, y = 3105.57, z = 1.95, r = 20.0 }, -- vise-validate: model-hash (prop_am_bench_11a)
+	{ model = "0x145A982B5AE4C33A", x = -156.30, y = 3110.85, z = 1.94, r = 14.0 }, -- vise-validate: model-hash (prop_am_sign_wetfloor_01a)
+	{ model = "0x28CBDAB914602AC6", x = -156.76, y = 3110.09, z = 1.94, r = 14.0 }, -- vise-validate: model-hash (prop_am_bin_10a)
 }
 
 -- ============================================================================

@@ -269,24 +269,24 @@
     <div class="gap" style="height:8px"></div>
     <div id="offer-box"></div>
 
-    <div class="section">My Vehicles <span class="count" id="car-count"></span></div>
+    <div class="section" id="sec-my-veh">My Vehicles <span class="count" id="car-count"></span></div>
     <div class="stack" id="cars"></div>
     <div class="row static" id="cars-empty"><span class="ic"><span data-svg="car"></span></span>
       <div class="tx"><div class="t">No vehicles on file</div><div class="d" id="cars-empty-d">Drive one to your lot and register it.</div></div></div>
 
-    <div class="section">Homes, Apartments &amp; Stays</div>
+    <div class="section" id="sec-re-stays">Homes, Apartments &amp; Stays</div>
     <div class="stack">
       <button class="row" id="to-homes"><span class="ic sun"><span data-svg="home"></span></span>
-        <div class="tx"><div class="t">Homes, Apartments &amp; Mansions</div><div class="d" id="re-homes-d">18 walk-in residences with multi-bay garages</div></div><span class="chev" data-svg="chev"></span></button>
+        <div class="tx"><div class="t" id="re-homes-t">Homes, Apartments &amp; Mansions</div><div class="d" id="re-homes-d">18 walk-in residences with multi-bay garages</div></div><span class="chev" data-svg="chev"></span></button>
       <button class="row" id="to-re-storage"><span class="ic teal"><span data-svg="store"></span></span>
-        <div class="tx"><div class="t">Private Garages, Marinas &amp; Hangars</div><div class="d" id="re-storage-d">Collector vaults, slips &amp; private airfields</div></div><span class="chev" data-svg="chev"></span></button>
+        <div class="tx"><div class="t" id="re-storage-t">Private Garages, Marinas &amp; Hangars</div><div class="d" id="re-storage-d">Collector vaults, slips &amp; private airfields</div></div><span class="chev" data-svg="chev"></span></button>
       <button class="row" id="to-hotels"><span class="ic pink"><span data-svg="bed"></span></span>
-        <div class="tx"><div class="t">Walk-In Hotels &amp; Motels</div><div class="d" id="re-hotels-d">Book walk-in suites with bed &amp; room service</div></div><span class="chev" data-svg="chev"></span></button>
+        <div class="tx"><div class="t" id="re-hotels-t">Walk-In Hotels &amp; Motels</div><div class="d" id="re-hotels-d">Book walk-in suites with bed &amp; room service</div></div><span class="chev" data-svg="chev"></span></button>
       <button class="row" id="to-enc"><span class="ic navy"><span data-svg="paw"></span></span>
-        <div class="tx"><div class="t">Yard Animal Enclosures</div><div class="d" id="re-enc-d">Habitats for panthers, tigers, gators &amp; horses</div></div><span class="chev" data-svg="chev"></span></button>
+        <div class="tx"><div class="t" id="re-enc-t">Yard Animal Enclosures</div><div class="d" id="re-enc-d">Habitats for panthers, tigers, gators &amp; horses</div></div><span class="chev" data-svg="chev"></span></button>
     </div>
 
-    <div class="section">My Lots</div>
+    <div class="section" id="sec-my-lots">My Lots</div>
     <div class="stack" id="my-lots"></div>
     <div class="row static" id="lots-empty"><span class="ic"><span data-svg="pin"></span></span>
       <div class="tx"><div class="t">You don't own a lot yet</div><div class="d">Browse the listings below.</div></div></div>
@@ -1328,10 +1328,29 @@
       if (firstAct) { setAutofocus(firstAct); firstAct.focus(); }
     }
   }
+  const L12_SUN = {
+    stays:   { en:'Homes, Apartments & Stays', fr:'Logements et Séjours', de:'Häuser & Aufenthalte', it:'Case e Soggiorni', es:'Casas y Estancias', pt:'Casas, Apartamentos e Hotéis', pl:'Domy i Hotele', ru:'Дома и отели', ko:'주택 및 숙박', ja:'住宅・ホテル', zh:'住宅与酒店', tr:'Evler ve Oteller' },
+    homes:   { en:'Homes, Apartments & Mansions', fr:'Maisons, Appartements & Villas', de:'Häuser, Apartments & Villen', it:'Case, Appartamenti e Ville', es:'Casas, Apartamentos y Mansiones', pt:'Casas, Apartamentos e Mansões', pl:'Domy, Mieszkania i Wille', ru:'Дома, квартиры и особняки', ko:'주택, 아파트 및 맨션', ja:'住宅・アパート・豪邸', zh:'住宅、公寓与豪宅', tr:'Evler, Daireler ve Malikaneler' },
+    storage: { en:'Private Garages, Marinas & Hangars', fr:'Garages, Marinas & Hangars', de:'Garagen, Häfen & Hangars', it:'Garage, Marine e Hangar', es:'Garajes, Marinas y Hangares', pt:'Garagens, Marinas e Hangares', pl:'Garaże, Mariny i Hangary', ru:'Гаражи, причалы и ангары', ko:'개인 차고, 마리나 및 격납고', ja:'ガレージ・マリーナ・格納庫', zh:'私人车库、码头与机库', tr:'Özel Garajlar, Marinalar ve Hangarlar' },
+    hotels:  { en:'Walk-In Hotels & Motels', fr:'Hôtels et Motels', de:'Hotels & Motels', it:'Hotel e Motel', es:'Hoteles y Moteles', pt:'Hotéis e Motéis Walk-In', pl:'Hotele i Motele', ru:'Отели и мотели', ko:'호텔 및 모텔', ja:'ホテル・モーテル', zh:'步入式酒店与汽车旅馆', tr:'Oteller ve Moteller' },
+    enc:     { en:'Yard Animal Enclosures', fr:'Enclos pour Animaux', de:'Tiergehege', it:'Recinti per Animali', es:'Recintos para Animales', pt:'Recintos para Animais', pl:'Wybiegi dla Zwierząt', ru:'Вольеры для животных', ko:'동물 사육장', ja:'動物用エンクロージャー', zh:'庭院动物围栏', tr:'Hayvan Barınakları' },
+    lots:    { en:'My Lots', fr:'Mes Terrains', de:'Meine Stellplätze', it:'I Miei Lotti', es:'Mis Lotes', pt:'Meus Lotes', pl:'Moje Place', ru:'Мои участки', ko:'내 부지', ja:'所有ロット', zh:'我的车位', tr:'Arazilerim' },
+    cancel:  { en:'Cancel', fr:'Annuler', de:'Abbrechen', it:'Annulla', es:'Cancelar', pt:'Cancelar', pl:'Anuluj', ru:'Отмена', ko:'취소', ja:'キャンセル', zh:'取消', tr:'İptal' },
+  };
+  function applyLangPatch(lg) {
+    const k = (L12_SUN.stays[lg] ? lg : 'en');
+    setText($('sec-re-stays'), L12_SUN.stays[k]);
+    setText($('re-homes-t'), L12_SUN.homes[k]);
+    setText($('re-storage-t'), L12_SUN.storage[k]);
+    setText($('re-hotels-t'), L12_SUN.hotels[k]);
+    setText($('re-enc-t'), L12_SUN.enc[k]);
+    setText($('sec-my-lots'), L12_SUN.lots[k]);
+    setText($('sh-no'), L12_SUN.cancel[k]);
+  }
   async function refreshRealty() {
     try {
       const s = await call('realty.status');
-      if (s) { reData = unpackRealty(s); renderRealty(); }
+      if (s) { reData = unpackRealty(s); applyLangPatch(reData.lang || (last && last.lang) || 'en'); renderRealty(); }
     } catch (_) {}
   }
 

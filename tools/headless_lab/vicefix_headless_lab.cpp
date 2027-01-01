@@ -234,6 +234,8 @@ int main(int argc, char** argv) {
             doc.detail.extra_label = "STATUS & CONTROLS";
             doc.detail.extra_text = "Use Left / Right or Enter to adjust.";
             doc.load_impact = vicefix_opt::classify_setting_load("global_illumination_quality");
+            doc.load_impact.vram_delta_mb = vicefix_opt::estimate_setting_vram_delta_mb(
+                defs, "global_illumination_quality", 2560, 1080, gpu_caps);
             doc.hints.push_back({"hold_bench", "Hold to Run Benchmark", false, 0.42f, "R"});
             doc.hints.push_back({"accept", "Change / Select", false});
             doc.hints.push_back({"back", "Back", false});

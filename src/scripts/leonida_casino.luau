@@ -139,14 +139,20 @@ local function casino_speak(ped: string?, speaker: string, role_key: string, fal
 	Talk.speak(ped, speaker, "hotel_luxury", fallback_line_id, text, dur_ms)
 end
 
--- Suppress vanilla `nm_38_casino` fake-interior foyer reception booth & bench (`CA-01`) via binary-verified MODEL_HIDE!
+-- Suppress vanilla `nm_38_casino` fake-interior foyer reception booth & hotel lounge (`CA-01`) via binary-verified
+-- `ENTITY::CREATE_MODEL_HIDE("v3,f32,u64,b,b->", ..., false, false)` (NEVER pair with `_EXCLUDING_SCRIPT_OBJECTS(..., true)`
+-- whose bit-2 flag blocks duplicate registration & skips `CBuilding` spatial scan in `0x2761C20`!).
 local foyer_hides_applied = false
-local function apply_vanilla_foyer_hides(enable: boolean)
-	if foyer_hides_applied == enable then return end
+local foyer_hides_near_refreshed = false
+local function apply_vanilla_foyer_hides(enable: boolean, force_refresh: boolean?)
+	if foyer_hides_applied == enable and not force_refresh then return end
 	foyer_hides_applied = enable
+	if not enable then foyer_hides_near_refreshed = false end
 	for _, mh in ipairs(Cat.VANILLA_FOYER_HIDES) do
 		if enable then
-			ncall("ENTITY::CREATE_MODEL_HIDE_EXCLUDING_SCRIPT_OBJECTS", "v3,f32,u64,b->", mh.x, mh.y, mh.z, mh.r, mh.model, true)
+			if force_refresh then
+				ncall("ENTITY::REMOVE_MODEL_HIDE", "v3,f32,u64,b->", mh.x, mh.y, mh.z, mh.r, mh.model, false)
+			end
 			ncall("ENTITY::CREATE_MODEL_HIDE", "v3,f32,u64,b,b->", mh.x, mh.y, mh.z, mh.r, mh.model, false, false)
 		else
 			ncall("ENTITY::REMOVE_MODEL_HIDE", "v3,f32,u64,b->", mh.x, mh.y, mh.z, mh.r, mh.model, false)
@@ -414,8 +420,11 @@ local function build_blueprint()
 			local lvx = if is_5reel then 0.49 else 0.39
 			local lwx, lwy, lwz = Cat.table_local_to_world(tr.x, tr.y, tr.z, tr.h, lvx, 0.0, 0.96)
 			add_prop(td.id .. "_lever", C.slot_lever, lwx, lwy, lwz, tr.h, 3, td.id, "lever")
-			local sx, sy, sz = Cat.table_local_to_world(tr.x, tr.y, tr.z, tr.h, 0.0, -0.92, 0.0)
-			add_prop(td.id .. "_stool", P.stool_gold, sx, sy, sz, tr.h, 4)
+			local slot_num = tonumber(string.match(td.id, "%d+")) or 1
+			if slot_num % 2 == 1 then
+				local sx, sy, sz = Cat.table_local_to_world(tr.x, tr.y, tr.z, tr.h, 0.0, -0.92, 0.0)
+				add_prop(td.id .. "_stool", P.stool_gold, sx, sy, sz, tr.h, 4)
+			end
 
 		elseif td.game == "pool" then
 			add_prop(td.id .. "_tbl", P.pool_table, tr.x, tr.y, tr.z, tr.h, 3, td.id, "table")
@@ -481,7 +490,7 @@ local function build_blueprint()
 					add_prop(td.id .. "_ch_" .. tostring(si), chair_m, cx, cy, cz, ch, 4)
 				end
 			elseif td.game ~= "craps" then
-				for si, ox in ipairs({ -0.72, 0.0, 0.72 }) do
+				for si, ox in ipairs({ -0.58, 0.58 }) do
 					local cx, cy, cz = Cat.table_local_to_world(tr.x, tr.y, tr.z, tr.h, ox, -1.05, 0.0)
 					add_prop(td.id .. "_ch_" .. tostring(si), chair_m, cx, cy, cz, tr.h, 4)
 				end
@@ -495,12 +504,15 @@ local function build_blueprint()
 		add_prop(tag, model, wx, wy, wz, wh, 4)
 	end
 
-	-- Room 1: Grand Entry Foyer (Hostess console placed cleanly ahead of Elena at lx=5.30 so zero waist clip!)
-	add_local("foyer_podium", P.table_console, 5.25, -1.8, 0.0, 1.5708)
-	add_local("foyer_menu",   P.menu_stand,    4.30, -0.4, 0.0, 1.5708)
-	add_local("foyer_sculp",  P.sculpture_a,   8.2, -5.8, 0.0, 0.0)
-	add_local("foyer_lamp_1", P.floor_lamp,    3.6, -7.2, 0.0, 0.0)
-	add_local("foyer_lamp_2", P.floor_lamp,    9.5,  1.8, 0.0, 0.0)
+	-- Room 1: Grand Entry Foyer (Hostess console, velvet lounge, Vice City golden palm lamps & Art Deco vase!)
+	add_local("foyer_podium",  P.table_console, 5.25, -1.80, 0.0, 1.5708)
+	add_local("foyer_vase_1",  P.art_vase,      5.25, -1.78, 0.74, 0.0)
+	add_local("foyer_menu",    P.menu_stand,    4.30, -0.4, 0.0, 1.5708)
+	add_local("foyer_sculp",   P.sculpture_a,   8.2,  -5.8, 0.0, 0.0)
+	add_local("foyer_palm_1",  P.palm_lamp,     10.6, -7.8, 0.0, 0.0)
+	add_local("foyer_palm_2",  P.palm_lamp,     10.6,  3.2, 0.0, 3.14159)
+	add_local("foyer_sofa_1",  P.sofa_vip_l,    8.0, -10.4, 0.0, 0.0)
+	add_local("foyer_ctbl_1",  P.coffee_tbl_a,  8.0,  -8.9, 0.0, 0.0)
 	for _, atm in ipairs(Cat.SECURITY.atms) do
 		local ax, ay, az, ah = Cat.local_to_world(atm.lx, atm.ly, 0.0, atm.rel_h)
 		add_prop(atm.id, P.atm_int_bank, ax, ay, az, ah, 3)
@@ -512,35 +524,38 @@ local function build_blueprint()
 	add_local("cage_rope",  P.rope_velvet,  3.2, 2.2, 0.0, 0.0)
 	add_local("cage_rope2", P.rope_velvet,  8.6, 2.2, 0.0, 0.0)
 
-	-- Room 3: Built-In Luxury Cocktail Bar Stools, Spirits, Neon & Champagne
-	for i, bx in ipairs({ 15.2, 16.8, 18.4, 20.0, 21.6, 23.0 }) do
+	-- Room 3: Built-In Luxury Cocktail Bar Stools, Spirits, Neon, Champagne Cooler & Top-Shelf Whiskey
+	for i, bx in ipairs({ 15.6, 17.8, 20.0, 22.2 }) do
 		add_local("bar_stool_" .. tostring(i), P.stool_bar, bx, 5.35, 0.0, 0.0)
 	end
-	add_local("bar_spirits_1", P.bar_spirits_a, 16.5, 9.8, 0.0, 3.14159)
-	add_local("bar_spirits_2", P.bar_spirits_b, 21.5, 9.8, 0.0, 3.14159)
-	add_local("bar_ice",       P.bar_ice,       19.0, 8.2, 0.0, 3.14159)
-	add_local("bar_neon",      P.neon_cocktail, 19.0, 10.6, 2.9, 3.14159)
-	add_local("bar_champ_1",   P.bottle_champagne, 17.5, 6.6, 1.15, 0.0)
-	add_local("bar_glass_1",   P.glass_champagne,  17.9, 6.5, 1.15, 0.0)
-	add_local("bar_glass_2",   P.glass_cocktail,   20.4, 6.5, 1.15, 0.0)
-	for bi, blx in ipairs({ 15.2, 16.4, 17.8, 19.2, 20.6, 22.0 }) do
-		add_local("bar_shlf_a_" .. tostring(bi), if bi % 2 == 0 then P.bottle_champagne else P.bottle_gin, blx, 10.45, 1.64, 0.0)
-		add_local("bar_shlf_b_" .. tostring(bi), if bi % 2 == 0 then P.bottle_gin else P.bottle_champagne, blx + 0.35, 10.45, 2.24, 0.0)
-	end
+	add_local("bar_spirits_1", P.bar_spirits_a,    16.5, 9.8,  0.0, 3.14159)
+	add_local("bar_spirits_2", P.bar_spirits_b,    21.5, 9.8,  0.0, 3.14159)
+	add_local("bar_ice",       P.bar_ice,          19.0, 8.2,  0.0, 3.14159)
+	add_local("bar_neon",      P.neon_cocktail,    19.0, 10.6, 2.9, 3.14159)
+	add_local("bar_cooler_1",  P.champagne_cooler, 16.4, 6.6,  1.15, 0.0)
+	add_local("bar_whiskey_1", P.whiskey_macbeth,  19.2, 6.6,  1.15, 0.0)
+	add_local("bar_glass_1",   P.glass_champagne,  21.4, 6.5,  1.15, 0.0)
 
-	-- Room 4: Velvet-Roped Sovereign VIP Archway & Private Mini-Bar
-	add_local("vip_rope_1", P.rope_gold, 38.9, -5.0, 0.0, 1.5708)
-	add_local("vip_rope_2", P.rope_gold, 38.9,  0.0, 0.0, 1.5708)
-	add_local("vip_stool1", P.stool_bar, 43.2,  7.2, 0.0, 0.0)
-	add_local("vip_stool2", P.stool_bar, 45.6,  7.2, 0.0, 0.0)
-	add_local("vip_champ",  P.bottle_champagne, 44.5, 8.2, 1.13, 0.0)
-	add_local("vip_sofa",   P.sofa_vip_l, 51.8, -2.5, 0.0, 1.5708)
+	-- Room 4: Velvet-Roped Sovereign VIP Archway, Private Mini-Bar & Billionaires' Lounge
+	add_local("vip_rope_1",   P.rope_gold,        38.9, -5.0, 0.0, 1.5708)
+	add_local("vip_rope_2",   P.rope_gold,        38.9,  0.0, 0.0, 1.5708)
+	add_local("vip_palm_1",   P.palm_lamp,        40.6, -6.2, 0.0, 0.0)
+	add_local("vip_palm_2",   P.palm_lamp,        40.6,  1.2, 0.0, 3.14159)
+	add_local("vip_stool1",   P.stool_bar,        43.2,  7.2, 0.0, 0.0)
+	add_local("vip_stool2",   P.stool_bar,        45.6,  7.2, 0.0, 0.0)
+	add_local("vip_cooler",   P.champagne_cooler, 44.5,  8.2, 1.13, 0.0)
+	add_local("vip_sofa",     P.sofa_vip_l,       51.8, -2.5, 0.0, 1.5708)
+	add_local("vip_ctbl",     P.coffee_tbl_b,     50.2, -2.5, 0.0, 1.5708)
 
-	-- Grand Crystal Chandeliers hanging cleanly from the 6.80m Coffered Ceiling
+	-- Grand Crystal Chandeliers hanging cleanly from the 6.80m Coffered Ceiling (5 signature fixtures!)
 	for i, ch in ipairs({
-		{ 6.0, -3.0 }, { 20.5, -2.5 }, { 31.5, -2.5 }, { 47.0, -2.5 },
+		{ 6.0, -3.0, P.chandelier },
+		{ 20.5, -2.5, P.chandelier },
+		{ 26.0, -2.5, P.chandelier_b },
+		{ 31.5, -2.5, P.chandelier },
+		{ 47.0, -2.5, P.chandelier_b },
 	}) do
-		add_local("chnd_" .. tostring(i), P.chandelier, ch[1], ch[2], 5.65, 0.0)
+		add_local("chnd_" .. tostring(i), ch[3], ch[1], ch[2], 5.65, 0.0)
 	end
 end
 build_blueprint()
@@ -811,10 +826,20 @@ local function update_session_camera(s: ActiveSession, dt: number)
 	end
 end
 
--- Helper: Trigger brief subtle dealer hand gesture when dealing/spinning/sweeping
+-- Helper: Trigger live dealer deal/sweep/spin hand animation + speech gesture on table state changes (`CA-10`)
+local dealer_anim_cd: { [string]: number } = {}
 local function trigger_dealer_gesture(tr: TableRuntime)
 	if tr.dealer_ped ~= nil and exists(tr.dealer_ped) then
-		ncall("PED::_PED_APPLY_SPEECH_GESTURES", "h,u32->", tr.dealer_ped, GESTURE_SHOP)
+		local now = State.now()
+		local prev = dealer_anim_cd[tr.def.id] or 0.0
+		if (now - prev) >= 1.6 then
+			dealer_anim_cd[tr.def.id] = now
+			local is_f = (tr.def.dealer_model == Cat.MODELS.peds.dealer_f)
+			local ddict = if is_f then DICT_BAR_POUR_F else DICT_BAR_POUR_M
+			local dclip = if is_f then CLIP_BAR_POS_F else CLIP_BAR_POS_M
+			play_scripted_anim(tr.dealer_ped, ddict, dclip, 1450, false)
+			ncall("PED::_PED_APPLY_SPEECH_GESTURES", "h,u32->", tr.dealer_ped, GESTURE_SHOP)
+		end
 		if exists(tr.table_ent) then
 			ncall("TASK::TASK_LOOK_AT_ENTITY", "h,h,i32,b,i32,u64->", tr.dealer_ped, tr.table_ent, 1800, false, 2, 0)
 		end
@@ -988,6 +1013,11 @@ vise.events.on("vicefix:casino_scene", function(sc: any)
 		prune_pieces_except(keep)
 
 	elseif g == "blackjack" then
+		local ph_bj = tonumber(sc.phase) or 0
+		if ph_bj ~= s.last_poker_phase then
+			s.last_poker_phase = ph_bj
+			trigger_dealer_gesture(tr)
+		end
 		local felt_z = 0.830
 		local keep: { [string]: boolean } = {}
 		if type(sc.dealer) == "table" then
@@ -1040,6 +1070,11 @@ vise.events.on("vicefix:casino_scene", function(sc: any)
 		prune_pieces_except(keep)
 
 	elseif g == "baccarat" then
+		local ph_bc = tonumber(sc.phase) or 0
+		if ph_bc ~= s.last_poker_phase then
+			s.last_poker_phase = ph_bc
+			trigger_dealer_gesture(tr)
+		end
 		local felt_z = 0.840
 		local keep: { [string]: boolean } = {}
 		if type(sc.p) == "table" then
@@ -1082,6 +1117,11 @@ vise.events.on("vicefix:casino_scene", function(sc: any)
 		prune_pieces_except(keep)
 
 	elseif g == "roulette" then
+		local r_spin = if sc.spin == true then 1 else 0
+		if r_spin ~= s.last_poker_phase then
+			s.last_poker_phase = r_spin
+			if r_spin == 1 then trigger_dealer_gesture(tr) end
+		end
 		local wa = tonumber(sc.wa) or 0.0
 		local ba = tonumber(sc.ba) or 0.0
 		local br = tonumber(sc.br) or 0.85
@@ -2782,6 +2822,12 @@ vise.on_tick(function(dt: number)
 	end
 
 	if not casino_streamed then return end
+
+	-- Re-apply vanilla Foyer fakeint model hides once player crosses inside `lodDist=45m` so late-streamed prefabs disappear immediately!
+	if not foyer_hides_near_refreshed and d_cas <= 42.0 then
+		foyer_hides_near_refreshed = true
+		apply_vanilla_foyer_hides(true, true)
+	end
 
 	foyer_sweep_t += dt
 	if foyer_sweep_t >= 2.0 and d_cas < 55.0 then

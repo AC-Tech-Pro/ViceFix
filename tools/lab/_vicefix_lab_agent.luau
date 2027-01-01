@@ -207,9 +207,22 @@ local function handle_action(p: any)
 	elseif op == "coop_selftest" then
 		pending_coop_req_id = req_id
 		pcall(vise.events.emit, "vicefix_coop:cmd", { op = "loopback_selftest" })
+	elseif op == "probe_models" then
+		local models = if type(p.models) == "table" then p.models else {}
+		local results: { [string]: boolean } = {}
+		local all_ok = true
+		for _, m in ipairs(models) do
+			local ms = tostring(m)
+			local in_cd = ncall("STREAMING::IS_MODEL_IN_CDIMAGE", "u64->b", ms) == true
+			local valid_m = ncall("STREAMING::IS_MODEL_VALID", "u64->b", ms) == true
+			local ok_m = in_cd and valid_m
+			results[ms] = ok_m
+			if not ok_m then all_ok = false end
+		end
+		reply(req_id, { ok = all_ok, models = results })
 	elseif op == "clear_tasks" then
 		if exists(ped) then
-			ncall("TASK::CLEAR_PED_TASKS_IMMEDIATELY", "h->", ped)
+			ncall("TASK::CLEAR_PED_TASKS_IMMEDIATELY", "h,b,b->", ped, false, true)
 		end
 		reply(req_id, { ok = true })
 	elseif op == "cleanup" then

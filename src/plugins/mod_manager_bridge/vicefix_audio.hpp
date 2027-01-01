@@ -44,9 +44,11 @@ namespace vicefix_audio {
 
 namespace fs = std::filesystem;
 
-inline constexpr uint64_t NAT_AUDIO_SET_AUDIO_FLAG             = 0x0B980F3A6C922340ULL; // (int32_t flag_id <= 0x54, bool enabled)
-inline constexpr uint64_t NAT_AUDIO_TURN_LOCAL_RADIO_OFF       = 0x40AAB1CCD2216464ULL; // () -> void
-inline constexpr uint64_t NAT_AUDIO_SET_RADIO_STATION_MUSIC_ONLY = 0xFD2745E884486216ULL;
+inline constexpr uint64_t NAT_AUDIO_SET_AUDIO_FLAG                 = 0x0B980F3A6C922340ULL; // (int32_t flag_id <= 0x54, bool enabled)
+inline constexpr uint64_t NAT_AUDIO_SET_IS_POLICE_REPORTING_ENABLED = 0x363CA2A4A1B8B6E3ULL; // (+0x04BF8C40 -> @0xA9FBDD1, bool)
+inline constexpr uint64_t NAT_AUDIO_GET_PLAYER_RADIO_STATION_HASH  = 0x0329D4DB2FC4C2D5ULL; // (+0x04BF48C0 -> u32 station_hash)
+inline constexpr uint64_t NAT_AUDIO_SET_RADIO_STATION_MUSIC_ONLY   = 0xFD2745E884486216ULL; // (+0x04BF92E0 -> [station+0x652], (u32, bool))
+inline constexpr uint64_t NAT_AUDIO_TURN_LOCAL_RADIO_OFF           = 0x40AAB1CCD2216464ULL; // (+0x04BFA630, bool)
 
 struct AudioDeviceInfo {
     std::string id;
@@ -59,9 +61,11 @@ struct AudioSettings {
     bool mute_on_unfocus = false;           // Live WASAPI session mute when window loses focus
     int vol_master = 100;                   // Live WASAPI session master volume (0..100%)
     int vol_custom_voices = 100;            // Live volume for ViceFix studio fallback voice lines (0..100%)
-    // Preserved INI keys for forward-compat (never passed as raw string pointers to SET_AUDIO_FLAG!)
+    // Binary-verified live GTA VI 1.0.2.1 native audio toggles (zero string-pointer SET_AUDIO_FLAG!)
+    bool police_scanner = true;             // AUDIO::_SET_IS_POLICE_REPORTING_ENABLED (0x363CA2A4A1B8B6E3)
+    bool radio_music_only = false;          // AUDIO::_SET_RADIO_STATION_MUSIC_ONLY (0xFD2745E884486216)
+    // Legacy INI compatibility keys
     bool disable_flight_music = false;
-    bool police_scanner = true;
     bool menu_music = true;
     bool radio_in_frontend = false;
 };
@@ -303,10 +307,35 @@ inline void apply_native_audio_flag_id(const vise_host_api_v1* host, int32_t fla
     host->invoke_native(host->ctx, NAT_AUDIO_SET_AUDIO_FLAG, &c);
 }
 
-inline void apply_native_audio_flags(const vise_host_api_v1* /*host*/, const AudioSettings& /*cfg*/) {
-    // Intentionally does NOT pass string pointers to GTA VI 1.0.2.1 `AUDIO::SET_AUDIO_FLAG`.
-    // Live audio controls in ViceFix Settings > Audio operate via WASAPI Master Volume,
-    // Focus Mute, ViceFix Voice Volume, and direct Rockstar Console Audio Mix passthrough.
+inline void apply_native_audio_flags(const vise_host_api_v1* host, const AudioSettings& cfg) {
+    if (!host || !host->invoke_native) return;
+    // 1. Binary-verified `AUDIO::_SET_IS_POLICE_REPORTING_ENABLED` (+0x04BF8C40 -> 0x0246CAB0: `mov [0xA9FBDD1], cl`).
+    //    Safely toggles VCPD police scanner & dispatch chatter in real time without touching SET_AUDIO_FLAG!
+    {
+        vise_native_ctx_v1 c{};
+        c.size = sizeof(c);
+        c.arg_count = 1;
+        c.args[0] = cfg.police_scanner ? 1ULL : 0ULL;
+        host->invoke_native(host->ctx, NAT_AUDIO_SET_IS_POLICE_REPORTING_ENABLED, &c);
+    }
+    // 2. Binary-verified `AUDIO::_GET_PLAYER_RADIO_STATION_HASH` (+0x04BF48C0) + `AUDIO::_SET_RADIO_STATION_MUSIC_ONLY`
+    //    (+0x04BF92E0 -> null-checked `mov [station+0x652], bl`). Skips DJ banter/ads on the active station when enabled!
+    {
+        vise_native_ctx_v1 g{};
+        g.size = sizeof(g);
+        g.arg_count = 0;
+        if (host->invoke_native(host->ctx, NAT_AUDIO_GET_PLAYER_RADIO_STATION_HASH, &g) == VISE_OK && g.return_count >= 1u) {
+            uint32_t station_h = static_cast<uint32_t>(g.returns[0] & 0xFFFFFFFFULL);
+            if (station_h != 0u && station_h != 0xFFFFFFFFu) {
+                vise_native_ctx_v1 s{};
+                s.size = sizeof(s);
+                s.arg_count = 2;
+                s.args[0] = static_cast<uint64_t>(station_h);
+                s.args[1] = cfg.radio_music_only ? 1ULL : 0ULL;
+                host->invoke_native(host->ctx, NAT_AUDIO_SET_RADIO_STATION_MUSIC_ONLY, &s);
+            }
+        }
+    }
 }
 
 inline AudioSettings load_audio() {
@@ -331,6 +360,7 @@ inline AudioSettings load_audio() {
         else if (k == "vol_custom_voices") a.vol_custom_voices = std::clamp(std::atoi(v.c_str()), 0, 100);
         else if (k == "disable_flight_music") a.disable_flight_music = as_bool(v);
         else if (k == "police_scanner") a.police_scanner = as_bool(v);
+        else if (k == "radio_music_only") a.radio_music_only = as_bool(v);
         else if (k == "menu_music") a.menu_music = as_bool(v);
         else if (k == "radio_in_frontend") a.radio_in_frontend = as_bool(v);
     }
@@ -350,6 +380,7 @@ inline void save_audio(const AudioSettings& a) {
         << "vol_custom_voices = " << a.vol_custom_voices << "\r\n"
         << "disable_flight_music = " << (a.disable_flight_music ? "1" : "0") << "\r\n"
         << "police_scanner = " << (a.police_scanner ? "1" : "0") << "\r\n"
+        << "radio_music_only = " << (a.radio_music_only ? "1" : "0") << "\r\n"
         << "menu_music = " << (a.menu_music ? "1" : "0") << "\r\n"
         << "radio_in_frontend = " << (a.radio_in_frontend ? "1" : "0") << "\r\n";
     apply_process_master_volume(a.vol_master, a.output_device);
