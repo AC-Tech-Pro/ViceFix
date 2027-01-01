@@ -22,6 +22,7 @@ local Focus = require("leonida_npc_focus")
 local Cinematics = require("leonida_cinematics")
 local G = require("leonida_ui")
 local Cleanup = require("leonida_cleanup")
+local Protagonist = require("leonida_protagonist")
 
 local ok_gui, GameUI = pcall(function()
 	return require("game_ui")
@@ -35,7 +36,6 @@ local WALLET = 0x96F2DE61
 local BUCKME = 0x545AA73A
 local NO_ENTITY = string.rep("\0", 16)
 local PET_REL_HASH = vise.joaat("LEONIDA_COMPANION_PET")
-local LUCIA_HASH = "0x0D55AC9A19F4487A" -- vise-validate: model-hash
 local PAT_DICT_JASON = vise.joaat("gameplay@gestures@animal_interaction@jason@standing@patting@1h")
 local PAT_DICT_LUCIA = vise.joaat("gameplay@gestures@animal_interaction@lucia@standing@patting@1h")
 local PAT_CLIP_PLAYER = vise.joaat("pat_a")
@@ -367,8 +367,8 @@ local function play_snd(name: string)
 end
 
 local function hint(title: string, body: string, sec: number?)
-	if ok_gui and type(GameUI) == "table" and type(GameUI.hint) == "function" then
-		pcall(GameUI.hint, title, body, sec or 6)
+	if ok_gui and type(GameUI) == "table" and type(GameUI.notice) == "function" then
+		pcall(GameUI.notice, "tip", title, body, { seconds = sec or 5 })
 	end
 end
 
@@ -816,8 +816,7 @@ local function do_pet_praise(rec: OwnedPet, sp: PetSpec, handle: string?)
 		Talk.face_player(handle)
 		local pl = ncall("PLAYER::PLAYER_PED_ID", "->h")
 		if exists(pl) then
-			local pmod = string.upper(tostring(ncall("ENTITY::GET_ENTITY_MODEL", "h->u64", pl) or ""))
-			local dict = if pmod == string.upper(LUCIA_HASH) then PAT_DICT_LUCIA else PAT_DICT_JASON
+			local dict = if Protagonist.is_lucia_ped(pl :: string) then PAT_DICT_LUCIA else PAT_DICT_JASON
 			ncall("STREAMING::REQUEST_ANIM_DICT", "u32->", dict)
 			pending_pat = {
 				dict = dict,

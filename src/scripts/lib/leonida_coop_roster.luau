@@ -34,8 +34,8 @@ Roster.CHARACTERS = {
 	{
 		id = "jason",
 		name = "Jason Duval",
-		model = "0xC2EF4E3028B7EF11", -- vise-validate: model-hash (player_jason)
-		fallback_model = "0xC2EF4E3028B7EF11", -- vise-validate: model-hash
+		model = "0xFBF1DAE41545B75D", -- vise-validate: model-hash (player_story000_01 / Jason — verified metapeds.zmt)
+		fallback_model = "0xFBF1DAE41545B75D", -- vise-validate: model-hash
 		perschar_hash = 0x072B3FF4,
 		role = "Co-Protagonist (Available when Host plays Lucia)",
 		bio = "Ex-military Keys runner & wheelman. Tags alongside Lucia across all Leonida jobs and robberies.",
@@ -47,8 +47,8 @@ Roster.CHARACTERS = {
 	{
 		id = "lucia",
 		name = "Lucia Caminos",
-		model = "0x0D55AC9A19F4487A", -- vise-validate: model-hash (player_lucia)
-		fallback_model = "0x0D55AC9A19F4487A", -- vise-validate: model-hash
+		model = "0x6B13B6B43F959856", -- vise-validate: model-hash (player_story000_00 / Lucia — verified metapeds.zmt)
+		fallback_model = "0x6B13B6B43F959856", -- vise-validate: model-hash
 		perschar_hash = 0xD058819F,
 		role = "Co-Protagonist (Available when Host plays Jason)",
 		bio = "Sharp, fearless fighter from Liberty City. Rides shotgun with Jason across every score.",

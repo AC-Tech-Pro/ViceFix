@@ -25,6 +25,7 @@ local Focus = require("leonida_npc_focus")
 local G = require("leonida_ui")
 local Discovery = require("leonida_discovery")
 local Cleanup = require("leonida_cleanup")
+local Protagonist = require("leonida_protagonist")
 
 local ok_gui, GameUI = pcall(function()
 	return require("game_ui")
@@ -33,10 +34,10 @@ end)
 local NO_ENTITY = string.rep("\0", 16)
 local WALLET = 0x96F2DE61
 local BUCKME = 0x545AA73A
-local JASON_HASH = "0xC2EF4E3028B7EF11" -- vise-validate: model-hash
-local LUCIA_HASH = "0x0D55AC9A19F4487A" -- vise-validate: model-hash
-local PERSCHAR_JASON = 0x072B3FF4
-local PERSCHAR_LUCIA = 0xD058819F
+local JASON_HASH = Protagonist.JASON_MODEL
+local LUCIA_HASH = Protagonist.LUCIA_MODEL
+local PERSCHAR_JASON = Protagonist.PERSCHAR_JASON
+local PERSCHAR_LUCIA = Protagonist.PERSCHAR_LUCIA
 local WEAPON_UNARMED = 0xA2719263
 local WEAPON_ACQUIRE_REASON = 0xE5191663
 local FIRING_PATTERN_FULL_AUTO = 0xC6EE6B4C
@@ -62,6 +63,7 @@ local KEY_OEM_PERIOD = 0xBE -- '.'
 local KEY_OEM_2  = 0xBF -- '/' / '?'
 
 local INPUT_COVER      = 0xD8F73058 -- LB / L1
+local INPUT_RB         = vise.joaat("INPUT_FRONTEND_RB")
 local INPUT_DPAD_RIGHT = 0xDEB34313
 
 local SNAPSHOT_KEY = "leonida_coop_snapshot_v2"
@@ -134,9 +136,7 @@ local function set_wallet(target: number)
 end
 
 local function who_is_player(): string
-	local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
-	if entity_model_str(ped) == string.upper(LUCIA_HASH) then return "lucia" end
-	return "jason"
+	return Protagonist.current()
 end
 
 local function play_snd(name: string)
@@ -2592,8 +2592,9 @@ vise.on_tick(function(dt: number)
 		f9_held = k_f9
 
 		local lb = ncall("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, INPUT_COVER) == true
+		local rb = ncall("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, INPUT_RB) == true
 		local dr = ncall("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, INPUT_DPAD_RIGHT) == true
-		local chord = lb and dr
+		local chord = lb and (not rb) and dr
 		if chord and not chord_held then open_coop_menu() end
 		chord_held = chord
 	end

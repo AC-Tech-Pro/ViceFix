@@ -26,6 +26,7 @@ local G = require("leonida_ui")
 local Discovery = require("leonida_discovery")
 local Cat = require("leonida_boards_catalog")
 local Cleanup = require("leonida_cleanup")
+local Protagonist = require("leonida_protagonist")
 
 local ok_gui, GameUI = pcall(function()
 	return require("game_ui")
@@ -34,7 +35,6 @@ end)
 local NO_ENTITY = string.rep("\0", 16)
 local WALLET = 0x96F2DE61
 local BUCKME = 0x545AA73A
-local LUCIA_HASH = "0x0D55AC9A19F4487A" -- vise-validate: model-hash
 local CAMERA_TYPE = vise.joaat("DEFAULT_SCRIPTED_CAMERA")
 local ROT_ZYX = 2
 local TWO_PI = math.pi * 2.0
@@ -153,12 +153,7 @@ local function get_water_h(x: number, y: number, z: number): (boolean, number, n
 end
 
 local function current_protagonist(): ("jason" | "lucia")
-	local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
-	if exists(ped) then
-		local m = string.upper(tostring(ncall("ENTITY::GET_ENTITY_MODEL", "h->u64", ped) or ""))
-		if m == string.upper(LUCIA_HASH) then return "lucia" end
-	end
-	return "jason"
+	return Protagonist.current()
 end
 
 local function get_money(bucket: number): number

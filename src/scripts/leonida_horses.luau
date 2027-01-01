@@ -23,6 +23,7 @@ local G = require("leonida_ui")
 local Discovery = require("leonida_discovery")
 local Cat = require("leonida_horses_catalog")
 local Cleanup = require("leonida_cleanup")
+local Protagonist = require("leonida_protagonist")
 
 local ok_gui, GameUI = pcall(function()
 	return require("game_ui")
@@ -31,7 +32,6 @@ end)
 local NO_ENTITY = string.rep("\0", 16)
 local WALLET = 0x96F2DE61
 local BUCKME = 0x545AA73A
-local LUCIA_HASH = "0x0D55AC9A19F4487A" -- vise-validate: model-hash
 local CAMERA_TYPE = vise.joaat("DEFAULT_SCRIPTED_CAMERA")
 local ROT_ZYX = 2
 local TWO_PI = math.pi * 2.0
@@ -74,6 +74,7 @@ local INP_MOVE_LR   = vise.joaat("INPUT_MOVE_LR")
 local INP_VEH_EXIT  = vise.joaat("INPUT_VEH_EXIT")
 local INP_DPAD_LEFT = vise.joaat("INPUT_FRONTEND_LEFT")
 local INP_PAD_LB    = vise.joaat("INPUT_FRONTEND_LB")
+local INP_PAD_RB    = vise.joaat("INPUT_FRONTEND_RB")
 local VK_U          = 0x55 -- Non-colliding Whistle key (moved off VK_H!)
 
 local function ncall(name: string, sig: string, ...: any): any
@@ -114,12 +115,7 @@ local function local_ground_z(x: number, y: number, ref_z: number): number?
 end
 
 local function current_protagonist(): ("jason" | "lucia")
-	local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
-	if exists(ped) then
-		local m = string.upper(tostring(ncall("ENTITY::GET_ENTITY_MODEL", "h->u64", ped) or ""))
-		if m == string.upper(LUCIA_HASH) then return "lucia" end
-	end
-	return "jason"
+	return Protagonist.current()
 end
 
 local function get_money(bucket: number): number
@@ -2111,7 +2107,8 @@ vise.on_tick(function(dt: number)
 		local k_u = vise.input ~= nil and vise.input.is_key_down ~= nil and vise.input.is_key_down(VK_U) == true
 		local phone_open = ncall("MOBILE::_IS_PED_MOBILE_PHONE_ACTIVE", "h->b", ped) == true
 		local lb_held = ncall("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, INP_PAD_LB) == true
-		local pad_whistle = (not phone_open) and lb_held
+		local rb_held = ncall("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, INP_PAD_RB) == true
+		local pad_whistle = (not phone_open) and lb_held and (not rb_held)
 			and (ncall("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, INP_DPAD_LEFT) == true)
 		local whistle_now = k_u or pad_whistle
 

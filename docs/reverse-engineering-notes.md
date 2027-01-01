@@ -42,3 +42,17 @@ All findings below were verified directly against `game_scarlett_master.exe` (`1
   - Jason / Lucia petting: `gameplay@gestures@animal_interaction@{jason,lucia}@standing@patting@1h`, clip `pat_a` / `pat_a_animal` via 0x90-byte `ScriptedAnimParams` (`TASK::PLAY_ENTITY_SCRIPTED_ANIM`).
   - Eat sandwich: `0xA399EA23`; Drink bottle: `0x68AA60CB`; Drink coffee: `0x03440D83`; Sleep lie: `0xCFA764BC`.
   - Vehicle entry: `TASK::TASK_ENTER_VEHICLE` (`"h,h,i32,i32,f32,i32->"`) — pass `timeoutMs = -1` (never `0`!), `seat = -1` (driver), `speed = 1.35`, `flags = 1`.
+
+## 5. Verified `metapeds.zmt` Protagonist Models, Deletion & Police Vehicles (`1.0.2.1`)
+- **Playable Protagonist Models (extracted directly from `packs.rpf/packs/base/data/metapeds.zmt`):**
+  - **Lucia Caminos (`player_story000_00`):** MM3-64 **`0x6B13B6B43F959856`**, JOAAT32 `0xE472B687`, persistent character hash `0xD058819F` (`player_lucia`).
+  - **Jason Duval (`player_story000_01`):** MM3-64 **`0xFBF1DAE41545B75D`**, JOAAT32 `0xAE2449EF`, persistent character hash `0x072B3FF4` (`player_jason`).
+  - **WARNING:** Legacy hashes `0xC2EF4E3028B7EF11` and `0x0D55AC9A19F4487A` do **NOT** exist in `metapeds.zmt`! Always use `lib/leonida_protagonist.luau` (`Protagonist.current()`, `Protagonist.is_lucia_ped(ped)`, `Protagonist.JASON_MODEL`, `Protagonist.LUCIA_MODEL`).
+- **Binary-Verified Protagonist & Clock Signatures:**
+  - `PED::IS_PED_MALE` (RVA `0x04BD10A0`): `"h->b"`
+  - `PLAYER::_GET_PLAYER_CHARACTER_HASH` (RVA `0x04500A90`): `"i32->u32"`
+  - `CLOCK::SET_CLOCK_TIME` (RVA `0x03CD69A0`): `"i32,i32,i32,b->"` (4 arguments!)
+- **Zero-Leak Synchronous Entity Deletion (`boat-dealer-helper.asi` + `lib/leonida_cleanup.luau`):**
+  - Never call `ENTITY::_DELETE_ENTITY_DEFERRED` directly (leaves handles allocated in pools). Use `Cleanup.delete_ped` (`0x01A23380`), `Cleanup.delete_object` (`0x019BB030`), `Cleanup.delete_vehicle` (`0x00CB5900` + `DELETE_VEHICLE`), or `Cleanup.delete_entity`.
+- **Verified Police Vehicles (`levels.rpf/levels/americas/vehicles/vehicles_police.rpf`):**
+  - `brigade` (`0x813B4B530E463889`) and `riot` (`0x0BB9FDEFC4BDE3DB`) are genuine police units; **`cruiser` (`0xC90B5928E300DA7F`) is a beach-cruiser bicycle** (`vehicles_bicycles-scooters-mobility.rpf`), and `police` (`0xB1A8EE377AEDB639`) has no `.zft` in `1.0.2.1`!

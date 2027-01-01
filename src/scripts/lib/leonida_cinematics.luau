@@ -9,12 +9,11 @@
 
 local Cinematics = {}
 local G = require("leonida_ui")
+local Protagonist = require("leonida_protagonist")
 
 local NO_ENTITY = string.rep("\0", 16)
 local CAMERA_TYPE = vise.joaat("DEFAULT_SCRIPTED_CAMERA")
 local ROT_ZYX = 2
-local JASON_HASH = "0xC2EF4E3028B7EF11" -- vise-validate: model-hash
-local LUCIA_HASH = "0x0D55AC9A19F4487A" -- vise-validate: model-hash
 
 local PAT_DICT_JASON = vise.joaat("gameplay@gestures@animal_interaction@jason@standing@patting@1h")
 local PAT_DICT_LUCIA = vise.joaat("gameplay@gestures@animal_interaction@lucia@standing@patting@1h")
@@ -213,9 +212,7 @@ function Cinematics.play_pet_adoption(pet_ped: string, is_domestic: boolean, on_
 	ncall("TASK::TASK_LOOK_AT_ENTITY", "h,h,i32,b,i32,u64->", pet_ped, player, 4000, false, 2, 0)
 	ncall("TASK::TASK_LOOK_AT_ENTITY", "h,h,i32,b,i32,u64->", player, pet_ped, 4000, false, 2, 0)
 
-	local pmod = tostring(ncall("ENTITY::GET_ENTITY_MODEL", "h->u64", player) or "")
-	local dict = if string.upper(pmod) == string.upper(LUCIA_HASH) then PAT_DICT_LUCIA else PAT_DICT_JASON
-	if string.upper(pmod) == string.upper(JASON_HASH) then dict = PAT_DICT_JASON end
+	local dict = if Protagonist.is_lucia_ped(player) then PAT_DICT_LUCIA else PAT_DICT_JASON
 	ncall("STREAMING::REQUEST_ANIM_DICT", "u32->", dict)
 
 	local mx, my = (px + ax) * 0.5, (py + ay) * 0.5

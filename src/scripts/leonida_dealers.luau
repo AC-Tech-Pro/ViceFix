@@ -94,8 +94,8 @@ local function play_snd(name: string)
 end
 
 local function hint(title: string, body: string, sec: number?)
-	if ok_gui and type(GameUI) == "table" and type(GameUI.hint) == "function" then
-		pcall(GameUI.hint, title, body, sec or 6)
+	if ok_gui and type(GameUI) == "table" and type(GameUI.notice) == "function" then
+		pcall(GameUI.notice, "tip", title, body, { seconds = sec or 5 })
 	end
 end
 

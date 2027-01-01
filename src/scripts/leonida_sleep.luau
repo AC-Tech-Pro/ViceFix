@@ -18,6 +18,7 @@ local UI = require("ui_kit")
 local NpcDirector = require("npc_director")
 local G = require("leonida_ui")
 local I18n = require("leonida_i18n")
+local Protagonist = require("leonida_protagonist")
 
 local thief_cast = NpcDirector.Director.new({ auto_cleanup_on_unload = true, default_cleanup_mode = "delete" })
 
@@ -27,7 +28,9 @@ end)
 
 local NO_ENTITY = string.rep("\0", 16)
 local SLEEP_FADE_ID = vise.joaat("VICEFIX_SLEEP_FADE")
-local LUCIA_HASH = "0x0D55AC9A19F4487A" -- vise-validate: model-hash
+local INP_LB = vise.joaat("INPUT_FRONTEND_LB")
+local INP_RB = vise.joaat("INPUT_FRONTEND_RB")
+local INP_DPAD_RIGHT = vise.joaat("INPUT_FRONTEND_RIGHT")
 
 -- Verified 1.0.2.1 bed sleep animations (`catalog.db`: ambient@scenarios@characters@{jason,lucia}@buddy@lying@bed@sleep)
 local BED_ENTER_JASON = 0x06063D97 -- ambient@scenarios@characters@jason@buddy@lying@bed@sleep@male_a@stand_enter
@@ -189,8 +192,7 @@ local function play_scripted_anim(ent: string, dict_hash: number, clip_hash: num
 end
 
 local function is_lucia(ped: string): boolean
-	local m = string.upper(tostring(ncall("ENTITY::GET_ENTITY_MODEL", "h->u64", ped) or ""))
-	return m == string.upper(LUCIA_HASH)
+	return Protagonist.is_lucia_ped(ped)
 end
 
 -- Genuine GTA VI 1.0.2.1 native screen fade (zero custom UI.hud Draw.rect overlays!)
@@ -298,7 +300,7 @@ local function spawn_car_thief_event(veh: string)
 	end)
 end
 
-local function begin_sleep(opt: SleepOpt)
+local function begin_sleep(opt: SleepOpt, force_breakin: boolean?)
 	local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
 	if not exists(ped) then return end
 	G.ui_acquire("sleep_seq", "sleep")
@@ -320,7 +322,7 @@ local function begin_sleep(opt: SleepOpt)
 		local back_seat = if ncall("VEHICLE::IS_VEHICLE_SEAT_FREE", "h,i32->b", v, 1) == true then 1 else 2
 		ncall("TASK::TASK_SHUFFLE_TO_NEXT_VEHICLE_SEAT", "h,h,i32->", ped, v, back_seat)
 
-		local will_breakin = roll_car_breakin(px or 0.0, py or 0.0, sh)
+		local will_breakin = if type(force_breakin) == "boolean" then force_breakin else roll_car_breakin(px or 0.0, py or 0.0, sh)
 		if will_breakin then
 			slept = math.max(1, math.min(slept - 1, math.random(2, 3)))
 			wh = (sh + slept) % 24
@@ -429,6 +431,19 @@ vise.events.on("leonida:trigger_sleep", function(p: any)
 		tostring(p.title or "BED"),
 		tonumber(p.x) or 0, tonumber(p.y) or 0, tonumber(p.z) or 0, tonumber(p.h) or 0, nil
 	)
+end)
+
+vise.events.on("leonida:trigger_car_sleep", function(p: any)
+	if sleep_seq ~= nil then return end
+	local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
+	if not exists(ped) then return end
+	local car = is_eligible_solo_car(ped :: string)
+	if car == nil then return end
+	menu_title = "Car Backseat"
+	menu_car_veh = car
+	local hrs = if type(p) == "table" and type(p.hours) == "number" then math.clamp(math.floor(p.hours), 1, 12) else 4
+	local fb: boolean? = if type(p) == "table" and type(p.force_breakin) == "boolean" then p.force_breakin else nil
+	begin_sleep({ label = "Car Rest", delta_h = hrs }, fb)
 end)
 
 -- World Bed & Solo Car Scanner (runs every 0.35s, zero FPS overhead!)
@@ -701,8 +716,8 @@ vise.on_tick(function(dt: number)
 			end
 		end
 	elseif near_car ~= nil and exists(near_car) then
-		-- Zero in-vehicle GameUI.prompt (`[Y]` Exit-Vehicle collision!):
-		-- Use dedicated non-colliding `[B]` (KBM) or `LB + D-Pad Right` (Controller) + single native hint!
+		-- Zero in-vehicle GameUI.prompt (`[Y]` Exit-Vehicle collision!) & zero Co-Op LB+Right collision:
+		-- Use dedicated non-colliding `[B]` (KBM) or `RB + D-Pad Right` (Controller, with `not LB`) + single native hint!
 		set_near_emitted(false)
 		clear_bed_prompt()
 		local cv = near_car :: string
@@ -710,20 +725,22 @@ vise.on_tick(function(dt: number)
 		if vx and vy and vz then
 			if car_hint_veh ~= cv then
 				car_hint_veh = cv
-				if ok_gui and type(GameUI) == "table" and type(GameUI.hint) == "function" then
-					pcall(GameUI.hint, "Backseat Rest", "Press [B] or LB + D-Pad Right to sleep in the backseat.", 5)
+				if ok_gui and type(GameUI) == "table" and type(GameUI.notice) == "function" then
+					pcall(GameUI.notice, "tip", "Backseat Rest", "Press [B] or RB + D-Pad Right to sleep in the backseat.", { seconds = 5 })
 				end
 			end
+			local lb_down = ncall("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, INP_LB) == true
+			local rb_down = ncall("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, INP_RB) == true
+			local dr_down = ncall("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, INP_DPAD_RIGHT) == true
 			local down = (vise.input ~= nil and vise.input.is_key_down ~= nil and vise.input.is_key_down(0x42) == true)
-				or (ncall("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, vise.joaat("INPUT_FRONTEND_LB")) == true
-					and ncall("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, vise.joaat("INPUT_FRONTEND_RIGHT")) == true)
+				or ((not lb_down) and rb_down and dr_down)
 			if down and not car_key_was_down then
 				pcall(vise.events.emit, "vicefix:discovery", {
 					id = "vicefix_car_sleep",
 					kicker = "FIRST DISCOVERY  ·  SURVIVAL",
 					title = "SLEEPING IN YOUR CAR",
-					body = "When alone in any stopped 4-seat car, press [B] or LB + D-Pad Right to climb into the backseat to sleep and pass time. Stay alert — parking overnight carries a risk of waking up to a thief smashing your window.",
-					footer = "PRESS B OR LB + D-PAD RIGHT  ·  BREAK-IN RISK AT NIGHT",
+					body = "When alone in any stopped 4-seat car, press [B] or RB + D-Pad Right to climb into the backseat to sleep and pass time. Stay alert — parking overnight carries a risk of waking up to a thief smashing your window.",
+					footer = "PRESS B OR RB + D-PAD RIGHT  ·  BREAK-IN RISK AT NIGHT",
 					slow_mo = false,
 				})
 				open_sleep_menu("Car Backseat", vx, vy, vz, 0.0, cv)

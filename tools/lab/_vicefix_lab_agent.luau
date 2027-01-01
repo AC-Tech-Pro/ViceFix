@@ -157,7 +157,7 @@ local function handle_action(p: any)
 		end
 		local hr = math.clamp(math.floor(tonumber(p.hour) or 13), 0, 23)
 		local mn = math.clamp(math.floor(tonumber(p.minute) or 0), 0, 59)
-		ncall("CLOCK::SET_CLOCK_TIME", "i32,i32,i32->", hr, mn, 0)
+		ncall("CLOCK::SET_CLOCK_TIME", "i32,i32,i32,b->", hr, mn, 0, false)
 		if p.pause_clock ~= nil then
 			ncall("CLOCK::PAUSE_CLOCK", "b->", p.pause_clock == true)
 		end
@@ -256,6 +256,39 @@ local function handle_action(p: any)
 	elseif op == "coop_selftest" then
 		pending_coop_req_id = req_id
 		pcall(vise.events.emit, "vicefix_coop:cmd", { op = "loopback_selftest" })
+	elseif op == "probe_protagonist" then
+		local ok_p, Protag = pcall(require, "leonida_protagonist")
+		local ok_j, JobsCat = pcall(require, "leonida_jobs_catalog")
+		local cur = if ok_p and type(Protag) == "table" then Protag.current() else "err"
+		local is_luc = if ok_p and type(Protag) == "table" then Protag.is_lucia_ped(ped) else false
+		local mdl_now = if exists(ped) then tostring(ncall("ENTITY::GET_ENTITY_MODEL", "h->u64", ped) or "") else ""
+		local to_check = {
+			jason = if ok_p then Protag.JASON_MODEL else "",
+			lucia = if ok_p then Protag.LUCIA_MODEL else "",
+			vcpd_brigade = if ok_j then JobsCat.MODELS.VEH_POLICE else "",
+			vcpd_riot = if ok_j then JobsCat.MODELS.VEH_POLICE_ALT else "",
+			rv_moocher = "0x071F190F26C024CC", -- vise-validate: model-hash
+			rv_journey = "0x21D5061307A28EDC", -- vise-validate: model-hash
+			rv_trotter = "0x2559BA9E0E35B891", -- vise-validate: model-hash
+			rv_voyager = "0x2D3AD15FD56BCBC0", -- vise-validate: model-hash
+		}
+		local valid_map: { [string]: boolean } = {}
+		local all_ok = ok_p and ok_j
+		for k, mh in pairs(to_check) do
+			local ok_m = mh ~= ""
+				and ncall("STREAMING::IS_MODEL_IN_CDIMAGE", "u64->b", mh) == true
+				and ncall("STREAMING::IS_MODEL_VALID", "u64->b", mh) == true
+			valid_map[k] = ok_m
+			if not ok_m then all_ok = false end
+		end
+		reply(req_id, {
+			ok = all_ok,
+			protagonist = cur,
+			is_lucia = is_luc,
+			player_model = mdl_now,
+			clock_hour = ncall("CLOCK::GET_CLOCK_HOURS", "->i32") or -1,
+			models_valid = valid_map,
+		})
 	elseif op == "probe_models" then
 		local models = if type(p.models) == "table" then p.models else {}
 		local results: { [string]: boolean } = {}

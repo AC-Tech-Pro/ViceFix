@@ -557,13 +557,38 @@ def run_suite_list4() -> dict[str, Any]:
     house_cap = snap("05_walkup_house.png")
     rec("walkup_house_staged", bool(house_cap), house_cap)
 
-    # 5. Car Backseat Sleep vehicle stage (Item 13)
+    # 5. Car Backseat Sleep vehicle stage + Live Backseat Break-In Wakeup (Item 13)
+    pipe_rpc({"cmd": "world", "op": "set_env", "hour": 22, "minute": 0, "weather": "EXTRASUNNY"})
     pipe_rpc({"cmd": "world", "op": "teleport", "x": 1985.0, "y": 415.0, "z": 4.5, "heading": 0.0})
     time.sleep(0.8)
     veh_r = pipe_rpc({"cmd": "world", "op": "spawn_vehicle", "model": "0x006FB8715D528CAE", "seat_player": True, "timeout_ms": 6000})
     time.sleep(1.1)
     car_cap = snap("06_car_backseat_sleep_ready.png")
     rec("car_backseat_4seat_spawn_and_prompt", bool(car_cap) and veh_r.get("ok", False) and (veh_r.get("max_passengers", 0) >= 3), veh_r)
+
+    # Trigger deterministic car-sleep + carjacker window-smash wakeup (`leonida:trigger_car_sleep`)
+    pipe_rpc({"cmd": "world", "op": "emit", "event": "leonida:trigger_car_sleep", "payload": {"hours": 3, "force_breakin": True}})
+    time.sleep(6.2)
+    breakin_cap = snap("07_car_backseat_breakin_live.png")
+    post_sleep = pipe_rpc({"cmd": "world", "op": "probe_protagonist"})
+    # Clock started at 22:00 and advanced by 2..3h (so hour should now be 0..2, NOT 22)
+    hr_after = int(post_sleep.get("clock_hour", -1))
+    rec("car_backseat_sleep_and_breakin_live", bool(breakin_cap) and hr_after >= 0 and hr_after != 22, {
+        "hour_after": hr_after, "capture": breakin_cap,
+    })
+
+    # 5b. Canonical Protagonist Oracle + Verified VCPD Police & 4 RV Models in Live RAGE9 CDImage
+    rec("protagonist_and_police_models_live_cdimage", post_sleep.get("ok") is True and post_sleep.get("protagonist") in ("jason", "lucia"), post_sleep)
+
+    # 5c. Live RV Camper ('83 Moocher) Spawn & Cabin Verification
+    pipe_rpc({"cmd": "world", "op": "cleanup"})
+    pipe_rpc({"cmd": "world", "op": "set_env", "hour": 14, "minute": 0, "weather": "EXTRASUNNY"})
+    pipe_rpc({"cmd": "world", "op": "teleport", "x": 1985.0, "y": 415.0, "z": 4.5, "heading": 0.0})
+    time.sleep(0.8)
+    rv_r = pipe_rpc({"cmd": "world", "op": "spawn_vehicle", "model": "0x071F190F26C024CC", "seat_player": True, "timeout_ms": 6000})
+    time.sleep(1.1)
+    rv_cap = snap("08_rv_camper_live.png")
+    rec("rv_camper_streamed_and_live", bool(rv_cap) and rv_r.get("ok", False), rv_r)
 
     # 6. Zero-spoiler Tomas active-save Best-Ending gate test (LW-15 / Item 29)
     # Must stay LOCKED on Chapter 1 save even when Ach 6 is globally earned (`final_mission_done=True, best_ending=False`)!

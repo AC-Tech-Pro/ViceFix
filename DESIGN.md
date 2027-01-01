@@ -50,10 +50,10 @@ ViceFix is **not a traditional mod menu or trainer** — it is designed as an **
 ### 2.4 `Pause > Mods`
 - Dedicated Rockstar-native Scaleform hub (`INSTALLED MODS`, `MOD BROWSER`, `CONFIGS & 1P`, `GAMEPLAY`) with one-click verified installation/uninstallation and live in-game configuration of all installed mods.
 
-### 2.5 3D Showroom Side Panels, In-World Prompts & 5 Sunshine-Exact Phone Apps
+### 2.5 3D Showroom Side Panels, In-World Prompts & Unified 4-App Sunshine Phone Suite
 - **Ultrawide Geometry Contract (`u = screenHeight / 1080.0`):** Left panel flush to `32 * u`, right editorial column anchored to `screenWidth - 70 * u`, bottom-right input hints flush to `screenWidth - 38 * u`.
 - **In-World Focus Prompts & `ListMenu`:** Strict proximity-only world interactions (`GameUI.prompt` / `LT` / `RMB` Focus / `GameUI.menu`), global UI overlap mutex, native animations & HUD bar refills with zero post-action bottom banner spam.
-- **Exact 5-App Alabaster Phone Suite (Cloned 1:1 on Real Garages VI `v0.23.0` Sunshine):** `Sunshine` (Garages + Unified Mega-Lots & Marinas), `Realty`, `Motors` (Cars, Trucks, Bikes & 4 Buyable/Sleepable RVs), `Marine` (Boats & Cabin Superyachts), `Aviation` (Planes & Helicopters) — backed by 86 native HD zero-HUD photographs.
+- **Unified 4-App Alabaster Phone Suite (Cloned 1:1 on Sunshine's Warm-Alabaster Grammar, powered by ViceFix's self-owned `vicefix_phone.asi` + `vicefix_phone_host.exe`):** `Sunshine` (unified Homes, Mansions, Garages, Stored Vehicles, Hotels & Enclosures), `Motors` (Cars, Trucks, Bikes & 4 Buyable/Sleepable RVs), `Marine` (Boats & Cabin Superyachts), and `Aviation` (Planes & Helicopters) — with stock `Settings` always placed last on the phone home grid, backed by 86 native HD zero-HUD photographs. Yields cleanly if a user explicitly installs `rgvi-phone.asi`.
 
 ### 2.6 External Branding (Installer, GitHub & Docs Only)
 - Official GTA VI-inspired ViceFix vector & raster branding assets are stored in `A:\Assets\Images\ViceFix\` (transparent SVGs, multi-res `.ico`, square icon PNG, wide banner PNG) for repository, documentation, and future installer usage — never replacing native GTA VI in-game art.

@@ -107,12 +107,10 @@ local ok_gui, GameUI = pcall(function()
 end)
 
 local function notice(title: string, body: string, seconds: number?)
-	local dur = seconds or 7
-	if ok_gui and type(GameUI) == "table" and type(GameUI.hint) == "function" then
-		local ok, id = pcall(GameUI.hint, title, body, dur)
-		if ok and type(id) == "number" then
-			return
-		end
+	local dur = seconds or 5
+	if ok_gui and type(GameUI) == "table" and type(GameUI.notice) == "function" then
+		pcall(GameUI.notice, "tip", title, body, { seconds = dur })
+		return
 	end
 	local gameui = (vise :: any).gameui
 	if gameui ~= nil and type(gameui.notice) == "function" then

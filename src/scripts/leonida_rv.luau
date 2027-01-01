@@ -28,6 +28,8 @@ local SCEN_EAT_SANDWICH = 0xA399EA23
 local SCEN_DRINK_COFFEE = 0x03440D83
 local SCEN_DRINK_BOTTLE = 0x68AA60CB
 local INP_DPAD_RIGHT = vise.joaat("INPUT_FRONTEND_RIGHT")
+local INP_LB = vise.joaat("INPUT_FRONTEND_LB")
+local INP_RB = vise.joaat("INPUT_FRONTEND_RB")
 local VK_L = 0x4C -- Dedicated non-colliding RV/Marina key (off VK_H headlights & VK_K drug stash!)
 
 type CabinSpec = { id: string, name: string, kind: string } -- kind = "rv" | "yacht"
@@ -134,8 +136,8 @@ local function charge_money(amount: number): boolean
 end
 
 local function hint(title: string, body: string)
-	if ok_gui and type(GameUI) == "table" and type(GameUI.hint) == "function" then
-		pcall(GameUI.hint, title, body, 5)
+	if ok_gui and type(GameUI) == "table" and type(GameUI.notice) == "function" then
+		pcall(GameUI.notice, "tip", title, body, { seconds = 5 })
 	end
 end
 
@@ -488,8 +490,10 @@ vise.on_tick(function(dt: number)
 					seated_hint_key = hk
 					hint(marina.name, "Press [L] or D-Pad Right for hull repair, marine respray, naming & scuba rig.")
 				end
+				local mod_held = (ncall("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, INP_LB) == true)
+					or (ncall("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, INP_RB) == true)
 				local down = (vise.input.is_key_down(VK_L) == true)
-					or (ncall("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, INP_DPAD_RIGHT) == true)
+					or ((not mod_held) and ncall("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, INP_DPAD_RIGHT) == true)
 				if down and not seated_key_was_down then open_marina_boatworks_menu(vh, marina.name) end
 				seated_key_was_down = down
 				UI.tick(step)
@@ -528,8 +532,10 @@ vise.on_tick(function(dt: number)
 				local title = if sp.kind == "rv" then I18n.t("rv_cabin") else (vessel_display_name(vh, sp.name) .. " — Cabin")
 				hint(title, "Press [L] or D-Pad Right to access cabin bed, galley & wardrobe.")
 			end
+			local mod_held = (ncall("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, INP_LB) == true)
+				or (ncall("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, INP_RB) == true)
 			local down = (vise.input.is_key_down(VK_L) == true)
-				or (ncall("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, INP_DPAD_RIGHT) == true)
+				or ((not mod_held) and ncall("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, INP_DPAD_RIGHT) == true)
 			if down and not seated_key_was_down then
 				open_cabin_menu(vh, sp)
 			end

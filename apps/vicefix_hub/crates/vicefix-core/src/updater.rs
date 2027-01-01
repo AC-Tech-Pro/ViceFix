@@ -130,7 +130,7 @@ pub fn check_for_update(hub: &HubPaths, current_version: &str) -> UpdateCheckRes
     if resp.status().as_u16() == 404 || resp.status().as_u16() == 403 {
         return UpdateCheckResult::RepoPrivateOrOffline {
             current_version: current_version.into(),
-            detail: "Repository is currently private or has no public release yet.".into(),
+            detail: "No public ViceFix release published yet, or GitHub API is unreachable.".into(),
         };
     }
 

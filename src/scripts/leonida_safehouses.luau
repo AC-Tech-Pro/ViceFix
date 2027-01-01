@@ -27,6 +27,7 @@ local Cinematics = require("leonida_cinematics")
 local G = require("leonida_ui")
 local I18n = require("leonida_i18n")
 local Cleanup = require("leonida_cleanup")
+local Protagonist = require("leonida_protagonist")
 
 local fam_cast = NpcDirector.Director.new({ auto_cleanup_on_unload = true, default_cleanup_mode = "delete" })
 
@@ -36,8 +37,8 @@ end)
 
 local WALLET = 0x96F2DE61
 local BUCKME = 0x545AA73A
-local JASON_HASH = "0xC2EF4E3028B7EF11" -- vise-validate: model-hash
-local LUCIA_HASH = "0x0D55AC9A19F4487A" -- vise-validate: model-hash
+local JASON_HASH = Protagonist.JASON_MODEL
+local LUCIA_HASH = Protagonist.LUCIA_MODEL
 local TOMAS_HASH = "0x5640FC525A6C67C8" -- vise-validate: model-hash (cs_tomas_toddler)
 local RYDEME_CAB_1 = "0xBCAF15C845737BDD" -- vise-validate: model-hash (vivanite)
 local RYDEME_CAB_2 = "0x72373068D9E0599E" -- vise-validate: model-hash (stanier)
@@ -49,6 +50,8 @@ local PROP_SUITCASE_1 = "0x87B85BA00CF6BC27" -- vise-validate: model-hash (prop_
 local PROP_RUCKSACK = "0xCBC44C77A3DF5B86" -- vise-validate: model-hash (prop_am_bag_player_rucksack_leather_01a)
 
 local INP_DPAD_RIGHT = vise.joaat("INPUT_FRONTEND_RIGHT")
+local INP_LB = vise.joaat("INPUT_FRONTEND_LB")
+local INP_RB = vise.joaat("INPUT_FRONTEND_RB")
 local VK_G = 0x47
 local DEG2RAD = math.pi / 180.0
 local DOOR_FLAGS_PERMANENTLY_LOCKED = 0x01000001
@@ -377,8 +380,8 @@ local function play_snd(name: string)
 end
 
 local function hint(title: string, body: string, sec: number?)
-	if ok_gui and type(GameUI) == "table" and type(GameUI.hint) == "function" then
-		pcall(GameUI.hint, title, body, sec or 5)
+	if ok_gui and type(GameUI) == "table" and type(GameUI.notice) == "function" then
+		pcall(GameUI.notice, "tip", title, body, { seconds = sec or 5 })
 	end
 end
 
@@ -414,12 +417,7 @@ local function home_price(h: HomeDef): number
 end
 
 local function current_protagonist(): ("jason" | "lucia")
-	local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
-	if exists(ped) then
-		local m = tostring(ncall("ENTITY::GET_ENTITY_MODEL", "h->u64", ped) or "")
-		if string.upper(m) == string.upper(LUCIA_HASH) then return "lucia" end
-	end
-	return "jason"
+	return Protagonist.current()
 end
 
 -- Strict zero-spoiler best-ending gate (LW-15 / List 4 Item 29):
@@ -1528,6 +1526,8 @@ vise.on_tick(function(dt: number)
 				r.timer = 0.0
 			end
 		elseif r.phase == "exit" and r.timer >= 2.6 then
+			-- Unlock deeded home doors BEFORE partner walks up so they enter seamlessly through real doorways!
+			unlock_deeded_home_doors(r.home)
 			-- Partner picks up tracked physical duffel (attached to right hand bone 57005!) & walks into home
 			if exists(r.partner) then
 				local pp = r.partner :: string
@@ -1552,18 +1552,28 @@ vise.on_tick(function(dt: number)
 			r.timer = 0.0
 		elseif r.phase == "walk_in" and r.timer >= 9.0 then
 			delete_ent_clean(r.bag); r.bag = nil
+			local rel_p_mdl = if r.partner_who == "lucia" then LUCIA_HASH else JASON_HASH
+			ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", rel_p_mdl)
+			ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", PROP_DUFFEL)
 			if r.use_rydeme then
+				ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", DRIVER_HASH)
 				delete_ent_clean(r.driver); delete_ent_clean(r.veh)
 			elseif exists(r.veh) then
 				local b = buffer.create(16)
 				buffer.writestring(b, 0, r.veh :: string, 16)
 				ncall("ENTITY::SET_VEHICLE_AS_NO_LONGER_NEEDED", "buf->", b)
 			end
+			if r.with_tomas then
+				ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", TOMAS_HASH)
+			end
 			spawn_personal_belongings(r.home)
 			if exists(r.partner) then
 				local pp = r.partner :: string
 				local p_name = if r.partner_who == "lucia" then "Lucia" else "Jason"
-				ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", pp, intr.x + 0.9, intr.y - 0.5, intr.z, false, false, false, 0)
+				local px1, py1 = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", pp, true)
+				if not (px1 and py1 and dist2d(px1, py1, intr.x + 0.9, intr.y - 0.5) <= 2.6) then
+					ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", pp, intr.x + 0.9, intr.y - 0.5, intr.z, false, false, false, 0)
+				end
 				live_partner = pp
 				live_partner_home = r.home.id
 				Talk.setup_living_npc(pp, Talk.SCENARIOS.LEAN_PHONE, math.pi)
@@ -1573,7 +1583,10 @@ vise.on_tick(function(dt: number)
 			end
 			if r.with_tomas then
 				if exists(r.tomas) then
-					ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", r.tomas, intr.x - 0.65, intr.y + 0.55, intr.z, false, false, false, 0)
+					local tx1, ty1 = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", r.tomas, true)
+					if not (tx1 and ty1 and dist2d(tx1, ty1, intr.x - 0.65, intr.y + 0.55) <= 2.6) then
+						ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", r.tomas, intr.x - 0.65, intr.y + 0.55, intr.z, false, false, false, 0)
+					end
 					live_tomas = r.tomas
 					live_tomas_home = r.home.id
 					Talk.setup_living_npc(r.tomas :: string, Talk.SCENARIOS.WAIT, math.pi)
@@ -1921,13 +1934,13 @@ vise.on_tick(function(dt: number)
 				local p_key = ph_home.id .. ":veh:" .. tostring(ph_idx)
 				if park_hid ~= p_key then
 					park_hid = p_key
-					if ok_gui and type(GameUI) == "table" and type(GameUI.hint) == "function" then
-						pcall(GameUI.hint, ph_bay.label, "Press [G] or D-Pad Right to save or manage your vehicle in this bay.", 5)
-					end
+					hint(ph_bay.label, "Press [G] or D-Pad Right to save or manage your vehicle in this bay.", 5)
 				end
-				-- Strictly [G] or D-Pad Right in-vehicle (zero INP_CTX / [E] / [Y] exit collision!)
+				-- Strictly [G] or bare D-Pad Right in-vehicle (zero INP_CTX / [E] / [Y] exit or LB/RB chord collision!)
+				local mod_held = (ncall("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, INP_LB) == true)
+					or (ncall("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, INP_RB) == true)
 				local down = (vise.input.is_key_down(VK_G) == true)
-					or (ncall("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, INP_DPAD_RIGHT) == true)
+					or ((not mod_held) and ncall("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, INP_DPAD_RIGHT) == true)
 				if down and not veh_key_was_down then
 					open_garage_spot_menu(ph_home, ph_bay, ph_idx, cur_veh)
 				end

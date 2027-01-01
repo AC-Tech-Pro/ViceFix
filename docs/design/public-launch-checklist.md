@@ -1,16 +1,14 @@
 # ViceFix Public v1.0 Launch & Free Windows Code Signing Checklist
 
-> **Current Status:** `AC-Tech-Pro/ViceFix` is intentionally kept **Private** during testing and polishing.  
-> Follow this 5-minute checklist when you are ready for the first public open-source launch!
+> **Current Status:** `AC-Tech-Pro/ViceFix` is now **Public** on GitHub! GitHub Actions on `windows-latest` / `windows-2025` runs with unlimited free minutes.  
+> Complete Steps 2 & 3 below when ready to activate free SignPath HSM Authenticode signing and cut the first signed public release!
 
 ---
 
-## 1. Switch Repository to Public Open Source
-1. Verify `git status` is clean and `pwsh -ExecutionPolicy Bypass -File .\tools\validate.ps1` passes **5/5** (zero personal paths, zero secrets, zero saves, zero proprietary Rockstar assets).
-2. Confirm a `LICENSE` file (`MIT`) is present at repository root.
-3. On GitHub (`https://github.com/AC-Tech-Pro/ViceFix/settings`):
-   - **Danger Zone → Change repository visibility → Make public**.
-   - Once public, GitHub Actions on `windows-latest` becomes **100% free with unlimited minutes**!
+## 1. Public Repository & Pre-Launch Hygiene (Completed)
+1. Repository visibility switched to **Public** at `https://github.com/AC-Tech-Pro/ViceFix`.
+2. `LICENSE` (`MIT`) and `THIRD_PARTY_NOTICES.md` present at repository root.
+3. Verify `pwsh -ExecutionPolicy Bypass -File .\tools\validate.ps1` passes **5/5** and `apps/vicefix_hub` `cargo test --workspace` passes **100%** (enforced automatically on every push/PR by `.github/workflows/validate.yml`).
 
 ---
 

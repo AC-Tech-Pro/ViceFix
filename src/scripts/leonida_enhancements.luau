@@ -24,6 +24,7 @@ local Focus = require("leonida_npc_focus")
 local G = require("leonida_ui")
 local Discovery = require("leonida_discovery")
 local Cleanup = require("leonida_cleanup")
+local Protagonist = require("leonida_protagonist")
 
 local ok_gui, GameUI = pcall(function()
 	return require("game_ui")
@@ -34,9 +35,6 @@ local WALLET = 0x96F2DE61
 local BUCKME = 0x545AA73A
 local CAMERA_TYPE = vise.joaat("DEFAULT_SCRIPTED_CAMERA")
 local ROT_ZYX = 2
-
-local JASON_HASH = "0xC2EF4E3028B7EF11" -- vise-validate: model-hash
-local LUCIA_HASH = "0x0D55AC9A19F4487A" -- vise-validate: model-hash
 
 -- Verified GTA VI 1.0.2.1 gym insider & pharmacist ped models
 local MODEL_GYM_MALE   = "0x522BD429401B50A5" -- vise-validate: model-hash (a_m_x_aa_fitness_sport_xxl_mid_00)
@@ -165,8 +163,6 @@ end
 local function notice(title: string, body: string)
 	if ok_gui and type(GameUI) == "table" and type(GameUI.notice) == "function" then
 		pcall(GameUI.notice, "tip", title, body, { seconds = 5 })
-	elseif ok_gui and type(GameUI) == "table" and type(GameUI.hint) == "function" then
-		pcall(GameUI.hint, title, body, 5)
 	end
 end
 
@@ -189,12 +185,7 @@ local function charge_player(amount: number): boolean
 end
 
 local function current_protagonist(): ("jason" | "lucia")
-	local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
-	if exists(ped) then
-		local m = tostring(ncall("ENTITY::GET_ENTITY_MODEL", "h->u64", ped) or "")
-		if string.upper(m) == string.upper(LUCIA_HASH) then return "lucia" end
-	end
-	return "jason"
+	return Protagonist.current()
 end
 
 -- ---------------------------------------------------------------------------

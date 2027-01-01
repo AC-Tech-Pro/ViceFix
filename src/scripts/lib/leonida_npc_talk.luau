@@ -13,12 +13,11 @@
 
 local World = require("world_helpers")
 local Cleanup = require("leonida_cleanup")
+local Protagonist = require("leonida_protagonist")
 
 local Talk = {}
 
 local NO_ENTITY = string.rep("\0", 16)
-local JASON_HASH = "0xC2EF4E3028B7EF11" -- vise-validate: model-hash
-local LUCIA_HASH = "0x0D55AC9A19F4487A" -- vise-validate: model-hash
 
 -- Live-verified GTA VI 1.0.2.1 NPC & Animal scenarios (from data.rpf/data/scenario/info/*.zmt)
 Talk.SCENARIOS = {
@@ -196,12 +195,7 @@ local function guid_to_hex_pair(h: string): (string, string)
 end
 
 function Talk.get_protagonist(): string
-	local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
-	if not exists(ped) then return "jason" end
-	local mdl = string.upper(tostring(ncall("ENTITY::GET_ENTITY_MODEL", "h->u64", ped) or ""))
-	if mdl == string.upper(LUCIA_HASH) then return "lucia" end
-	if mdl == string.upper(JASON_HASH) then return "jason" end
-	return "jason"
+	return Protagonist.current()
 end
 
 function Talk.set_voice_mode(mode: string)

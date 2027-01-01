@@ -154,6 +154,31 @@ if ($validator -and (Test-Path $validator)) {
   }
   if ($failures -eq 0) { Write-Host "  OK: all $($luauFiles.Count) Luau files present with --!strict" }
 }
+# Mechanical regression guard: forbid legacy broken protagonist hashes & leaking _DELETE_ENTITY_DEFERRED!
+$luauGuard = python -c @"
+import glob, os, sys
+root = r'$RepoRoot'
+bad = 0
+FORBIDDEN = [
+    ('ENTITY::_DELETE_ENTITY_DEFERRED', 'Use Cleanup.delete_entity/delete_ped/delete_object/delete_vehicle instead'),
+    ('0xC2EF4E3028B7EF11', 'Invalid legacy Jason hash — use Protagonist.JASON_MODEL (0xFBF1DAE41545B75D)'),
+    ('0x0D55AC9A19F4487A', 'Invalid legacy Lucia hash — use Protagonist.LUCIA_MODEL (0x6B13B6B43F959856)'),
+    ('GameUI.hint', 'Giant full-width bottom hint box banned per NR-01/List 2 — use GameUI.notice("tip", ...) instead'),
+]
+for fp in sorted(glob.glob(os.path.join(root, 'src', 'scripts', '**', '*.luau'), recursive=True)):
+    rel = os.path.relpath(fp, root)
+    for ln_no, raw_line in enumerate(open(fp, encoding='utf-8'), 1):
+        code_part = raw_line.split('--', 1)[0]
+        for token, hint in FORBIDDEN:
+            if token.lower() in code_part.lower():
+                print(f'FAIL: forbidden token {token} in {rel}:{ln_no} ({hint})')
+                bad += 1
+if bad == 0:
+    print('  OK: Luau hygiene guard passed (0 deferred-delete leaks, 0 stale protagonist hashes)')
+sys.exit(bad)
+"@
+Write-Host $luauGuard
+if ($LASTEXITCODE -ne 0) { $failures++ }
 
 Write-Host "=== [5/5] AC Tech Secret & Personal-Path Hygiene Scan ==="
 $scanResult = python -c @"
@@ -177,7 +202,7 @@ for dirpath, dirnames, filenames in os.walk(root):
         if os.path.splitext(fn)[1].lower() not in EXTS: continue
         p = os.path.join(dirpath, fn)
         rel = os.path.relpath(p, root)
-        if rel.replace('\\\\','/') == 'tools/validate.ps1': continue
+        if rel.replace(os.sep, '/') == 'tools/validate.ps1': continue
         checked += 1
         txt = open(p, encoding='utf-8', errors='ignore').read()
         for pat, label in PATTERNS:

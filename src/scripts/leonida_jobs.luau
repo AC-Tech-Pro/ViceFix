@@ -25,6 +25,7 @@ local Focus = require("leonida_npc_focus")
 local G = require("leonida_ui")
 local Discovery = require("leonida_discovery")
 local Cleanup = require("leonida_cleanup")
+local Protagonist = require("leonida_protagonist")
 
 local ok_gui, GameUI = pcall(function()
 	return require("game_ui")
@@ -37,7 +38,6 @@ end)
 local NO_ENTITY = string.rep("\0", 16)
 local WALLET = 0x96F2DE61
 local BUCKME = 0x545AA73A
-local LUCIA_HASH = "0x0D55AC9A19F4487A" -- vise-validate: model-hash
 local BONE_R_HAND = 57005
 
 -- Verified GTA VI 1.0.2.1 job animations & scenarios
@@ -49,6 +49,7 @@ local SCEN_WORK_PANEL  = 0xEA981D61 -- stand_atm / register / diagnostic panel
 
 local KEY_J = 0x4A
 local INPUT_COVER = vise.joaat("INPUT_FRONTEND_LB")
+local INPUT_RB = vise.joaat("INPUT_FRONTEND_RB")
 local INPUT_DPAD_UP = vise.joaat("INPUT_FRONTEND_UP") -- True D-Pad Up (no collision with Drugs 0x05CA7C52!)
 local STORAGE_KEY = "leonida_jobs_v1"
 
@@ -100,9 +101,7 @@ local function entity_model_str(h: string?): string
 end
 
 local function who_is_player(): string
-	local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
-	if entity_model_str(ped) == string.upper(LUCIA_HASH) then return "lucia" end
-	return "jason"
+	return Protagonist.current()
 end
 
 local function play_snd(name: string)
@@ -181,14 +180,12 @@ end
 -- pipeline (exact pattern from VISE `wardrobe_shop.luau`), snapshotting the protagonist's pre-shift outfit
 -- and restoring it 1:1 on `end_shift()` / unload!
 local DEFAULT_OUTFIT_VARIANT = 0x44E21C90 -- joaat("Base")
-local LUCIA_MODEL_HASH = "0x0D55AC9A19F4487A" -- vise-validate: model-hash
 local saved_outfit_collection: number? = nil
 local outfit_apply_job: { ped: string, coll: number, req: string?, t: number }? = nil
 local outfit_restore_job: { ped: string, coll: number, req: string?, t: number }? = nil
 
 local function is_ped_lucia(ped: string): boolean
-	local m = string.upper(tostring(ncall("ENTITY::GET_ENTITY_MODEL", "h->u64", ped) or ""))
-	return m == string.upper(LUCIA_MODEL_HASH)
+	return Protagonist.is_lucia_ped(ped)
 end
 
 local function cancel_outfit_apply()
@@ -1866,8 +1863,9 @@ vise.on_tick(function(dt: number)
 		j_held = k_j
 
 		local lb = ncall("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, INPUT_COVER) == true
+		local rb = ncall("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, INPUT_RB) == true
 		local dup = ncall("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, INPUT_DPAD_UP) == true
-		local chord = lb and dup
+		local chord = lb and (not rb) and dup
 		if chord and not chord_held then open_dispatch_page(1) end
 		chord_held = chord
 	end

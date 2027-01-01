@@ -27,6 +27,7 @@ local G = require("leonida_ui")
 local Discovery = require("leonida_discovery")
 local Cat = require("leonida_drugs_catalog")
 local Cleanup = require("leonida_cleanup")
+local Protagonist = require("leonida_protagonist")
 
 local ok_gui, GameUI = pcall(function()
 	return require("game_ui")
@@ -35,7 +36,6 @@ end)
 local NO_ENTITY = string.rep("\0", 16)
 local WALLET = 0x96F2DE61
 local BUCKME = 0x545AA73A
-local LUCIA_HASH = "0x0D55AC9A19F4487A" -- vise-validate: model-hash
 local CAMERA_TYPE = vise.joaat("DEFAULT_SCRIPTED_CAMERA")
 local ROT_ZYX = 2
 local BONE_R_HAND = 57005
@@ -60,6 +60,7 @@ local SCEN_PLUG_IDLE: number = (Talk.SCENARIOS and (Talk.SCENARIOS :: any).LEAN_
 -- Personal Stash Quick-Access (`[K]` via `vise.input.is_key_down`, or `LB + D-Pad Down`)
 local INP_STASH_KEY     = 0x4B -- 'K' on KBM
 local INP_PAD_LB        = vise.joaat("INPUT_FRONTEND_LB")
+local INP_PAD_RB        = vise.joaat("INPUT_FRONTEND_RB")
 local INP_PAD_DPAD_DOWN = 0x05CA7C52 -- INPUT_FRONTEND_DOWN (Jobs fixed to true INPUT_FRONTEND_UP — zero collision!)
 
 local function ncall(name: string, sig: string, ...: any): any
@@ -94,12 +95,7 @@ local function local_ground_z(x: number, y: number, ref_z: number): number?
 end
 
 local function current_protagonist(): ("jason" | "lucia")
-	local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
-	if exists(ped) then
-		local m = string.upper(tostring(ncall("ENTITY::GET_ENTITY_MODEL", "h->u64", ped) or ""))
-		if m == string.upper(LUCIA_HASH) then return "lucia" end
-	end
-	return "jason"
+	return Protagonist.current()
 end
 
 local function get_money(bucket: number): number
@@ -1322,7 +1318,7 @@ vise.on_tick(function(dt: number)
 			ncall("PED::SET_PED_MOVE_RATE_OVERRIDE", "h,f32->", ped, m_mult)
 			ncall("PLAYER::_SET_AI_PLAYER_DEFENSE_MODIFIER_AGAINST_AI", "i32,f32->", 0, d_mult)
 			if ah.drug.focus_rate ~= 0 then
-				ncall("PLAYER::_CHANGE_PED_SPECIAL_ABILITY_METER", "h,i32,f32,i32,i32->", ped, 0, ah.drug.focus_rate * 0.45 * ah.eff_scale, 0, 0)
+				ncall("PLAYER::_CHANGE_PED_SPECIAL_ABILITY_METER", "h,i32,f32,b,b->", ped, 0, ah.drug.focus_rate * 0.45 * ah.eff_scale, false, false)
 			end
 		end
 		if ah.remaining_s <= 0 or ah.who ~= who then
@@ -1336,6 +1332,7 @@ vise.on_tick(function(dt: number)
 	if not G.is_other_ui_active("drug_stash") and active_menu_kind == nil then
 		local k_down = vise.input ~= nil and vise.input.is_key_down ~= nil and vise.input.is_key_down(INP_STASH_KEY) == true
 		local pad_combo = ncall("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, INP_PAD_LB) == true
+			and ncall("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, INP_PAD_RB) ~= true
 			and ncall("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, INP_PAD_DPAD_DOWN) == true
 		if (k_down and not prev_k_down) or (pad_combo and not prev_pad_stash) then
 			if total_stash_count(who) > 0 or state[who].addicted or state[who].addiction > 0 then

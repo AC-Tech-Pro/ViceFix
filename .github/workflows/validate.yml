@@ -45,3 +45,42 @@ jobs:
 
       - name: Run ViceFix quality, syntax, HD photo, and hygiene gates
         run: ./tools/validate.ps1
+
+  rust-hub-tests:
+    name: vicefix-hub rust tests
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Preserve source bytes at checkout
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+
+      - name: Check out ViceFix
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust stable (MSVC)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            apps/vicefix_hub/target/
+          key: ${{ runner.os }}-cargo-validate-${{ hashFiles('apps/vicefix_hub/Cargo.lock', 'apps/vicefix_hub/**/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-validate-
+
+      - name: Run vicefix-core, vicefix-ctl & vicefix-phone-host unit/integration tests
+        run: |
+          Set-Location apps\vicefix_hub
+          cargo test --workspace
