@@ -132,6 +132,31 @@ int main(int argc, char** argv) {
     std::vector<CheckResult> checks;
     std::vector<std::string> saved_files;
 
+    // 0. External 12-Language Localization Packs (`src/configs/i18n/<lang>.json`, UI-07 / UI-28 / NR-13)
+    fs::path i18n_dir = repo_root / "src" / "configs" / "i18n";
+    if (!fs::is_directory(i18n_dir, ec)) i18n_dir = runner_root / "bin" / "plugins" / "i18n";
+    vicefix_i18n::set_pack_dir(i18n_dir);
+    {
+        size_t en_cnt = vicefix_i18n::loaded_key_count(vicefix_i18n::Lang::En);
+        bool all12_ok = (en_cnt >= 300u);
+        size_t min_cnt = en_cnt;
+        for (uint8_t li = 0; li < 12u; ++li) {
+            size_t c = vicefix_i18n::loaded_key_count(static_cast<vicefix_i18n::Lang>(li));
+            if (c != en_cnt) all12_ok = false;
+            if (c < min_cnt) min_cnt = c;
+        }
+        std::string ach6_en = vicefix_i18n::tr_ext("ach.6.name", "", vicefix_i18n::Lang::En);
+        std::string ach6_pt = vicefix_i18n::tr_ext("ach.6.name", "", vicefix_i18n::Lang::Pt);
+        std::string ach6_ja = vicefix_i18n::tr_ext("ach.6.name", "", vicefix_i18n::Lang::Ja);
+        std::string set_ja  = vicefix_i18n::tr_ext("setting.global_illumination_quality.label", "", vicefix_i18n::Lang::Ja);
+        std::string mod_pt  = vicefix_i18n::tr_ext("mod.vistancer.desc", "", vicefix_i18n::Lang::Pt);
+        bool translated_ok = !ach6_en.empty() && !ach6_pt.empty() && !ach6_ja.empty() &&
+                             ach6_pt != ach6_en && ach6_ja != ach6_en && !set_ja.empty() && !mod_pt.empty();
+        checks.push_back({"i18n_12_language_packs_parity", all12_ok && translated_ok,
+                          "langs=12 keys_per_lang=" + std::to_string(en_cnt) + " min=" + std::to_string(min_cnt) +
+                          " pt=" + ach6_pt});
+    }
+
     // 1. Real hardware, display, audio, port, DLC, achievements & mod catalog introspection
     auto gpu_caps = vicefix_opt::query_hardware_caps();
     auto monitors = vicefix_opt::enumerate_monitors();
@@ -182,6 +207,47 @@ int main(int argc, char** argv) {
                       "total=" + std::to_string(ach_cat.size()) + " (expected 55 official + 10 ViceFix)"});
     checks.push_back({"trusted_sources_mainstream", mods_inst.trusted_sources.size() >= 5,
                       "trusted_sources=" + std::to_string(mods_inst.trusted_sources.size()) + " catalog_mods=" + std::to_string(mods_inst.catalog.size())});
+
+    // Mod Browser Security & Lifecycle Proof (allowlist + SHA-256 + extension gate + clean uninstall!)
+    {
+        bool allow_ok = vicefix_mods::is_host_allowlisted("github.com", mods_inst.allowlisted_hosts) &&
+                        vicefix_mods::is_host_allowlisted("gta6-mods.fr", mods_inst.allowlisted_hosts) &&
+                        !vicefix_mods::is_host_allowlisted("evil.attacker.example", mods_inst.allowlisted_hosts);
+        std::vector<uint8_t> abc = {'a', 'b', 'c'};
+        std::string abc_sha;
+        bool sha_ok = vicefix_mods::compute_sha256_hex(abc, abc_sha) &&
+                      abc_sha == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        bool ext_ok = vicefix_mods::is_safe_mod_ext(".luau") && vicefix_mods::is_safe_mod_ext(".asi") &&
+                      !vicefix_mods::is_safe_mod_ext(".exe") && !vicefix_mods::is_safe_mod_ext(".bat") &&
+                      !vicefix_mods::is_safe_mod_ext(".ps1");
+
+        // Sandboxed manifest install -> clean uninstall cycle in %TEMP%
+        bool lifecycle_ok = false;
+        fs::path sbx = fs::temp_directory_path(ec) / ("vicefix_lab_mod_sbx_" + std::to_string(GetTickCount64()));
+        fs::create_directories(sbx / "plugins", ec);
+        fs::create_directories(sbx / "scripts" / ".data", ec);
+        fs::create_directories(sbx / "mods", ec);
+        {
+            fs::path dummy_script = sbx / "scripts" / "vf_lab_dummy.luau";
+            { std::ofstream f(dummy_script); f << "--!strict\nreturn true\n"; }
+            vicefix_mods::Manager sbx_mgr;
+            sbx_mgr.init(sbx / "plugins", sbx, sbx, sbx / "scripts", sbx / "scripts" / ".data", sbx / "mods");
+            {
+                std::lock_guard<std::mutex> lk(sbx_mgr.mtx);
+                sbx_mgr.installed["vf-lab-dummy"] = {"vf-lab-dummy", "1.0.0", {"scripts/vf_lab_dummy.luau"}};
+                sbx_mgr.save_manifest_locked();
+            }
+            std::string umsg;
+            bool u_ok = sbx_mgr.uninstall_catalog_mod("vf-lab-dummy", umsg);
+            lifecycle_ok = u_ok && !fs::exists(dummy_script, ec);
+        }
+        fs::remove_all(sbx, ec);
+        checks.push_back({"mod_installer_security_and_lifecycle", allow_ok && sha_ok && ext_ok && lifecycle_ok,
+                          std::string("allow=") + (allow_ok ? "ok" : "FAIL") +
+                          " sha256=" + (sha_ok ? "ok" : "FAIL") +
+                          " ext_gate=" + (ext_ok ? "ok" : "FAIL") +
+                          " uninstall=" + (lifecycle_ok ? "ok" : "FAIL")});
+    }
 
     // Layout geometry overlap assertions for BOTH 16:9 and 21:9!
     std::vector<std::pair<uint32_t, uint32_t>> res_list = { {2560u, 1080u} };
@@ -406,6 +472,85 @@ int main(int argc, char** argv) {
         bool saved = px_ok && comp.save_rgba_png(tp, tw, th, trgba);
         checks.push_back({"render_achievement_toast", saved, "560x112 luma=" + std::to_string(static_cast<int>(luma))});
         if (saved) saved_files.push_back(tp.string());
+    }
+
+    // G. Localized Non-English 21:9 Visual Renders (Portuguese Achievements + Japanese CJK Settings!)
+    {
+        vicefix_i18n::set_override_code("pt");
+        gta6ui::UiDoc doc;
+        doc.mode = "achievements_stats"; doc.opaque_backdrop = true;
+        doc.title = vicefix_i18n::tr(vicefix_i18n::Key::TitleAchievements);
+        doc.tabs = {
+            vicefix_i18n::tr(vicefix_i18n::Key::TabAll),
+            vicefix_i18n::tr(vicefix_i18n::Key::TabStory),
+            vicefix_i18n::tr(vicefix_i18n::Key::TabExploration),
+            vicefix_i18n::tr(vicefix_i18n::Key::TabCombatCrime),
+            vicefix_i18n::tr(vicefix_i18n::Key::TabViceFix),
+        };
+        doc.tab_idx = 0; doc.sel_idx = 0; doc.input_mode = input_mode;
+        for (size_t i = 0; i < std::min<size_t>(12, ach_cat.size()); ++i) {
+            const auto& m = ach_cat[i];
+            gta6ui::UiRow r;
+            r.kind = "ach";
+            r.label = vicefix_i18n::tr_ach_name(m.id, m.name);
+            r.sub = vicefix_i18n::tr_ach_desc(m.id, m.desc);
+            r.val_text = std::to_string(m.gamerscore) + "G";
+            r.grade = static_cast<int>(m.grade);
+            r.unlocked = (i < 3);
+            r.progress = r.unlocked ? 100 : 0;
+            doc.rows.push_back(std::move(r));
+        }
+        doc.ach_stats.unlocked_official = 3; doc.ach_stats.total_official = 55;
+        doc.ach_stats.gs_earned = 70; doc.ach_stats.gs_total = 1000;
+        doc.ach_stats.plat_tot = 1; doc.ach_stats.gold_tot = 2; doc.ach_stats.silver_tot = 6; doc.ach_stats.bronze_tot = 46;
+        doc.ach_stats.lbl_completion = vicefix_i18n::tr(vicefix_i18n::Key::AchCompletion);
+        doc.ach_stats.lbl_gamerscore = vicefix_i18n::tr(vicefix_i18n::Key::AchGamerscore);
+        doc.ach_stats.lbl_trophies   = vicefix_i18n::tr(vicefix_i18n::Key::AchTrophies);
+        doc.ach_stats.lbl_plat       = vicefix_i18n::tr(vicefix_i18n::Key::AchPlatinum);
+        doc.ach_stats.lbl_gold       = vicefix_i18n::tr(vicefix_i18n::Key::AchGold);
+        doc.ach_stats.lbl_silver     = vicefix_i18n::tr(vicefix_i18n::Key::AchSilver);
+        doc.ach_stats.lbl_bronze     = vicefix_i18n::tr(vicefix_i18n::Key::AchBronze);
+        doc.sel_num = 1; doc.total_items = static_cast<int>(doc.rows.size());
+        if (!doc.rows.empty()) {
+            doc.detail.title = doc.rows[0].label;
+            doc.detail.body = doc.rows[0].sub;
+            doc.ach_stats.sel_grade = doc.rows[0].grade;
+            doc.ach_stats.sel_unlocked = true;
+            doc.ach_stats.sel_grade_label = vicefix_i18n::tr(vicefix_i18n::Key::AchPlatinum);
+            doc.ach_stats.sel_status = vicefix_i18n::tr(vicefix_i18n::Key::AchStatusUnlocked);
+        }
+        doc.hints.push_back({"back", vicefix_i18n::tr(vicefix_i18n::Key::BenchHintBack), false});
+        render_and_record(comp, doc, 2560u, 1080u, out_dir / "achievements_pt_21x9.png",
+                          "render_achievements_pt_21x9", checks, saved_files);
+    }
+    {
+        vicefix_i18n::set_override_code("ja");
+        gta6ui::UiDoc doc;
+        doc.mode = "settings"; doc.opaque_backdrop = true;
+        doc.title = vicefix_i18n::tr(vicefix_i18n::Key::TitleSettings);
+        doc.tabs = {
+            vicefix_i18n::tr(vicefix_i18n::Key::TabDisplay),
+            vicefix_i18n::tr(vicefix_i18n::Key::TabGraphics),
+            vicefix_i18n::tr(vicefix_i18n::Key::TabControls),
+            vicefix_i18n::tr(vicefix_i18n::Key::TabAudio),
+            vicefix_i18n::tr(vicefix_i18n::Key::TabGame),
+        };
+        doc.tab_idx = 1; doc.sel_idx = 1; doc.input_mode = input_mode;
+        doc.vram_bar.show = true; doc.vram_bar.used_mb = vram_mb;
+        doc.vram_bar.budget_mb = gpu_caps.os_budget_mb; doc.vram_bar.gpu_label = gpu_caps.name;
+        doc.rows.push_back(mk_row("header", vicefix_i18n::tr(vicefix_i18n::Key::SecLightingRt)));
+        doc.rows.push_back(mk_row("choice", vicefix_i18n::tr_setting_label("global_illumination_quality", "Global Illumination"), "Ultra", false, 4, 4));
+        doc.rows.push_back(mk_row("toggle", vicefix_i18n::tr_setting_label("dlss_nr", "DLSS 5"), vicefix_i18n::tr(vicefix_i18n::Key::WordOff), false));
+        doc.rows.push_back(mk_row("choice", vicefix_i18n::tr_setting_label("reflection_quality", "Reflections"), "High", false, 3, 4));
+        doc.rows.push_back(mk_row("choice", vicefix_i18n::tr_setting_label("texture_quality", "Textures"), "Ultra", false, 4, 4));
+        doc.sel_num = 1; doc.total_items = 4;
+        doc.detail.title = vicefix_i18n::tr_setting_label("global_illumination_quality", "Global Illumination");
+        doc.detail.body = vicefix_i18n::tr_setting_desc("global_illumination_quality", "");
+        doc.hints.push_back({"accept", vicefix_i18n::tr(vicefix_i18n::Key::HintChangeSelect), false});
+        doc.hints.push_back({"back", vicefix_i18n::tr(vicefix_i18n::Key::BenchHintBack), false});
+        render_and_record(comp, doc, 2560u, 1080u, out_dir / "settings_graphics_ja_21x9.png",
+                          "render_settings_graphics_ja_21x9", checks, saved_files);
+        vicefix_i18n::set_override_code("auto");
     }
 
     comp.shutdown();

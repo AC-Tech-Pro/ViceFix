@@ -1068,8 +1068,8 @@ private:
 
     static std::wstring to_upper_w(const std::string& s) {
         std::wstring w = utf8_to_w(s);
-        for (auto& ch : w) {
-            if (ch >= L'a' && ch <= L'z') ch = static_cast<wchar_t>(ch - L'a' + L'A');
+        if (!w.empty()) {
+            CharUpperBuffW(w.data(), static_cast<DWORD>(w.size()));
         }
         return w;
     }

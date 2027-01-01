@@ -2439,8 +2439,7 @@ local function tick_prop_streamer(dt: number)
 				table.insert(spawned_props, hs)
 				bind_spawned_prop(job.spec, hs)
 			else
-				ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", hs, 0.0, 0.0, -500.0, false, false, false, 0.0)
-				ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", hs)
+				delete_obj_clean(hs)
 			end
 			table.remove(pending_props, i)
 		elseif (ok and (st == 0 or st == 3)) or job.age > 7.0 then
@@ -2768,8 +2767,7 @@ local function sweep_stray_foyer_ambient_peds(player_ped: string)
 					local lx = dx_a * a.ex + dy_a * a.ey
 					local ly = dx_a * a.nx + dy_a * a.ny
 					if lx >= 1.8 and lx <= 11.2 and ly >= -9.5 and ly <= 3.0 then
-						ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", h, 0.0, 0.0, -500.0, false, false, false, 0.0)
-						ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", h)
+						delete_obj_clean(h)
 					end
 				end
 			end

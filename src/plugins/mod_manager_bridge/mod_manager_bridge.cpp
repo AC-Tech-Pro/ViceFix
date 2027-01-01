@@ -2325,19 +2325,46 @@ static void tick_achievements_and_saves_and_notices() {
             }
         }
         // Emit verified story completion & Best-Ending flag (LW-15: Achievement ID 6 "You Gotta Know When to Get Off"
-        // + strict latest-active-save Best-Ending verification so Tomás ONLY unlocks on a verified Best-Ending save!)
+        // + strict latest-active-save Rockstar 13-locale title verification + live GTA VI 1.0.2.1 g_TemperamentMgr
+        // relationship/partner state so Tomás ONLY unlocks on a verified Best-Ending save with both partners intact!)
         if (g_host->emit_event && g_ach.initialized) {
             static int s_last_final_done = -1;
             static int s_last_best_end = -1;
+            static int s_last_partner_alive = -1;
+            static int s_last_rel_broken = -1;
             static uint64_t s_last_story_emit = 0;
             bool final_done = false;
             bool best_ending = false;
+            bool partner_alive = true;
+            bool rel_broken = false;
+
+            // Live GTA VI 1.0.2.1 g_TemperamentMgr (+0x0A94B7A8) inspection (verified from PLAYER::_GET_PARTNER_PLAYER_CHARACTER_HASH
+            // @ 0x045174B0 and classic_mode_vise): +0x138 = partner character hash, +0x190 = relationship_broken bool.
+            auto read_mem_safe = [](uintptr_t addr, size_t len) -> bool {
+                if (addr < 0x10000u) return false;
+                MEMORY_BASIC_INFORMATION mbi{};
+                if (VirtualQuery(reinterpret_cast<const void*>(addr), &mbi, sizeof(mbi)) == 0) return false;
+                if (mbi.State != MEM_COMMIT || (mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) != 0) return false;
+                uintptr_t end = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+                return end >= addr + len;
+            };
+            uintptr_t img_base = 0;
+            if (is_build_1021(img_base) && read_mem_safe(img_base + 0x0A94B7A8u, sizeof(uintptr_t))) {
+                uintptr_t mgr = *reinterpret_cast<const uintptr_t*>(img_base + 0x0A94B7A8u);
+                if (mgr != 0u && read_mem_safe(mgr, 0x198u)) {
+                    uint32_t partner_hash = *reinterpret_cast<const uint32_t*>(mgr + 0x138u);
+                    uint8_t broken_flag = *reinterpret_cast<const uint8_t*>(mgr + 0x190u);
+                    partner_alive = (partner_hash != 0u);
+                    rel_broken = (broken_flag != 0u);
+                }
+            }
+
             {
                 std::lock_guard<std::mutex> lk(g_ach.mtx);
                 auto it6 = g_ach.progress.find(6);
                 if (it6 != g_ach.progress.end() && it6->second.percent >= 100) final_done = true;
             }
-            if (final_done) {
+            if (final_done && !rel_broken) {
                 // Inspect ONLY the single newest valid active save slot (never scan older historical saves,
                 // and fail closed to false unless positive post-Best-Ending save evidence is present!).
                 auto slots = vicefix_saves::list_save_slots(g_title_data_dir);
@@ -2355,20 +2382,22 @@ static void tick_achievements_and_saves_and_notices() {
                     }
                     const bool has_negative =
                         (mlo.find("betray") != std::string::npos || mlo.find("alone") != std::string::npos);
+                    // Exact official GTA VI 1.0.2.1 localized strings for `0x070C0C9B` extracted directly from
+                    // `data.rpf/data/lang/*_final.rpf/0691181643bace08.zldbmt` across all 13 official locales!
                     static constexpr const char* kBestEndingTitles[] = {
-                        "the end of the road",
-                        "o fim da estrada",
-                        "el final del camino",
-                        "le bout de la route",
-                        "das ende der stra\xc3\x9f" "e",
-                        "das ende der strasse",
-                        "la fine della strada",
-                        "koniec drogi",
-                        "\xd0\xba\xd0\xbe\xd0\xbd\xd0\xb5\xd1\x86 \xd0\xbf\xd1\x83\xd1\x82\xd0\xb8",
-                        "\xea\xb8\xb8\xec\x9d\x98 \xeb\x81\x9d",
-                        "\xe9\x81\x93\xe3\x81\xae\xe7\xb5\x82\xe3\x82\x8f\xe3\x82\x8a",
-                        "\xe8\xb7\xaf\xe7\x9a\x84\xe5\xb0\xbd\xe5\xa4\xb4",
-                        "yolun sonu",
+                        "the end of the road",                                             // american (en)
+                        "la fin du chemin",                                                // french (fr)
+                        "das ende des weges",                                              // german (de)
+                        "capolinea",                                                       // italian (it)
+                        "el final del camino",                                             // spanish / mexican (es)
+                        "fim da estrada",                                                  // brazilian (pt)
+                        "koniec drogi",                                                    // polish (pl)
+                        "\xd0\xba\xd0\xbe\xd0\xbd\xd0\xb5\xd1\x86 \xd0\xbf\xd1\x83\xd1\x82\xd0\xb8", // russian (ru)
+                        "\xec\x97\xac\xec\xa0\x95\xec\x9d\x98 \xeb\x81\x9d",               // korean (ko)
+                        "\xe9\x81\x93\xe3\x81\xae\xe6\x9e\x9c\xe3\x81\xa6",               // japanese (ja)
+                        "\xe8\xb7\xaf\xe7\x9a\x84\xe5\xb0\xbd\xe5\xa4\xb4",               // chinesesimp (zh-CN)
+                        "\xe9\x95\xb7\xe8\xb7\xaf\xe5\xb0\x87\xe7\x9b\xa1",               // chinesetrad (zh-TW)
+                        "yolun sonu",                                                      // turkish (tr)
                     };
                     if (!has_negative) {
                         for (const char* title : kBestEndingTitles) {
@@ -2382,14 +2411,18 @@ static void tick_achievements_and_saves_and_notices() {
             }
             uint64_t now_ms = GetTickCount64();
             if (s_last_final_done != (final_done ? 1 : 0) || s_last_best_end != (best_ending ? 1 : 0) ||
+                s_last_partner_alive != (partner_alive ? 1 : 0) || s_last_rel_broken != (rel_broken ? 1 : 0) ||
                 now_ms - s_last_story_emit >= 15000u) {
                 s_last_final_done = final_done ? 1 : 0;
                 s_last_best_end = best_ending ? 1 : 0;
+                s_last_partner_alive = partner_alive ? 1 : 0;
+                s_last_rel_broken = rel_broken ? 1 : 0;
                 s_last_story_emit = now_ms;
-                char payload[128];
+                char payload[192];
                 std::snprintf(payload, sizeof(payload),
-                    "{\"final_mission_done\":%s,\"best_ending\":%s,\"ach_id\":6}",
-                    final_done ? "true" : "false", best_ending ? "true" : "false");
+                    "{\"final_mission_done\":%s,\"best_ending\":%s,\"partner_alive\":%s,\"rel_broken\":%s,\"ach_id\":6}",
+                    final_done ? "true" : "false", best_ending ? "true" : "false",
+                    partner_alive ? "true" : "false", rel_broken ? "true" : "false");
                 g_host->emit_event(g_host->ctx, sv("vicefix:story_progress"), sv(payload), VISE_EVENT_EMIT_NONE);
             }
         }
@@ -4079,7 +4112,8 @@ static bool ensure_native_settings_page() {
                         is_inst = g_mod_installer.is_catalog_mod_installed(cm);
                     }
                     std::string lbl = (is_inst ? "Uninstall: " : "Install: ") + cm.name + " (v" + cm.version + ")";
-                    std::string help = cm.description + " By " + cm.author + "." +
+                    std::string mdesc = vicefix_i18n::tr_mod_desc(cm.id, cm.description);
+                    std::string help = mdesc + " By " + cm.author + "." +
                                        (is_inst ? " Installed. Press twice to remove cleanly."
                                                 : " Verified safe download. Press to install automatically.");
                     uint32_t rid = add_action(s_br_list, lbl, help, "browser_mod", cm.id.c_str());
@@ -4558,8 +4592,8 @@ static bool rebuild_and_open_gfx_page() {
             disp.push_back(vicefix_gfx::nice_val_label(sd.items[i]));
             if (to_lower(sd.items[i]) == vlo) cur_idx = static_cast<int>(i);
         }
-        std::string lbl = vicefix_gfx::friendly_label(sd.key, sd.label);
-        std::string help = vicefix_gfx::clean_player_help(sd.about, sd.when);
+        std::string lbl = vicefix_i18n::tr_setting_label(sd.key, vicefix_gfx::friendly_label(sd.key, sd.label));
+        std::string help = vicefix_i18n::tr_setting_desc(sd.key, vicefix_gfx::clean_player_help(sd.about, sd.when));
         add_list_row(sec_id, lbl, help, disp, sd.items, cur_idx, 0, "port_key", sd.key);
     };
 
@@ -5838,9 +5872,12 @@ static void draw_ach_stats_overlay(const vise_draw_api_v1* d) {
         bool done = (pct >= 100);
         bool hide = a->secret && !done && !show_sec;
 
+        std::string ach_name = hide ? std::string(tr(Key::AchSecretTitle)) : vicefix_i18n::tr_ach_name(a->id, a->name);
+        std::string ach_desc = hide ? std::string(tr(Key::AchSecretHint))  : vicefix_i18n::tr_ach_desc(a->id, a->desc);
+
         gta6ui::UiRow ur;
         ur.kind = "ach";
-        ur.label = hide ? tr(Key::AchSecretTitle) : a->name;
+        ur.label = ach_name;
         ur.grade = static_cast<int>(a->grade);
         ur.progress = pct;
         ur.unlocked = done;
@@ -5857,8 +5894,8 @@ static void draw_ach_stats_overlay(const vise_draw_api_v1* d) {
         sig << "|" << a->id << ":" << pct;
 
         if (static_cast<int>(i) == cur_sel) {
-            doc.detail.title = hide ? tr(Key::AchSecretTitle) : a->name;
-            doc.detail.body  = hide ? tr(Key::AchSecretHint)  : a->desc;
+            doc.detail.title = ach_name;
+            doc.detail.body  = ach_desc;
             as.sel_grade = static_cast<int>(a->grade);
             as.sel_grade_label = grade_label_localized(a->grade);
             as.sel_progress = pct;
@@ -6295,8 +6332,8 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
             auto add_port_def = [&](const vicefix_gfx::SettingDef& sd) {
                 SetRow r;
                 r.role = "port_key"; r.key = sd.key;
-                r.label = vicefix_gfx::friendly_label(sd.key, sd.label);
-                r.desc = vicefix_gfx::clean_player_help(sd.about, sd.when);
+                r.label = vicefix_i18n::tr_setting_label(sd.key, vicefix_gfx::friendly_label(sd.key, sd.label));
+                r.desc = vicefix_i18n::tr_setting_desc(sd.key, vicefix_gfx::clean_player_help(sd.about, sd.when));
                 r.controls = (sd.key == "dlss_nr")
                     ? ("GPU: " + g_gfx_ui.gpu_name + "  ·  " + g_gfx_ui.dlss5_status)
                     : "Use Left / Right or Enter to adjust.";
@@ -7247,7 +7284,7 @@ static void draw_mods_browser_overlay(const vise_draw_api_v1* d) {
                             const auto& cm = list[i];
                             bool ins = inst_flags[i];
                             rows.push_back({"action", "mod_item", cm.id, cm.name + "  (v" + cm.version + ")",
-                                            cm.description + "  By **" + cm.author + "** · Category: **" + cm.category + "** · Source: **" + cm.source + "**.",
+                                            vicefix_i18n::tr_mod_desc(cm.id, cm.description) + "  By **" + cm.author + "** · " + vicefix_i18n::tr_mod_cat(cm.id, cm.category) + " · **" + cm.source + "**.",
                                             ins ? "Installed — press twice to uninstall cleanly." : "Press Enter to download, SHA-256 verify & install automatically.",
                                             ins ? "INSTALLED" : "INSTALL", ins});
                         }
@@ -7336,7 +7373,7 @@ static void draw_mods_browser_overlay(const vise_draw_api_v1* d) {
                 std::vector<vicefix_mods::CatalogMod> list;
                 { std::lock_guard<std::mutex> mlk(g_mod_installer.mtx); list = g_mod_installer.filter_catalog(g_mods_ui.search_query, kCatFilters[g_mods_ui.tab], g_mods_ui.tab == 1); }
                 rows.push_back({"header", "", "", TAB_NAMES[g_mods_ui.tab] + " (" + std::to_string(list.size()) + ")", "", "", ""});
-                for (const auto& cm : list) rows.push_back({"action", "mod_item", cm.id, cm.name, cm.description, "", "INSTALL"});
+                for (const auto& cm : list) rows.push_back({"action", "mod_item", cm.id, cm.name, vicefix_i18n::tr_mod_desc(cm.id, cm.description), "", "INSTALL"});
             }
         }
 
@@ -8533,6 +8570,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     resolve_dirs();
     resolve_xinput();
     g_pui.comp.set_scripts_dir(g_scripts_dir);
+    vicefix_i18n::set_pack_dir(g_plugins_dir / "i18n");
     {
         auto mb = parse_flat_ini(g_plugins_dir / "mod_manager_bridge.ini");
         auto it = mb.find("disable_idle_cam");

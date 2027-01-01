@@ -12,6 +12,7 @@
 --      outdoor shade gazebos for every outdoor venue so every NPC belongs natively to the world (R8 + R16)!
 
 local World = require("world_helpers")
+local Cleanup = require("leonida_cleanup")
 
 local Talk = {}
 
@@ -443,7 +444,7 @@ local function poll_pending_venue_props(dt: number)
 				if venue_props[job.venue_id] == nil then venue_props[job.venue_id] = {} end
 				table.insert(venue_props[job.venue_id], os)
 			else
-				ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", os)
+				Cleanup.delete_object(os)
 			end
 			table.remove(venue_props_pending, i)
 		elseif (ok and (state == 0 or state == 3)) or job.age > 5.0 then
@@ -468,7 +469,7 @@ function Talk.release_venue_props(venue_id: string)
 	if list == nil then return end
 	for _, h in ipairs(list) do
 		if exists(h) then
-			ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", h)
+			Cleanup.delete_object(h)
 		end
 	end
 end

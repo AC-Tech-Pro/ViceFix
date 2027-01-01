@@ -24,6 +24,7 @@ local Talk = require("leonida_npc_talk")
 local Focus = require("leonida_npc_focus")
 local G = require("leonida_ui")
 local Discovery = require("leonida_discovery")
+local Cleanup = require("leonida_cleanup")
 
 local ok_gui, GameUI = pcall(function()
 	return require("game_ui")
@@ -146,10 +147,7 @@ end
 local function delete_entity_safe(h: string?)
 	if not exists(h) then return end
 	local e = h :: string
-	ncall("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", e, true, true)
-	ncall("ENTITY::SET_ENTITY_VISIBLE", "h,b->", e, false)
-	ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", e, 0.0, 0.0, -420.0, false, false, false, 0.0)
-	ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", e)
+	Cleanup.delete_entity(e)
 end
 
 local function play_scripted_anim(ent: string, dict_hash: number, clip_hash: number, dur_ms: number)

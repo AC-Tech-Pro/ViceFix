@@ -9,8 +9,13 @@
 #include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
+#include <sstream>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 
 namespace vicefix_i18n {
 
@@ -736,6 +741,197 @@ inline const char* tr(Key k, Lang l) {
 
 inline const char* tr(Key k) {
     return tr(k, current());
+}
+
+// ============================================================================
+// External 12-Language JSON Localization Pack Loader (`plugins/i18n/<lang>.json`)
+// Covers all 65 Achievements/Trophies, 75 Display/Graphics Settings, 12 Approved
+// Catalog Mods, and 5 Built-in Trusted Sources with clean fallback & hot reload!
+// ============================================================================
+namespace detail {
+
+struct ExtPackStore {
+    std::mutex mtx;
+    std::filesystem::path pack_dir;
+    bool loaded[12]{};
+    std::unordered_map<std::string, std::string> maps[12];
+};
+
+inline ExtPackStore& store() {
+    static ExtPackStore s;
+    return s;
+}
+
+inline bool parse_json_str_at(std::string_view src, size_t& i, std::string& out) {
+    out.clear();
+    if (i >= src.size() || src[i] != '"') return false;
+    ++i;
+    while (i < src.size()) {
+        char c = src[i++];
+        if (c == '"') return true;
+        if (c == '\\' && i < src.size()) {
+            char e = src[i++];
+            switch (e) {
+            case '"':  out.push_back('"'); break;
+            case '\\': out.push_back('\\'); break;
+            case '/':  out.push_back('/'); break;
+            case 'n':  out.push_back('\n'); break;
+            case 'r':  out.push_back('\r'); break;
+            case 't':  out.push_back('\t'); break;
+            case 'u':
+                if (i + 4 <= src.size()) {
+                    unsigned int cp = 0;
+                    for (int k = 0; k < 4; ++k) {
+                        char h = src[i++];
+                        cp <<= 4;
+                        if (h >= '0' && h <= '9') cp |= static_cast<unsigned int>(h - '0');
+                        else if (h >= 'a' && h <= 'f') cp |= static_cast<unsigned int>(h - 'a' + 10);
+                        else if (h >= 'A' && h <= 'F') cp |= static_cast<unsigned int>(h - 'A' + 10);
+                    }
+                    if (cp < 0x80u) {
+                        out.push_back(static_cast<char>(cp));
+                    } else if (cp < 0x800u) {
+                        out.push_back(static_cast<char>(0xC0u | (cp >> 6)));
+                        out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+                    } else {
+                        out.push_back(static_cast<char>(0xE0u | (cp >> 12)));
+                        out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
+                        out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+                    }
+                }
+                break;
+            default: out.push_back(e); break;
+            }
+        } else {
+            out.push_back(c);
+        }
+    }
+    return false;
+}
+
+inline void parse_strings_object(std::string_view json, std::unordered_map<std::string, std::string>& out) {
+    out.clear();
+    size_t pos = json.find("\"strings\"");
+    if (pos == std::string_view::npos) return;
+    size_t brace = json.find('{', pos + 9);
+    if (brace == std::string_view::npos) return;
+    size_t i = brace + 1;
+    auto skip_ws = [&]() {
+        while (i < json.size() && (json[i] == ' ' || json[i] == '\t' || json[i] == '\r' || json[i] == '\n')) ++i;
+    };
+    while (i < json.size()) {
+        skip_ws();
+        if (i >= json.size() || json[i] == '}') break;
+        std::string k, v;
+        if (!parse_json_str_at(json, i, k)) break;
+        skip_ws();
+        if (i >= json.size() || json[i] != ':') break;
+        ++i;
+        skip_ws();
+        if (!parse_json_str_at(json, i, v)) break;
+        if (!k.empty() && !v.empty()) out.emplace(std::move(k), std::move(v));
+        skip_ws();
+        if (i < json.size() && json[i] == ',') ++i;
+    }
+}
+
+inline void ensure_loaded_locked(ExtPackStore& st, uint8_t li) {
+    if (li >= 12u || st.loaded[li]) return;
+    st.loaded[li] = true;
+    if (st.pack_dir.empty()) return;
+    std::filesystem::path fp = st.pack_dir / (std::string(code(static_cast<Lang>(li))) + ".json");
+    std::ifstream in(fp, std::ios::binary);
+    if (!in) return;
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    parse_strings_object(ss.str(), st.maps[li]);
+}
+
+} // namespace detail
+
+inline void set_pack_dir(const std::filesystem::path& dir) {
+    auto& st = detail::store();
+    std::lock_guard<std::mutex> lk(st.mtx);
+    if (st.pack_dir != dir) {
+        st.pack_dir = dir;
+        for (int i = 0; i < 12; ++i) {
+            st.loaded[i] = false;
+            st.maps[i].clear();
+        }
+    }
+}
+
+inline size_t loaded_key_count(Lang l) {
+    auto& st = detail::store();
+    std::lock_guard<std::mutex> lk(st.mtx);
+    uint8_t li = static_cast<uint8_t>(l);
+    if (li >= 12u) return 0u;
+    detail::ensure_loaded_locked(st, li);
+    return st.maps[li].size();
+}
+
+inline std::string tr_ext(std::string_view key, std::string_view fallback, Lang l) {
+    auto& st = detail::store();
+    std::lock_guard<std::mutex> lk(st.mtx);
+    uint8_t li = static_cast<uint8_t>(l);
+    if (li >= 12u) li = 0u;
+    detail::ensure_loaded_locked(st, li);
+    std::string ks(key);
+    auto it = st.maps[li].find(ks);
+    if (it != st.maps[li].end() && !it->second.empty()) return it->second;
+    if (li != 0u) {
+        detail::ensure_loaded_locked(st, 0u);
+        auto it0 = st.maps[0].find(ks);
+        if (it0 != st.maps[0].end() && !it0->second.empty()) return it0->second;
+    }
+    return std::string(fallback);
+}
+
+inline std::string tr_ext(std::string_view key, std::string_view fallback) {
+    return tr_ext(key, fallback, current());
+}
+
+inline std::string tr_ach_name(int id, std::string_view fallback) {
+    return tr_ext("ach." + std::to_string(id) + ".name", fallback);
+}
+
+inline std::string tr_ach_desc(int id, std::string_view fallback) {
+    return tr_ext("ach." + std::to_string(id) + ".desc", fallback);
+}
+
+inline std::string tr_setting_label(std::string_view key, std::string_view fallback) {
+    std::string k("setting.");
+    k.append(key);
+    k.append(".label");
+    return tr_ext(k, fallback);
+}
+
+inline std::string tr_setting_desc(std::string_view key, std::string_view fallback) {
+    std::string k("setting.");
+    k.append(key);
+    k.append(".desc");
+    return tr_ext(k, fallback);
+}
+
+inline std::string tr_mod_desc(std::string_view mod_id, std::string_view fallback) {
+    std::string k("mod.");
+    k.append(mod_id);
+    k.append(".desc");
+    return tr_ext(k, fallback);
+}
+
+inline std::string tr_mod_cat(std::string_view mod_id, std::string_view fallback) {
+    std::string k("mod.");
+    k.append(mod_id);
+    k.append(".category");
+    return tr_ext(k, fallback);
+}
+
+inline std::string tr_source_desc(std::string_view src_id, std::string_view fallback) {
+    std::string k("source.");
+    k.append(src_id);
+    k.append(".desc");
+    return tr_ext(k, fallback);
 }
 
 } // namespace vicefix_i18n

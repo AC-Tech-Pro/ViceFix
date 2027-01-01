@@ -112,6 +112,14 @@ Get-ChildItem (Join-Path $RepoRoot 'src\configs\*.json') -ErrorAction SilentlyCo
   Copy-Item $_.FullName (Join-Path $pluginsDst $_.Name) -Force
   Write-Host "[Deploy] Catalog: $($_.Name)"
 }
+$i18nSrc = Join-Path $RepoRoot 'src\configs\i18n'
+if (Test-Path $i18nSrc) {
+  $i18nDst = Join-Path $pluginsDst 'i18n'
+  New-Item -ItemType Directory -Force -Path $i18nDst | Out-Null
+  $i18nFiles = @(Get-ChildItem $i18nSrc -Filter '*.json')
+  Copy-Item (Join-Path $i18nSrc '*.json') $i18nDst -Force
+  Write-Host "[Deploy] Synced $($i18nFiles.Count) 12-language localization packs -> $i18nDst"
+}
 
 # 6. Native DLSS 5 Neural Rendering model staging (zero external apps / zero ReShade)
 # Automatically detects verified official FP16 nvngx_dlssnr.dll from the game install's dlss5-compat folder

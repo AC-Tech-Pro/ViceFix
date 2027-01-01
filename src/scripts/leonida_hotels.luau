@@ -28,6 +28,7 @@ local Focus = require("leonida_npc_focus")
 local Cinematics = require("leonida_cinematics")
 local G = require("leonida_ui")
 local I18n = require("leonida_i18n")
+local Cleanup = require("leonida_cleanup")
 
 local ok_gui, GameUI = pcall(function()
 	return require("game_ui")
@@ -631,7 +632,7 @@ local function release_minibar_prop(hid: string)
 	local obj = minibar_props[hid]
 	minibar_props[hid] = nil
 	if exists(obj) then
-		ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", obj)
+		Cleanup.delete_object(obj)
 	end
 end
 

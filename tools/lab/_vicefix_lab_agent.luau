@@ -9,6 +9,7 @@
 
 local S = require("leonida_storage")
 local G = require("leonida_ui")
+local Cleanup = require("leonida_cleanup")
 
 local CAMERA_TYPE = vise.joaat("DEFAULT_SCRIPTED_CAMERA")
 local ROT_ZYX = 2
@@ -38,6 +39,7 @@ local pending_tp_job: {
 	t: number,
 }? = nil
 local pending_coop_req_id: string? = nil
+local pending_safehouse_req_id: string? = nil
 
 local function ncall(name: string, sig: string, ...: any): any
 	local ok, r = pcall(vise.native.call, name, sig, ...)
@@ -85,22 +87,11 @@ local function cleanup_all()
 		lab_cam = nil
 	end
 	for _, vh in ipairs(lab_vehicles) do
-		if exists(vh) then
-			ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", vh, 0.0, 0.0, -450.0, false, false, false, 0.0)
-			pcall(vise.events.emit, "boat_dealer:delete", hex_handle(vh))
-		end
+		Cleanup.delete_vehicle(vh)
 	end
 	table.clear(lab_vehicles)
 	for _, ph in ipairs(lab_props) do
-		if exists(ph) then
-			ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", ph, 0.0, 0.0, -450.0, false, false, false, 0.0)
-			local b = buffer.create(16)
-			buffer.writestring(b, 0, ph, 16)
-			ncall("OBJECT::DELETE_OBJECT", "buf->", b)
-			if exists(ph) then
-				pcall(vise.events.emit, "boat_dealer:delete", hex_handle(ph))
-			end
-		end
+		Cleanup.delete_object(ph)
 	end
 	table.clear(lab_props)
 end
@@ -216,8 +207,17 @@ local function handle_action(p: any)
 		reply(req_id, { ok = true })
 	elseif op == "story_progress" then
 		local done = (p.final_mission_done == true)
-		pcall(vise.events.emit, "vicefix:story_progress", { final_mission_done = done, ach_id = 6 })
-		reply(req_id, { ok = true, final_mission_done = done })
+		local best = if type(p.best_ending) == "boolean" then p.best_ending else nil
+		local reset = (p.reset == true)
+		pcall(vise.events.emit, "vicefix:story_progress", {
+			source = "lab_rpc",
+			final_mission_done = done,
+			best_ending = best,
+			reset = reset,
+			ach_id = 6,
+		})
+		pending_safehouse_req_id = req_id
+		pcall(vise.events.emit, "vicefix:safehouse_probe", { req_id = req_id })
 	elseif op == "emit" then
 		local ev_name = tostring(p.event or "")
 		if ev_name ~= "" then
@@ -295,6 +295,25 @@ vise.events.on("vicefix_coop:selftest_res", function(res: any)
 		reply(rid, { ok = res.ok == true, rtt_ms = res.rtt_ms, detail = res.detail })
 	else
 		reply(rid, { ok = false, error = "bad_selftest_payload" })
+	end
+end)
+
+vise.events.on("vicefix:safehouse_probe_res", function(res: any)
+	if pending_safehouse_req_id == nil then return end
+	local rid = pending_safehouse_req_id
+	pending_safehouse_req_id = nil
+	if type(res) == "table" then
+		reply(rid, {
+			ok = true,
+			best_ending_unlocked = res.best_ending_unlocked == true,
+			final_mission_done = res.final_mission_done == true,
+			best_ending_live = res.best_ending_live == true,
+			best_ending_saved = res.best_ending_saved == true,
+			rel_broken = res.rel_broken == true,
+			player_model = tostring(res.player_model or ""),
+		})
+	else
+		reply(rid, { ok = false, error = "bad_safehouse_probe" })
 	end
 end)
 

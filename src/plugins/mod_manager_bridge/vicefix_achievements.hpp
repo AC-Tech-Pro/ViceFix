@@ -254,7 +254,12 @@ struct Manager {
                 plat.imported = false;
                 if (emit_toast) {
                     if (const auto* def = find_def(55)) {
-                        pending_toasts.push_back({55, def->name, def->desc, 0, TrophyGrade::Platinum, false});
+                        pending_toasts.push_back({
+                            55,
+                            vicefix_i18n::tr_ach_name(55, def->name),
+                            vicefix_i18n::tr_ach_desc(55, def->desc),
+                            0, TrophyGrade::Platinum, false
+                        });
                     }
                 }
             }
@@ -432,13 +437,21 @@ struct Manager {
         cur.imported = false;
         evaluate_platinum_locked(true);
         save_vicefix_progress_locked();
-        pending_toasts.push_back({id, def->name, def->desc, def->gamerscore, def->grade, def->is_vicefix});
+        pending_toasts.push_back({
+            id,
+            vicefix_i18n::tr_ach_name(id, def->name),
+            vicefix_i18n::tr_ach_desc(id, def->desc),
+            def->gamerscore, def->grade, def->is_vicefix
+        });
     }
 
     void queue_test_toast() {
         std::lock_guard<std::mutex> lk(mtx);
         pending_toasts.push_back({
-            13, "A Long Road", "Attain 100% Game Completion across Leonida.", 100, TrophyGrade::Gold, false
+            13,
+            vicefix_i18n::tr_ach_name(13, "A Long Road"),
+            vicefix_i18n::tr_ach_desc(13, "Attain 100% Game Completion across Leonida."),
+            100, TrophyGrade::Gold, false
         });
     }
 
@@ -479,7 +492,12 @@ struct Manager {
             auto& old = progress[kv.first];
             if (initialized && old.percent < 100 && kv.second.percent >= 100) {
                 if (const auto* def = find_def(kv.first)) {
-                    pending_toasts.push_back({def->id, def->name, def->desc, def->gamerscore, def->grade, def->is_vicefix});
+                    pending_toasts.push_back({
+                        def->id,
+                        vicefix_i18n::tr_ach_name(def->id, def->name),
+                        vicefix_i18n::tr_ach_desc(def->id, def->desc),
+                        def->gamerscore, def->grade, def->is_vicefix
+                    });
                     any_new = true;
                 }
             }

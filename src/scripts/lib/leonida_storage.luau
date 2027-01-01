@@ -12,6 +12,7 @@
 
 local Catalog = require("leonida_catalog")
 local World = require("world_helpers")
+local Cleanup = require("leonida_cleanup")
 
 local Storage = {}
 
@@ -1057,10 +1058,7 @@ end
 local function despawn_uid(uid: string)
 	local h = spawned[uid]
 	if h ~= nil and exists(h) then
-		ncall("ENTITY::SET_ENTITY_VISIBLE", "h,b->", h, false)
-		ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", h, -3900.0, -7200.0, -45.0, false, false, false, 0)
-		pcall(vise.events.emit, "boat_dealer:delete", hex_handle(h))
-		ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", h)
+		Cleanup.delete_vehicle(h)
 	end
 	spawned[uid] = nil
 	driven_out[uid] = nil

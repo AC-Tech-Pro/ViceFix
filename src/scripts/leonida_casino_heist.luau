@@ -937,8 +937,7 @@ local function tick_security_props(dt: number)
 					end
 				end
 			else
-				ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", hs, 0.0, 0.0, -500.0, false, false, false, 0.0)
-				ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", hs)
+				delete_obj_clean(hs)
 			end
 			table.remove(sec_pending, i)
 		elseif (ok and (st == 0 or st == 3)) or job.age > 6.5 then

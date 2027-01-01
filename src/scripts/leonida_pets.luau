@@ -21,6 +21,7 @@ local Dialogue = require("leonida_dialogue")
 local Focus = require("leonida_npc_focus")
 local Cinematics = require("leonida_cinematics")
 local G = require("leonida_ui")
+local Cleanup = require("leonida_cleanup")
 
 local ok_gui, GameUI = pcall(function()
 	return require("game_ui")
@@ -272,8 +273,8 @@ local PET_SHOPS: { PetShopDef } = {
 		voice_pack = "pet_vet",
 		npc_model = "0x8EB4DCF5D5E5A2D4", -- vise-validate: model-hash (s_f_x_aa_medicalstaff_00)
 		greeting = "Welcome to Vice City Pet Care! Every dog, cat and companion here is vaccinated, loyal and ready to follow you home.",
-		-- Open oceanfront park lawn beside Y Hotel (zero streetlamps or palm trunks blocking 3D showcase/cinematic!)
-		x = 1941.00, y = 1521.00, z = 3.70, h = 4.71,
+		-- Open oceanfront grassy park lawn beside Y Hotel sidewalk (off the asphalt lot, facing South toward walkway!)
+		x = 1939.50, y = 1529.20, z = 3.85, h = 3.14,
 	},
 	{
 		id = "pet_pep_vet",
@@ -624,8 +625,7 @@ local function despawn_active_pet()
 		pet_spawn_job = nil
 	end
 	if pet_handle ~= nil and exists(pet_handle) then
-		ncall("ENTITY::SET_ENTITY_VISIBLE", "h,b->", pet_handle, false)
-		ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", pet_handle)
+		Cleanup.delete_ped(pet_handle)
 	end
 	pet_handle = nil
 	clear_pet_blip()
@@ -728,8 +728,7 @@ local function stop_fetch_seq()
 		ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", FETCH_PROP)
 	end
 	if f.ball ~= nil and exists(f.ball) then
-		ncall("ENTITY::SET_ENTITY_VISIBLE", "h,b->", f.ball, false)
-		ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", f.ball)
+		Cleanup.delete_object(f.ball)
 	end
 end
 
@@ -928,9 +927,7 @@ local function cleanup_enclosure_key(key: string)
 			entry.req_id = nil
 		end
 		if entry.handle ~= nil and exists(entry.handle) then
-			ncall("ENTITY::SET_ENTITY_VISIBLE", "h,b->", entry.handle, false)
-			ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", entry.handle, 0.0, 0.0, -360.0, false, false, false, 0)
-			ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", entry.handle)
+			Cleanup.delete_object(entry.handle)
 		end
 	end
 	spawned_enc_objs[key] = nil
@@ -940,7 +937,7 @@ local function cleanup_all_enclosures()
 	for k in pairs(spawned_enc_objs) do cleanup_enclosure_key(k) end
 	for uid, h in pairs(home_pet_handles) do
 		Focus.unregister("home_pet_" .. uid)
-		if exists(h) then ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", h) end
+		if exists(h) then Cleanup.delete_ped(h) end
 	end
 	table.clear(home_pet_handles)
 	table.clear(home_pet_spawning)
@@ -1037,7 +1034,7 @@ local function tick_world_enclosures_and_home_pets(step: number, px: number, py:
 			if is_active or d > 105.0 then
 				if hh ~= nil then
 					Focus.unregister("home_pet_" .. rec.uid)
-					if exists(hh) then ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", hh) end
+					if exists(hh) then Cleanup.delete_ped(hh) end
 					home_pet_handles[rec.uid] = nil
 					home_pet_spawning[rec.uid] = nil
 					home_pet_fleeing[rec.uid] = nil
@@ -1116,7 +1113,7 @@ local function tick_world_enclosures_and_home_pets(step: number, px: number, py:
 												label = "Bring With Me",
 												on_press = function()
 													Focus.unregister("home_pet_" .. rec.uid)
-													if exists(ped) then ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", ped) end
+													if exists(ped) then Cleanup.delete_ped(ped) end
 													home_pet_handles[rec.uid] = nil
 													home_pet_spawning[rec.uid] = nil
 													summon_pet(rec)
@@ -1130,7 +1127,7 @@ local function tick_world_enclosures_and_home_pets(step: number, px: number, py:
 											label = "Bring With Me",
 											on_press = function()
 												Focus.unregister("home_pet_" .. rec.uid)
-												if exists(ped) then ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", ped) end
+												if exists(ped) then Cleanup.delete_ped(ped) end
 												home_pet_handles[rec.uid] = nil
 												home_pet_spawning[rec.uid] = nil
 												summon_pet(rec)
@@ -1158,7 +1155,7 @@ summon_pet = function(rec: OwnedPet)
 	-- Remove home copy if present
 	if home_pet_handles[rec.uid] ~= nil then
 		Focus.unregister("home_pet_" .. rec.uid)
-		if exists(home_pet_handles[rec.uid]) then ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", home_pet_handles[rec.uid]) end
+		if exists(home_pet_handles[rec.uid]) then Cleanup.delete_ped(home_pet_handles[rec.uid]) end
 		home_pet_handles[rec.uid] = nil
 		home_pet_spawning[rec.uid] = nil
 	end
@@ -1249,8 +1246,7 @@ local function clear_pet_preview()
 		pet_prev_cam = nil
 	end
 	if pet_prev_ent ~= nil and exists(pet_prev_ent) then
-		ncall("ENTITY::SET_ENTITY_VISIBLE", "h,b->", pet_prev_ent, false)
-		ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", pet_prev_ent)
+		Cleanup.delete_ped(pet_prev_ent)
 	end
 	pet_prev_ent = nil
 	pet_prev_spec_id = nil
@@ -1270,8 +1266,7 @@ local function update_pet_preview(dt: number, sh: PetShopDef, spec: PetSpec?)
 
 	if pet_prev_spec_id ~= spec.id then
 		if pet_prev_ent ~= nil and exists(pet_prev_ent) then
-			ncall("ENTITY::SET_ENTITY_VISIBLE", "h,b->", pet_prev_ent, false)
-			ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", pet_prev_ent)
+			Cleanup.delete_ped(pet_prev_ent)
 			pet_prev_ent = nil
 		end
 		pcall(function() pet_prev_cast:cleanup("pet_preview") end)
@@ -1285,7 +1280,7 @@ local function update_pet_preview(dt: number, sh: PetShopDef, spec: PetSpec?)
 		}, function(ent: string?)
 			if ent ~= nil and exists(ent) then
 				if menu_mode ~= "shop" or pet_prev_spec_id ~= target_id then
-					ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", ent)
+					Cleanup.delete_ped(ent)
 					return
 				end
 				pet_prev_ent = ent
@@ -1978,8 +1973,7 @@ vise.on_tick(function(dt: number)
 				local ax, ay = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", f.pet, true)
 				if (ax and ay and dist2d(ax, ay, f.bx, f.by) < 1.9) or f.t >= 7.5 then
 					if f.ball ~= nil and exists(f.ball) then
-						ncall("ENTITY::SET_ENTITY_VISIBLE", "h,b->", f.ball, false)
-						ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", f.ball)
+						Cleanup.delete_object(f.ball)
 						f.ball = nil
 					end
 					f.phase = "return"

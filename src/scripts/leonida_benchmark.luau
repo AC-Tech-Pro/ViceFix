@@ -19,6 +19,7 @@ local Draw: any = UI.draw
 local World = require("world_helpers")
 local G = require("leonida_ui")
 local I18n = require("leonida_i18n")
+local Cleanup = require("leonida_cleanup")
 
 local NO_ENTITY = string.rep("\0", 16)
 local SET_HUD_ENABLED = "0xE51744387071BD00"
@@ -178,10 +179,7 @@ local function clear_scene_spawned(st: any)
 	if type(st.spawned) == "table" then
 		for _, h in ipairs(st.spawned) do
 			if exists(h) then
-				ncall("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", h, true, true)
-				ncall("ENTITY::SET_ENTITY_VISIBLE", "h,b->", h, false)
-				ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", h, 0.0, 0.0, -400.0, false, false, false, 0)
-				ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", h)
+				Cleanup.delete_entity(h)
 			end
 		end
 	end

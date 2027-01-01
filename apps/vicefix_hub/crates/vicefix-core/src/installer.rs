@@ -254,7 +254,7 @@ pub fn stage_engine_from_source(hub: &HubPaths, source_dir: &Path, version: &str
             }
         }
 
-        // 2. Default INI & JSON configs
+        // 2. Default INI & JSON configs + 12-language external i18n packs
         let cfg_dir = source_dir.join("src").join("configs");
         if cfg_dir.is_dir() {
             for ent in fs::read_dir(&cfg_dir).map_err(|e| io_err(&cfg_dir, e))? {
@@ -265,6 +265,12 @@ pub fn stage_engine_from_source(hub: &HubPaths, source_dir: &Path, version: &str
                     let dst = tmp_stage.join("plugins").join(ent.file_name());
                     copy_file_mkparent(&p, &dst)?;
                 }
+            }
+            let i18n_src = cfg_dir.join("i18n");
+            if i18n_src.is_dir() {
+                copy_tree_filtered(&i18n_src, &tmp_stage.join("plugins").join("i18n"), &|p| {
+                    p.extension().and_then(|s| s.to_str()) == Some("json")
+                })?;
             }
         }
 

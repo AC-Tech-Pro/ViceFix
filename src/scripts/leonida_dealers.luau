@@ -24,6 +24,7 @@ local Dialogue = require("leonida_dialogue")
 local Focus = require("leonida_npc_focus")
 local Cinematics = require("leonida_cinematics")
 local G = require("leonida_ui")
+local Cleanup = require("leonida_cleanup")
 
 local ok_gui, GameUI = pcall(function()
 	return require("game_ui")
@@ -198,13 +199,7 @@ local function banish_and_delete(h: string?)
 	banished[hs] = true
 	ncall("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", hs, false)
 	ncall("VEHICLE::SET_BOAT_ANCHOR", "h,b->", hs, false)
-	ncall("ENTITY::SET_ENTITY_VISIBLE", "h,b->", hs, false)
-	ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", hs, -3900.0, -7200.0, -45.0, false, false, false, 0)
-	if helper_ok then vise.events.emit("boat_dealer:delete", hex_handle(hs)) end
-	ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", hs)
-	local b = buffer.create(16)
-	buffer.writestring(b, 0, hs, 16)
-	ncall("ENTITY::SET_VEHICLE_AS_NO_LONGER_NEEDED", "buf->", b)
+	Cleanup.delete_vehicle(hs)
 end
 
 local function find_veh_pool(x: number, y: number, z: number, model: string): string?

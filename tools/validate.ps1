@@ -64,15 +64,30 @@ root = r'$RepoRoot'
 targets = (
     glob.glob(os.path.join(root, 'src', 'phone', 'apps', '*', 'app.json')) +
     glob.glob(os.path.join(root, 'src', 'configs', '*.json')) +
+    glob.glob(os.path.join(root, 'src', 'configs', 'i18n', '*.json')) +
     glob.glob(os.path.join(root, 'docs', '**', '*.json'), recursive=True)
 )
 bad = 0
+i18n_keys = {}
 for p in sorted(targets):
     try:
         data = json.load(open(p, encoding='utf-8'))
-        print('  OK:', os.path.relpath(p, root))
+        rel = os.path.relpath(p, root)
+        if rel.replace(os.sep, '/').startswith('src/configs/i18n/'):
+            strs = data.get('strings')
+            if not isinstance(strs, dict) or len(strs) < 250:
+                print('FAIL: incomplete i18n pack', rel); bad += 1; continue
+            i18n_keys[os.path.basename(p)] = set(strs.keys())
+        print('  OK:', rel)
     except Exception as e:
         print('FAIL:', p, e); bad += 1
+if len(i18n_keys) != 12:
+    print(f'FAIL: expected 12 i18n packs in src/configs/i18n/, found {len(i18n_keys)}'); bad += 1
+elif i18n_keys:
+    ref = i18n_keys.get('en.json') or next(iter(i18n_keys.values()))
+    for fn, ks in sorted(i18n_keys.items()):
+        if ks != ref:
+            print(f'FAIL: i18n key mismatch in {fn}: missing={len(ref-ks)} extra={len(ks-ref)}'); bad += 1
 sys.exit(bad)
 "@
 Write-Host $jsonResult

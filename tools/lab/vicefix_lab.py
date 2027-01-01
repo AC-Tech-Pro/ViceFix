@@ -565,10 +565,21 @@ def run_suite_list4() -> dict[str, Any]:
     car_cap = snap("06_car_backseat_sleep_ready.png")
     rec("car_backseat_4seat_spawn_and_prompt", bool(car_cap) and veh_r.get("ok", False) and (veh_r.get("max_passengers", 0) >= 3), veh_r)
 
-    # 6. Zero-spoiler Tomas gate toggle test (Item 29)
-    t_lock = pipe_rpc({"cmd": "world", "op": "story_progress", "final_mission_done": False})
-    t_unlk = pipe_rpc({"cmd": "world", "op": "story_progress", "final_mission_done": True})
-    rec("tomas_zero_spoiler_event_gate", t_lock.get("ok", False) and t_unlk.get("ok", False), {"lock": t_lock, "unlock": t_unlk})
+    # 6. Zero-spoiler Tomas active-save Best-Ending gate test (LW-15 / Item 29)
+    # Must stay LOCKED on Chapter 1 save even when Ach 6 is globally earned (`final_mission_done=True, best_ending=False`)!
+    t_lock = pipe_rpc({"cmd": "world", "op": "story_progress", "final_mission_done": False, "best_ending": False})
+    t_new_save_no_spoiler = pipe_rpc({"cmd": "world", "op": "story_progress", "final_mission_done": True, "best_ending": False})
+    t_unlk = pipe_rpc({"cmd": "world", "op": "story_progress", "final_mission_done": True, "best_ending": True})
+    t_rst  = pipe_rpc({"cmd": "world", "op": "story_progress", "reset": True})
+    tomas_ok = (
+        t_lock.get("ok") is True and t_lock.get("best_ending_unlocked") is False and
+        t_new_save_no_spoiler.get("ok") is True and t_new_save_no_spoiler.get("best_ending_unlocked") is False and
+        t_unlk.get("ok") is True and t_unlk.get("best_ending_unlocked") is True and
+        t_rst.get("ok") is True and t_rst.get("best_ending_unlocked") is True
+    )
+    rec("tomas_zero_spoiler_active_save_gate", tomas_ok, {
+        "lock": t_lock, "new_save_no_spoiler": t_new_save_no_spoiler, "unlock": t_unlk, "reset": t_rst,
+    })
 
     pipe_rpc({"cmd": "world", "op": "cleanup"})
     return finalize()
@@ -972,6 +983,15 @@ def run_suite_world() -> dict[str, Any]:
     tk_cap = snap("03_world_tallaloko_vip.png")
     pipe_rpc({"cmd": "world", "op": "camera", "reset": True})
     rec("tallaloko_vip_membership_focusable", bool(tk_cap) and len(tk_targets) > 0, tk_targets[:3])
+    if _check_active_proc_dead() is not None:
+        return finalize()
+
+    # 4. Vice City Pet Care & Adoption Shop (Dr. Sofia Focus target on grassy park lawn beside Y Hotel)
+    pipe_rpc({"cmd": "world", "op": "teleport", "x": 1939.5, "y": 1525.6, "z": 3.85, "heading": 0.0})
+    time.sleep(2.4)
+    pet_targets = wait_focus(lambda t: "petshop_" in str(t.get("id", "")).lower() or "pet_" in str(t.get("id", "")).lower(), 8.5)
+    pet_cap = snap("04_world_pet_shop.png")
+    rec("pet_shop_adoption_hub_focusable", bool(pet_cap) and len(pet_targets) > 0, pet_targets[:3])
 
     pipe_rpc({"cmd": "world", "op": "cleanup"})
     return finalize()

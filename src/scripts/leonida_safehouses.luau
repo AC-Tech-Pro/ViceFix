@@ -26,6 +26,7 @@ local Focus = require("leonida_npc_focus")
 local Cinematics = require("leonida_cinematics")
 local G = require("leonida_ui")
 local I18n = require("leonida_i18n")
+local Cleanup = require("leonida_cleanup")
 
 local fam_cast = NpcDirector.Director.new({ auto_cleanup_on_unload = true, default_cleanup_mode = "delete" })
 
@@ -396,6 +397,10 @@ local parked_bays: { [string]: ParkedRec } = {} -- "<home_id>:<bay_idx>" -> save
 local spawned_bays: { [string]: string } = {}   -- "<home_id>:<bay_idx>" -> live vehicle handle
 local main_safehouse_id: string = ""
 local story_final_mission_done: boolean = false
+local story_best_ending_live: boolean = false
+local story_best_ending_saved: boolean = false
+local story_rel_broken: boolean = false
+local story_lab_override: boolean? = nil
 local tomas_at_main_home: boolean = false
 
 local function home_price(h: HomeDef): number
@@ -417,16 +422,25 @@ local function current_protagonist(): ("jason" | "lucia")
 	return "jason"
 end
 
--- Strict zero-spoiler best-ending gate (List 4 Item 29):
--- ONLY true if official Achievement ID 6 ("You Gotta Know When to Get Off" — final story mission)
--- is verified 100% unlocked AND both protagonists remain intact (not irredeemable / bad-ending split).
+-- Strict zero-spoiler best-ending gate (LW-15 / List 4 Item 29):
+-- ONLY true when:
+--   1. Active session is Story Mode (`G.is_story_mode()`),
+--   2. Active playthrough has verified Best Ending (`"The End of the Road"` in any of GTA VI's
+--      13 official locales + Achievement 6 unlocked, OR persisted inside THIS specific SARC save slot's
+--      `best_ending_verified` flag so later side missions never revoke Tomás), AND
+--   3. Live `g_TemperamentMgr + 0x190` confirms Jason & Lucia's relationship is NOT broken (`rel_broken == false`).
+-- A brand-new Chapter 1 save slot has `story_best_ending_saved == false` and latest save title
+-- `"Gone Fishing"` -> returns FALSE with ZERO spoilers even if Achievement 6 is globally unlocked!
 local function is_best_ending_unlocked(): boolean
+	if story_lab_override ~= nil then
+		return story_lab_override == true
+	end
+	if not G.is_story_mode() then return false end
 	if not story_final_mission_done then return false end
-	-- Verify active protagonist is Jason or Lucia (valid campaign save)
+	if story_rel_broken then return false end
+	if not (story_best_ending_live or story_best_ending_saved) then return false end
 	local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
-	if not exists(ped) then return false end
-	local m = string.upper(tostring(ncall("ENTITY::GET_ENTITY_MODEL", "h->u64", ped) or ""))
-	return m == string.upper(JASON_HASH) or m == string.upper(LUCIA_HASH)
+	return exists(ped)
 end
 
 local function get_money(bucket: number): number
@@ -579,6 +593,8 @@ do
 	if type(ms) == "string" and ms ~= "" then main_safehouse_id = ms end
 	local tf = vise.storage.get("tomas_at_main_home")
 	if type(tf) == "boolean" then tomas_at_main_home = tf end
+	local be = vise.storage.get("best_ending_verified")
+	if type(be) == "boolean" then story_best_ending_saved = be end
 end
 
 local function save_safehouses()
@@ -586,13 +602,52 @@ local function save_safehouses()
 	pcall(vise.storage.set, "parked_bays", parked_bays)
 	pcall(vise.storage.set, "main_safehouse_id", main_safehouse_id)
 	pcall(vise.storage.set, "tomas_at_main_home", tomas_at_main_home)
+	if story_best_ending_saved then
+		pcall(vise.storage.set, "best_ending_verified", true)
+	end
 end
 
 vise.events.on("vicefix:story_progress", function(p: any)
 	if type(p) ~= "table" then return end
+	if p.source == "lab_rpc" then
+		-- Deterministic Lab verification hook (never corrupts the user's real SARC save flag!)
+		if p.reset == true then
+			story_lab_override = nil
+		elseif type(p.best_ending) == "boolean" then
+			story_lab_override = (p.final_mission_done ~= false) and p.best_ending
+		elseif type(p.final_mission_done) == "boolean" then
+			story_lab_override = p.final_mission_done
+		end
+		return
+	end
 	if type(p.final_mission_done) == "boolean" then
 		story_final_mission_done = p.final_mission_done
 	end
+	if type(p.rel_broken) == "boolean" then
+		story_rel_broken = p.rel_broken
+	end
+	if type(p.best_ending) == "boolean" then
+		story_best_ending_live = p.best_ending
+		if p.best_ending == true and p.final_mission_done == true and p.rel_broken ~= true and not story_best_ending_saved then
+			story_best_ending_saved = true
+			pcall(vise.storage.set, "best_ending_verified", true)
+		end
+	end
+end)
+
+vise.events.on("vicefix:safehouse_probe", function(p: any)
+	local req_id = if type(p) == "table" then tostring(p.req_id or "") else ""
+	local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
+	local pm = if exists(ped) then tostring(ncall("ENTITY::GET_ENTITY_MODEL", "h->u64", ped) or "") else ""
+	pcall(vise.events.emit, "vicefix:safehouse_probe_res", {
+		req_id = req_id,
+		best_ending_unlocked = is_best_ending_unlocked(),
+		final_mission_done = story_final_mission_done,
+		best_ending_live = story_best_ending_live,
+		best_ending_saved = story_best_ending_saved,
+		rel_broken = story_rel_broken,
+		player_model = pm,
+	})
 end)
 
 local function find_home_by_id(id: string): HomeDef?
@@ -656,10 +711,7 @@ end
 local function delete_ent_clean(h: string?)
 	if not exists(h) then return end
 	local hs = h :: string
-	ncall("ENTITY::SET_ENTITY_VISIBLE", "h,b->", hs, false)
-	ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", hs, 0.0, 0.0, -380.0, false, false, false, 0)
-	pcall(vise.events.emit, "boat_dealer:delete", hex_handle(hs))
-	ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", hs)
+	Cleanup.delete_entity(hs)
 end
 
 local function clear_belongings()

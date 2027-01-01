@@ -23,6 +23,7 @@ namespace {
 
 constexpr uint64_t delete_vehicle_native = 0x73B58F071DF56F62ull;
 constexpr uint64_t delete_entity_native = 0x42E65B68B32C7387ull;
+constexpr uint64_t player_ped_id_native = 0x6471F11FF69D8A77ull;
 
 // The entity a handle refers to, or null.
 constexpr uint64_t resolve_rva = 0x00350170u;
@@ -46,17 +47,27 @@ constexpr std::array<uint8_t, 19> del_obj_code{0x56, 0x48, 0x83, 0xEC, 0x20, 0x4
                                                0x87, 0x12, 0x09};
 using DelObjFn = void (*)(void* entity);
 
+// Inner CPed deletion body of PED::DELETE_PED (runs Rockstar's own protected-ped / perschar
+// checks 0x4E23C00 + 0x4E238F0, then detaches CScriptEntityExtension and frees CPed!).
+constexpr uint64_t del_ped_rva = 0x01A23380u;
+constexpr std::array<uint8_t, 20> del_ped_code{0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x8B, 0xB9, 0x9C, 0x00,
+                                               0x00, 0x00, 0x48, 0x89, 0xCE, 0x89, 0xF9, 0xE8, 0x6A, 0x08};
+using DelPedFn = bool (*)(void* entity);
+
 constexpr std::size_t entity_type_offset = 0x30u;
 constexpr uint8_t type_vehicle = 2u;
+constexpr uint8_t type_ped = 3u;
 constexpr uint8_t type_object = 4u;
 
 struct State {
     vise::Host host{nullptr};
     vise_handle_t on_delete{};
+    vise_handle_t on_delete_ped{};
     vise_handle_t on_hello{};
     ResolveFn resolve = nullptr;
     RegisterFn reg = nullptr;
     DelObjFn del_obj = nullptr;
+    DelPedFn del_ped = nullptr;
     bool looked = false;
 };
 State g{};
@@ -91,6 +102,9 @@ bool ready() noexcept
     g.reg = reinterpret_cast<RegisterFn>(static_cast<uintptr_t>(image.base_address + register_rva));
     if (image.image_size > del_obj_rva + 0x40u && code_is(image.base_address + del_obj_rva, del_obj_code)) {
         g.del_obj = reinterpret_cast<DelObjFn>(static_cast<uintptr_t>(image.base_address + del_obj_rva));
+    }
+    if (image.image_size > del_ped_rva + 0x40u && code_is(image.base_address + del_ped_rva, del_ped_code)) {
+        g.del_ped = reinterpret_cast<DelPedFn>(static_cast<uintptr_t>(image.base_address + del_ped_rva));
     }
     log(VISE_LOG_INFO, "boat-dealer-helper: ready");
     return true;
@@ -145,6 +159,28 @@ void VISE_CALL on_delete(void*, vise_str_view_t, vise_str_view_t payload)
     (void)g.host.invoke_native(type == type_vehicle ? delete_vehicle_native : delete_entity_native, call);
 }
 
+void VISE_CALL on_delete_ped(void*, vise_str_view_t, vise_str_view_t payload)
+{
+    alignas(16) std::array<uint8_t, 16> handle{};
+    if (!read_handle(vise::view(payload), handle) || !ready() || g.del_ped == nullptr)
+        return;
+    auto* const entity = static_cast<uint8_t*>(g.resolve(handle.data()));
+    if (!entity || entity[entity_type_offset] != type_ped)
+        return;
+    // Never delete the active player ped!
+    vise::NativeCall ppc{};
+    if (g.host.invoke_native(player_ped_id_native, ppc) == VISE_OK && ppc.ctx.return_count >= 2u) {
+        alignas(16) std::array<uint8_t, 16> player_h{};
+        const uint64_t lo = ppc.ctx.returns[0u];
+        const uint64_t hi = ppc.ctx.returns[1u];
+        std::memcpy(player_h.data(), &lo, 8u);
+        std::memcpy(player_h.data() + 8u, &hi, 8u);
+        if (player_h == handle || g.resolve(player_h.data()) == entity)
+            return;
+    }
+    (void)g.del_ped(entity);
+}
+
 void VISE_CALL on_hello(void*, vise_str_view_t, vise_str_view_t)
 {
     (void)g.host.emit_event("boat_dealer:helper", ready() ? "true" : "false");
@@ -165,10 +201,14 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     g.host = api;
     auto status = api.subscribe_event("boat_dealer:delete", &on_delete, nullptr, &g.on_delete);
     if (status == VISE_OK)
+        status = api.subscribe_event("vicefix:delete_ped", &on_delete_ped, nullptr, &g.on_delete_ped);
+    if (status == VISE_OK)
         status = api.subscribe_event("boat_dealer:hello", &on_hello, nullptr, &g.on_hello);
     if (status != VISE_OK) {
         if (vise_handle_valid(g.on_delete))
             (void)api.unsubscribe_event(g.on_delete);
+        if (vise_handle_valid(g.on_delete_ped))
+            (void)api.unsubscribe_event(g.on_delete_ped);
         g = State{};
     }
     return status;
@@ -179,6 +219,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host)
     if (!g.host || g.host.get() != host)
         return;
     (void)g.host.unsubscribe_event(g.on_delete);
+    (void)g.host.unsubscribe_event(g.on_delete_ped);
     (void)g.host.unsubscribe_event(g.on_hello);
     g = State{};
 }
