@@ -13,7 +13,7 @@ local poll_acc = 0.0
 
 local LEGACY_IDS: { [number]: string } = {
 	[0] = "en", [1] = "fr", [2] = "de", [3] = "it", [4] = "es", [5] = "pt", [6] = "pl",
-	[7] = "ru", [8] = "ko", [9] = "zh", [10] = "ja", [11] = "es", [12] = "zh",
+	[7] = "ru", [8] = "ko", [9] = "zh", [10] = "ja", [11] = "es", [12] = "zh", [13] = "tr",
 }
 
 local HASH_TO_LANG: { [number]: string } = {}

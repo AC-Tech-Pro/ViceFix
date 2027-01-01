@@ -2,18 +2,21 @@
 """ViceFix — Complete Vice City Casino RAGE9 Asset, Texture & Doorway Compiler.
 
 Compiles:
-  1. 12 bespoke 1024x1024 luxury Art Deco BC7_UNORM_SRGB .dgtex textures (`vise-textures.asi`)
-  2. 80 bespoke 3D visual .zdr drawables (7-room enclosed Casino shell, tables, rotating
-     roulette wheel & ball, 3D dice, slot cabinet & rotating reel drums, all 53 double-sided
-     3D playing cards, 8 3D chip stacks & dealer button) packed into ONE `vf_cas_vis_types.ztyp`
-  3. 19 rock-solid invisible box-collision .zdr slabs (`fit_box_collision`) packed into ONE
+  1. 13 bespoke 1024x1024 luxury Art Deco BC7_UNORM_SRGB .dgtex textures (`vise-textures.asi`)
+  2. Bespoke 3D visual .zdr drawables (enclosed multi-room Casino shell, tables, European &
+     American 00 rotating roulette wheels & ball, 3D dice & Craps ON/OFF puck, 3-theme 3-reel
+     & 5-reel slot cabinets & rotating reel drums, all 53 double-sided 3D playing cards,
+     8 3D chip stacks & dealer button) packed into ONE `vf_cas_vis_types.ztyp`
+  3. Compact centered invisible box-collision .zdr slabs (`fit_box_collision`) covering ALL
+     floors, exterior/interior walls, columns/pillars, bars, tables & slots packed into ONE
      `vf_cas_col_types.ztyp`
   4. Surgical doorway portal cutouts in `nm_38_casino.zdr` + doorway `.zbn` files so players
      walk naturally through the real West Porte-Cochere `↓ CASINO ↓` & Grand Entrance doors
-     directly into the enclosed 53m x 31m luxury Casino (ZERO teleports!).
+     directly into the enclosed luxury Casino (ZERO teleports!).
 
 Zero proprietary game files are stored in the repository: stock donors and `nm_38_casino`
-are extracted on-demand from the user's local GTA VI installation (`--game`).
+are extracted on-demand from the user's local GTA VI installation (`--game`) or Workbench
+(`%LOCALAPPDATA%\\ViceFix-Workbench`).
 """
 from __future__ import annotations
 
@@ -35,15 +38,57 @@ sys.path.insert(0, str(HERE))
 import gen_meshes  # noqa: E402
 import gen_textures  # noqa: E402
 
-# Locate VISE stream-prop / stream-texture / stream-map Python helpers & extracted donors via env or CLI args
-DEFAULT_VISE_SCRIPTS = pathlib.Path(os.environ.get("VISE_SCRIPTS_DIR", str(HERE.parent.parent / "build" / "vise-scripts")))
-DEFAULT_DONORS_DIR = pathlib.Path(os.environ.get("VICEFIX_DONORS_DIR", str(HERE.parent.parent / "build" / "casino_donors")))
-DEFAULT_CASINO_SHELL_DIR = pathlib.Path(os.environ.get("VICEFIX_CASINO_SHELL_DIR", str(HERE.parent.parent / "build" / "casino_shell")))
-DEFAULT_GAME_DIR = pathlib.Path(
-    os.environ.get("VISE_GAME_DIR", r"C:\Games\Rockstar Games\Grand Theft Auto VI\Game")
-)
+# Locate VISE stream-prop / stream-texture / stream-map Python helpers & extracted donors via
+# `%LOCALAPPDATA%\ViceFix-Workbench` (canonical workbench) with env / repo `build/` fallbacks.
+_LOCALAPPDATA = pathlib.Path(os.environ.get("LOCALAPPDATA") or (pathlib.Path.home() / "AppData" / "Local"))
+WORKBENCH_DIR = pathlib.Path(os.environ.get("VICEFIX_WORKBENCH") or (_LOCALAPPDATA / "ViceFix-Workbench"))
+
+
+def _pick_dir(env_key: str, wb_rel: str, build_rel: str) -> pathlib.Path:
+    if os.environ.get(env_key):
+        return pathlib.Path(os.environ[env_key])
+    wb = WORKBENCH_DIR / wb_rel
+    if wb.is_dir():
+        return wb
+    return HERE.parent.parent / "build" / build_rel
+
+
+def _discover_game_dir() -> pathlib.Path:
+    for key in ("VISE_GAME_DIR", "VICEFIX_GAME_DIR"):
+        val = os.environ.get(key)
+        if val and pathlib.Path(val).is_dir():
+            return pathlib.Path(val)
+    # Probe local runner config (`lmb.toml`) if present (zero hardcoded workstation paths!)
+    lmb = _LOCALAPPDATA / "larp-more-better" / "bin" / "lmb.toml"
+    if lmb.is_file():
+        try:
+            for line in lmb.read_text(encoding="utf-8", errors="ignore").splitlines():
+                if "game_dir" in line or "game_exe" in line:
+                    q = line.split("=", 1)[-1].strip().strip('"').strip("'")
+                    p = pathlib.Path(q)
+                    if p.is_file():
+                        return p.parent
+                    if p.is_dir():
+                        return p
+        except OSError:
+            pass
+    # Probe standard Rockstar Games install folders across drive letters
+    for drv in ("C:", "D:", "E:", "A:"):
+        cand = pathlib.Path(f"{drv}/Games/Rockstar Games/Grand Theft Auto VI/Game")
+        if (cand / "game_scarlett_master.exe").is_file():
+            return cand
+        cand2 = pathlib.Path(f"{drv}/Program Files/Rockstar Games/Grand Theft Auto VI/Game")
+        if (cand2 / "game_scarlett_master.exe").is_file():
+            return cand2
+    return pathlib.Path(".")
+
+
+DEFAULT_VISE_SCRIPTS = _pick_dir("VISE_SCRIPTS_DIR", "vise-upstream/scripts", "vise-scripts")
+DEFAULT_DONORS_DIR = _pick_dir("VICEFIX_DONORS_DIR", "donors", "casino_donors")
+DEFAULT_CASINO_SHELL_DIR = _pick_dir("VICEFIX_CASINO_SHELL_DIR", "casino_shell", "casino_shell")
+DEFAULT_GAME_DIR = _discover_game_dir()
 DEFAULT_RUNNER_DIR = pathlib.Path(
-    os.environ.get("VICEFIX_RUNNER_DIR", os.path.expandvars(r"%LOCALAPPDATA%\larp-more-better\bin"))
+    os.environ.get("VICEFIX_RUNNER_DIR", str(_LOCALAPPDATA / "larp-more-better" / "bin"))
 )
 
 for sub in ("stream-prop", "stream-texture", "stream-map"):
@@ -65,6 +110,11 @@ from rhash import joaat, mm3_64  # noqa: E402
 # Crisp 1024x1024 mips=9 mode=0 BC7_UNORM_SRGB template in ttdb_props_3_3.ttpf
 # (65536-byte piece 0 base mip + full 1024x1024 high-res mip streaming!)
 TPL_1024_KEY = 0x003F0BA287560DB3
+# Compact 128x128 BC1_UNORM (fmt=71) template in ttdb_props_3_3.ttpf for neutral flat PBR maps
+# (SpecularTex / BumpTex / 0x739E3D0D — eliminates donor `prop_am_sign_no_smoking_01a` ghosting!)
+TPL_128_BC1_KEY = 0x014227B07AADADD7
+# Donor `prop_am_sign_no_smoking_01a` keys that MUST NEVER remain on any compiled `.zdr`!
+DONOR_FORBIDDEN_KEYS = {0x59932052CC65CBEE, 0x4AF118C98F0816F5, 0x984614F3CA6C6FD5}
 # Exact Vice City Casino building local basis (-19.523 deg)
 EX, EY = 0.942506, -0.334191
 SX, SY = -0.334191, -0.942506
@@ -423,13 +473,13 @@ def main() -> int:
     for d in (tex_png_dir, obj_dir, out_addon, out_cas, out_tex):
         d.mkdir(parents=True, exist_ok=True)
 
-    # 1. Generate all 12 crisp 1024x1024 luxury textures
-    print("=== [1/5] Generating 12 procedural 1024x1024 luxury Art Deco textures ===")
+    # 1. Generate all 13 crisp 1024x1024 luxury textures
+    print("=== [1/5] Generating 13 procedural 1024x1024 luxury Art Deco textures ===")
     tex_pngs = gen_textures.generate_all_textures(str(tex_png_dir))
     print(f"  Generated {len(tex_pngs)} PNGs in {time.time() - t0:.1f}s")
 
-    # 2. Encode all 12 PNGs -> 1024x1024 BC7_UNORM_SRGB .dgtex in parallel (reuse cache if present!)
-    print("=== [2/5] Encoding 12 BC7_UNORM_SRGB .dgtex files (parallel) ===")
+    # 2. Encode all 13 PNGs -> 1024x1024 BC7_UNORM_SRGB .dgtex in parallel (reuse cache if present!)
+    print("=== [2/5] Encoding 13 BC7_UNORM_SRGB .dgtex files (parallel) ===")
     tex_manifest_path = work_dir / "tex_manifest.json"
     tex_map: dict[str, dict] = {}
     if args.skip_textures and tex_manifest_path.is_file():
@@ -440,7 +490,10 @@ def main() -> int:
         for old in out_tex.glob("*.dgtex"):
             old.unlink()
         pool_path = args.game / "data" / "ttdb" / "props" / "ttdb_props_3_3.ttpf"
-        jobs = [(k, p, str(pool_path), TPL_1024_KEY, str(out_tex)) for k, p in sorted(tex_pngs.items())]
+        jobs = [
+            (k, p, str(pool_path), TPL_128_BC1_KEY if k.startswith("vf_cas_pbr_") else TPL_1024_KEY, str(out_tex))
+            for k, p in sorted(tex_pngs.items())
+        ]
         t_enc = time.time()
         with concurrent.futures.ProcessPoolExecutor(max_workers=min(6, os.cpu_count() or 4)) as ex:
             for k, alloc_name, key64, nh, fpath, dsz in ex.map(_encode_one_dgtex, jobs):
@@ -474,13 +527,25 @@ def main() -> int:
 
     vis_entries = []
     manifest_models = {}
+    pbr_norm = tex_map["vf_cas_pbr_flat_normal"]
+    pbr_spec = tex_map["vf_cas_pbr_satin_spec"]
+    pbr_det = tex_map["vf_cas_pbr_flat_detail"]
     for name, meta in sorted(visuals.items()):
         m = mesh_mod.read_obj(meta["obj"])
         lo, hi = m.bounds()
         zdr_b = safe_transplant(donor_vis, 3392 | 0xB, 256 | 0x1, [[(0, m)]], 0, [meta["lod_dist"]])
         zdr_b = strip_bound_ptr(zdr_b)
         tinfo = tex_map[meta["tex"]]
-        zdr_b = zdr_slots.patch_slots(zdr_b, {0xC8E8C282: (tinfo["key64"], tinfo["name_hash"])})
+        # Patch ALL 4 shader-0 texture slots so ZERO donor `prop_am_sign_no_smoking_01a` textures leak!
+        zdr_b = zdr_slots.patch_slots(zdr_b, {
+            0xC8E8C282: (tinfo["key64"], tinfo["name_hash"]),
+            0xC6F46E79: (pbr_spec["key64"], pbr_spec["name_hash"]),
+            0x1E77BF4C: (pbr_norm["key64"], pbr_norm["name_hash"]),
+            0x739E3D0D: (pbr_det["key64"], pbr_det["name_hash"]),
+        })
+        for sl in zdr_slots.read_slots(zdr_b):
+            if sl["key"] in DONOR_FORBIDDEN_KEYS:
+                raise RuntimeError(f"Donor texture key leaked in {name}: {sl}")
         (out_addon / f"{name}.zdr").write_bytes(zdr_b)
         vis_entries.append((name, lo, hi, meta["lod_dist"]))
         manifest_models[name] = {
@@ -545,8 +610,8 @@ def main() -> int:
     }
     (args.out / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
 
-    # Stage cleanly into runner mods/ directory if requested
-    if args.deploy_runner and args.deploy_runner.is_dir():
+    # Stage cleanly into runner mods/ directory only if explicitly pointed to an existing directory
+    if args.deploy_runner and str(args.deploy_runner) not in ("", "none", "NONE") and args.deploy_runner.is_dir():
         dst_addon = args.deploy_runner / "mods" / "stream" / "addon"
         dst_cas = args.deploy_runner / "mods" / "stream" / "vicefix_casino"
         dst_tex = args.deploy_runner / "mods" / "textures" / "vicefix_casino"

@@ -9,13 +9,14 @@ use vicefix_core::config::{load_profile, save_profile, UserProfile};
 use vicefix_core::deps::ensure_vise_cached;
 use vicefix_core::game::{verify_game_dir, GameVerification};
 use vicefix_core::installer::{
-    attach_port, backup_port_saves, register_windows_uninstall, repair_port,
-    stage_engine_from_source, sync_saves, uninstall_all, AttachSummary, HubPaths, SaveSyncSummary,
-    UninstallSummary, VICEFIX_VERSION,
+    attach_port, backup_port_saves, ensure_no_game_processes_running, install_canonical_hub_exe,
+    register_windows_uninstall, repair_port, stage_engine_from_source, sync_saves, uninstall_all,
+    AttachSummary, HubPaths, SaveSyncSummary, UninstallSummary, VICEFIX_VERSION,
 };
-use vicefix_core::ports::{discover_ports, inspect_port, AttachmentHealth};
+use vicefix_core::ports::{build_launch_command, discover_ports, inspect_port, AttachmentHealth};
 use vicefix_core::updater::{
-    apply_release_zip_update, check_for_update, rollback_engine, UpdateCheckResult,
+    apply_release_zip_update, check_for_update, fetch_release_manifest, rollback_engine,
+    UpdateCheckResult,
 };
 use vicefix_core::{scan_system, SystemScan};
 
@@ -69,7 +70,7 @@ fn find_local_source() -> Option<PathBuf> {
                     return Some(c);
                 }
             }
-            // 2. Walk up ancestors for a ViceFix repo checkout (`src/scripts` + `build/plugins`)
+            // 2. Walk up ancestors for a ViceFix repo checkout (`src/scripts` + `tools/validate.ps1`)
             let mut cur = Some(dir);
             while let Some(p) = cur {
                 if p.join("src").join("scripts").is_dir() && p.join("tools").join("validate.ps1").is_file() {
@@ -101,6 +102,28 @@ fn emit_progress(app: &AppHandle, step: usize, total: usize, label: &str, detail
             detail: detail.to_string(),
         },
     );
+}
+
+fn resolve_verified_zip_sha(
+    zip_sha256: Option<String>,
+    manifest_url: Option<&str>,
+) -> Result<String, String> {
+    if let Some(sha) = zip_sha256 {
+        if sha.len() == 64 && sha.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Ok(sha);
+        }
+    }
+    if let Some(murl) = manifest_url {
+        let manifest = fetch_release_manifest(murl).map_err(|e| {
+            format!("Could not fetch release-manifest.json to verify release SHA-256: {e}")
+        })?;
+        if manifest.zip_sha256.len() == 64
+            && manifest.zip_sha256.chars().all(|c| c.is_ascii_hexdigit())
+        {
+            return Ok(manifest.zip_sha256);
+        }
+    }
+    Err("Refusing to download release archive without a valid SHA-256 from release-manifest.json.".into())
 }
 
 #[tauri::command]
@@ -172,11 +195,18 @@ fn cmd_add_custom_port(path: String) -> Result<SystemScan, String> {
 
 #[tauri::command]
 fn cmd_install(app: AppHandle, req: InstallRequest) -> Result<InstallResult, String> {
+    ensure_no_game_processes_running().map_err(|e| e.to_string())?;
     let hub = hub_paths()?;
     let la = local_appdata();
     let total = 5usize;
 
-    emit_progress(&app, 1, total, "Preparing ViceFix Engine", "Staging files into %LOCALAPPDATA%\\ViceFix\\engine...");
+    emit_progress(
+        &app,
+        1,
+        total,
+        "Preparing ViceFix Engine",
+        "Staging files into %LOCALAPPDATA%\\ViceFix\\engine...",
+    );
     let mut profile = req.profile;
     profile.selected_port_ids = req.port_ids.clone();
     save_profile(&hub.user_dir, &profile).map_err(|e| e.to_string())?;
@@ -187,23 +217,29 @@ fn cmd_install(app: AppHandle, req: InstallRequest) -> Result<InstallResult, Str
     } else if let Some(existing) = vicefix_core::installer::read_engine_manifest(&hub) {
         existing
     } else {
-        // Standalone download from GitHub Releases when published
+        // Standalone download from GitHub Releases — enforces SHA-256 from release-manifest.json!
         match check_for_update(&hub, "0.0.0") {
             UpdateCheckResult::UpdateAvailable {
                 latest_version,
                 zip_url,
+                zip_sha256,
+                manifest_url,
                 ..
-            } if !zip_url.is_empty() => apply_release_zip_update(
-                &hub,
-                &zip_url,
-                None,
-                &latest_version,
-                &[],
-                &profile,
-                &scan_before.hardware,
-                None,
-            )
-            .map_err(|e| e.to_string())?,
+            } if !zip_url.is_empty() => {
+                let verified_sha =
+                    resolve_verified_zip_sha(zip_sha256, manifest_url.as_deref())?;
+                apply_release_zip_update(
+                    &hub,
+                    &zip_url,
+                    Some(&verified_sha),
+                    &latest_version,
+                    &[],
+                    &profile,
+                    &scan_before.hardware,
+                    None,
+                )
+                .map_err(|e| e.to_string())?
+            }
             _ => {
                 return Err("No local ViceFix build folder found and GitHub Releases are not yet public. Build plugins locally or place engine/ beside ViceFixHub.exe.".into());
             }
@@ -215,7 +251,7 @@ fn cmd_install(app: AppHandle, req: InstallRequest) -> Result<InstallResult, Str
         2,
         total,
         "Checking VISE Runtime Dependency",
-        "Verifying official VISE >= 1.2.0 runtime (reusing local cache or auto-fetching)...",
+        "Verifying official VISE >= 1.2.0 runtime (reusing local cache or auto-fetching from letilav0/VISE)...",
     );
     let _ = ensure_vise_cached(&hub.deps_vise_dir, &scan_before.ports, None, None)
         .map_err(|e| e.to_string())?;
@@ -247,7 +283,10 @@ fn cmd_install(app: AppHandle, req: InstallRequest) -> Result<InstallResult, Str
         3,
         total,
         "Backing Up Saves & Attaching Ports",
-        &format!("Hardlinking ViceFix into {} port(s) (zero Game\\ folder mutation)...", targets.len()),
+        &format!(
+            "Hardlinking ViceFix into {} port(s) (zero Game\\ folder mutation)...",
+            targets.len()
+        ),
     );
     let mut attached = Vec::new();
     for port in &targets {
@@ -292,11 +331,12 @@ fn cmd_install(app: AppHandle, req: InstallRequest) -> Result<InstallResult, Str
         &app,
         5,
         total,
-        "Registering Windows Maintenance Entry",
-        "Writing HKCU Installed Apps entry (no admin rights required)...",
+        "Installing Canonical Hub & Windows Entry",
+        "Copying ViceFixHub.exe to %LOCALAPPDATA%\\ViceFix\\ and registering HKCU Uninstall...",
     );
     if let Ok(exe) = std::env::current_exe() {
-        let _ = register_windows_uninstall(&exe, &manifest.version);
+        let canonical = install_canonical_hub_exe(&hub, &exe).unwrap_or(exe);
+        let _ = register_windows_uninstall(&canonical, &manifest.version);
     }
 
     Ok(InstallResult {
@@ -305,6 +345,36 @@ fn cmd_install(app: AppHandle, req: InstallRequest) -> Result<InstallResult, Str
         attached,
         save_sync: save_sync_res,
     })
+}
+
+/// Smoothly updates modules, graphics preset, controls & language across already-attached ports
+/// directly from the Dashboard without jumping back to the first-run setup progress view.
+#[tauri::command]
+fn cmd_sync_config(profile: UserProfile) -> Result<Vec<AttachSummary>, String> {
+    ensure_no_game_processes_running().map_err(|e| e.to_string())?;
+    let hub = hub_paths()?;
+    let la = local_appdata();
+    save_profile(&hub.user_dir, &profile).map_err(|e| e.to_string())?;
+
+    let scan = scan_system(&hub, la.as_deref());
+    let dlss5 = scan.game.as_ref().and_then(|g| g.dlss5_path.as_deref());
+    let mut synced = Vec::new();
+    for port in &scan.ports {
+        let is_attached = !matches!(port.health, AttachmentHealth::NotAttached);
+        let is_selected = profile
+            .selected_port_ids
+            .iter()
+            .any(|id| id.eq_ignore_ascii_case(&port.id));
+        if is_attached || is_selected {
+            let sum = attach_port(&hub, port, &profile, &scan.hardware, dlss5, &scan.ports)
+                .map_err(|e| e.to_string())?;
+            synced.push(sum);
+        }
+    }
+    if synced.is_empty() {
+        return Err("No attached ports found to sync. Attach a port from Overview first.".into());
+    }
+    Ok(synced)
 }
 
 #[tauri::command]
@@ -372,7 +442,14 @@ fn cmd_check_update() -> Result<UpdateCheckResult, String> {
 }
 
 #[tauri::command]
-fn cmd_apply_update(zip_url: String, version: String) -> Result<String, String> {
+fn cmd_apply_update(
+    zip_url: String,
+    zip_sha256: Option<String>,
+    manifest_url: Option<String>,
+    version: String,
+) -> Result<String, String> {
+    ensure_no_game_processes_running().map_err(|e| e.to_string())?;
+    let verified_sha = resolve_verified_zip_sha(zip_sha256, manifest_url.as_deref())?;
     let hub = hub_paths()?;
     let la = local_appdata();
     let scan = scan_system(&hub, la.as_deref());
@@ -380,7 +457,7 @@ fn cmd_apply_update(zip_url: String, version: String) -> Result<String, String> 
     let m = apply_release_zip_update(
         &hub,
         &zip_url,
-        None,
+        Some(&verified_sha),
         &version,
         &scan.ports,
         &scan.profile,
@@ -415,20 +492,19 @@ fn cmd_uninstall(keep_user_data: bool) -> Result<UninstallSummary, String> {
 fn cmd_launch_port(port_id: String) -> Result<(), String> {
     let hub = hub_paths()?;
     let la = local_appdata();
-    let prof = load_profile(&hub.user_dir);
-    let ports = discover_ports(la.as_deref(), &prof.custom_port_dirs);
-    let port = ports
+    let scan = scan_system(&hub, la.as_deref());
+    let port = scan
+        .ports
         .iter()
         .find(|p| p.id.eq_ignore_ascii_case(&port_id))
         .ok_or_else(|| format!("Port '{port_id}' not found."))?;
-    let exe = port
-        .runner_exe
-        .as_ref()
-        .ok_or_else(|| format!("No launcher executable found in {}", port.root_dir.display()))?;
-    Command::new(exe)
-        .current_dir(exe.parent().unwrap_or(&port.root_dir))
+    let game_exe = scan.game.as_ref().map(|g| g.exe_path.as_path());
+    let launch = build_launch_command(port, game_exe).map_err(|e| e.to_string())?;
+    Command::new(&launch.exe)
+        .args(&launch.args)
+        .current_dir(&launch.cwd)
         .spawn()
-        .map_err(|e| format!("Failed to launch {}: {e}", exe.display()))?;
+        .map_err(|e| format!("Failed to launch {}: {e}", launch.exe.display()))?;
     Ok(())
 }
 
@@ -444,7 +520,7 @@ fn cmd_open_folder(path: String) -> Result<(), String> {
 }
 
 fn main() {
-    // Support quiet Windows uninstall if explicitly passed `--uninstall --quiet`
+    // Support quiet Windows uninstall (`QuietUninstallString`: `"<exe>" --uninstall --quiet`)
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a.eq_ignore_ascii_case("--uninstall"))
         && args.iter().any(|a| a.eq_ignore_ascii_case("--quiet"))
@@ -467,6 +543,7 @@ fn main() {
             cmd_verify_game,
             cmd_add_custom_port,
             cmd_install,
+            cmd_sync_config,
             cmd_repair_port,
             cmd_backup_port_saves,
             cmd_sync_saves,

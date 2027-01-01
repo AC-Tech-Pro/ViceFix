@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use walkdir::WalkDir;
 use zip::write::SimpleFileOptions;
 
@@ -13,8 +14,8 @@ use crate::error::{io_err, Result, ViceFixError};
 use crate::game::sha256_file;
 use crate::hardware::HardwareProfile;
 use crate::installer::{
-    attach_port, build_and_write_engine_manifest, read_engine_manifest, stage_engine_from_source,
-    EngineManifest, HubPaths, ManifestFile,
+    attach_port_with_options, build_and_write_engine_manifest, ensure_no_game_processes_running,
+    read_engine_manifest, stage_engine_from_source, EngineManifest, HubPaths, ManifestFile,
 };
 use crate::ports::DiscoveredPort;
 
@@ -44,6 +45,7 @@ pub enum UpdateCheckResult {
         latest_version: String,
         release_notes: String,
         zip_url: String,
+        zip_sha256: Option<String>,
         manifest_url: Option<String>,
         changed_files_estimate: Option<usize>,
     },
@@ -83,8 +85,23 @@ pub fn is_newer_version(candidate: &str, current: &str) -> bool {
     parse_semver(candidate) > parse_semver(current)
 }
 
+/// Downloads and parses a remote `release-manifest.json` so callers can enforce exact `zip_sha256`.
+pub fn fetch_release_manifest(manifest_url: &str) -> Result<ReleaseManifest> {
+    let client = reqwest::blocking::Client::builder()
+        .user_agent("ViceFixHub/4.0 (AC-Tech-Pro/ViceFix)")
+        .timeout(std::time::Duration::from_secs(20))
+        .build()?;
+    let manifest: ReleaseManifest = client
+        .get(manifest_url)
+        .send()?
+        .error_for_status()?
+        .json()?;
+    Ok(manifest)
+}
+
 /// Checks `AC-Tech-Pro/ViceFix` GitHub Releases for a newer version.
-/// Gracefully reports `RepoPrivateOrOffline` when offline or while the repository is private (HTTP 404).
+/// Always resolves `zip_sha256` from `release-manifest.json` when available so updates & standalone
+/// downloads enforce SHA-256 verification.
 pub fn check_for_update(hub: &HubPaths, current_version: &str) -> UpdateCheckResult {
     let client = match reqwest::blocking::Client::builder()
         .user_agent("ViceFixHub/4.0 (AC-Tech-Pro/ViceFix)")
@@ -162,15 +179,20 @@ pub fn check_for_update(hub: &HubPaths, current_version: &str) -> UpdateCheckRes
         }
     }
 
+    let mut zip_sha256: Option<String> = None;
     let mut changed_est = None;
-    if let (Some(ref murl), Some(local_m)) = (&manifest_url, read_engine_manifest(hub)) {
+    if let Some(ref murl) = manifest_url {
         if let Ok(remote_m) = client
             .get(murl)
             .send()
             .and_then(|r| r.json::<ReleaseManifest>())
         {
-            let diff = compute_manifest_diff(&local_m, &remote_m.files);
-            changed_est = Some(diff);
+            if remote_m.zip_sha256.len() == 64 {
+                zip_sha256 = Some(remote_m.zip_sha256.clone());
+            }
+            if let Some(local_m) = read_engine_manifest(hub) {
+                changed_est = Some(compute_manifest_diff(&local_m, &remote_m.files));
+            }
         }
     }
 
@@ -179,6 +201,7 @@ pub fn check_for_update(hub: &HubPaths, current_version: &str) -> UpdateCheckRes
         latest_version: latest,
         release_notes: notes,
         zip_url,
+        zip_sha256,
         manifest_url,
         changed_files_estimate: changed_est,
     }
@@ -226,7 +249,103 @@ pub fn snapshot_engine_for_rollback(hub: &HubPaths) -> Result<bool> {
     Ok(true)
 }
 
-/// Downloads a verified release zip, snapshots `engine/` -> `rollback/`, unpacks the update,
+/// Verifies SHA-256 of a local release archive, unpacks into a temporary staging dir BEFORE touching
+/// `engine/`, snapshots `engine/` -> `rollback/`, atomically swaps `engine/` (auto-restoring on error),
+/// and re-attaches all previously attached ports while preserving user graphics settings!
+pub fn apply_release_zip_from_path(
+    hub: &HubPaths,
+    zip_path: &Path,
+    expected_sha256: Option<&str>,
+    version: &str,
+    ports: &[DiscoveredPort],
+    profile: &UserProfile,
+    hw: &HardwareProfile,
+    dlss5_src: Option<&Path>,
+) -> Result<EngineManifest> {
+    ensure_no_game_processes_running()?;
+    hub.ensure_dirs()?;
+
+    if let Some(want) = expected_sha256 {
+        let got = sha256_file(zip_path)?;
+        if !got.eq_ignore_ascii_case(want) {
+            return Err(ViceFixError::ChecksumMismatch {
+                file: "ViceFix release archive".into(),
+                expected: want.into(),
+                actual: got,
+            });
+        }
+    }
+
+    // 1. Unpack into temp `engine_new/` BEFORE mutating live `engine/`!
+    let stage_new = hub.root.join("engine_new");
+    if stage_new.exists() {
+        fs::remove_dir_all(&stage_new).map_err(|e| io_err(&stage_new, e))?;
+    }
+    fs::create_dir_all(&stage_new).map_err(|e| io_err(&stage_new, e))?;
+
+    let unpack_res = (|| -> Result<EngineManifest> {
+        let f = File::open(zip_path).map_err(|e| io_err(zip_path, e))?;
+        let mut archive = zip::ZipArchive::new(f)?;
+        for i in 0..archive.len() {
+            let mut ent = archive.by_index(i)?;
+            if ent.is_dir() {
+                continue;
+            }
+            let rel = ent.name().replace('\\', "/");
+            if rel.is_empty() || rel.contains("..") {
+                continue;
+            }
+            let out_p = stage_new.join(rel.replace('/', "\\"));
+            if let Some(parent) = out_p.parent() {
+                fs::create_dir_all(parent).map_err(|e| io_err(parent, e))?;
+            }
+            let mut buf = Vec::new();
+            ent.read_to_end(&mut buf).map_err(|e| io_err(&out_p, e))?;
+            fs::write(&out_p, &buf).map_err(|e| io_err(&out_p, e))?;
+        }
+        build_and_write_engine_manifest(&stage_new, version)
+    })();
+
+    let manifest = match unpack_res {
+        Ok(m) => m,
+        Err(e) => {
+            // Corrupt zip or I/O error: clean temp dir while leaving live `engine/` 100% untouched!
+            let _ = fs::remove_dir_all(&stage_new);
+            return Err(e);
+        }
+    };
+
+    // 2. Snapshot current `engine/` -> `rollback/` before swapping
+    let had_rollback = snapshot_engine_for_rollback(hub)?;
+
+    // 3. Swap `engine_new/` -> `engine/` cleanly (auto-restoring from `rollback/` on swap error)
+    let swap_res = (|| -> Result<()> {
+        if hub.engine_dir.exists() {
+            fs::remove_dir_all(&hub.engine_dir).map_err(|e| io_err(&hub.engine_dir, e))?;
+        }
+        fs::rename(&stage_new, &hub.engine_dir).map_err(|e| io_err(&hub.engine_dir, e))?;
+        Ok(())
+    })();
+
+    if let Err(e) = swap_res {
+        let _ = fs::remove_dir_all(&stage_new);
+        if had_rollback && !hub.engine_dir.join("manifest.json").is_file() {
+            let _ = copy_dir_recursive(&hub.rollback_dir, &hub.engine_dir);
+        }
+        return Err(e);
+    }
+
+    // 4. Re-attach already-attached ports WITHOUT overwriting user's in-game graphics settings
+    for port in ports {
+        if port.bin_dir.join(".vicefix-attached.json").is_file() {
+            attach_port_with_options(hub, port, profile, hw, dlss5_src, ports, false)?;
+        }
+    }
+
+    Ok(manifest)
+}
+
+/// Downloads a verified release zip, snapshots `engine/` -> `rollback/`, unpacks safely via temp dir,
 /// and re-attaches all previously attached ports cleanly.
 pub fn apply_release_zip_update(
     hub: &HubPaths,
@@ -238,6 +357,7 @@ pub fn apply_release_zip_update(
     hw: &HardwareProfile,
     dlss5_src: Option<&Path>,
 ) -> Result<EngineManifest> {
+    ensure_no_game_processes_running()?;
     hub.ensure_dirs()?;
     let client = reqwest::blocking::Client::builder()
         .user_agent("ViceFixHub/4.0 (AC-Tech-Pro/ViceFix)")
@@ -251,57 +371,18 @@ pub fn apply_release_zip_update(
         io::copy(&mut resp, &mut out).map_err(|e| io_err(&tmp_zip, e))?;
     }
 
-    if let Some(want) = expected_sha256 {
-        let got = sha256_file(&tmp_zip)?;
-        if !got.eq_ignore_ascii_case(want) {
-            let _ = fs::remove_file(&tmp_zip);
-            return Err(ViceFixError::ChecksumMismatch {
-                file: "ViceFix release archive".into(),
-                expected: want.into(),
-                actual: got,
-            });
-        }
-    }
-
-    let _ = snapshot_engine_for_rollback(hub)?;
-
-    if hub.engine_dir.exists() {
-        fs::remove_dir_all(&hub.engine_dir).map_err(|e| io_err(&hub.engine_dir, e))?;
-    }
-    fs::create_dir_all(&hub.engine_dir).map_err(|e| io_err(&hub.engine_dir, e))?;
-
-    {
-        let f = File::open(&tmp_zip).map_err(|e| io_err(&tmp_zip, e))?;
-        let mut archive = zip::ZipArchive::new(f)?;
-        for i in 0..archive.len() {
-            let mut ent = archive.by_index(i)?;
-            if ent.is_dir() {
-                continue;
-            }
-            let rel = ent.name().replace('\\', "/");
-            if rel.contains("..") {
-                continue;
-            }
-            let out_p = hub.engine_dir.join(rel.replace('/', "\\"));
-            if let Some(parent) = out_p.parent() {
-                fs::create_dir_all(parent).map_err(|e| io_err(parent, e))?;
-            }
-            let mut buf = Vec::new();
-            ent.read_to_end(&mut buf).map_err(|e| io_err(&out_p, e))?;
-            fs::write(&out_p, &buf).map_err(|e| io_err(&out_p, e))?;
-        }
-    }
+    let res = apply_release_zip_from_path(
+        hub,
+        &tmp_zip,
+        expected_sha256,
+        version,
+        ports,
+        profile,
+        hw,
+        dlss5_src,
+    );
     let _ = fs::remove_file(&tmp_zip);
-
-    let manifest = build_and_write_engine_manifest(&hub.engine_dir, version)?;
-
-    for port in ports {
-        if port.bin_dir.join(".vicefix-attached.json").is_file() {
-            attach_port(hub, port, profile, hw, dlss5_src, ports)?;
-        }
-    }
-
-    Ok(manifest)
+    res
 }
 
 /// 1-click Rollback from `%LOCALAPPDATA%\ViceFix\rollback\` back to `engine/` + re-attach ports.
@@ -312,6 +393,7 @@ pub fn rollback_engine(
     hw: &HardwareProfile,
     dlss5_src: Option<&Path>,
 ) -> Result<EngineManifest> {
+    ensure_no_game_processes_running()?;
     if !hub.rollback_dir.join("manifest.json").is_file() {
         return Err(ViceFixError::Other(
             "No rollback snapshot is available.".into(),
@@ -324,7 +406,7 @@ pub fn rollback_engine(
     let restored = stage_engine_from_source(hub, &hub.rollback_dir, &rb_manifest.version)?;
     for port in ports {
         if port.bin_dir.join(".vicefix-attached.json").is_file() {
-            attach_port(hub, port, profile, hw, dlss5_src, ports)?;
+            attach_port_with_options(hub, port, profile, hw, dlss5_src, ports, false)?;
         }
     }
     Ok(restored)
@@ -379,10 +461,135 @@ pub fn pack_release(repo_root: &Path, out_dir: &Path, version: &str) -> Result<P
     fs::write(&manifest_path, serde_json::to_string_pretty(&rel_manifest)?)
         .map_err(|e| io_err(&manifest_path, e))?;
 
-    // Build SHA256SUMS.txt covering the engine zip, release-manifest.json, and any built exes in out_dir
+    let checksums_path = write_checksums_file(out_dir, &zip_name, &zip_sha256, &manifest_path)?;
+    let _ = fs::remove_dir_all(&staging_root);
+
+    Ok(PackSummary {
+        version: version.to_string(),
+        zip_path,
+        zip_sha256,
+        manifest_path,
+        checksums_path,
+        file_count: engine_manifest.files.len(),
+    })
+}
+
+/// Refreshes `release-manifest.json` (re-hashing `zip_sha256`, `zip_size`, AND every signed `.asi`/`.exe`
+/// file inside the signed ZIP) and regenerates `SHA256SUMS.txt` after SignPath code signing (`PH-30`).
+pub fn refresh_signed_manifest(dir: &Path) -> Result<PackSummary> {
+    let mut zip_path: Option<PathBuf> = None;
+    for ent in fs::read_dir(dir).map_err(|e| io_err(dir, e))? {
+        let Ok(ent) = ent else { continue };
+        let p = ent.path();
+        if p.is_file() {
+            let name = ent.file_name().to_string_lossy().to_string();
+            let lo = name.to_lowercase();
+            if lo.starts_with("vicefix-") && lo.ends_with(".zip") {
+                zip_path = Some(p);
+                break;
+            }
+        }
+    }
+    let zip_path = zip_path.ok_or_else(|| {
+        ViceFixError::Other(format!(
+            "No ViceFix-*.zip archive found in {}",
+            dir.display()
+        ))
+    })?;
+    let zip_name = zip_path
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .to_string();
+
+    let manifest_path = dir.join("release-manifest.json");
+    let existing_manifest: Option<ReleaseManifest> = fs::read_to_string(&manifest_path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok());
+
+    let version = existing_manifest
+        .as_ref()
+        .map(|m| m.version.clone())
+        .unwrap_or_else(|| {
+            zip_name
+                .trim_start_matches("ViceFix-")
+                .trim_end_matches("-windows-x64.zip")
+                .trim_end_matches(".zip")
+                .to_string()
+        });
+    let min_vise = existing_manifest
+        .as_ref()
+        .map(|m| m.min_vise_version.clone())
+        .unwrap_or_else(|| crate::deps::MIN_VISE_VERSION.into());
+
+    // Hash every file inside the signed ZIP so per-file `.asi`/`.exe` hashes match signed binaries 1:1
+    let mut files = BTreeMap::new();
+    {
+        let f = File::open(&zip_path).map_err(|e| io_err(&zip_path, e))?;
+        let mut archive = zip::ZipArchive::new(f)?;
+        for i in 0..archive.len() {
+            let mut ent = archive.by_index(i)?;
+            if ent.is_dir() {
+                continue;
+            }
+            let rel = ent.name().replace('\\', "/");
+            if rel.is_empty() || rel == "manifest.json" {
+                continue;
+            }
+            let mut buf = Vec::new();
+            ent.read_to_end(&mut buf).map_err(|e| io_err(&zip_path, e))?;
+            let mut hasher = Sha256::new();
+            hasher.update(&buf);
+            let sha = hex::encode(hasher.finalize());
+            files.insert(
+                rel,
+                ManifestFile {
+                    sha256: sha,
+                    size: buf.len() as u64,
+                },
+            );
+        }
+    }
+
+    let zip_sha256 = sha256_file(&zip_path)?;
+    let zip_size = fs::metadata(&zip_path)
+        .map_err(|e| io_err(&zip_path, e))?
+        .len();
+
+    let updated = ReleaseManifest {
+        schema: 1,
+        version: version.clone(),
+        generated_at_utc: Utc::now().to_rfc3339(),
+        zip_filename: zip_name.clone(),
+        zip_sha256: zip_sha256.clone(),
+        zip_size,
+        min_vise_version: min_vise,
+        files,
+    };
+    fs::write(&manifest_path, serde_json::to_string_pretty(&updated)?)
+        .map_err(|e| io_err(&manifest_path, e))?;
+
+    let checksums_path = write_checksums_file(dir, &zip_name, &zip_sha256, &manifest_path)?;
+
+    Ok(PackSummary {
+        version,
+        zip_path,
+        zip_sha256,
+        manifest_path,
+        checksums_path,
+        file_count: updated.files.len(),
+    })
+}
+
+fn write_checksums_file(
+    out_dir: &Path,
+    zip_name: &str,
+    zip_sha256: &str,
+    manifest_path: &Path,
+) -> Result<PathBuf> {
     let mut sum_lines = Vec::new();
     sum_lines.push(format!("{zip_sha256}  {zip_name}"));
-    let m_sha = sha256_file(&manifest_path)?;
+    let m_sha = sha256_file(manifest_path)?;
     sum_lines.push(format!("{m_sha}  release-manifest.json"));
     for extra in ["ViceFixHub.exe", "vicefix-ctl.exe"] {
         let ep = out_dir.join(extra);
@@ -394,15 +601,21 @@ pub fn pack_release(repo_root: &Path, out_dir: &Path, version: &str) -> Result<P
     let checksums_path = out_dir.join("SHA256SUMS.txt");
     fs::write(&checksums_path, sum_lines.join("\n") + "\n")
         .map_err(|e| io_err(&checksums_path, e))?;
+    Ok(checksums_path)
+}
 
-    let _ = fs::remove_dir_all(&staging_root);
-
-    Ok(PackSummary {
-        version: version.to_string(),
-        zip_path,
-        zip_sha256,
-        manifest_path,
-        checksums_path,
-        file_count: engine_manifest.files.len(),
-    })
+fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
+    fs::create_dir_all(dst).map_err(|e| io_err(dst, e))?;
+    for entry in WalkDir::new(src).into_iter().filter_map(|e| e.ok()) {
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let rel = entry.path().strip_prefix(src).unwrap();
+        let target = dst.join(rel);
+        if let Some(p) = target.parent() {
+            fs::create_dir_all(p).map_err(|e| io_err(p, e))?;
+        }
+        fs::copy(entry.path(), &target).map_err(|e| io_err(&target, e))?;
+    }
+    Ok(())
 }

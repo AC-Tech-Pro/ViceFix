@@ -67,8 +67,19 @@ local STORIES: { [string]: { { StoryBeat } } } = {
 	},
 	sweetbay_inn = {
 		{
-			{ line_id = "greet", text = "Capri moves at half the speed of Vice City, and honestly that's why folks drive all the way across the state to sleep here." },
-			{ line_id = "test", text = "You can hear the shrimp boats throttle down in the bay right before sunrise. Beats sirens and supercar exhaust on Ocean Drive any day." },
+			{
+				line_id = "greet",
+				text = "Capri moves at half the speed of Vice City, and honestly that's why folks drive all the way across the state to sleep here.",
+				jason_text = "Good seeing you in Capri, man. Town moves at half the speed of Vice City — best place on the coast to lay low.",
+				lucia_text = "Welcome to Sweetbay, ma'am. Capri moves at half the speed of Vice City, and you can actually hear the waves at night.",
+			},
+			{
+				line_id = "reply", speaker = "player",
+				text = "Quiet beach air beats highway sirens any night.",
+				jason_text = "Yeah, quiet water beats sirens on Ocean Drive every time.",
+				lucia_text = "Honestly? A breeze off the bay and nobody asking questions sounds perfect.",
+			},
+			{ line_id = "test", text = "You can hear the shrimp boats throttle down in the bay right before sunrise. Units 102 and 103 both open right onto the breezy walkway." },
 		},
 		{
 			{ line_id = "greet", text = "My uncle built the east wing back in ninety-four with storm shutters thick enough to shrug off a Category Four hurricane." },
@@ -81,9 +92,19 @@ local STORIES: { [string]: { { StoryBeat } } } = {
 	},
 	sunlite_motel = {
 		{
-			{ line_id = "greet", text = "Sunlite's been standing on South Ocean Beach since the neon sign actually hummed loud enough to keep the pelicans awake." },
-			{ line_id = "test", text = "Big glass towers went up three blocks north, offered the owner four million for the corner lot, and he laughed them straight off the porch." },
-			{ line_id = "bye", text = "We don't ask for ID copies or credit holds here, honey. Pay for your nights, walk right into your room, lock the deadbolt." },
+			{
+				line_id = "greet",
+				text = "Sunlite's been standing on South Ocean Beach since the neon sign actually hummed loud enough to keep the pelicans awake.",
+				jason_text = "Sunlite's been standing on South Ocean Beach forever, brother — neon humming, doors solid, zero corporate bullshit.",
+				lucia_text = "Welcome to the Sunlite, girl. We've held this South Ocean Beach corner since the eighties — no ID scans, no nosy bellhops.",
+			},
+			{
+				line_id = "reply", speaker = "player",
+				text = "That's exactly how I like my motels.",
+				jason_text = "Cash upfront, solid deadbolt — works for me.",
+				lucia_text = "Retro neon and privacy right off the beach? Sold.",
+			},
+			{ line_id = "bye", text = "We don't ask for ID copies or credit holds here. Pay for your nights, walk right into Room 204 or 205, lock the deadbolt." },
 		},
 		{
 			{ line_id = "greet", text = "Last Tuesday a guy rolled into the lot on a jet ski trailer with zero bumper left on his pickup and paid cash for a whole week." },
@@ -96,8 +117,19 @@ local STORIES: { [string]: { { StoryBeat } } } = {
 	},
 	velvet_palm_motel = {
 		{
-			{ line_id = "greet", text = "Velvet Palm sits right between the Tequesta high-rises and the old Crosstown warehouses — five minutes from anywhere, yet nobody ever thinks to look here." },
-			{ line_id = "test", text = "Couriers, private eyes, mechanics off the night shift — everyone passes through these doors sooner or later." },
+			{
+				line_id = "greet",
+				text = "Velvet Palm sits right between the Tequesta high-rises and the old Crosstown warehouses — five minutes from anywhere, yet nobody ever thinks to look here.",
+				jason_text = "Velvet Palm sits right between Tequesta and Crosstown, man — five minutes from any highway ramp, and nobody ever checks the courtyard.",
+				lucia_text = "Welcome to Velvet Palm. We're tucked right between Tequesta's towers and Crosstown — five minutes from everything, off everybody's radar.",
+			},
+			{
+				line_id = "reply", speaker = "player",
+				text = "Off the radar is worth double the room rate.",
+				jason_text = "Close to the highway and off the radar. Can't ask for much else.",
+				lucia_text = "Easy in, easy out, right near the center of town — I like it.",
+			},
+			{ line_id = "test", text = "Couriers, private eyes, mechanics off the night shift — everyone passes through Rooms 104 and 105 sooner or later." },
 		},
 		{
 			{ line_id = "greet", text = "Used to have a jazz lounge next door back in the eighties. Folks say you can still find old poker chips wedged behind the nightstands." },
@@ -109,7 +141,18 @@ local STORIES: { [string]: { { StoryBeat } } } = {
 	},
 	manatee_motel = {
 		{
-			{ line_id = "greet", text = "Right off the Keys highway — last honest bed before the bridges stretch out over the salt flats." },
+			{
+				line_id = "greet",
+				text = "Right off the Keys highway — last honest bed before the bridges stretch out over the salt flats.",
+				jason_text = "Pull right in, friend — last honest motel before the Keys bridges stretch over the salt flats.",
+				lucia_text = "Welcome to Manatee Roadside, ma'am. Last clean bed and hot shower before the Keys highway opens up.",
+			},
+			{
+				line_id = "reply", speaker = "player",
+				text = "Beats sleeping on the shoulder out by the bridges.",
+				jason_text = "Good spot to crash before hitting the bridges south.",
+				lucia_text = "After that drive down from Vice City, a real mattress sounds amazing.",
+			},
 			{ line_id = "test", text = "Bush pilots flying out of Southpoint Strip crash here whenever coastal fog pins them to the tarmac. Half of them still smell like avgas and swamp mud." },
 		},
 		{
@@ -122,9 +165,14 @@ local STORIES: { [string]: { { StoryBeat } } } = {
 	},
 	gellhorn_motel = {
 		{
-			{ line_id = "greet", text = "Starlet Motel's been hosting Port Gellhorn racers, long-haul truckers, and folks passing through Kelly County for thirty years." },
+			{
+				line_id = "greet",
+				text = "Starlet Motel's been hosting Port Gellhorn racers, long-haul truckers, and folks passing through Kelly County for thirty years.",
+				jason_text = "Welcome to the Starlet, brother. Thirty years hosting Port Gellhorn racers and guys who don't want their plates logged downtown.",
+				lucia_text = "Welcome to Starlet Motel. We've got four clean units freshly opened up — zero lobby crowds, walk straight up to your door.",
+			},
 			{ line_id = "test", text = "When Gellhorn Raceway runs midnight bike brackets, you can hear those literbikes screaming all the way up the hillside." },
-			{ line_id = "bye", text = "Walk straight up to your numbered unit door once you're checked in — no elevator queues out here." },
+			{ line_id = "bye", text = "Walk straight up to Unit 11, 12, 14, or 15 once you're checked in — no elevator queues out here." },
 		},
 		{
 			{ line_id = "greet", text = "Port Gellhorn used to be all shipping docks and pawn shops, now everybody's chasing fast money from the coast. Still feels like the real Leonida up here." },
@@ -134,12 +182,17 @@ local STORIES: { [string]: { { StoryBeat } } } = {
 				jason_text = "Yeah, beats sitting bumper to bumper on the causeway.",
 				lucia_text = "Honestly? A quiet room up in Gellhorn sounds pretty good right now.",
 			},
-			{ line_id = "test", text = "Room's got a proper bed and stocked mini-fridge so you can recover before heading back down the interstate." },
+			{ line_id = "test", text = "Room's got a proper bed, wardrobe closet, and stocked mini-fridge so you can recover before heading back down the interstate." },
 		},
 	},
 	big_day_motel = {
 		{
-			{ line_id = "greet", text = "Welcome to Big Day Motel out here in Ambrosia — halfway between the cane fields and the highway ramps, so nobody bothers you." },
+			{
+				line_id = "greet",
+				text = "Welcome to Big Day Motel out here in Ambrosia — halfway between the cane fields and the highway ramps, so nobody bothers you.",
+				jason_text = "Big Day Motel, Ambrosia's quietest stretch of asphalt — park right outside your door and nobody asks twice.",
+				lucia_text = "Welcome to Big Day Motel. Halfway between the cane fields and the interstate — quiet courtyard, clean sheets, zero drama.",
+			},
 			{
 				line_id = "reply", speaker = "player",
 				text = "Low profile is the whole point.",
@@ -224,7 +277,18 @@ local STORIES: { [string]: { { StoryBeat } } } = {
 	},
 	gellhorn_motorsports = {
 		{
-			{ line_id = "greet", text = "Gellhorn pit lane's the only place in Leonida where you can smell race fuel and watch somebody dyno-tune an SFB 1000 before breakfast." },
+			{
+				line_id = "greet",
+				text = "Gellhorn pit lane's the only place in Leonida where you can smell race fuel and watch somebody dyno-tune an SFB 1000 before breakfast.",
+				jason_text = "You look like you actually know how to counter-steer, man — welcome to Gellhorn pit lane, where every bike gets dyno-tuned before breakfast.",
+				lucia_text = "Welcome to Gellhorn pit lane. Half the guys in Vice City buy literbikes for Instagram — you look like you'd actually pin the throttle.",
+			},
+			{
+				line_id = "reply", speaker = "player",
+				text = "Let's see what you've got on the paddock.",
+				jason_text = "Give me tight brakes and clean throttle response and we're good.",
+				lucia_text = "Fast, loud, and easy to weave through traffic — show me what's tuned.",
+			},
 			{ line_id = "test", text = "If you're cutting through Mount Kalaga trails, take the Maibatsu Sanchez. If you want to erase the interstate in twenty minutes, the Carbon RS is waiting." },
 		},
 		{
@@ -237,7 +301,18 @@ local STORIES: { [string]: { { StoryBeat } } } = {
 	},
 	vice_dock_yachts = {
 		{
-			{ line_id = "greet", text = "Half of Vice City only sees the skyline from traffic. Step onto a fifty-foot flybridge out past the harbor buoys and the whole city belongs to you." },
+			{
+				line_id = "greet",
+				text = "Half of Vice City only sees the skyline from traffic. Step onto a fifty-foot flybridge out past the harbor buoys and the whole city belongs to you.",
+				jason_text = "Captain, welcome to Vice Dock. Step onto a fifty-foot flybridge past the buoys and you'll never miss gridlock on Ocean Drive.",
+				lucia_text = "Welcome to Vice Dock Yachts. Seeing the Vice City skyline from your own teak deck beats every rooftop bar in town.",
+			},
+			{
+				line_id = "reply", speaker = "player",
+				text = "Open water never gets old.",
+				jason_text = "Twin diesel engines and open ocean — hard to beat.",
+				lucia_text = "Now that's the kind of view I've been working for. Show me the slips.",
+			},
 			{ line_id = "test", text = "We moor the Calder Yakuruna out at Manatee Pier because regular harbor slips can't swing a ninety-two-foot beam without clipping pilings." },
 		},
 		{
@@ -250,11 +325,22 @@ local STORIES: { [string]: { { StoryBeat } } } = {
 	},
 	key_lento_boatworks = {
 		{
-			{ line_id = "greet", text = "Down here in the Keys, a boat isn't a luxury — it's your pickup truck. Half these islands don't even have a paved shoulder." },
+			{
+				line_id = "greet",
+				text = "Down here in the Keys, a boat isn't a luxury — it's your pickup truck. Half these islands don't even have a paved shoulder.",
+				jason_text = "Down here in the Keys, buddy, a tough hull is your pickup truck — half these mangrove channels don't even have a road.",
+				lucia_text = "Welcome to Key Lento Boatworks. Down here in the Keys, a reliable boat is freedom — gets you places patrol cruisers can't follow.",
+			},
+			{
+				line_id = "reply", speaker = "player",
+				text = "Good to have something built for rough water.",
+				jason_text = "Yeah, I want something that handles shallow flats and offshore chop.",
+				lucia_text = "Fast in the channels and steady on open swell — let's see your lineup.",
+			},
 			{ line_id = "test", text = "Got Airgators that'll skim two inches of sawgrass marsh in the Grassrivers, and L35P center consoles that shrug off six-foot offshore swells." },
 		},
 		{
-			{ line_id = "greet", text = "Word of advice: keep an eye on your marine fuel gauge when running wide open down the Keys chain. ViceGarage dock pumps are scattered all along the channels." },
+			{ line_id = "greet", text = "Word of advice: keep an eye on your marine fuel gauge when running wide open down the Keys chain. Dockside marina boatworks right here also handles repairs, hull paint, and scuba rigs." },
 			{ line_id = "bye", text = "Take a look at the lineup in the cove — every hull floats right in front of the pier while you browse." },
 		},
 		{
@@ -263,7 +349,18 @@ local STORIES: { [string]: { { StoryBeat } } } = {
 	},
 	autograph_exec_air = {
 		{
-			{ line_id = "greet", text = "Welcome to the private apron at VCIA. Commercial terminals take two hours to clear security; our clients taxi from hangar door to Atlantic airspace in four minutes." },
+			{
+				line_id = "greet",
+				text = "Welcome to the private apron at VCIA. Commercial terminals take two hours to clear security; our clients taxi from hangar door to Atlantic airspace in four minutes.",
+				jason_text = "Welcome to the VCIA private apron, sir. Four minutes from hangar door to Atlantic airspace — zero terminal queues.",
+				lucia_text = "Welcome to Autograph Executive Air. Commercial terminals are for tourists; our clients climb over the Vice City coastline on their own schedule.",
+			},
+			{
+				line_id = "reply", speaker = "player",
+				text = "Time to see Leonida from ten thousand feet.",
+				jason_text = "Nothing beats clearing the clouds without waiting on traffic.",
+				lucia_text = "Private hangar, clean runway, zero lines — show me the fleet.",
+			},
 			{ line_id = "test", text = "The Lapwing Nimbus is our crown jewel — whisper-quiet cabin, intercontinental range, and climbs past weather cells before the tower finishes clearing you." },
 		},
 		{
@@ -271,12 +368,23 @@ local STORIES: { [string]: { { StoryBeat } } } = {
 			{ line_id = "bye", text = "Every jet and rotorcraft rolls onto the VCIA display apron as you browse our ledger." },
 		},
 		{
-			{ line_id = "greet", text = "If you haven't secured our VCIA Executive Hangar yet, talk to Victoria at Premier Realty — large jets need proper runway clearance." },
+			{ line_id = "greet", text = "If you haven't secured our VCIA Executive Hangar yet, talk to Victoria at Premier Realty — large jets need proper wingspan clearance." },
 		},
 	},
 	southpoint_bush_air = {
 		{
-			{ line_id = "greet", text = "Out here at Southpoint we don't care about marble lounges. We care about short takeoff rolls, sturdy landing struts, and pontoons that don't leak." },
+			{
+				line_id = "greet",
+				text = "Out here at Southpoint we don't care about marble lounges. We care about short takeoff rolls, sturdy landing struts, and pontoons that don't leak.",
+				jason_text = "Welcome to Southpoint Strip, man. No marble lounges here — just honest bush planes, short takeoff rolls, and pontoons that don't leak.",
+				lucia_text = "Welcome to Southpoint Bush Air. If you want to drop onto Lake Tallaloko or a Keys sandbar without filing flight plans, you're at the right strip.",
+			},
+			{
+				line_id = "reply", speaker = "player",
+				text = "Rugged and reliable beats shiny paint.",
+				jason_text = "Short strip, water floats — that's real utility.",
+				lucia_text = "Anywhere a pontoon can touch down sounds good to me.",
+			},
 			{ line_id = "test", text = "The Mammoth Dodo is still the smartest aircraft in Leonida — land on dirt, asphalt, Lake Bonner, or right next to your Keys stilt house." },
 		},
 		{
@@ -313,8 +421,19 @@ local STORIES: { [string]: { { StoryBeat } } } = {
 	},
 	south_leonida_realty = {
 		{
-			{ line_id = "greet", text = "Not everybody needs a million-dollar marble palace on Star Island. Sometimes a solid cottage in Hamlet or a timber cabin up by Lake Tallaloko is worth ten times more." },
-			{ line_id = "test", text = "Every single home on my books includes a working parking spot for your ride, a proper bed, and kitchen access — even the 10th Ave starter apartment." },
+			{
+				line_id = "greet",
+				text = "Not everybody needs a million-dollar marble palace on Star Island. Sometimes a solid cottage in Hamlet or a timber cabin up by Lake Tallaloko is worth ten times more.",
+				jason_text = "Hey — not everybody wants marble pillars and Star Island paparazzi. A solid cabin or multi-bay lock-up out in the county beats flashy walls any day.",
+				lucia_text = "Welcome to South Leonida Realty. Whether you want a quiet Keys bungalow, a Hamlet home, or extra lock-up garages across every district, I've got clean deeds.",
+			},
+			{
+				line_id = "reply", speaker = "player",
+				text = "Practical roofs and garage space — let's see what you've got.",
+				jason_text = "Give me honest walls, a yard, and space to stash cars.",
+				lucia_text = "Smart investments all over the map — pull up the listings.",
+			},
+			{ line_id = "test", text = "Every single home on my books includes working bays for your ride, a proper bed, wardrobe closet, and kitchen access — plus over thirty standalone garages across Leonida." },
 		},
 		{
 			{ line_id = "greet", text = "Scroll through our listings and I'll pull up a live exterior tour of every house, cabin, and lock-up garage across the county." },
@@ -330,7 +449,12 @@ local STORIES: { [string]: { { StoryBeat } } } = {
 	-- -----------------------------------------------------------------------
 	vice_pet_boutique = {
 		{
-			{ line_id = "greet", text = "Every dog and cat in our care gets full health screening, obedience work, and socialization before adoption. A good K9 reads a room faster than any bodyguard." },
+			{
+				line_id = "greet",
+				text = "Every dog and cat in our care gets full health screening, obedience work, and socialization before adoption. A good K9 reads a room faster than any bodyguard.",
+				jason_text = "Welcome to Vice Pet Boutique, man. Our coastal K9s and shepherds read a room faster than any bodyguard — zero hesitation once they bond with you.",
+				lucia_text = "Welcome to Vice Pet Boutique! Every companion here is health-screened and trained — whether you want a sharp Belgian Malinois or a sweetheart for the penthouse.",
+			},
 			{
 				line_id = "reply", speaker = "player",
 				text = "Good company never hurts.",
@@ -349,7 +473,18 @@ local STORIES: { [string]: { { StoryBeat } } } = {
 	},
 	pet_pep_vet = {
 		{
-			{ line_id = "greet", text = "Welcome to Pet Pep Veterinary here in Capri! We started as a small coastal clinic and ended up matching half the county with their best friends." },
+			{
+				line_id = "greet",
+				text = "Welcome to Pet Pep Veterinary here in Capri! We started as a small coastal clinic and ended up matching half the county with their best friends.",
+				jason_text = "Hey there, welcome to Pet Pep in Capri! Looking for a trail dog or a yard guardian? Every pup here is healthy, vaccinated, and ready to ride.",
+				lucia_text = "Welcome to Pet Pep Veterinary, ma'am! Half of Capri got their best friend right off this patio — wait till you meet our Labradors and otters.",
+			},
+			{
+				line_id = "reply", speaker = "player",
+				text = "Let's meet who's waiting for a home.",
+				jason_text = "Alright, let's see who's ready to ride shotgun.",
+				lucia_text = "Show me who's up for adoption — I'm already weak for half of them.",
+			},
 			{ line_id = "test", text = "Labradors love riding shotgun out to the beaches, while Dobermans and Rottweilers will watch your porch all night without blinking." },
 		},
 		{
@@ -359,8 +494,19 @@ local STORIES: { [string]: { { StoryBeat } } } = {
 	},
 	key_lento_exotics = {
 		{
-			{ line_id = "greet", text = "Slow movements around the fencing, friend. Every panther, tiger, bear, and gator here was rescued from private collectors who bit off more than they could chew." },
-			{ line_id = "test", text = "Build a reinforced enclosure on your home yard first — Predator Compound for big cats and bears, Gator Lagoon for marsh reptiles, Timber Stable for horses and boars." },
+			{
+				line_id = "greet",
+				text = "Slow movements around the fencing, friend. Every panther, tiger, bear, and gator here was rescued from private collectors who bit off more than they could chew.",
+				jason_text = "Easy around the pens, brother. Every big cat, bear, and gator here is pure muscle — earn their trust with real meat and a proper yard enclosure.",
+				lucia_text = "Step slow near the fence, ma'am — these rescues respect calm nerve over loud talk, and you've got plenty of nerve.",
+			},
+			{
+				line_id = "reply", speaker = "player",
+				text = "Respect goes both ways.",
+				jason_text = "Good thing I've got the yard space and the nerve for it.",
+				lucia_text = "A panther pacing the lawn beats an alarm system any day.",
+			},
+			{ line_id = "test", text = "Build a reinforced enclosure on an owned yard home first — Predator Compound for big cats and bears, Gator Lagoon for marsh reptiles, Timber Stable for horses and boars." },
 		},
 		{
 			{ line_id = "greet", text = "That Shadow Black Panther? Raised her from six weeks old after a Keys storm washed out her pen. Quiet as smoke, faster than a dirt bike over fifty yards." },
@@ -368,6 +514,58 @@ local STORIES: { [string]: { { StoryBeat } } } = {
 		},
 		{
 			{ line_id = "greet", text = "Keep prime raw cuts stocked if you're walking a Bengal Tiger or American Alligator through town. Hungry apex predators get irritable real fast." },
+		},
+	},
+
+	-- -----------------------------------------------------------------------
+	-- MAIN SAFEHOUSE HOUSEHOLD (PARTNER & TOMÁS)
+	-- -----------------------------------------------------------------------
+	safehouse_partner = {
+		{
+			{
+				line_id = "greet",
+				text = "Place feels good once we get our bags unpacked. Kitchen's stocked, bed's ready, and nobody's knocking.",
+				jason_text = "Feels good having a real base again, Jason. Bags are unpacked, coffee's fresh, and the neighborhood's quiet.",
+				lucia_text = "Not a bad roof over our heads, Lucia. Unpacked our gear and checked the locks — feels solid here.",
+			},
+			{
+				line_id = "reply", speaker = "player",
+				text = "Good to be home for a bit.",
+				jason_text = "Yeah, we needed a spot like this. Feels right.",
+				lucia_text = "Finally feels like ours. Let's enjoy the quiet while it lasts.",
+			},
+		},
+		{
+			{
+				line_id = "greet",
+				text = "Grabbed a fresh pot of Cuban coffee and sorted the garage keys on the counter. Ready whenever you want to head out.",
+				jason_text = "Made a fresh pot of cafecito and left your keys by the door. Stay sharp out there if you're rolling solo.",
+				lucia_text = "Left the garage keys by the door and checked the perimeter. Holler if you want backup before heading out.",
+			},
+		},
+	},
+	safehouse_tomas = {
+		{
+			{
+				line_id = "greet",
+				text = "Whoa — this new place is way bigger than the old one! Do I get the room by the window?",
+				jason_text = "Whoa, Jason — this place is way nicer than the old spot! Did you see the yard outside?",
+				lucia_text = "Whoa, Lucia — this place is awesome! Way more room than before, and the couch is actually comfortable!",
+			},
+			{
+				line_id = "reply", speaker = "player",
+				text = "Make yourself at home, kid.",
+				jason_text = "Take whichever spot you like, Tomás. Just keep your stuff off the kitchen counter.",
+				lucia_text = "Glad you like it, Tomás. Make yourself comfortable — you're safe here.",
+			},
+		},
+		{
+			{
+				line_id = "greet",
+				text = "I stayed inside like you asked and watched the street from the window — totally quiet out there.",
+				jason_text = "Kept an eye on the street like you showed me, Jason. Totally quiet out there today.",
+				lucia_text = "Everything's cool here, Lucia — I didn't touch your stuff on the table, promise!",
+			},
 		},
 	},
 }

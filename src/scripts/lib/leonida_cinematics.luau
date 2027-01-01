@@ -101,8 +101,8 @@ function Cinematics.stop()
 	G.end_safe_scene("cinematic")
 	G.ui_release("cinematic")
 	destroy_cam(c.cam, 550)
+	ncall("STREAMING::LOAD_SCENE_STOP", "->")
 	ncall("STREAMING::CLEAR_FOCUS", "->")
-	ncall("STREAMING::CLEAR_HD_AREA", "->")
 	if c.anim_dict ~= nil then
 		ncall("STREAMING::REMOVE_ANIM_DICT", "u32->", c.anim_dict)
 	end
@@ -125,7 +125,9 @@ local function create_hero_cam(cx: number, cy: number, cz: number, tx: number, t
 	return nil
 end
 
--- 1. Vehicle Purchase Cinematic: watches player climb into driver's seat / helm / cockpit!
+-- 1. Vehicle Purchase Cinematic: 100% walk-in continuity (ZERO teleports!).
+--    If player is close to the delivered vehicle, naturally walks them in via TASK_ENTER_VEHICLE;
+--    for boats or distant tarmac bays, plays a clean hero reveal orbit leaving player physically on-site.
 function Cinematics.play_vehicle_purchase(veh: string, kind: string, on_done: (() -> ())?)
 	Cinematics.stop()
 	if not exists(veh) then
@@ -145,20 +147,17 @@ function Cinematics.play_vehicle_purchase(veh: string, kind: string, on_done: ((
 		return
 	end
 
-	-- Place player smoothly right beside the driver's side so TASK_ENTER_VEHICLE takes ~2s cleanly
 	local fx, fy = -math.sin(vh), math.cos(vh)
 	local rx, ry = math.cos(vh), math.sin(vh)
-	local side_dist = if kind == "plane" then 4.2 elseif kind == "heli" then 3.2 elseif kind == "boat" then 2.4 else 2.2
-	local px = vx - rx * side_dist + fx * 0.4
-	local py = vy - ry * side_dist + fy * 0.4
-	if kind == "boat" then
-		-- Boats floating on water: seat directly into helm with crisp hero orbit!
-		ncall("PED::SET_PED_INTO_VEHICLE", "h,h,i32->", player, veh, -1)
-	else
-		ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", player, px, py, vz + 0.65, false, false, false, 0)
-		ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", player, vh - 1.4)
-		-- Verified 1.0.2.1 TASK_ENTER_VEHICLE: timeoutMs=-1 (NEVER 0!), seat=-1 (driver), speed=1.35, flags=1
+	local px, py, pz = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", player, true)
+	local dist_to_veh = if (px and py and pz) then math.sqrt((vx - px) * (vx - px) + (vy - py) * (vy - py)) else 999.0
+
+	-- Zero teleportation: if delivered right beside the player on land, walk cleanly into the driver's seat!
+	if kind ~= "boat" and dist_to_veh <= 18.0 then
 		ncall("TASK::TASK_ENTER_VEHICLE", "h,h,i32,i32,f32,i32->", player, veh, -1, -1, 1.35, 1)
+	elseif kind == "boat" and dist_to_veh <= 16.0 then
+		-- Walk smoothly to look out over the newly moored vessel without warping onto water
+		ncall("TASK::TASK_LOOK_AT_ENTITY", "h,h,i32,b,i32,u64->", player, veh, 3200, false, 2, 0)
 	end
 
 	local dist = if kind == "plane" then 11.5 elseif kind == "heli" then 9.0 elseif kind == "boat" then 9.5 else 6.2
@@ -175,7 +174,7 @@ function Cinematics.play_vehicle_purchase(veh: string, kind: string, on_done: ((
 		kind = "vehicle",
 		cam = cam,
 		timer = 0.0,
-		max_dur = if kind == "boat" then 2.5 else 4.2,
+		max_dur = if (kind == "boat" or dist_to_veh > 18.0) then 2.8 else 4.2,
 		veh = veh,
 		anim_started = true,
 		is_domestic = false,
@@ -285,18 +284,16 @@ function Cinematics.play_hotel_checkin(desk_x: number, desk_y: number, desk_z: n
 	}
 end
 
--- 4. Property / Storage Purchase Cinematic: architectural crane sweep landing physically at the property!
-function Cinematics.play_property_purchase(x: number, y: number, z: number, heading: number, arrive_there: boolean, on_done: (() -> ())?)
+-- 4. Property / Storage Purchase Cinematic: architectural crane sweep — ZERO cross-map player teleports!
+--    Streams the property cleanly via LOAD_SCENE_START_SPHERE (never SET_HD_AREA) and returns camera to player on-site.
+function Cinematics.play_property_purchase(x: number, y: number, z: number, heading: number, _arrive_there: boolean, on_done: (() -> ())?)
 	Cinematics.stop()
-	local player = ncall("PLAYER::PLAYER_PED_ID", "->h")
 	local fx, fy = -math.sin(heading), math.cos(heading)
 	local rx, ry = math.cos(heading), math.sin(heading)
 
-	if arrive_there and exists(player) then
-		ncall("STREAMING::SET_FOCUS_POS_AND_VEL", "v3,v3->", x, y, z + 1.0, 0.0, 0.0, 0.0)
-		ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", player, x, y, z + 0.9, false, false, false, 0)
-		ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", player, heading)
-	end
+	-- Stream remote property safely without ever teleporting the player or calling SET_HD_AREA
+	ncall("STREAMING::SET_FOCUS_POS_AND_VEL", "v3,v3->", x, y, z + 1.5, 0.0, 0.0, 0.0)
+	ncall("STREAMING::LOAD_SCENE_START_SPHERE", "v3,f32,i32->b", x, y, z + 1.5, 36.0, 0)
 
 	local cx0 = x + fx * 15.0 + rx * 10.0
 	local cy0 = y + fy * 15.0 + ry * 10.0

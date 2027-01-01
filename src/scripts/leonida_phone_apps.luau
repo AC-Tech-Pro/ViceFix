@@ -1,18 +1,18 @@
 --!strict
--- Leonida 3D Phone Apps Backend (`scripts/leonida_phone_apps.luau`) v6.0
+-- Leonida 3D Phone Apps Backend (`scripts/leonida_phone_apps.luau`) v6.1
 --
--- Powers the exact 4 ViceFix Chromium WebView2 3D Phone Apps hosted alongside Sunshine via `rgvi-phone`
--- (matching Real Garages VI's Sunshine alabaster iFruit app architecture 1:1):
---   1. `sunshine`         ("Sunshine"): Garages, Mega-Lots, Marinas & Stored Vehicles (Real Garages VI v0.23.0 + patch)
---   2. `leonida-realty`   ("Realty"):   Homes, Mansions, Hotels & Yard Enclosures
---   3. `leonida-motors`   ("Motors"):   Cars, Trucks, Motorcycles & Buyable/Sleepable RVs
---   4. `leonida-marine`   ("Marine"):   Boats, PWCs & Cabin Superyachts
---   5. `leonida-aviation` ("Aviation"): Private Jets, Prop/Seaplanes & Helicopters
+-- Powers the exact 4 ViceFix Chromium WebView2 3D Phone Apps hosted via `vicefix_phone.asi`
+-- (or seamlessly alongside `rgvi-phone.asi` in coexistence mode — exact warm-alabaster grammar,
+-- with stock Settings always last):
+--   1. `sunshine`         ("Sunshine"): Homes, Mansions, Garages, Stored Vehicles, Hotels & Yard Enclosures
+--   2. `leonida-motors`   ("Motors"):   Cars, Trucks, Motorcycles & Buyable/Sleepable RVs
+--   3. `leonida-marine`   ("Marine"):   Boats, PWCs & Cabin Superyachts
+--   4. `leonida-aviation` ("Aviation"): Private Jets, Prop/Seaplanes & Helicopters
 --
 -- Features:
---   * Zero duplicate tiles: automatically detects `rgvi-phone` host via `rgvi_phone.host` / `rgvi_phone.call`
+--   * Zero duplicate tiles: works natively with standalone `vicefix_phone.asi` AND `rgvi-phone.asi`
 --   * Chunked JSON packing (<= 3,800 bytes/piece, matching `real_garages_app.luau`) safely under VISE's 32 KiB event limit
---   * Smooth Right-Stick scrolling (`rgvi_phone.to_page` -> `leonida.stick`) while either app is open
+--   * Continuous camera-look lock (`INPUT_LOOK_*`) & smooth Right-Stick scrolling (`leonida.stick`) while any app is open
 --   * 1 call per tick fairness so VISE's per-frame step budget is never strained!
 
 local Catalog = require("leonida_catalog")
@@ -122,7 +122,7 @@ type HotelItem = {
 	npc_name: string, desk: { x: number, y: number, z: number }, amenities: string,
 }
 local hotels_list: { HotelItem } = {
-	{ id = "y_hotel", name = "Y Hotel Ocean Beach", area = "Ocean Beach", tier = "luxury", rate = 850, npc_name = "Julian", desk = { x = 1966.20, y = 1587.57, z = 4.54 }, amenities = "Suite 701 · Real Elevator · Bed & Minibar" },
+	{ id = "y_hotel", name = "Y Hotel Ocean Beach", area = "Ocean Beach", tier = "luxury", rate = 850, npc_name = "Julian", desk = { x = 1959.50, y = 1588.50, z = 4.60 }, amenities = "Suite 701 · Real Elevator · Bed & Minibar" },
 	{ id = "sweetbay_inn", name = "Sweetbay Coast Inn", area = "Capri", tier = "mid", rate = 290, npc_name = "Derek", desk = { x = -6814.20, y = 145.50, z = 11.40 }, amenities = "Walk-In Queen Room · Bed & Minibar" },
 	{ id = "sunlite_motel", name = "Sunlite Motel", area = "Ocean Beach S.", tier = "motel", rate = 110, npc_name = "Brenda", desk = { x = 1926.20, y = 415.20, z = 2.85 }, amenities = "Walk-In Beach Room · Bed & Fridge" },
 	{ id = "velvet_palm_motel", name = "Velvet Palm Motel", area = "Tequesta", tier = "motel", rate = 95, npc_name = "Brenda", desk = { x = -1125.80, y = -978.50, z = 2.15 }, amenities = "Walk-In Ground Room · Bed & Fridge" },
@@ -134,12 +134,32 @@ local hotel_stays: { [string]: number } = {}
 local built_enclosures: { [string]: boolean } = {}
 local owned_homes: { [string]: boolean } = {}
 local main_safehouse_id: string = ""
+local vessel_names: { [string]: string } = {}
 
 local HOME_GARAGE_SPOTS: { [string]: number } = {
-	-- Starter / mid apartments -> 1-2 spots; luxury homes -> 3-4 spots; Star Island & mansions -> 6-8 spots
-	["d320f240"] = 2, ["e0d8c7a3"] = 2, ["93f1a4b2"] = 1, ["a7c4d109"] = 2,
-	["1b8f9c22"] = 3, ["4e2a7d11"] = 3, ["7c55f1e8"] = 4, ["8a19b6c4"] = 4,
-	["c2d0e4f7"] = 6, ["f9a1b3c5"] = 6, ["55e8a2d1"] = 8,
+	-- Exact Homestead residence & standalone garage IDs -> physical car parking bay counts (matching leonida_safehouses.luau)
+	["4c4e5260"] = 1, -- 10th Ave Apartment
+	["fdbe4eb2"] = 2, -- 9th Ave House
+	["7dbeff7e"] = 3, -- Capri Mansion
+	["d320f240"] = 7, -- Star Island Mansion (7 car bays + 2 boat moorings)
+	["b577b050"] = 5, -- Leaf Links Mansion
+	["73d16432"] = 2, -- Belville House
+	["a3291a6f"] = 2, -- Lake Bonner House
+	["0ce641d5"] = 2, -- Salton House
+	["d12694f8"] = 1, -- Hamlet Cottage
+	["7260b9a4"] = 3, -- Lake Tallaloko Cabin
+	["3bd46e8b"] = 5, -- Watson Lake House (5 car bays + 1 boat mooring)
+	["bf423ee1"] = 2, -- Kelly County House
+	["28f9b969"] = 2, -- Southside House
+	["7778f46e"] = 4, -- Vespucci Mansion (4 car bays + 1 boat mooring)
+	["5cdf19a0"] = 2, -- Peacock Bay Houseboat
+	["41b30a9c"] = 3, -- Waning Sands Trailer
+	["255caea2"] = 1, -- Ocean Beach Condo
+	["ffb7abc1"] = 3, -- Key Lento Stilt House (3 car bays + 3 boat moorings)
+	-- Standalone Homestead Garages
+	["05ed16a9"] = 2, ["42185437"] = 2, ["0c91daf5"] = 1, ["299521c5"] = 1,
+	["5eebe2fe"] = 1, ["c00677c7"] = 1, ["db6118b4"] = 1, ["f4b14cd5"] = 1,
+	["f9a969e8"] = 1, ["1a31c7f5"] = 1, ["9eb155fe"] = 1, ["b1d2df11"] = 1,
 }
 
 local ENCLOSURES = {
@@ -148,12 +168,60 @@ local ENCLOSURES = {
 	{ id = "stable",   name = "Timber Stable & Paddock",      price = 28000, desc = "Covered wooden stall & fenced paddock for Horses & Boars." },
 }
 
+local function find_owned_yard_home_id(preferred_id: string?): string?
+	local pref_lo = if type(preferred_id) == "string" and preferred_id ~= "" then string.lower(preferred_id) else ""
+	local fallback: string? = nil
+	local main_match: string? = nil
+	for _, p in ipairs(Catalog.PROPERTIES) do
+		if p.has_yard == true then
+			local id_lo = string.lower(p.id)
+			if owned_homes[id_lo] == true then
+				if pref_lo ~= "" and id_lo == pref_lo then
+					return p.id
+				end
+				if main_safehouse_id ~= "" and id_lo == main_safehouse_id then
+					main_match = p.id
+				end
+				if fallback == nil then
+					fallback = p.id
+				end
+			end
+		end
+	end
+	return main_match or fallback
+end
+
 local function owns_enclosure(enc_id: string): boolean
 	local suf = ":" .. enc_id
+	local has_home_state = (next(owned_homes) ~= nil)
 	for k, v in pairs(built_enclosures) do
-		if v and string.sub(k, -#suf) == suf then return true end
+		if v and string.sub(k, -#suf) == suf then
+			if not has_home_state then
+				return true
+			end
+			local pid = string.lower(string.sub(k, 1, #k - #suf))
+			if owned_homes[pid] == true then
+				return true
+			end
+		end
 	end
 	return false
+end
+
+local function vessel_display_name(v: Catalog.VehicleSpec): (string, string?)
+	local custom: string? = nil
+	if type(v.model) == "string" and v.model ~= "" then
+		local nm = vessel_names[string.upper(v.model)]
+		if type(nm) == "string" and nm ~= "" then custom = nm end
+	end
+	if custom == nil then
+		local nm = vessel_names[string.lower(v.id)]
+		if type(nm) == "string" and nm ~= "" then custom = nm end
+	end
+	if custom ~= nil then
+		return custom .. " (" .. v.name .. ")", custom
+	end
+	return v.name, nil
 end
 
 ev.on("leonida:dealers_cfg", function(p: any)
@@ -178,11 +246,31 @@ ev.on("leonida:homestead_owned", function(p: any)
 	if type(p.sold) == "table" then
 		for _, id in ipairs(p.sold) do owned_homes[string.lower(tostring(id))] = false end
 	end
+	if type(p.spots) == "table" then
+		for id, count in pairs(p.spots) do
+			local n = tonumber(count)
+			if type(n) == "number" and n > 0 then
+				HOME_GARAGE_SPOTS[string.lower(tostring(id))] = math.floor(n)
+			end
+		end
+	end
 end)
 ev.on("leonida:main_safehouse", function(p: any)
 	if type(p) == "table" and type(p.id) == "string" then
 		main_safehouse_id = string.lower(p.id)
 	end
+end)
+ev.on("leonida:vessel_names", function(p: any)
+	if type(p) ~= "table" then return end
+	local src = if type(p.names) == "table" then p.names else p
+	local next_map: { [string]: string } = {}
+	for k, v in pairs(src) do
+		if type(k) == "string" and type(v) == "string" and v ~= "" then
+			next_map[string.upper(k)] = v
+			next_map[string.lower(k)] = v
+		end
+	end
+	vessel_names = next_map
 end)
 
 local function player_xy(): (number?, number?)
@@ -194,6 +282,54 @@ local function player_xy(): (number?, number?)
 	return nil, nil
 end
 
+local function facility_matches_domain(f: Storage.FacilityDef, domain: string): boolean
+	local k = string.lower(tostring(f.kind or ""))
+	if domain == "marine" then
+		if k == "marina" or k == "boat" then return true end
+	elseif domain == "aviation" then
+		if k == "hangar" or k == "helipad" or k == "aircraft" then return true end
+	elseif domain == "motors" then
+		if k == "garage" or k == "car" then return true end
+	end
+	if k == "holding" and type(f.slots) == "table" then
+		for _, sl in ipairs(f.slots) do
+			for _, acc in ipairs(sl.accepts) do
+				if domain == "marine" and acc == "boat" then return true
+				elseif domain == "aviation" and (acc == "plane" or acc == "heli") then return true
+				elseif domain == "motors" and acc == "car" then return true end
+			end
+		end
+	end
+	return false
+end
+
+local function build_all_stored_fleet(): { any }
+	local fleet: { any } = {}
+	for _, rec in ipairs(Storage.get_vehicles()) do
+		local v = Catalog.vehicle_by_id(rec.spec_id)
+		local fac = Storage.facility_by_id(rec.facility_id)
+		local sl = if fac then fac.slots[rec.slot_idx] else nil
+		if v ~= nil then
+			local disp_name, custom_hull = vessel_display_name(v)
+			table.insert(fleet, {
+				uid = rec.uid, spec_id = rec.spec_id, name = disp_name, model_name = v.name,
+				custom_name = custom_hull, maker = v.maker,
+				kind = v.kind, cat = v.cat, class_label = v.class_label,
+				rv = v.rv == true, cabin_sleep = v.cabin_sleep == true,
+				atlas = v.atlas, tile = v.tile,
+				fac_id = rec.facility_id, fac_name = if fac then fac.name else rec.facility_id,
+				fac_area = if fac then fac.area else "",
+				slot_idx = rec.slot_idx,
+				slot_label = if sl then sl.label else ("Slot " .. tostring(rec.slot_idx)),
+				x = if sl then sl.x elseif fac then fac.x else nil,
+				y = if sl then sl.y elseif fac then fac.y else nil,
+				paid = if rec.paid > 0 then rec.paid else eff_price(v.price),
+			})
+		end
+	end
+	return fleet
+end
+
 -- ---------------------------------------------------------------------------
 -- Realty & Motors Status Builders
 -- ---------------------------------------------------------------------------
@@ -203,7 +339,7 @@ local function build_realty_status(): any
 	for _, p in ipairs(Catalog.PROPERTIES) do
 		if p.cat == "homes" or p.cat == "mansions" then
 			local id_lo = string.lower(p.id)
-			local gspots = HOME_GARAGE_SPOTS[id_lo] or (if p.cat == "mansions" then 6 elseif p.price >= 250000 then 4 elseif p.price >= 80000 then 2 else 1)
+			local gspots = HOME_GARAGE_SPOTS[id_lo] or (if p.cat == "mansions" then 5 elseif p.price >= 250000 then 4 elseif p.price >= 80000 then 2 else 1)
 			table.insert(props, {
 				id = p.id, name = p.name, area = p.area, tier = p.tier, kind_label = p.kind_label,
 				price = p.price, tile = p.tile, has_yard = p.has_yard == true,
@@ -218,16 +354,18 @@ local function build_realty_status(): any
 
 	local facs: { any } = {}
 	for _, f in ipairs(Storage.FACILITIES) do
-		if f.price > 0 then
+		if f.price > 0 or f.starter then
 			local used = 0
 			for i = 1, #f.slots do
 				if Storage.is_slot_occupied(f.id, i) ~= nil then used += 1 end
 			end
-			local tile = if f.kind == "boat" then 14 elseif f.kind == "aircraft" then 18 else 19
-			local kl = if f.kind == "boat" then "MARINA SLIPS" elseif f.kind == "aircraft" then "AIRFIELD / HANGAR" else "PRIVATE GARAGE"
+			local is_marina = (f.kind == "marina" or f.kind == "boat")
+			local is_air = (f.kind == "hangar" or f.kind == "helipad" or f.kind == "aircraft")
+			local tile = if is_marina then 14 elseif is_air then 18 else 19
+			local kl = if is_marina then "MARINA SLIPS" elseif is_air then "AIRFIELD / HANGAR" elseif f.kind == "holding" then "DEALER PICKUP BAY" else "PRIVATE GARAGE"
 			table.insert(facs, {
 				id = f.id, name = f.name, area = f.area, kind = f.kind, kind_label = kl,
-				price = eff_price(f.price), owned = Storage.owns_facility(f.id),
+				price = eff_price(f.price), owned = Storage.owns_facility(f.id), starter = f.starter == true,
 				slots = #f.slots, used = used, tile = tile, desc = f.desc, x = f.x, y = f.y,
 			})
 		end
@@ -247,9 +385,12 @@ local function build_realty_status(): any
 		table.insert(encs, { id = e.id, name = e.name, price = e.price, desc = e.desc, built = owns_enclosure(e.id) })
 	end
 
+	local fleet = build_all_stored_fleet()
+
 	return {
 		bank = get_money(BUCKME), cash = get_money(WALLET), px = px, py = py, packed = true,
 		props = pack(props), facilities = pack(facs), hotels = pack(hots), enclosures = pack(encs),
+		fleet = pack(fleet),
 	}
 end
 
@@ -271,8 +412,10 @@ local function build_domain_status(domain: string): any
 		local fac = Storage.facility_by_id(rec.facility_id)
 		local sl = if fac then fac.slots[rec.slot_idx] else nil
 		if v ~= nil and matches_veh(v) then
+			local disp_name, custom_hull = vessel_display_name(v)
 			table.insert(fleet, {
-				uid = rec.uid, spec_id = rec.spec_id, name = v.name, kind = v.kind, cat = v.cat,
+				uid = rec.uid, spec_id = rec.spec_id, name = disp_name, model_name = v.name,
+				custom_name = custom_hull, kind = v.kind, cat = v.cat,
 				rv = v.rv == true, cabin_sleep = v.cabin_sleep == true,
 				atlas = v.atlas, tile = v.tile,
 				fac_id = rec.facility_id, fac_name = if fac then fac.name else rec.facility_id,
@@ -293,10 +436,7 @@ local function build_domain_status(domain: string): any
 		end
 	end
 	for _, f in ipairs(Storage.get_owned_facilities()) do
-		local ok_f = (domain == "marine" and f.kind == "marina")
-			or (domain == "aviation" and (f.kind == "hangar" or f.kind == "helipad"))
-			or (domain == "motors" and f.kind == "garage")
-		if ok_f then
+		if facility_matches_domain(f, domain) then
 			table.insert(srs, {
 				id = "fac_" .. f.id, name = "Storage: " .. f.name, sub = f.area .. " · " .. tostring(#f.slots) .. " Slots",
 				kind = want_sr, x = f.x, y = f.y,
@@ -396,6 +536,57 @@ local function handle_call(c: any): (boolean, any)
 
 	if fn == "realty.status" then
 		return true, build_realty_status()
+	elseif fn == "realty.fleet" then
+		return true, { packed = true, fleet = pack(build_all_stored_fleet()) }
+	elseif fn == "realty.gps_vehicle" then
+		local uid = tostring(args[1] or "")
+		for _, rec in ipairs(Storage.get_vehicles()) do
+			if rec.uid == uid then
+				local fac = Storage.facility_by_id(rec.facility_id)
+				local sl = if fac then fac.slots[rec.slot_idx] else nil
+				if sl ~= nil then
+					ncall("HUD::_SET_NEW_WAYPOINT_AT_COORD", "f32,f32->", sl.x, sl.y)
+					return true, build_realty_status()
+				end
+			end
+		end
+		return false, "Vehicle location unavailable."
+	elseif fn == "realty.move_vehicle" then
+		local uid = tostring(args[1] or "")
+		for _, rec in ipairs(Storage.get_vehicles()) do
+			if rec.uid == uid then
+				local v = Catalog.vehicle_by_id(rec.spec_id)
+				if v == nil then return false, "Unknown vehicle." end
+				local chosen = nil
+				for _, fopt in ipairs(Storage.find_free_slots(v)) do
+					if fopt.facility.id ~= rec.facility_id or fopt.slot_idx ~= rec.slot_idx then
+						chosen = fopt
+						if fopt.facility.id ~= rec.facility_id then break end
+					end
+				end
+				if chosen == nil then return false, "No other compatible free storage slot owned." end
+				if Storage.move_vehicle(rec.uid, chosen.facility.id, chosen.slot_idx) then
+					return true, build_realty_status()
+				end
+				return false, "Could not move vehicle."
+			end
+		end
+		return false, "Vehicle not found."
+	elseif fn == "realty.sell_vehicle" then
+		local uid = tostring(args[1] or "")
+		for _, rec in ipairs(Storage.get_vehicles()) do
+			if rec.uid == uid then
+				local v = Catalog.vehicle_by_id(rec.spec_id)
+				local base = if rec.paid > 0 then rec.paid elseif v then v.price else 0
+				local refund = math.floor(base * 0.60 + 0.5)
+				Storage.despawn_uid(rec.uid)
+				Storage.remove_vehicle(rec.uid)
+				add_money(refund)
+				hint("Vehicle Sold", "Credited " .. Catalog.fmt_money(refund) .. " to BuckMe Checking.")
+				return true, build_realty_status()
+			end
+		end
+		return false, "Vehicle not found."
 	elseif fn == "realty.gps_coord" then
 		local x, y = tonumber(args[1]), tonumber(args[2])
 		if x == nil or y == nil then return false, "Invalid coordinates." end
@@ -435,6 +626,11 @@ local function handle_call(c: any): (boolean, any)
 		return true, build_realty_status()
 	elseif fn == "realty.build_enclosure" then
 		local eid = tostring(args[1] or "")
+		local req_pid = if type(args[2]) == "string" and args[2] ~= "" then args[2] else nil
+		local target_pid = find_owned_yard_home_id(req_pid)
+		if target_pid == nil then
+			return false, "Buy a house or mansion with a private yard first before building an enclosure."
+		end
 		if owns_enclosure(eid) then return false, "That enclosure is already built." end
 		local cost = 0
 		for _, e in ipairs(ENCLOSURES) do
@@ -442,8 +638,9 @@ local function handle_call(c: any): (boolean, any)
 		end
 		if cost <= 0 then return false, "Unknown enclosure type." end
 		if get_money(BUCKME) < cost then return false, "Insufficient BuckMe funds (" .. Catalog.fmt_money(cost) .. ")." end
-		pcall(ev.emit, "leonida:build_enclosure_remote", { enc_id = eid })
-		built_enclosures["d320f240:" .. eid] = true
+		-- Emit authoritative build request to leonida_pets.luau with the verified owned yard residence ID.
+		-- Do NOT optimistically mutate built_enclosures — wait for leonida:pets_state confirmation!
+		pcall(ev.emit, "leonida:build_enclosure_remote", { enc_id = eid, prop_id = target_pid })
 		return true, build_realty_status()
 	end
 
@@ -537,9 +734,30 @@ local function handle_call(c: any): (boolean, any)
 	return false, "Unknown call: " .. fn
 end
 
+local any_phone_app_open = false
+local vf_phone_host_open = false
+
+ev.on("vicefix_phone:state", function(p: any)
+	if type(p) ~= "table" then return end
+	vf_phone_host_open = (p.open == true)
+	if vf_phone_host_open then
+		any_phone_app_open = true
+		app_seen_t = vise.time.clock()
+	else
+		any_phone_app_open = false
+	end
+end)
+
 ev.on("rgvi_phone.call", function(c: any)
 	if type(c) ~= "table" or type(c.fn) ~= "string" then return end
 	local app = tostring(c.app or "")
+	-- Track ANY active Sunshine / ViceFix Chromium phone app (including RGVI ssr.* calls!) so camera lock never drops!
+	if app == "sunshine" or app == "leonida-motors" or app == "leonida_motors"
+		or app == "leonida-marine" or app == "leonida_marine"
+		or app == "leonida-aviation" or app == "leonida_aviation" then
+		any_phone_app_open = true
+		app_seen_t = vise.time.clock()
+	end
 	local is_realty = ((app == "sunshine" or app == "leonida-realty" or app == "leonida_realty") and (string.sub(c.fn, 1, 7) == "realty." or (app ~= "sunshine" and c.fn == "notify")))
 	local is_motors = ((app == "leonida-motors" or app == "leonida_motors") and (string.sub(c.fn, 1, 7) == "motors." or c.fn == "notify"))
 	local is_marine = ((app == "leonida-marine" or app == "leonida_marine") and (string.sub(c.fn, 1, 7) == "marine." or c.fn == "notify"))
@@ -548,7 +766,17 @@ ev.on("rgvi_phone.call", function(c: any)
 	table.insert(queued, c)
 end)
 
--- All 10 GTA VI camera-look controls disabled while Realty/Motors is open (matching real_garages_screen.luau!)
+-- Safely query whether GTA VI's 3D phone is open without ever throwing on missing API methods
+local function is_phone_open_safe(): boolean
+	local g: any = vise.gameui
+	if type(g) == "table" and type(g.phone) == "table" and type(g.phone.is_open) == "function" then
+		local ok, v = pcall(g.phone.is_open)
+		if ok then return v == true end
+	end
+	return vf_phone_host_open
+end
+
+-- All 10 GTA VI camera-look controls disabled continuously while ANY ViceFix/Sunshine phone app is open!
 local LOOK_CONTROLS: { number } = {}
 for _, n in ipairs({
 	"INPUT_LOOK_LR", "INPUT_LOOK_UD", "INPUT_LOOK_UP_ONLY", "INPUT_LOOK_DOWN_ONLY",
@@ -558,7 +786,7 @@ for _, n in ipairs({
 	table.insert(LOOK_CONTROLS, vise.joaat(n))
 end
 
--- Tick: answer 1 RPC/frame + disable camera look + smooth squared right-stick scroll while Realty/Motors is open!
+-- Tick: answer 1 RPC/frame + continuous camera look lock + smooth squared right-stick scroll while any phone app is open!
 local sync_requested = false
 local last_stick = 0.0
 local stick_t = 0.0
@@ -585,13 +813,19 @@ vise.on_tick(function(dt: number)
 		end
 	end
 
-	-- Lock camera look & forward smooth squared right-stick scrolling (identical to Sunshine!)
-	if vise.time.clock() - app_seen_t < 2.5 then
-		local g: any = vise.gameui
-		if type(g) == "table" and type(g.phone) == "table" and type(g.phone.is_open) == "function" and g.phone.is_open() then
-			for _, ctl in ipairs(LOOK_CONTROLS) do
-				ncall("PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, ctl, false)
-			end
+	-- Check live phone open state: clear active flag immediately once the player closes the phone
+	local phone_open = is_phone_open_safe()
+	if not phone_open then
+		any_phone_app_open = false
+		last_stick = 0.0
+		return
+	end
+
+	-- Lock camera look continuously while ANY ViceFix/Sunshine phone app is open (never expires after 2.5s!)
+	local app_active = vf_phone_host_open or any_phone_app_open or (vise.time.clock() - app_seen_t < 2.5)
+	if app_active then
+		for _, ctl in ipairs(LOOK_CONTROLS) do
+			ncall("PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, ctl, false)
 		end
 		if vise.input and vise.input.pad_axis then
 			local ok, ry = pcall(vise.input.pad_axis, "RY")
@@ -613,4 +847,4 @@ vise.on_tick(function(dt: number)
 	end
 end)
 
-vise.log("leonida_phone_apps v5.0 (Sunshine-native Chromium backend + camera lock) loaded")
+vise.log("leonida_phone_apps v6.1 (4-App Sunshine Chromium backend + stored fleet + continuous camera lock) loaded")

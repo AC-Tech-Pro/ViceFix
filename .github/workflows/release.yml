@@ -90,7 +90,7 @@ jobs:
         run: |
           Set-Location apps\vicefix_hub
           cargo test --workspace
-          cargo build --release --workspace
+          cargo build --release --workspace --exclude vicefix_phone_host
 
       - name: Pack reproducible release bundle, manifest & SHA256SUMS
         shell: pwsh
@@ -137,15 +137,19 @@ jobs:
           wait-for-completion: true
           output-artifact-directory: signed_out
 
-      - name: Recompute SHA256SUMS for signed release artifacts
+      - name: Refresh release-manifest.json & SHA256SUMS for signed release artifacts
         shell: pwsh
         run: |
-          $lines = @()
-          foreach ($f in (Get-ChildItem signed_out -File | Where-Object { $_.Name -ne 'SHA256SUMS.txt' } | Sort-Object Name)) {
-            $h = (Get-FileHash -Path $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-            $lines += "$h  $($f.Name)"
+          $ctl = Resolve-Path 'signed_out\vicefix-ctl.exe'
+          & $ctl refresh-signed-manifest --dir 'signed_out'
+          if ($LASTEXITCODE -ne 0) { throw "refresh-signed-manifest failed with exit $LASTEXITCODE" }
+          $manifest = Get-Content 'signed_out\release-manifest.json' -Raw | ConvertFrom-Json
+          $zipPath = Join-Path 'signed_out' $manifest.zip_filename
+          $actualSha = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualSha -ne $manifest.zip_sha256.ToLowerInvariant()) {
+            throw "Signed ZIP hash mismatch: manifest=$($manifest.zip_sha256) actual=$actualSha"
           }
-          $lines -join "`n" | Set-Content -Path 'signed_out\SHA256SUMS.txt' -NoNewline
+          Write-Host "[CI] Verified signed release-manifest.json & SHA256SUMS.txt ($($manifest.zip_filename) = $actualSha)"
 
       - name: Upload signed Windows x64 artifact
         uses: actions/upload-artifact@v4

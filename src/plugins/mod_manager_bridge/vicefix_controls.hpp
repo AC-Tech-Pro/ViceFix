@@ -19,8 +19,10 @@
 #endif
 #include <windows.h>
 #include <xinput.h>
+#include <psapi.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -28,6 +30,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <mutex>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -38,6 +41,7 @@
 #include "vicefix_port_settings.hpp"
 
 #pragma comment(lib, "gdi32.lib")
+#pragma comment(lib, "psapi.lib")
 
 namespace vicefix_ctrl {
 
@@ -184,42 +188,87 @@ inline fs::path vicefix_controls_ini_path() {
     return dir / "controls_custom.ini";
 }
 
+// Human-readable key label formatter (never show raw `0xBE`/`0xBC` hex codes in UI!)
+inline std::string nice_key_display(const std::string& raw) {
+    std::string out;
+    size_t pos = 0;
+    while (pos < raw.size()) {
+        size_t comma = raw.find(',', pos);
+        std::string tok = vicefix_gfx::trim_sv(
+            comma == std::string::npos ? std::string_view(raw).substr(pos)
+                                       : std::string_view(raw).substr(pos, comma - pos));
+        std::string lo = vicefix_gfx::lo_str(tok);
+        if (lo == "0xbe") tok = ". (Period)";
+        else if (lo == "0xbc") tok = ", (Comma)";
+        else if (lo == "0xdb") tok = "[";
+        else if (lo == "0xdd") tok = "]";
+        else if (lo == "0xba") tok = ";";
+        else if (lo == "0xde") tok = "'";
+        else if (lo == "0xbf") tok = "/";
+        else if (lo == "0xc0") tok = "~";
+        else if (lo == "mouse1") tok = "LMB";
+        else if (lo == "mouse2") tok = "RMB";
+        else if (lo == "mouse3") tok = "MMB";
+        if (!out.empty()) out += ", ";
+        out += tok;
+        if (comma == std::string::npos) break;
+        pos = comma + 1;
+    }
+    return out.empty() ? raw : out;
+}
+
 inline std::vector<KeybindEntry> default_kbm_binds() {
     return {
         // Movement & Camera
-        {"MoveUp",               "Move Forward",            "MOVEMENT & CAMERA", "W",        "W",        false, false},
-        {"MoveDown",             "Move Backward",           "MOVEMENT & CAMERA", "S",        "S",        false, false},
-        {"MoveLeft",             "Strafe Left",             "MOVEMENT & CAMERA", "A",        "A",        false, false},
-        {"MoveRight",            "Strafe Right",            "MOVEMENT & CAMERA", "D",        "D",        false, false},
-        {"LS",                   "Sprint / Hold Breath",    "MOVEMENT & CAMERA", "Shift",    "Shift",    false, false},
-        {"RS",                   "Crouch / Look Behind",    "MOVEMENT & CAMERA", "C, Mouse3","C, Mouse3",false, false},
-        {"A",                    "Jump / Accept",           "MOVEMENT & CAMERA", "Space, Enter","Space, Enter",false, false},
-        {"INPUT_NEXT_CAMERA",    "Cycle Camera View",       "MOVEMENT & CAMERA", "V",        "V",        false, false},
+        {"MoveUp",                 "Move Forward",             "MOVEMENT & CAMERA",  "W",            "W",            false, false},
+        {"MoveDown",               "Move Backward",            "MOVEMENT & CAMERA",  "S",            "S",            false, false},
+        {"MoveLeft",               "Strafe Left",              "MOVEMENT & CAMERA",  "A",            "A",            false, false},
+        {"MoveRight",              "Strafe Right",             "MOVEMENT & CAMERA",  "D",            "D",            false, false},
+        {"LS",                     "Sprint / Hold Breath",     "MOVEMENT & CAMERA",  "Shift",        "Shift",        false, false},
+        {"RS",                     "Crouch / Look Behind",     "MOVEMENT & CAMERA",  "C, Mouse3",    "C, Mouse3",    false, false},
+        {"A",                      "Jump / Climb / Accept",    "MOVEMENT & CAMERA",  "Space, Enter", "Space, Enter", false, false},
+        {"INPUT_DUCK",             "Stealth / Crouch Toggle",  "MOVEMENT & CAMERA",  "Ctrl",         "Ctrl",         false, false},
+        {"INPUT_NEXT_CAMERA",      "Cycle Camera View",        "MOVEMENT & CAMERA",  "V",            "V",            false, false},
+        {"INPUT_VEH_CIN_CAM",      "Cinematic Camera",         "MOVEMENT & CAMERA",  "R",            "R",            false, false},
+        {"INPUT_LOOK_BEHIND",      "Look Behind",              "MOVEMENT & CAMERA",  "C",            "C",            false, false},
         // Combat & Weapons
-        {"RT",                   "Fire / Attack",           "COMBAT & WEAPONS",  "Mouse1",   "Mouse1",   false, false},
-        {"LT",                   "Aim / Focus NPC",         "COMBAT & WEAPONS",  "Mouse2",   "Mouse2",   false, false},
-        {"INPUT_RELOAD",         "Reload Weapon",           "COMBAT & WEAPONS",  "R",        "R",        false, false},
-        {"LB",                   "Weapon Wheel",            "COMBAT & WEAPONS",  "Tab",      "Tab",      false, false},
-        {"RB",                   "Take Cover / Next Tab",   "COMBAT & WEAPONS",  "Q",        "Q",        false, false},
-        {"INPUT_SWITCH_SHOULDER","Switch Aim Shoulder",     "COMBAT & WEAPONS",  "X",        "X",        false, false},
-        {"INPUT_QUICK_THROW_AIM","Quick Throw / Grenade",   "COMBAT & WEAPONS",  "G",        "G",        false, false},
-        // Interaction & Actions
-        {"Y",                    "Enter Vehicle / Interact","INTERACTION & MENU","E",        "E",        false, false},
-        {"X",                    "Talk / Melee / Action",   "INTERACTION & MENU","F",        "F",        false, false},
-        {"B",                    "Back / Cancel / Dodge",   "INTERACTION & MENU","Esc, Backspace","Esc, Backspace",false, false},
-        {"Menu",                 "Pause Menu",              "INTERACTION & MENU","Esc, P",   "Esc, P",   false, false},
-        {"View",                 "Map / View",              "INTERACTION & MENU","M",        "M",        false, false},
-        {"DpadUp",               "Open Phone / D-Pad Up",   "INTERACTION & MENU","Up",       "Up",       false, false},
-        {"DpadDown",             "D-Pad Down",              "INTERACTION & MENU","Down",     "Down",     false, false},
-        {"DpadLeft",             "D-Pad Left",              "INTERACTION & MENU","Left",     "Left",     false, false},
-        {"DpadRight",            "D-Pad Right / Special",   "INTERACTION & MENU","Right",    "Right",    false, false},
+        {"RT",                     "Fire / Attack",            "COMBAT & WEAPONS",   "Mouse1",       "Mouse1",       false, false},
+        {"LT",                     "Aim / Focus Person",       "COMBAT & WEAPONS",   "Mouse2",       "Mouse2",       false, false},
+        {"INPUT_RELOAD",           "Reload Weapon",            "COMBAT & WEAPONS",   "R",            "R",            false, false},
+        {"LB",                     "Weapon Wheel",             "COMBAT & WEAPONS",   "Tab",          "Tab",          false, false},
+        {"RB",                     "Take Cover / Next Tab",    "COMBAT & WEAPONS",   "Q",            "Q",            false, false},
+        {"INPUT_SWITCH_SHOULDER",  "Switch Aim Shoulder",      "COMBAT & WEAPONS",   "X",            "X",            false, false},
+        {"INPUT_QUICK_THROW_AIM",  "Quick Throw / Grenade",    "COMBAT & WEAPONS",   "G",            "G",            false, false},
+        {"INPUT_MELEE_ATTACK_LIGHT","Melee Attack / Punch",    "COMBAT & WEAPONS",   "R",            "R",            false, false},
+        {"INPUT_SPECIAL_ABILITY",  "Special Ability",          "COMBAT & WEAPONS",   "CapsLock",     "CapsLock",     false, false},
+        // Interaction & Menu (NR-18: NEVER bind Backspace as Back!)
+        {"Y",                      "Enter Vehicle / Interact", "INTERACTION & MENU", "E",            "E",            false, false},
+        {"X",                      "Talk / Action",            "INTERACTION & MENU", "F",            "F",            false, false},
+        {"B",                      "Back / Cancel / Dodge",    "INTERACTION & MENU", "Esc",          "Esc",          false, false},
+        {"Menu",                   "Pause Menu",               "INTERACTION & MENU", "Esc, P",       "Esc, P",       false, false},
+        {"View",                   "Map / View",               "INTERACTION & MENU", "M",            "M",            false, false},
+        {"DpadUp",                 "Open Phone / D-Pad Up",    "INTERACTION & MENU", "Up",           "Up",           false, false},
+        {"DpadDown",               "Character Switch / Down",  "INTERACTION & MENU", "Down",         "Down",         false, false},
+        {"DpadLeft",               "D-Pad Left",               "INTERACTION & MENU", "Left",         "Left",         false, false},
+        {"DpadRight",              "Context Action / Right",   "INTERACTION & MENU", "Right",        "Right",        false, false},
+        {"INPUT_CHARACTER_WHEEL",  "Character Switch Wheel",   "INTERACTION & MENU", "Alt",          "Alt",          false, false},
         // Vehicles & Flight
-        {"INPUT_VEH_ACCELERATE", "Vehicle Accelerate",      "VEHICLES & FLIGHT", "W",        "W",        false, true},
-        {"INPUT_VEH_BRAKE",      "Vehicle Brake / Reverse", "VEHICLES & FLIGHT", "S",        "S",        false, true},
-        {"INPUT_VEH_HANDBRAKE",  "Vehicle Handbrake",       "VEHICLES & FLIGHT", "Space",    "Space",    false, false},
-        {"INPUT_VEH_HEADLIGHT_NEXT","Toggle Headlights",    "VEHICLES & FLIGHT", "H",        "H",        false, false},
-        {"INPUT_VEH_NEXT_RADIO", "Next Radio Station",      "VEHICLES & FLIGHT", "0xBE",     "0xBE",     false, false},
-        {"INPUT_VEH_PREV_RADIO", "Previous Radio Station",  "VEHICLES & FLIGHT", "0xBC",     "0xBC",     false, false},
+        {"INPUT_VEH_ACCELERATE",   "Vehicle Accelerate",       "VEHICLES & FLIGHT",  "W",            "W",            false, true},
+        {"INPUT_VEH_BRAKE",        "Vehicle Brake / Reverse",  "VEHICLES & FLIGHT",  "S",            "S",            false, true},
+        {"INPUT_VEH_HANDBRAKE",    "Vehicle Handbrake",        "VEHICLES & FLIGHT",  "Space",        "Space",        false, false},
+        {"INPUT_VEH_HORN",         "Vehicle Horn / Siren",     "VEHICLES & FLIGHT",  "E",            "E",            false, false},
+        {"INPUT_VEH_DUCK",         "Duck in Vehicle",          "VEHICLES & FLIGHT",  "X",            "X",            false, false},
+        {"INPUT_VEH_HEADLIGHT_NEXT","Toggle Headlights",       "VEHICLES & FLIGHT",  "H",            "H",            false, false},
+        {"INPUT_VEH_RADIO_WHEEL",  "Radio Station Wheel",      "VEHICLES & FLIGHT",  "Q",            "Q",            false, false},
+        {"INPUT_VEH_NEXT_RADIO",   "Next Radio Station",       "VEHICLES & FLIGHT",  "0xBE",         "0xBE",         false, false},
+        {"INPUT_VEH_PREV_RADIO",   "Previous Radio Station",   "VEHICLES & FLIGHT",  "0xBC",         "0xBC",         false, false},
+        {"INPUT_VEH_FLY_THROTTLE_UP","Aircraft Throttle Up",   "VEHICLES & FLIGHT",  "W",            "W",            false, false},
+        {"INPUT_VEH_FLY_THROTTLE_DOWN","Aircraft Throttle Down","VEHICLES & FLIGHT", "S",            "S",            false, false},
+        {"INPUT_VEH_FLY_YAW_LEFT", "Aircraft Yaw Left",        "VEHICLES & FLIGHT",  "A",            "A",            false, false},
+        {"INPUT_VEH_FLY_YAW_RIGHT","Aircraft Yaw Right",       "VEHICLES & FLIGHT",  "D",            "D",            false, false},
+        {"INPUT_VEH_FLY_PITCH_UD", "Aircraft Pitch Up/Down",   "VEHICLES & FLIGHT",  "Num8, Num5",   "Num8, Num5",   false, false},
+        {"INPUT_VEH_FLY_ROLL_LR",  "Aircraft Roll Left/Right", "VEHICLES & FLIGHT",  "Num4, Num6",   "Num4, Num6",   false, false},
+        {"INPUT_VEH_FLY_UNDERCARRIAGE","Aircraft Landing Gear","VEHICLES & FLIGHT",  "G",            "G",            false, false},
     };
 }
 
@@ -244,18 +293,39 @@ inline std::vector<KeybindEntry> default_pad_binds() {
     };
 }
 
-// Global ESC Back/Cancel binding enforcement for GTA VI native menus (List 4 Item 18):
-// Ensures `Esc` goes back one screen in EVERY GTA VI frontend/map/cursor menu AND closes the root Pause Menu!
+// Global ESC Back/Cancel binding enforcement for GTA VI native menus (NR-18):
+// Ensures `Esc` goes back one screen in EVERY GTA VI frontend/map/cursor menu AND
+// strictly strips `Backspace` (which collides with MFG Unlocker hotkeys!).
 inline void ensure_global_esc_back_bindings(const fs::path& port_root) {
     std::error_code ec;
     fs::path bini = port_root / "bindings.ini";
     if (!fs::is_regular_file(bini, ec)) return;
     auto lines = vicefix_gfx::read_all_lines(bini);
     bool changed = false;
-    static const char* kCancelKeys[3] = {
-        "INPUT_FRONTEND_CANCEL", "INPUT_CURSOR_CANCEL", "INPUT_MAP_MENU_CANCEL"
+
+    auto strip_backspace = [](const std::string& val) -> std::string {
+        std::string out;
+        size_t pos = 0;
+        while (pos < val.size()) {
+            size_t c = val.find(',', pos);
+            std::string tok = vicefix_gfx::trim_sv(
+                c == std::string::npos ? std::string_view(val).substr(pos)
+                                       : std::string_view(val).substr(pos, c - pos));
+            if (vicefix_gfx::lo_str(tok) != "backspace" && !tok.empty()) {
+                if (!out.empty()) out += ", ";
+                out += tok;
+            }
+            if (c == std::string::npos) break;
+            pos = c + 1;
+        }
+        return out;
     };
-    for (const char* ck : kCancelKeys) {
+
+    static const char* kCancelKeys[4] = {
+        "INPUT_FRONTEND_CANCEL", "INPUT_CURSOR_CANCEL", "INPUT_MAP_MENU_CANCEL", "B"
+    };
+    for (int idx = 0; idx < 4; ++idx) {
+        const char* ck = kCancelKeys[idx];
         bool found = false;
         for (auto& ln : lines) {
             std::string t = vicefix_gfx::trim_sv(ln);
@@ -264,16 +334,22 @@ inline void ensure_global_esc_back_bindings(const fs::path& port_root) {
             if (eq != std::string::npos && vicefix_gfx::trim_sv(std::string_view(t).substr(0, eq)) == ck) {
                 found = true;
                 std::string cur = vicefix_gfx::trim_sv(std::string_view(t).substr(eq + 1));
-                std::string lo = vicefix_gfx::lo_str(cur);
-                if (lo.find("esc") == std::string::npos) {
-                    ln = std::string(ck) + " = Esc, Backspace, " + cur;
+                std::string cleaned = strip_backspace(cur);
+                if (cleaned != cur) {
+                    if (cleaned.empty()) cleaned = "Esc";
+                    ln = std::string(ck) + " = " + cleaned;
+                    cur = cleaned;
+                    changed = true;
+                }
+                if (idx < 3 && vicefix_gfx::lo_str(cur).find("esc") == std::string::npos) {
+                    ln = std::string(ck) + " = Esc" + (cur.empty() ? "" : (", " + cur));
                     changed = true;
                 }
                 break;
             }
         }
-        if (!found) {
-            lines.push_back(std::string(ck) + " = Esc, Backspace, Mouse2");
+        if (!found && idx < 3) {
+            lines.push_back(std::string(ck) + " = Esc, Mouse2");
             changed = true;
         }
     }
@@ -326,6 +402,36 @@ inline void apply_first_install_ppi_calibration(const fs::path& port_root, HWND 
         }
         if (changed) {
             std::ofstream out(bini, std::ios::binary | std::ios::trunc);
+            for (const auto& ln : lines) out << ln << "\r\n";
+        }
+    }
+
+    // Also mirror calibrated default sensitivity into lmb.toml [controls] if still at 1.0
+    fs::path toml = port_root / "lmb.toml";
+    if (fs::is_regular_file(toml, ec)) {
+        auto lines = vicefix_gfx::read_all_lines(toml);
+        bool in_sec = false, changed = false;
+        for (auto& ln : lines) {
+            std::string t = vicefix_gfx::trim_sv(ln);
+            if (vicefix_gfx::lo_str(t) == "[controls]") { in_sec = true; continue; }
+            if (in_sec && !t.empty() && t[0] == '[') break;
+            if (in_sec) {
+                size_t eq = t.find('=');
+                if (eq != std::string::npos &&
+                    vicefix_gfx::lo_str(vicefix_gfx::trim_sv(std::string_view(t).substr(0, eq))) == "sensitivity") {
+                    float cv = static_cast<float>(std::atof(vicefix_gfx::trim_sv(std::string_view(t).substr(eq + 1)).c_str()));
+                    if (std::fabs(cv - 1.0f) < 0.01f) {
+                        char buf[48];
+                        std::snprintf(buf, sizeof(buf), "sensitivity = %.2f", m.calibrated_sens);
+                        ln = buf;
+                        changed = true;
+                    }
+                    break;
+                }
+            }
+        }
+        if (changed) {
+            std::ofstream out(toml, std::ios::binary | std::ios::trunc);
             for (const auto& ln : lines) out << ln << "\r\n";
         }
     }
@@ -575,6 +681,7 @@ inline std::string poll_captured_kbm_key() {
         {VK_INSERT, "Insert"}, {VK_DELETE, "Delete"}, {VK_HOME, "Home"}, {VK_END, "End"},
         {VK_PRIOR, "PageUp"}, {VK_NEXT, "PageDown"},
         {VK_OEM_COMMA, "0xBC"}, {VK_OEM_PERIOD, "0xBE"}, {VK_OEM_MINUS, "Minus"}, {VK_OEM_PLUS, "Equals"},
+        {VK_OEM_4, "0xDB"}, {VK_OEM_6, "0xDD"}, {VK_OEM_1, "0xBA"}, {VK_OEM_7, "0xDE"}, {VK_OEM_2, "0xBF"}, {VK_OEM_3, "0xC0"},
         {VK_F1, "F1"}, {VK_F2, "F2"}, {VK_F3, "F3"}, {VK_F4, "F4"}, {VK_F5, "F5"}, {VK_F6, "F6"},
         {VK_F7, "F7"}, {VK_F8, "F8"}, {VK_F9, "F9"}, {VK_F12, "F12"},
     };
@@ -613,6 +720,363 @@ inline std::string poll_captured_pad_button(const XINPUT_STATE& xs) {
     if (xs.Gamepad.bLeftTrigger > 128) return "LT";
     if (xs.Gamepad.bRightTrigger > 128) return "RT";
     return {};
+}
+
+// ---------------------------------------------------------------------------
+// UI-23: Real Runtime XInput IAT Hook (`XInputGetState` & `XInputSetState`)
+// Live-applies `controls_custom.ini` controller button remaps, stick & trigger
+// deadzones, aim response curve, aim sensitivity, tap-to-sprint, and vibration!
+// ---------------------------------------------------------------------------
+enum PadSignal : uint8_t {
+    PAD_SIG_NONE = 0,
+    PAD_SIG_A, PAD_SIG_B, PAD_SIG_X, PAD_SIG_Y,
+    PAD_SIG_LB, PAD_SIG_RB, PAD_SIG_LS, PAD_SIG_RS,
+    PAD_SIG_DUP, PAD_SIG_DDOWN, PAD_SIG_DLEFT, PAD_SIG_DRIGHT,
+    PAD_SIG_VIEW, PAD_SIG_MENU, PAD_SIG_LT, PAD_SIG_RT,
+    PAD_SIG_COUNT
+};
+
+inline PadSignal pad_token_to_sig(const std::string& tok) {
+    std::string lo = vicefix_gfx::lo_str(vicefix_gfx::trim_sv(tok));
+    if (lo == "a") return PAD_SIG_A;
+    if (lo == "b") return PAD_SIG_B;
+    if (lo == "x") return PAD_SIG_X;
+    if (lo == "y") return PAD_SIG_Y;
+    if (lo == "lb") return PAD_SIG_LB;
+    if (lo == "rb") return PAD_SIG_RB;
+    if (lo == "ls") return PAD_SIG_LS;
+    if (lo == "rs") return PAD_SIG_RS;
+    if (lo == "dpadup") return PAD_SIG_DUP;
+    if (lo == "dpaddown") return PAD_SIG_DDOWN;
+    if (lo == "dpadleft") return PAD_SIG_DLEFT;
+    if (lo == "dpadright") return PAD_SIG_DRIGHT;
+    if (lo == "view") return PAD_SIG_VIEW;
+    if (lo == "menu") return PAD_SIG_MENU;
+    if (lo == "lt") return PAD_SIG_LT;
+    if (lo == "rt") return PAD_SIG_RT;
+    return PAD_SIG_NONE;
+}
+
+inline WORD pad_sig_to_mask(PadSignal s) {
+    switch (s) {
+        case PAD_SIG_A: return XINPUT_GAMEPAD_A;
+        case PAD_SIG_B: return XINPUT_GAMEPAD_B;
+        case PAD_SIG_X: return XINPUT_GAMEPAD_X;
+        case PAD_SIG_Y: return XINPUT_GAMEPAD_Y;
+        case PAD_SIG_LB: return XINPUT_GAMEPAD_LEFT_SHOULDER;
+        case PAD_SIG_RB: return XINPUT_GAMEPAD_RIGHT_SHOULDER;
+        case PAD_SIG_LS: return XINPUT_GAMEPAD_LEFT_THUMB;
+        case PAD_SIG_RS: return XINPUT_GAMEPAD_RIGHT_THUMB;
+        case PAD_SIG_DUP: return XINPUT_GAMEPAD_DPAD_UP;
+        case PAD_SIG_DDOWN: return XINPUT_GAMEPAD_DPAD_DOWN;
+        case PAD_SIG_DLEFT: return XINPUT_GAMEPAD_DPAD_LEFT;
+        case PAD_SIG_DRIGHT: return XINPUT_GAMEPAD_DPAD_RIGHT;
+        case PAD_SIG_VIEW: return XINPUT_GAMEPAD_BACK;
+        case PAD_SIG_MENU: return XINPUT_GAMEPAD_START;
+        default: return 0;
+    }
+}
+
+struct LivePadConfig {
+    // For each logical output signal `out_sig`, `src_for_logical[out_sig]` is which physical signal drives it.
+    PadSignal src_for_logical[PAD_SIG_COUNT]{};
+    bool has_custom_remap = false;
+    float stick_deadzone = 0.10f;
+    float trigger_deadzone = 0.05f;
+    float aim_sensitivity = 0.85f;
+    int response_curve = 0; // 0=standard, 1=linear, 2=dynamic, 3=precise
+    bool vibration = true;
+    bool tap_to_sprint = false;
+    bool has_active_transform = false; // Fast pass-through when all controller settings are at defaults
+};
+
+struct XInputIatPatch {
+    void** slot = nullptr;
+    void* original = nullptr;
+};
+
+struct XInputHookRuntime {
+    std::mutex mtx;
+    LivePadConfig cfg{};
+    std::atomic<bool> rebind_bypass{false};
+    std::atomic<bool> hooks_installed{false};
+    using GetStateFn = DWORD(WINAPI*)(DWORD, XINPUT_STATE*);
+    using SetStateFn = DWORD(WINAPI*)(DWORD, XINPUT_VIBRATION*);
+    GetStateFn orig_get_state = nullptr;
+    SetStateFn orig_set_state = nullptr;
+    std::vector<XInputIatPatch> patches;
+    // Per-user tap-to-sprint latch state
+    bool sprint_latched[4]{};
+    bool prev_a_down[4]{};
+};
+
+inline XInputHookRuntime& xinput_rt() {
+    static XInputHookRuntime rt;
+    return rt;
+}
+
+inline void set_xinput_rebind_bypass(bool bypass) {
+    xinput_rt().rebind_bypass.store(bypass, std::memory_order_release);
+}
+
+inline void update_live_controls(const ControlsState& st) {
+    LivePadConfig c{};
+    for (int i = 0; i < PAD_SIG_COUNT; ++i) c.src_for_logical[i] = static_cast<PadSignal>(i);
+    c.has_custom_remap = false;
+    for (const auto& pb : st.pad_binds) {
+        PadSignal logical = pad_token_to_sig(pb.def_value);
+        PadSignal physical = pad_token_to_sig(pb.value);
+        if (logical != PAD_SIG_NONE && physical != PAD_SIG_NONE) {
+            c.src_for_logical[logical] = physical;
+            if (logical != physical) c.has_custom_remap = true;
+        }
+    }
+    c.stick_deadzone   = std::clamp(static_cast<float>(st.stick_deadzone) / 100.0f, 0.0f, 0.45f);
+    c.trigger_deadzone = std::clamp(static_cast<float>(st.trigger_deadzone) / 100.0f, 0.0f, 0.45f);
+    c.aim_sensitivity  = std::clamp(st.aim_sensitivity, 0.10f, 3.0f);
+    if (st.response_curve == "linear") c.response_curve = 1;
+    else if (st.response_curve == "dynamic") c.response_curve = 2;
+    else if (st.response_curve == "precise") c.response_curve = 3;
+    else c.response_curve = 0;
+    c.vibration = st.vibration;
+    c.tap_to_sprint = st.tap_to_sprint;
+    // Fast pass-through when every runtime controller override is at default values
+    // (zero interference with virtual/scripted gamepads unless the player customized controls!)
+    c.has_active_transform =
+        c.has_custom_remap ||
+        c.tap_to_sprint ||
+        c.response_curve != 0 ||
+        st.stick_deadzone != 8 ||
+        st.trigger_deadzone != 5 ||
+        std::fabs(c.aim_sensitivity - 0.85f) > 0.02f;
+
+    auto& rt = xinput_rt();
+    std::lock_guard<std::mutex> lk(rt.mtx);
+    rt.cfg = c;
+}
+
+inline void apply_stick_deadzone_and_curve(SHORT& sx, SHORT& sy, float dz, int curve, float scale) {
+    float nx = static_cast<float>(sx) / 32767.0f;
+    float ny = static_cast<float>(sy) / 32767.0f;
+    float mag = std::sqrt(nx * nx + ny * ny);
+    if (mag <= dz || mag < 1e-5f) {
+        sx = 0;
+        sy = 0;
+        return;
+    }
+    float t = std::clamp((mag - dz) / std::max(0.05f, 1.0f - dz), 0.0f, 1.0f);
+    float shaped = t;
+    if (curve == 1) shaped = t;                                // linear
+    else if (curve == 2) shaped = t * t * (3.0f - 2.0f * t);   // dynamic S-curve
+    else if (curve == 3) shaped = std::pow(t, 1.65f);          // precise fine-aim
+    else shaped = 0.85f * t + 0.15f * t * t;                   // standard
+    shaped = std::clamp(shaped * scale, 0.0f, 1.0f);
+    float ux = nx / mag;
+    float uy = ny / mag;
+    sx = static_cast<SHORT>(std::clamp(std::lround(ux * shaped * 32767.0f), -32767L, 32767L));
+    sy = static_cast<SHORT>(std::clamp(std::lround(uy * shaped * 32767.0f), -32767L, 32767L));
+}
+
+inline void apply_live_pad_transform(DWORD user_index, XINPUT_STATE& st) {
+    auto& rt = xinput_rt();
+    if (rt.rebind_bypass.load(std::memory_order_acquire)) return;
+    LivePadConfig c{};
+    {
+        std::lock_guard<std::mutex> lk(rt.mtx);
+        c = rt.cfg;
+    }
+    if (!c.has_active_transform) return;
+
+    const XINPUT_GAMEPAD raw = st.Gamepad;
+
+    // 1. Trigger deadzones
+    auto apply_trig = [&](BYTE v) -> BYTE {
+        float nf = static_cast<float>(v) / 255.0f;
+        if (nf <= c.trigger_deadzone) return 0;
+        float r = std::clamp((nf - c.trigger_deadzone) / std::max(0.05f, 1.0f - c.trigger_deadzone), 0.0f, 1.0f);
+        return static_cast<BYTE>(std::lround(r * 255.0f));
+    };
+    BYTE lt_clean = apply_trig(raw.bLeftTrigger);
+    BYTE rt_clean = apply_trig(raw.bRightTrigger);
+
+    // 2. Full 16-input controller remap (buttons + triggers)
+    if (c.has_custom_remap) {
+        auto read_phys_digital = [&](PadSignal phys) -> bool {
+            if (phys == PAD_SIG_LT) return lt_clean > 40;
+            if (phys == PAD_SIG_RT) return rt_clean > 40;
+            return (raw.wButtons & pad_sig_to_mask(phys)) != 0;
+        };
+        auto read_phys_analog = [&](PadSignal phys) -> BYTE {
+            if (phys == PAD_SIG_LT) return lt_clean;
+            if (phys == PAD_SIG_RT) return rt_clean;
+            return (raw.wButtons & pad_sig_to_mask(phys)) ? 255 : 0;
+        };
+        WORD new_btns = 0;
+        for (int s = PAD_SIG_A; s <= PAD_SIG_MENU; ++s) {
+            PadSignal logical = static_cast<PadSignal>(s);
+            if (read_phys_digital(c.src_for_logical[logical])) {
+                new_btns |= pad_sig_to_mask(logical);
+            }
+        }
+        st.Gamepad.wButtons = new_btns;
+        st.Gamepad.bLeftTrigger  = read_phys_analog(c.src_for_logical[PAD_SIG_LT]);
+        st.Gamepad.bRightTrigger = read_phys_analog(c.src_for_logical[PAD_SIG_RT]);
+    } else {
+        st.Gamepad.bLeftTrigger = lt_clean;
+        st.Gamepad.bRightTrigger = rt_clean;
+    }
+
+    // 3. Stick deadzones + right-stick aim response curve & sensitivity
+    apply_stick_deadzone_and_curve(st.Gamepad.sThumbLX, st.Gamepad.sThumbLY, c.stick_deadzone, 1, 1.0f);
+    float aim_scale = (st.Gamepad.bLeftTrigger > 60) ? c.aim_sensitivity : 1.0f;
+    apply_stick_deadzone_and_curve(st.Gamepad.sThumbRX, st.Gamepad.sThumbRY, c.stick_deadzone, c.response_curve, aim_scale);
+
+    // 4. Tap-to-sprint latch (tapping A while pushing left stick latches A until movement stops or A tapped again)
+    if (c.tap_to_sprint && user_index < 4u) {
+        bool a_down = (st.Gamepad.wButtons & XINPUT_GAMEPAD_A) != 0;
+        float lmag = std::sqrt(static_cast<float>(st.Gamepad.sThumbLX) * st.Gamepad.sThumbLX +
+                               static_cast<float>(st.Gamepad.sThumbLY) * st.Gamepad.sThumbLY) / 32767.0f;
+        bool moving = lmag > 0.35f;
+        if (!moving) {
+            rt.sprint_latched[user_index] = false;
+        } else if (a_down && !rt.prev_a_down[user_index]) {
+            rt.sprint_latched[user_index] = !rt.sprint_latched[user_index];
+        }
+        rt.prev_a_down[user_index] = a_down;
+        if (rt.sprint_latched[user_index] && moving) {
+            st.Gamepad.wButtons |= XINPUT_GAMEPAD_A;
+        }
+    }
+}
+
+inline DWORD WINAPI hooked_xinput_get_state(DWORD dwUserIndex, XINPUT_STATE* pState) {
+    auto& rt = xinput_rt();
+    if (!rt.orig_get_state) return ERROR_DEVICE_NOT_CONNECTED;
+    DWORD r = rt.orig_get_state(dwUserIndex, pState);
+    if (r == ERROR_SUCCESS && pState) {
+        apply_live_pad_transform(dwUserIndex, *pState);
+    }
+    return r;
+}
+
+inline DWORD WINAPI hooked_xinput_set_state(DWORD dwUserIndex, XINPUT_VIBRATION* pVibration) {
+    auto& rt = xinput_rt();
+    if (!rt.orig_set_state) return ERROR_DEVICE_NOT_CONNECTED;
+    bool vib = true;
+    {
+        std::lock_guard<std::mutex> lk(rt.mtx);
+        vib = rt.cfg.vibration;
+    }
+    if (!vib && pVibration) {
+        XINPUT_VIBRATION zero{0, 0};
+        return rt.orig_set_state(dwUserIndex, &zero);
+    }
+    return rt.orig_set_state(dwUserIndex, pVibration);
+}
+
+inline bool ascii_contains_ci(const char* hay, const char* needle) {
+    if (!hay || !needle || !*needle) return false;
+    size_t nlen = std::strlen(needle);
+    for (const char* p = hay; *p; ++p) {
+        if (_strnicmp(p, needle, nlen) == 0) return true;
+    }
+    return false;
+}
+
+inline int patch_module_iat_xinput_seh(HMODULE mod, HMODULE self_mod, XInputIatPatch* out_buf, int max_out) {
+    if (!mod || mod == self_mod || !out_buf || max_out <= 0) return 0;
+    int count = 0;
+    __try {
+        auto* base = reinterpret_cast<uint8_t*>(mod);
+        auto* dos = reinterpret_cast<IMAGE_DOS_HEADER*>(base);
+        if (dos->e_magic != IMAGE_DOS_SIGNATURE) return 0;
+        auto* nt = reinterpret_cast<IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+        if (nt->Signature != IMAGE_NT_SIGNATURE) return 0;
+        const auto& dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+        if (dir.VirtualAddress == 0 || dir.Size == 0) return 0;
+        auto* imp = reinterpret_cast<IMAGE_IMPORT_DESCRIPTOR*>(base + dir.VirtualAddress);
+        for (; imp->Name != 0; ++imp) {
+            const char* dll = reinterpret_cast<const char*>(base + imp->Name);
+            if (!ascii_contains_ci(dll, "xinput")) continue;
+            auto* oft = reinterpret_cast<IMAGE_THUNK_DATA*>(base + (imp->OriginalFirstThunk ? imp->OriginalFirstThunk : imp->FirstThunk));
+            auto* ft  = reinterpret_cast<IMAGE_THUNK_DATA*>(base + imp->FirstThunk);
+            for (; oft->u1.AddressOfData != 0; ++oft, ++ft) {
+                if (IMAGE_SNAP_BY_ORDINAL(oft->u1.Ordinal)) continue;
+                auto* ibn = reinterpret_cast<IMAGE_IMPORT_BY_NAME*>(base + oft->u1.AddressOfData);
+                const char* fn = reinterpret_cast<const char*>(ibn->Name);
+                void* target = nullptr;
+                if (std::strcmp(fn, "XInputGetState") == 0) {
+                    target = reinterpret_cast<void*>(&hooked_xinput_get_state);
+                } else if (std::strcmp(fn, "XInputSetState") == 0) {
+                    target = reinterpret_cast<void*>(&hooked_xinput_set_state);
+                }
+                if (target && count < max_out) {
+                    void** slot = reinterpret_cast<void**>(&ft->u1.Function);
+                    if (*slot != target) {
+                        DWORD old_prot = 0;
+                        if (VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &old_prot)) {
+                            out_buf[count++] = {slot, *slot};
+                            *slot = target;
+                            VirtualProtect(slot, sizeof(void*), old_prot, &old_prot);
+                        }
+                    }
+                }
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    return count;
+}
+
+inline bool patch_module_iat_xinput(HMODULE mod, HMODULE self_mod, std::vector<XInputIatPatch>& patches) {
+    XInputIatPatch tmp[16]{};
+    int n = patch_module_iat_xinput_seh(mod, self_mod, tmp, 16);
+    for (int i = 0; i < n; ++i) patches.push_back(tmp[i]);
+    return n > 0;
+}
+
+inline bool install_xinput_hook() {
+    auto& rt = xinput_rt();
+    if (rt.hooks_installed.load(std::memory_order_acquire)) return true;
+
+    static constexpr const wchar_t* kDlls[3] = { L"xinput1_4.dll", L"xinput1_3.dll", L"xinput9_1_0.dll" };
+    for (const wchar_t* dn : kDlls) {
+        HMODULE xm = GetModuleHandleW(dn);
+        if (!xm) xm = LoadLibraryW(dn);
+        if (xm) {
+            if (!rt.orig_get_state) rt.orig_get_state = reinterpret_cast<XInputHookRuntime::GetStateFn>(GetProcAddress(xm, "XInputGetState"));
+            if (!rt.orig_set_state) rt.orig_set_state = reinterpret_cast<XInputHookRuntime::SetStateFn>(GetProcAddress(xm, "XInputSetState"));
+            if (rt.orig_get_state && rt.orig_set_state) break;
+        }
+    }
+    if (!rt.orig_get_state) return false;
+
+    HMODULE self_mod = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       reinterpret_cast<LPCWSTR>(&install_xinput_hook), &self_mod);
+
+    HMODULE mods[512]{};
+    DWORD needed = 0;
+    if (EnumProcessModules(GetCurrentProcess(), mods, sizeof(mods), &needed)) {
+        size_t count = std::min<size_t>(needed / sizeof(HMODULE), 512u);
+        for (size_t i = 0; i < count; ++i) {
+            patch_module_iat_xinput(mods[i], self_mod, rt.patches);
+        }
+    }
+    rt.hooks_installed.store(true, std::memory_order_release);
+    return !rt.patches.empty();
+}
+
+inline void shutdown_xinput_hook() {
+    auto& rt = xinput_rt();
+    for (const auto& p : rt.patches) {
+        DWORD old_prot = 0;
+        if (p.slot && VirtualProtect(p.slot, sizeof(void*), PAGE_READWRITE, &old_prot)) {
+            *p.slot = p.original;
+            VirtualProtect(p.slot, sizeof(void*), old_prot, &old_prot);
+        }
+    }
+    rt.patches.clear();
+    rt.hooks_installed.store(false, std::memory_order_release);
 }
 
 } // namespace vicefix_ctrl

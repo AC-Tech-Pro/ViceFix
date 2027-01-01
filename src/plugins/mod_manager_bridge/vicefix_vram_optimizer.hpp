@@ -445,27 +445,43 @@ inline void sync_extended_display_to_options_ini(const fs::path& port_root,
 
     std::error_code ec;
     fs::path opt = port_root / "options.ini";
+    // UI-13: Create options.ini cleanly if it doesn't exist yet so extended Display settings always persist!
+    std::vector<std::string> lines;
     if (fs::is_regular_file(opt, ec)) {
-        auto lines = vicefix_gfx::read_all_lines(opt);
-        for (const auto& kv : filtered) {
-            bool replaced = false;
-            for (auto& ln : lines) {
-                std::string t = vicefix_gfx::trim_sv(ln);
-                if (t.empty() || t[0] == ';' || t[0] == '#') continue;
-                size_t eq = t.find('=');
-                if (eq != std::string::npos && vicefix_gfx::lo_str(vicefix_gfx::trim_sv(std::string_view(t).substr(0, eq))) == kv.first) {
-                    ln = kv.first + " = " + kv.second;
-                    replaced = true;
-                    break;
-                }
+        lines = vicefix_gfx::read_all_lines(opt);
+    } else {
+        lines.push_back("; Managed by ViceFix Display Settings");
+    }
+    for (const auto& kv : filtered) {
+        bool replaced = false;
+        for (auto& ln : lines) {
+            std::string t = vicefix_gfx::trim_sv(ln);
+            if (t.empty() || t[0] == ';' || t[0] == '#') continue;
+            size_t eq = t.find('=');
+            if (eq != std::string::npos && vicefix_gfx::lo_str(vicefix_gfx::trim_sv(std::string_view(t).substr(0, eq))) == kv.first) {
+                ln = kv.first + " = " + kv.second;
+                replaced = true;
+                break;
             }
-            if (!replaced) lines.push_back(kv.first + " = " + kv.second);
         }
+        if (!replaced) lines.push_back(kv.first + " = " + kv.second);
+    }
+    if (!opt.parent_path().empty()) fs::create_directories(opt.parent_path(), ec);
+    {
         std::ofstream out(opt, std::ios::binary | std::ios::trunc);
         for (const auto& ln : lines) out << ln << "\r\n";
     }
-    // Also mirror vignette / aim_vignette / frame_pacing / background_fps into lmb.toml
-    vicefix_gfx::sync_lmb_and_env_config(port_root, filtered);
+    // Only mirror verified LMB-supported extended keys into lmb.toml (NEVER dump unknown keys to [raw_block]!)
+    static const std::set<std::string> LMB_EXT_KEYS = {
+        "vignette", "aim_vignette", "frame_pacing", "background_fps"
+    };
+    std::map<std::string, std::string> lmb_upd;
+    for (const auto& kv : filtered) {
+        if (LMB_EXT_KEYS.count(kv.first)) lmb_upd[kv.first] = kv.second;
+    }
+    if (!lmb_upd.empty()) {
+        vicefix_gfx::sync_lmb_and_env_config(port_root, lmb_upd);
+    }
 }
 
 // Hardware + Active Port + Benchmark-Calibrated Auto-Recommended Settings Optimizer (Item 17)
@@ -606,7 +622,7 @@ inline RecommendResult compute_recommended_settings(const std::vector<vicefix_gf
 
     char buf[220];
     std::snprintf(buf, sizeof(buf),
-        "Optimized %zu settings for %s (%s%s) — Est. VRAM %.0f/%.0f MB, targeting <= 25ms (40+ FPS).",
+        "Optimized %zu settings for %s (%s%s) — Est. VRAM %.0f/%.0f MB for smooth 40+ FPS.",
         res.updates.size(), caps.name.c_str(),
         vicefix_gfx::nice_val_label(tier).c_str(),
         used_bench ? ", benchmark-calibrated" : ", hardware-calibrated",

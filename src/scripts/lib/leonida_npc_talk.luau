@@ -19,16 +19,32 @@ local NO_ENTITY = string.rep("\0", 16)
 local JASON_HASH = "0xC2EF4E3028B7EF11" -- vise-validate: model-hash
 local LUCIA_HASH = "0x0D55AC9A19F4487A" -- vise-validate: model-hash
 
--- Live-verified GTA VI 1.0.2.1 NPC scenarios
+-- Live-verified GTA VI 1.0.2.1 NPC & Animal scenarios (from data.rpf/data/scenario/info/*.zmt)
 Talk.SCENARIOS = {
-	SHOPKEEPER   = 0x2380A8BF, -- stand_shopkeeper
-	CLIPBOARD    = 0xD5BA327D, -- stand_clipboard_inventory
-	TABLET       = 0x671519D0, -- stand_tablet
-	COUNTER      = 0x42F05C9B, -- stand_counter_shopkeeper
-	NOTEBOOK     = 0x34609DAC, -- stand_write_notebook
-	ARMS_CROSSED = 0x240964F6, -- stand_armscrossed
-	CHEER        = 0x739EC644, -- stand_cheer
-	WAIT         = 0xC6315488, -- stand_wait
+	SHOPKEEPER      = 0x2380A8BF, -- stand_shopkeeper
+	CLIPBOARD       = 0xD5BA327D, -- stand_clipboard_inventory
+	TABLET          = 0x671519D0, -- stand_tablet
+	COUNTER         = 0x42F05C9B, -- stand_counter_shopkeeper
+	NOTEBOOK        = 0x34609DAC, -- stand_write_notebook
+	ARMS_CROSSED    = 0x240964F6, -- stand_armscrossed
+	CHEER           = 0x739EC644, -- stand_cheer
+	WAIT            = 0xC6315488, -- stand_wait
+	LEAN_PHONE      = 0xA98783F1, -- stand@cellphone (safe anywhere without wall)
+	LEAN_WALL_PHONE = 0x289A69E5, -- lean_wall@cellphone
+	SIT_SOFA        = 0xDCB81ADD, -- sit_sofa
+	SIT_SOFA_TV     = 0xA16BAC02, -- sit_sofa_tv
+	SIT_CHAIR_READ  = 0x0F8B1DBB, -- sit_chair_read
+	DOG_SIT         = 0x3888F7C7, -- dog_sit
+	DOG_SMALL_SIT   = 0x80D1E0B4, -- dog_small_sit
+	CAT_SIT         = 0xFD854A4E, -- cat_sit
+	PANTHER_SIT     = 0x33F6C78E, -- panther_sit
+	BEAR_SIT        = 0x0C059789, -- bear_sit
+	DOG_REST        = 0x1D26AFBF, -- dog_rest (lie down)
+	DOG_SMALL_REST  = 0x71F369AD, -- dog_small_rest
+	DOG_HOWL        = 0xC9866499, -- dog_howl (speak)
+	DOG_BARK        = 0xCF2AF8F9, -- dog_bark
+	DOG_ROLL        = 0xAB45B2DF, -- dog_roll
+	DOG_BEG         = 0x1B368D18, -- dog_beg
 }
 
 -- Verified GTA VI 1.0.2.1 ambient speech context priority lists
@@ -106,6 +122,18 @@ type PendingReq = {
 local pending_req: PendingReq? = nil
 local talking_until: { [string]: number } = {}
 local now_s = 0.0
+
+type RoutineState = {
+	phase: string, -- "station" | "walk_out" | "inspect" | "walk_back"
+	next_switch: number,
+	cycle: number,
+	cur_scen: number,
+	was_alert: boolean,
+}
+local routine_states: { [string]: RoutineState } = {}
+local UNARMED_HASH = vise.joaat("WEAPON_UNARMED")
+
+export type PatrolOffset = { fwd: number, right: number, dh: number?, scen: number? }
 
 -- Active Multi-Beat Conversation Queue (R2 — supports two-way NPC + Jason/Lucia spoken replies!)
 export type ConvoBeat = {
@@ -465,8 +493,9 @@ function Talk.setup_living_npc(ped: string?, scenario_hash: number?, heading: nu
 	ncall("TASK::TASK_START_SCENARIO_IN_PLACE_HASH", "h,u32,i32,b,u32,f32,b->", ped, scen, -1, false, 0, hdg, false)
 end
 
--- Lightweight tether so animated NPCs stay at their desk/counter & resume scenario after talking
-function Talk.maintain_living_npc(ped: string?, x: number, y: number, z: number, heading: number, scenario_hash: number?)
+-- Living multi-step NPC routine: keeps venue staff alive with rotating work scenarios,
+-- weather awareness, armed-player wariness, and optional short showroom/patio patrol loops!
+function Talk.maintain_living_npc(ped: string?, x: number, y: number, z: number, heading: number, scenario_hash: number?, patrol_offsets: { PatrolOffset }?)
 	if not exists(ped) then return end
 	local p = ped :: string
 	local until_t = talking_until[p]
@@ -475,24 +504,130 @@ function Talk.maintain_living_npc(ped: string?, x: number, y: number, z: number,
 	-- Don't teleport an adopted ambient NPC away from Rockstar's built-in counter!
 	if adopted_peds[p] ~= nil then return end
 
+	local base_scen = scenario_hash or Talk.SCENARIOS.COUNTER
+	local st = routine_states[p]
+	if st == nil then
+		st = {
+			phase = "station",
+			next_switch = now_s + 16.0 + (string.byte(p, 1) % 11),
+			cycle = 0,
+			cur_scen = base_scen,
+			was_alert = false,
+		}
+		routine_states[p] = st
+	end
+
+	-- React dynamically if player approaches within 9m holding a drawn weapon
+	local player_ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
+	if exists(player_ped) then
+		local px, py, pz = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", player_ped, true)
+		local nx, ny, nz = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", p, true)
+		if px and py and pz and nx and ny and nz then
+			local pd2 = (px - nx) * (px - nx) + (py - ny) * (py - ny)
+			local wep = ncall("WEAPON::GET_SELECTED_PED_WEAPON", "h->u32", player_ped)
+			local armed = (type(wep) == "number" and wep ~= 0 and wep ~= UNARMED_HASH)
+			if pd2 < 81.0 and armed then
+				if not st.was_alert then
+					st.was_alert = true
+					ncall("TASK::CLEAR_PED_TASKS", "h->", p)
+					Talk.face_player(p)
+					ncall("TASK::TASK_START_SCENARIO_IN_PLACE_HASH", "h,u32,i32,b,u32,f32,b->", p, Talk.SCENARIOS.WAIT, -1, false, 0, heading, false)
+				else
+					ncall("TASK::TASK_LOOK_AT_ENTITY", "h,h,i32,b,i32,u64->", p, player_ped, 2000, false, 2, 0)
+				end
+				return
+			elseif st.was_alert then
+				st.was_alert = false
+				st.phase = "station"
+				st.next_switch = now_s + 6.0
+			end
+		end
+	end
+
 	local nx, ny, nz = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", p, true)
+	local max_drift = if (patrol_offsets ~= nil and #patrol_offsets > 0) then 8.5 else 2.2
 	if nx and ny and nz then
 		local dx, dy = nx - x, ny - y
-		local drifted = (dx * dx + dy * dy) > (1.8 * 1.8) or math.abs((nz - 0.98) - z) > 2.2
-		if drifted then
+		local dist2 = dx * dx + dy * dy
+		if dist2 > (max_drift * max_drift) or math.abs((nz - 0.98) - z) > 2.6 then
 			ncall("TASK::CLEAR_PED_TASKS_IMMEDIATELY", "h,b,b->", p, false, false)
 			ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", p, x, y, z + 0.98, false, false, false, 0)
 			ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", p, heading)
-			local scen = scenario_hash or Talk.SCENARIOS.COUNTER
-			ncall("TASK::TASK_START_SCENARIO_IN_PLACE_HASH", "h,u32,i32,b,u32,f32,b->", p, scen, -1, false, 0, heading, false)
+			st.phase = "station"
+			st.cur_scen = base_scen
+			st.next_switch = now_s + 18.0
+			ncall("TASK::TASK_START_SCENARIO_IN_PLACE_HASH", "h,u32,i32,b,u32,f32,b->", p, base_scen, -1, false, 0, heading, false)
 			return
 		end
+
+		-- Multi-step patrol walkout / inspect / walk-back when patrol_offsets are configured
+		if patrol_offsets ~= nil and #patrol_offsets > 0 then
+			local fx, fy = -math.sin(heading), math.cos(heading)
+			local rx, ry = math.cos(heading), math.sin(heading)
+			if st.phase == "walk_out" then
+				local pt = patrol_offsets[((st.cycle - 1) % #patrol_offsets) + 1]
+				local tx, ty = x + fx * pt.fwd + rx * pt.right, y + fy * pt.fwd + ry * pt.right
+				local rem2 = (nx - tx) * (nx - tx) + (ny - ty) * (ny - ty)
+				if rem2 < 0.75 or now_s >= st.next_switch then
+					st.phase = "inspect"
+					st.next_switch = now_s + 9.5
+					local ih = heading + (pt.dh or 0.0)
+					local iscen = pt.scen or Talk.SCENARIOS.CLIPBOARD
+					st.cur_scen = iscen
+					ncall("TASK::TASK_START_SCENARIO_IN_PLACE_HASH", "h,u32,i32,b,u32,f32,b->", p, iscen, -1, false, 0, ih, false)
+				end
+				return
+			elseif st.phase == "inspect" then
+				if now_s >= st.next_switch then
+					st.phase = "walk_back"
+					st.next_switch = now_s + 10.0
+					ncall("TASK::CLEAR_PED_TASKS", "h->", p)
+					ncall("TASK::TASK_GO_TO_COORD_ANY_MEANS", "h,v3,f32,h,b,u32,f32->", p, x, y, z, 1.0, NO_ENTITY, false, 0, 0.0)
+				end
+				return
+			elseif st.phase == "walk_back" then
+				if dist2 < 0.65 or now_s >= st.next_switch then
+					st.phase = "station"
+					st.next_switch = now_s + 20.0
+					st.cur_scen = base_scen
+					ncall("TASK::TASK_START_SCENARIO_IN_PLACE_HASH", "h,u32,i32,b,u32,f32,b->", p, base_scen, -1, false, 0, heading, false)
+				end
+				return
+			end
+		end
+	end
+
+	-- Station phase: rotate smoothly through contextual work scenarios (and trigger patrol walkout every 3rd cycle)
+	if now_s >= st.next_switch then
+		st.cycle += 1
+		if patrol_offsets ~= nil and #patrol_offsets > 0 and (st.cycle % 3 == 0) then
+			local pt = patrol_offsets[((st.cycle - 1) % #patrol_offsets) + 1]
+			local fx, fy = -math.sin(heading), math.cos(heading)
+			local rx, ry = math.cos(heading), math.sin(heading)
+			local tx, ty = x + fx * pt.fwd + rx * pt.right, y + fy * pt.fwd + ry * pt.right
+			local tz = local_ground_z(tx, ty, z)
+			st.phase = "walk_out"
+			st.next_switch = now_s + 9.0
+			ncall("TASK::CLEAR_PED_TASKS", "h->", p)
+			ncall("TASK::TASK_GO_TO_COORD_ANY_MEANS", "h,v3,f32,h,b,u32,f32->", p, tx, ty, tz, 1.0, NO_ENTITY, false, 0, 0.0)
+			return
+		end
+
+		local rain = tonumber(ncall("MISC::GET_RAIN_LEVEL", "->f32")) or 0.0
+		local pool = if rain > 0.35
+			then { base_scen, Talk.SCENARIOS.LEAN_PHONE, Talk.SCENARIOS.ARMS_CROSSED }
+			else { base_scen, Talk.SCENARIOS.TABLET, Talk.SCENARIOS.NOTEBOOK, Talk.SCENARIOS.LEAN_PHONE, Talk.SCENARIOS.CLIPBOARD }
+		local pick = pool[(st.cycle % #pool) + 1]
+		st.cur_scen = pick
+		st.next_switch = now_s + 18.0 + ((st.cycle * 7) % 11)
+		ncall("TASK::CLEAR_PED_TASKS", "h->", p)
+		ncall("TASK::TASK_START_SCENARIO_IN_PLACE_HASH", "h,u32,i32,b,u32,f32,b->", p, pick, -1, false, 0, heading, false)
+		return
 	end
 
 	local using_scen = ncall("TASK::IS_PED_ACTIVE_IN_SCENARIO", "h->b", p)
 	if using_scen ~= true then
-		local scen = scenario_hash or Talk.SCENARIOS.COUNTER
-		ncall("TASK::TASK_START_SCENARIO_IN_PLACE_HASH", "h,u32,i32,b,u32,f32,b->", p, scen, -1, false, 0, heading, false)
+		ncall("TASK::TASK_START_SCENARIO_IN_PLACE_HASH", "h,u32,i32,b,u32,f32,b->", p, st.cur_scen, -1, false, 0, heading, false)
 	end
 end
 
@@ -526,11 +661,17 @@ end
 
 local function speak_single(npc_ped: string?, speaker_name: string, voice_pack: string, line_id: string, subtitle_text: string, dur_ms: number?): number
 	local ms = dur_ms or math.clamp(#subtitle_text * 52 + 1500, 3000, 7200)
+	local target_ped = npc_ped
+	if not exists(target_ped) and voice_pack == "__player__" then
+		target_ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
+	end
 
-	if exists(npc_ped) then
-		local p = npc_ped :: string
-		talking_until[p] = now_s + (ms / 1000.0) + 1.5
-		Talk.face_player(p)
+	if exists(target_ped) then
+		local p = target_ped :: string
+		if voice_pack ~= "__player__" then
+			talking_until[p] = now_s + (ms / 1000.0) + 1.5
+			Talk.face_player(p)
+		end
 		local g_hash = if (line_id == "buy" or line_id == "rent" or line_id == "adopt")
 			then vise.joaat("GENERIC_YES")
 			elseif line_id == "greet" then vise.joaat("GENERIC_HI")
@@ -543,18 +684,18 @@ local function speak_single(npc_ped: string?, speaker_name: string, voice_pack: 
 		return ms
 	end
 
-	if voice_mode == "studio_custom" then
-		if play_studio_wav(npc_ped, voice_pack, line_id) then
+	if voice_mode == "studio_custom" and voice_pack ~= "__player__" then
+		if play_studio_wav(target_ped, voice_pack, line_id) then
 			show_subtitle(speaker_name, subtitle_text, ms)
 			return ms
 		end
 	end
 
-	if exists(npc_ped) and vise and vise.events and vise.events.emit then
-		local p = npc_ped :: string
+	if exists(target_ped) and vise and vise.events and vise.events.emit then
+		local p = target_ped :: string
 		req_seq += 1
 		local lo_hex, hi_hex = guid_to_hex_pair(p)
-		local ctxs = NATIVE_CTXS[line_id] or NATIVE_CTXS.greet
+		local ctxs = NATIVE_CTXS[line_id] or (if voice_pack == "__player__" then NATIVE_CTXS.reply else NATIVE_CTXS.greet)
 		pending_req = {
 			req_id = req_seq,
 			npc_ped = p,
@@ -574,8 +715,8 @@ local function speak_single(npc_ped: string?, speaker_name: string, voice_pack: 
 		return ms
 	end
 
-	if voice_mode == "native_first" then
-		play_studio_wav(npc_ped, voice_pack, line_id)
+	if voice_mode == "native_first" and voice_pack ~= "__player__" then
+		play_studio_wav(target_ped, voice_pack, line_id)
 	end
 	show_subtitle(speaker_name, subtitle_text, ms)
 	return ms
@@ -653,10 +794,19 @@ function Talk.play_conversation(npc_ped: string?, speaker_name: string, voice_pa
 	end
 end
 
+local routine_gc_t = 0.0
+
 function Talk.tick(dt: number)
 	if dt <= 0 or dt >= 1.0 then return end
 	now_s += dt
 	poll_pending_venue_props(dt)
+	routine_gc_t += dt
+	if routine_gc_t >= 12.0 then
+		routine_gc_t = 0.0
+		for p in pairs(routine_states) do
+			if not exists(p) then routine_states[p] = nil end
+		end
+	end
 	local cv = active_convo
 	if cv == nil then return end
 

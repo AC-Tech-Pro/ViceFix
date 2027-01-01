@@ -2,7 +2,7 @@
   "$schema": "https://ac-tech.dev/schemas/project-design-spec.schema.json",
   "schema_version": "0.1",
   "status": "draft",
-  "updated_at": "2026-12-29",
+  "updated_at": "2026-12-30",
   "owner_approval": "approved_charter",
   "product": {
     "name": "ViceFix",
@@ -37,19 +37,12 @@
     ]
   },
   "localization": {
-    "default_source": "system_locale",
+    "default_source": "game_locale_with_user_override",
     "required_languages": [
-      "en",
-      "pt-BR"
+      "en", "pt", "es", "fr", "de", "it", "pl", "ru", "ko", "ja", "zh", "tr"
     ],
-    "in_app_override": "v1.0 ships in English matching GTA VI 1.0.2.1 build strings; pt-BR locale tables are scheduled before public v1.x/SixM launch.",
-    "exceptions": [
-      {
-        "id": "EXC-VICEFIX-LOCALE-001",
-        "reason": "Initial VISE 1.0.2.1 runtime baseline uses English to match the current GTA VI build string table; pt-BR localization is tracked for upcoming release milestone.",
-        "status": "tracked_gap"
-      }
-    ]
+    "in_app_override": "All 12 GTA VI native languages (en, pt, es, fr, de, it, pl, ru, ko, ja, zh, tr) auto-follow LOCALIZATION::GET_CURRENT_LANGUAGE via vicefix_i18n.hpp and leonida_i18n.luau, with optional override in ViceFixHub and Pause > Mods.",
+    "exceptions": []
   },
   "brand_assets": {
     "corporate_identity": "A:\\AC-Tech\\docs\\corporate-identity.md",
@@ -81,7 +74,7 @@
     "Scaleform Pause > Mods Settings Page (3 tabs)",
     "Native GTA VI ListMenu & Native Prompts (Zero Custom Overlays)",
     "Unified Sunshine 3D Phone App (+ Mega-Lots & Marinas)",
-    "5-App Sunshine-Cloned Phone Ecosystem (Sunshine, Realty, Motors, Marine, Aviation — 86 HD 960x540 photos)",
+    "4-App Sunshine-Cloned Phone Ecosystem (Sunshine, Motors, Marine, Aviation — circular icons, stock Settings always last, 86 HD >= 960x540 photos)",
     "Vice City Casino Enclosed 7-Room Prototype (v2 Rockstar-Parity Overhaul Scheduled)"
   ],
   "accessibility": {
@@ -92,10 +85,10 @@
     "reduced_motion": "Showroom 3D orbital camera can be disabled live via Pause > Mods > World & Life."
   },
   "tests": {
-    "light_mode": "Verified live in GTA VI 1.0.2.1 across Sunshine (+Mega-Lots), Leonida Realty, and Leonida Motors 3D phone apps.",
-    "dark_mode": "Verified live in GTA VI 1.0.2.1 across Pause > Mods, F11 Hub, and 3D Showrooms.",
-    "english": "Verified live across all 17 Luau scripts, 3 phone apps, and native Scaleform menus.",
-    "pt_br": "Tracked roadmap gap — scheduled for public localized release.",
+    "light_mode": "Verified live in GTA VI 1.0.2.1 across the unified 4-app warm-alabaster 3D phone suite (Sunshine, Motors, Marine, Aviation).",
+    "dark_mode": "Verified live in GTA VI 1.0.2.1 across Pause > Mods, Settings, Achievements, and ViceFixHub.",
+    "english": "Verified live across all Luau scripts, 4 phone apps, and native C++ Scaleform/Direct2D menus.",
+    "pt_br": "Implemented across all 12 native GTA VI languages via vicefix_i18n.hpp, leonida_i18n.luau, and ViceFixHub.",
     "layout_overflow": "Verified live at 2560x1081 (21:9 ultrawide) and 16:9 proportional scaling.",
     "accessibility": "Automated HTML/JS checks + live KBM/controller focus verification completed; formal assistive-technology audit pending public companion web surfaces."
   },

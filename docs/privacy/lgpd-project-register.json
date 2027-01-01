@@ -2,7 +2,7 @@
   "$schema": "https://ac-tech.dev/schemas/lgpd-project-register.schema.json",
   "schema_version": "0.1",
   "status": "draft",
-  "updated_at": "2026-12-29",
+  "updated_at": "2026-12-30",
   "owner_approval": "pending",
   "product": {
     "name": "ViceFix",
@@ -19,7 +19,7 @@
     "support_contact": "vicefix@ac-tech.dev"
   },
   "data_subjects": [
-    "None in current offline single-player mod release (no personal data collected or transmitted)"
+    "Local PC users running ViceFix single-player or opt-in direct peer-to-peer UDP Co-Op (zero AC Tech servers, zero telemetry, zero personal data collected by AC Tech)"
   ],
   "processing_activities": [
     {
@@ -35,7 +35,7 @@
       "sensitive_data_legal_basis": "not_applicable",
       "source_of_data": "In-game gameplay actions generated locally on user device",
       "storage_locations": [
-        "User local filesystem only (%LOCALAPPDATA%/larp-more-better/bin/scripts/.data/ and plugins/*.ini)"
+        "User local filesystem only (%LOCALAPPDATA%/ViceFix/, <port>/bin/scripts/.data/, and <port>/bin/plugins/*.ini)"
       ],
       "access_roles": [
         "Local device user only"
@@ -43,14 +43,50 @@
       "recipients_or_subprocessors": [],
       "international_transfer": "not_applicable",
       "retention_rule": "Controlled entirely by the local user; persists until deleted or uninstalled by the user.",
-      "deletion_trigger": "User deletes local mod folder or .data JSON files.",
+      "deletion_trigger": "User runs ViceFixHub Clean Uninstaller or deletes local mod folder / .data JSON files.",
       "security_controls": [
-        "Zero telemetry and zero outbound network calls",
+        "Zero telemetry, zero analytics, zero AC Tech backend collection",
+        "Opt-out read-only HTTPS checks strictly against GitHub Releases (AC-Tech-Pro/ViceFix & letilav0/VISE) with SHA-256 verification",
+        "Direct opt-in peer-to-peer UDP Co-Op traffic exchanged only between user-chosen peers (zero AC Tech relay servers)",
         "Pre-commit and CI secret/path scanners (.githooks/pre-commit, tools/validate.ps1)"
       ],
       "rights_request_path": "vicefix@ac-tech.dev (for public repo/community inquiries; local mod data is fully self-controlled on the user's PC)",
       "automated_decision_or_profiling": "none_declared",
-      "ripd_required": "not_required_for_offline_single_player_required_before_sixm_multiplayer",
+      "ripd_required": "not_required_for_offline_single_player_and_direct_p2p_required_before_sixm_servers",
+      "owner_review": "pending"
+    },
+    {
+      "id": "PA-VICEFIX-002",
+      "purpose": "Opt-out version update checks (GitHub Releases API for AC-Tech-Pro/ViceFix and optional one-time letilav0/VISE runtime download) and opt-in direct peer-to-peer UDP Co-Op sessions between player-selected peers.",
+      "feature_or_workflow": "ViceFixHub / in-game updater & direct P2P UDP Co-Op",
+      "data_subject_categories": [
+        "local_player_initiating_optional_network_feature"
+      ],
+      "personal_data_categories": [
+        "transient_ip_address_seen_by_github_or_chosen_p2p_peer_never_logged_by_ac_tech"
+      ],
+      "sensitive_personal_data_categories": [],
+      "legal_basis": "legitimate_interest_or_explicit_user_request_zero_ac_tech_server_processing",
+      "sensitive_data_legal_basis": "not_applicable",
+      "source_of_data": "Explicit user action or opt-out auto-update setting in ViceFixHub / mod_manager_bridge.ini",
+      "storage_locations": [
+        "None stored on AC Tech infrastructure (transient OS network socket only)"
+      ],
+      "access_roles": [
+        "Local user only; GitHub CDN receives standard HTTPS GET for release metadata; P2P UDP connects solely to user-entered host IP/port"
+      ],
+      "recipients_or_subprocessors": [],
+      "international_transfer": "not_applicable",
+      "retention_rule": "Zero retention by AC Tech.",
+      "deletion_trigger": "Disable auto_update in ViceFixHub / mod_manager_bridge.ini and do not host/join P2P Co-Op.",
+      "security_controls": [
+        "Mandatory SHA-256 verification on all downloaded ViceFix and VISE release archives",
+        "Opt-out auto_update toggle respected by both ViceFixHub and in-game updater",
+        "P2P Co-Op is disabled by default until explicitly hosted or joined by the player"
+      ],
+      "rights_request_path": "vicefix@ac-tech.dev",
+      "automated_decision_or_profiling": "none_declared",
+      "ripd_required": "not_required_for_client_only_p2p_required_before_hosted_sixm_servers",
       "owner_review": "pending"
     }
   ],
@@ -60,7 +96,7 @@
     "correction": "Editable live in-game via Pause > Mods or directly in local INI/JSON files.",
     "deletion_or_anonymization": "Delete local scripts/.data/*.json and plugins/*.ini files.",
     "portability": "Standard plaintext JSON and INI formats stored locally.",
-    "sharing_information": "Zero sharing — offline single-player software makes no external data transmissions.",
+    "sharing_information": "Zero data collected or shared by AC Tech — optional opt-out GitHub Releases checks and opt-in direct P2P UDP Co-Op connect directly from the player's machine with zero AC Tech servers or telemetry.",
     "consent_revocation": "Uninstall ViceFix files locally at any time.",
     "dpo_escalation": "Moacir Bilhar Costa Junior via vicefix@ac-tech.dev (AC Tech privacy escalation: contact@ac-tech.dev)"
   },

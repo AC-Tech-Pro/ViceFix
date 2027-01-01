@@ -214,11 +214,11 @@
       });
     } else if (wizStep === 2) {
       const presets = [
+        ['keep_existing', 'Keep Existing Port Settings (Recommended First-Install Default)', 'Mirrors your active port’s settings.ini read-only without overwriting your current graphics setup.'],
         ['auto_recommended', 'Auto-Recommended (Hardware Calibrated)', scan.hardware.recommended_summary],
-        ['performance', 'Performance (60 FPS Focus)', 'Balanced/Performance upscaler, Medium shadows & reflections, Low RT GI.'],
-        ['quality', 'Quality (Visual Balance)', 'Balanced upscaler, High shadows & reflections, Medium Ray-Traced GI & Reflections.'],
-        ['ultra_rt', 'Ultra RT (High-End GPUs)', 'Quality upscaler, Ultra shadows & reflections, High Ray-Traced GI & Reflections.'],
-        ['keep_existing', 'Keep Existing Port Settings', 'Leave every port’s settings.ini untouched.'],
+        ['performance', 'Performance (60 FPS Focus)', 'Performance upscaler mode, Medium shadows & reflections, Low RT Global Illumination.'],
+        ['quality', 'Quality (Visual Balance)', 'Balanced upscaler mode, High shadows & reflections, Medium RT Global Illumination.'],
+        ['ultra_rt', 'Ultra RT (High-End GPUs)', 'Quality upscaler mode, Ultra shadows & reflections, High RT Global Illumination.'],
       ];
       const dlssAvail = !!(scan.game && scan.game.dlss5_available);
       body.innerHTML = `
@@ -349,7 +349,8 @@
     if (isExpress) {
       selectedPorts = new Set(scan.ports.map((p) => p.id));
       profile.enabled_modules = scan.modules.map((m) => m.id);
-      profile.graphics_preset = 'auto_recommended';
+      // UI-18: Express Install mirrors the active port's current settings rather than clobbering settings.ini!
+      profile.graphics_preset = 'keep_existing';
       profile.enable_dlss5_if_verified = true;
     }
     const portIds = [...selectedPorts];
@@ -476,13 +477,14 @@
 
   function renderTabModules() {
     const enabled = new Set(profile.enabled_modules);
+    const c = profile.controls;
     $('tab-modules').innerHTML = `
       <div class="stack">
         <div class="card" style="display:flex;justify-content:space-between;align-items:center;">
           <div>
             <div class="kicker">Live Modular Configuration</div>
             <h2>Modules, Graphics &amp; Controls</h2>
-            <p class="muted" style="margin:0;">Changes apply cleanly across all attached ports via NTFS hardlinks.</p>
+            <p class="muted" style="margin:0;">Changes apply smoothly across all attached ports via NTFS hardlinks without leaving the Dashboard.</p>
           </div>
           <button class="btn primary" id="mod-apply-all">Apply &amp; Sync All Ports</button>
         </div>
@@ -502,11 +504,11 @@
           <div class="field">
             <label>Graphics Preset</label>
             <select id="dm-gfx">
+              <option value="keep_existing" ${profile.graphics_preset === 'keep_existing' ? 'selected' : ''}>Keep Existing Port Settings (Mirror Only)</option>
               <option value="auto_recommended" ${profile.graphics_preset === 'auto_recommended' ? 'selected' : ''}>Auto-Recommended (${esc(scan.hardware.recommended_preset)})</option>
               <option value="performance" ${profile.graphics_preset === 'performance' ? 'selected' : ''}>Performance</option>
               <option value="quality" ${profile.graphics_preset === 'quality' ? 'selected' : ''}>Quality</option>
               <option value="ultra_rt" ${profile.graphics_preset === 'ultra_rt' ? 'selected' : ''}>Ultra RT</option>
-              <option value="keep_existing" ${profile.graphics_preset === 'keep_existing' ? 'selected' : ''}>Keep Existing Port Settings</option>
             </select>
           </div>
           <div class="field">
@@ -514,6 +516,24 @@
             <select id="dm-lang">
               ${LANGUAGES.map(([v, l]) => `<option value="${v}" ${profile.language === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}
             </select>
+          </div>
+          <div class="field">
+            <label>Input Button Glyphs</label>
+            <select id="dm-glyphs">
+              <option value="auto" ${c.input_glyphs === 'auto' ? 'selected' : ''}>Auto-Detect Live Input</option>
+              <option value="kbm" ${c.input_glyphs === 'kbm' ? 'selected' : ''}>Keyboard &amp; Mouse</option>
+              <option value="xbox" ${c.input_glyphs === 'xbox' ? 'selected' : ''}>Xbox Series X|S</option>
+              <option value="dualsense" ${c.input_glyphs === 'dualsense' ? 'selected' : ''}>DualSense (PlayStation 5)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>First-Person FOV (70–120) &amp; Toggle Key</label>
+            <div style="display:flex;gap:8px;">
+              <input type="number" id="dm-fov" min="70" max="120" value="${c.fp_fov_foot}" style="width:90px;">
+              <select id="dm-fpkey" style="flex:1;">
+                ${['F6', 'F7', 'F8', 'CapsLock', 'Mouse4', 'Mouse5', 'V', 'off'].map((k) => `<option value="${k}" ${c.fp_toggle_key === k ? 'selected' : ''}>${k}</option>`).join('')}
+              </select>
+            </div>
           </div>
         </div>
       </div>`;
@@ -528,7 +548,29 @@
     });
     $('dm-gfx').onchange = (e) => { profile.graphics_preset = e.target.value; };
     $('dm-lang').onchange = (e) => { profile.language = e.target.value; };
-    $('mod-apply-all').onclick = () => runInstall(false);
+    $('dm-glyphs').onchange = (e) => { c.input_glyphs = e.target.value; };
+    $('dm-fov').onchange = (e) => { c.fp_fov_foot = Math.max(70, Math.min(120, Number(e.target.value) || 90)); c.fp_fov_vehicle = c.fp_fov_foot; };
+    $('dm-fpkey').onchange = (e) => { c.fp_toggle_key = e.target.value; };
+    $('mod-apply-all').onclick = async () => {
+      if (busy) return;
+      busy = true;
+      const btn = $('mod-apply-all');
+      const prev = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = 'Syncing Ports...';
+      try {
+        const synced = await invoke('cmd_sync_config', { profile });
+        applyScan(await invoke('cmd_scan'));
+        toast(`Synced settings cleanly across ${synced.length} port(s)!`);
+        renderDashboard();
+      } catch (e) {
+        toast('Sync failed: ' + String(e), true);
+        btn.disabled = false;
+        btn.textContent = prev;
+      } finally {
+        busy = false;
+      }
+    };
   }
 
   function renderTabSaves() {
@@ -638,7 +680,12 @@
     if ($('upd-apply')) {
       $('upd-apply').onclick = async () => {
         try {
-          const v = await invoke('cmd_apply_update', { zipUrl: updateInfo.zip_url, version: updateInfo.latest_version });
+          const v = await invoke('cmd_apply_update', {
+            zipUrl: updateInfo.zip_url,
+            zipSha256: updateInfo.zip_sha256 || null,
+            manifestUrl: updateInfo.manifest_url || null,
+            version: updateInfo.latest_version,
+          });
           applyScan(await invoke('cmd_scan'));
           toast(`Updated cleanly to ViceFix v${v}!`);
           renderDashboard();

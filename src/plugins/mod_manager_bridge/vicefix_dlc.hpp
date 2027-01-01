@@ -120,11 +120,11 @@ inline DlcStatus read_status(const fs::path& port_root) {
 
     st.all_enabled = st.ultimate_edition && st.vice_city_pack;
     if (st.all_enabled) {
-        st.summary = "Active: Ultimate / Deluxe Edition + Vice City Pack (9PN4LLBR8RCH, 9PLVSSH8849X)";
+        st.summary = "Active: Ultimate / Deluxe Edition + Vice City Pack";
     } else if (st.ultimate_edition || st.vice_city_pack) {
         st.summary = st.ultimate_edition ? "Partial: Ultimate Edition only" : "Partial: Vice City Pack only";
     } else {
-        st.summary = "Disabled (Standard Edition entitlements only)";
+        st.summary = "Disabled (Standard Edition content only)";
     }
     return st;
 }

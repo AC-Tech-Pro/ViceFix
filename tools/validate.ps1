@@ -3,7 +3,7 @@
   Runs the full ViceFix local & CI validation suite:
     1. Embedded JS syntax checks (`node --check`) on all 3D phone apps
     2. JSON validity checks across phone manifests and AC Tech docs
-    3. HD photo resolution check (all 82 Motors + Realty photos must be >= 960x540)
+    3. HD photo resolution check (all 4-app Sunshine/Motors/Marine/Aviation photos must be >= 960x540)
     4. Strict Luau native/syntax validation (uses VISE validate-luau-scripts.py when RunnerDir available)
     5. AC Tech zero-secret & zero-personal-path scan across all tracked/source files
 #>
@@ -24,7 +24,6 @@ import os, re, subprocess, tempfile, sys
 root = r'$RepoRoot'
 apps = [
     os.path.join(root, 'src', 'phone', 'apps', 'sunshine', 'index.html'),
-    os.path.join(root, 'src', 'phone', 'apps', 'leonida-realty', 'index.html'),
     os.path.join(root, 'src', 'phone', 'apps', 'leonida-motors', 'index.html'),
     os.path.join(root, 'src', 'phone', 'apps', 'leonida-marine', 'index.html'),
     os.path.join(root, 'src', 'phone', 'apps', 'leonida-aviation', 'index.html'),
@@ -90,7 +89,7 @@ except ImportError:
 root = r'$RepoRoot'
 bad = 0
 total = 0
-for app in ('sunshine', 'leonida-realty', 'leonida-motors', 'leonida-marine', 'leonida-aviation'):
+for app in ('sunshine', 'leonida-motors', 'leonida-marine', 'leonida-aviation'):
     fs = sorted(glob.glob(os.path.join(root, 'src', 'phone', 'apps', app, 'pics', '*.jpg')))
     for f in fs:
         total += 1

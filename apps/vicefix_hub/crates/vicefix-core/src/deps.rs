@@ -12,9 +12,9 @@ use crate::ports::DiscoveredPort;
 /// Minimum VISE version required for ViceFix ABI 1.11 (`settings_page_*`, `draw_canvas`, `phone_overlay_set`).
 pub const MIN_VISE_VERSION: &str = "1.2.0";
 
-/// Official VISE GitHub Releases endpoint (auto-discovered when not cached locally).
+/// Official VISE GitHub Releases endpoint (verified upstream repository `letilav0/VISE`).
 pub const VISE_RELEASES_API: &str =
-    "https://api.github.com/repos/ViseModLoader/VISE/releases/latest";
+    "https://api.github.com/repos/letilav0/VISE/releases/latest";
 
 /// Exact set of core files that make up the VISE runtime inside `<port>\bin\`.
 pub const VISE_CORE_FILES: &[&str] = &[
@@ -36,6 +36,13 @@ pub struct ViseStatus {
     pub cache_dir: PathBuf,
     pub available_in_port: Option<String>,
     pub ready_for_offline_attach: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectedViseRelease {
+    pub zip_filename: String,
+    pub zip_url: String,
+    pub checksums_url: Option<String>,
 }
 
 pub fn check_vise_cache(deps_vise_dir: &Path, ports: &[DiscoveredPort]) -> ViseStatus {
@@ -61,6 +68,68 @@ fn read_bundle_ver(dir: &Path) -> Option<String> {
     let txt = fs::read_to_string(p).ok()?;
     let v: serde_json::Value = serde_json::from_str(&txt).ok()?;
     v.get("version")?.as_str().map(String::from)
+}
+
+/// Strictly selects `VISE-Runner-Bundle-*-windows-x64.zip` (never Developer-SDK, Kelvaroq, or Manager zips)
+/// and locates the matching `SHA256SUMS.txt` asset from a GitHub Release `assets` array.
+pub fn select_vise_release_assets(assets: &[serde_json::Value]) -> Option<SelectedViseRelease> {
+    let mut zip_filename: Option<String> = None;
+    let mut zip_url: Option<String> = None;
+    let mut checksums_url: Option<String> = None;
+
+    for a in assets {
+        let name = a.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        let url = a
+            .get("browser_download_url")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        if name.is_empty() || url.is_empty() {
+            continue;
+        }
+        let lo = name.to_lowercase();
+        if lo.contains("runner-bundle") && lo.contains("windows-x64") && lo.ends_with(".zip") {
+            zip_filename = Some(name.to_string());
+            zip_url = Some(url.to_string());
+        } else if lo == "sha256sums.txt" || lo.contains("sha256") || lo.ends_with(".sha256") {
+            // Prefer canonical SHA256SUMS.txt if multiple checksum files exist
+            if checksums_url.is_none() || lo == "sha256sums.txt" {
+                checksums_url = Some(url.to_string());
+            }
+        }
+    }
+
+    Some(SelectedViseRelease {
+        zip_filename: zip_filename?,
+        zip_url: zip_url?,
+        checksums_url,
+    })
+}
+
+/// Parses a `SHA256SUMS.txt` document and returns the exact 64-hex SHA-256 matching `target_filename`.
+pub fn parse_sha256sums_for_file(text: &str, target_filename: &str) -> Option<String> {
+    let want = target_filename.trim();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let mut parts = trimmed.split_whitespace();
+        let Some(hash) = parts.next() else { continue };
+        let Some(fname_raw) = parts.next() else { continue };
+        if hash.len() != 64 || !hash.chars().all(|c| c.is_ascii_hexdigit()) {
+            continue;
+        }
+        let clean_name = fname_raw
+            .trim_start_matches('*')
+            .trim_start_matches("./")
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(fname_raw);
+        if clean_name.eq_ignore_ascii_case(want) {
+            return Some(hash.to_lowercase());
+        }
+    }
+    None
 }
 
 /// Harvests an already-installed VISE runtime from an existing local port into `%LOCALAPPDATA%\ViceFix\deps\vise\`
@@ -130,8 +199,8 @@ pub fn harvest_vise_from_port(port_bin_dir: &Path, deps_vise_dir: &Path) -> Resu
 /// Ensures VISE runtime is ready inside `deps_vise_dir`:
 /// 1. Already cached -> instant return.
 /// 2. Available in any discovered local port -> harvests locally (zero download).
-/// 3. Otherwise downloads latest official VISE Windows x64 zip from GitHub Releases,
-///    verifying optional SHA-256 sidecar checksum before extracting.
+/// 3. Otherwise downloads latest official VISE `Runner-Bundle` Windows x64 zip from `letilav0/VISE`
+///    GitHub Releases, strictly verifying the matching `SHA256SUMS.txt` line before extracting.
 pub fn ensure_vise_cached(
     deps_vise_dir: &Path,
     ports: &[DiscoveredPort],
@@ -164,34 +233,24 @@ pub fn ensure_vise_cached(
         let assets = resp
             .get("assets")
             .and_then(|a| a.as_array())
-            .ok_or_else(|| ViceFixError::Dependency("VISE release has no downloadable assets.".into()))?;
+            .ok_or_else(|| {
+                ViceFixError::Dependency("VISE release has no downloadable assets.".into())
+            })?;
 
-        let mut found_zip: Option<String> = None;
+        let selected = select_vise_release_assets(assets).ok_or_else(|| {
+            ViceFixError::Dependency(
+                "Could not locate VISE Runner-Bundle Windows x64 zip in latest letilav0/VISE release."
+                    .into(),
+            )
+        })?;
+
         let mut found_sha: Option<String> = None;
-        for a in assets {
-            let name = a.get("name").and_then(|v| v.as_str()).unwrap_or("");
-            let url = a.get("browser_download_url").and_then(|v| v.as_str()).unwrap_or("");
-            let lo = name.to_lowercase();
-            if lo.contains("windows-x64") && lo.ends_with(".zip") {
-                found_zip = Some(url.to_string());
-            } else if lo.contains("sha256") || lo.ends_with(".sha256") {
-                if let Ok(txt) = client.get(url).send().and_then(|r| r.text()) {
-                    for line in txt.lines() {
-                        if line.to_lowercase().contains("windows-x64") {
-                            if let Some(tok) = line.split_whitespace().next() {
-                                if tok.len() == 64 {
-                                    found_sha = Some(tok.to_string());
-                                }
-                            }
-                        }
-                    }
-                }
+        if let Some(ref sha_url) = selected.checksums_url {
+            if let Ok(txt) = client.get(sha_url).send().and_then(|r| r.text()) {
+                found_sha = parse_sha256sums_for_file(&txt, &selected.zip_filename);
             }
         }
-        let z = found_zip.ok_or_else(|| {
-            ViceFixError::Dependency("Could not locate VISE Windows x64 bundle in latest GitHub release.".into())
-        })?;
-        (z, expected_sha256.map(String::from).or(found_sha))
+        (selected.zip_url, expected_sha256.map(String::from).or(found_sha))
     };
 
     fs::create_dir_all(deps_vise_dir).map_err(|e| io_err(deps_vise_dir, e))?;
@@ -202,29 +261,37 @@ pub fn ensure_vise_cached(
         io::copy(&mut resp, &mut out).map_err(|e| io_err(&tmp_zip, e))?;
     }
 
-    if let Some(want_sha) = sidecar_sha {
-        let got = sha256_file(&tmp_zip)?;
-        if !got.eq_ignore_ascii_case(&want_sha) {
-            let _ = fs::remove_file(&tmp_zip);
-            return Err(ViceFixError::ChecksumMismatch {
-                file: "VISE runtime archive".into(),
-                expected: want_sha,
-                actual: got,
-            });
-        }
-    }
-
-    extract_vise_zip(&tmp_zip, deps_vise_dir)?;
+    let res = extract_vise_zip_verified(&tmp_zip, deps_vise_dir, sidecar_sha.as_deref());
     let _ = fs::remove_file(&tmp_zip);
+    res?;
 
     Ok(check_vise_cache(deps_vise_dir, ports))
 }
 
-fn extract_vise_zip(zip_path: &Path, dest_dir: &Path) -> Result<()> {
+/// Verifies optional SHA-256 of a VISE Runner-Bundle zip and extracts its contents cleanly into `dest_dir`.
+pub fn extract_vise_zip_verified(
+    zip_path: &Path,
+    dest_dir: &Path,
+    expected_sha256: Option<&str>,
+) -> Result<()> {
+    if let Some(want_sha) = expected_sha256 {
+        let got = sha256_file(zip_path)?;
+        if !got.eq_ignore_ascii_case(want_sha) {
+            return Err(ViceFixError::ChecksumMismatch {
+                file: "VISE runtime archive".into(),
+                expected: want_sha.to_string(),
+                actual: got,
+            });
+        }
+    }
+    extract_vise_zip(zip_path, dest_dir)
+}
+
+pub fn extract_vise_zip(zip_path: &Path, dest_dir: &Path) -> Result<()> {
     let f = File::open(zip_path).map_err(|e| io_err(zip_path, e))?;
     let mut archive = zip::ZipArchive::new(f)?;
 
-    // Detect if archive wraps everything inside a single top-level directory (e.g. `VISE-Runner-Bundle-1.2.0/`)
+    // Detect if archive wraps everything inside a single top-level directory (e.g. `VISE-Runner-Bundle-1.2.2/`)
     let mut prefix: Option<String> = None;
     for i in 0..archive.len() {
         let entry = archive.by_index(i)?;

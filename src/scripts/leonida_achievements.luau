@@ -1,7 +1,7 @@
 --!strict
 -- ViceFix Career Achievements Tracker & Native Unlock Audio (`scripts/leonida_achievements.luau`)
 --
--- Tracks ViceFix open-world milestones (IDs 101..108) cleanly from ViceFix storage & events,
+-- Tracks ViceFix open-world milestones (IDs 101..110) cleanly from ViceFix storage & events,
 -- forwards unlocks to `mod_manager_bridge.asi` (`vicefix:ach_unlock`), and plays GTA VI's native
 -- crisp UI confirmation sound whenever ANY official GTA VI achievement or ViceFix milestone unlocks!
 
@@ -92,4 +92,4 @@ vise.on_tick(function(dt: number)
 	end
 end)
 
-vise.log("leonida_achievements: loaded (tracking ViceFix milestones 101..108 + native unlock chime)")
+vise.log("leonida_achievements: loaded (tracking ViceFix milestones 101..110 + native unlock chime)")

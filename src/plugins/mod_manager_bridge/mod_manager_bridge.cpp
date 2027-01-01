@@ -1,19 +1,24 @@
-// Mod Manager Bridge v5.0 (mod_manager_bridge.asi)
+// Mod Manager Bridge v4.0.0 (mod_manager_bridge.asi)
 // Cross-port VISE ABI 1.3..1.11 native plugin providing:
 //   1. Portable mod discovery (Native DLLs, VISE plugins, Luau scripts) & live INI/JSON config sync
 //   2. Native GTA VI In-Game Ambient Speech Engine (1.0.2.1 verified + cross-port fallback)
 //   3. Real-time Win32 Mouse + Scroll Wheel telemetry (`modmgr:mouse`) for all Luau menus
 //   4. 100% Native GTA VI Engine Settings Page for `Pause > Mods` (VISE 1.2.0 `settings_page_*`, ABI 1.11)
-//      with 3 crisp, debloated tabs (`INSTALLED MODS`, `GAMEPLAY`, `WORLD & LIFE`) & live polling!
+//      with 4 crisp tabs (`INSTALLED`, `BROWSE MODS`, `FIRST PERSON & OPTIONS`, `GAMEPLAY`) & live polling!
 //   5. Live `scaleform_platform_xbsx.rpf` (`input_icons.gfx`) Button Extractor -> genuine GTA VI Xbox
-//      button sprites rendered inside our 16:9-safe Direct2D TxdStore compositor (`gta6_native_compositor.hpp`)!
-//   6. Centralized Native GTA VI Focus-On-NPC & Pet Prompt Coordinator (`leonida_focus:*`) + permanent Idle Cam fix!
+//      & DualSense button sprites rendered inside our 16:9-safe Direct2D TxdStore compositor (`gta6_native_compositor.hpp`)!
+//   6. Centralized Native GTA VI Focus-On-NPC & 3D Object Prompt Coordinator (`leonida_focus:*`) + permanent Idle Cam fix!
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
 #include <shellapi.h>
 #include <xinput.h>
+#include <setupapi.h>
+#include <hidsdi.h>
+
+#pragma comment(lib, "setupapi.lib")
+#pragma comment(lib, "hid.lib")
 
 #include <algorithm>
 #include <atomic>
@@ -75,6 +80,7 @@ static vise_handle_t g_sub_casino_open{0, 0};
 static vise_handle_t g_sub_casino_close{0, 0};
 static vise_handle_t g_sub_disc_card{0, 0};
 static vise_handle_t g_sub_lab_reply{0, 0};
+static vise_handle_t g_sub_homestead_ledger{0, 0};
 static vise_handle_t g_tick_handle{0, 0};
 static vise_handle_t g_hud_handle{0, 0};
 static vise_handle_t g_pause_entry{0, 0};
@@ -102,8 +108,10 @@ static std::atomic<bool> g_saves_open_requested{false};
 static std::atomic<bool> g_mods_browser_open_requested{false};
 static std::atomic<bool> g_bench_history_open_requested{false};
 static std::atomic<bool> g_settings_opened_via_stock{false};
+static std::atomic<bool> g_saves_opened_via_game{false};
 static std::atomic<bool> g_allow_vanilla_settings_once{false};
 static std::atomic<uint64_t> g_seen_settings_attach{0};
+static std::atomic<uint64_t> g_seen_game_attach{0};
 static std::atomic<uint64_t> g_last_submenu_esc_ms{0};
 static std::atomic<bool> g_prev_root_esc{false};
 static std::atomic<bool> g_prev_root_b{false};
@@ -111,7 +119,14 @@ static std::atomic<bool> g_prev_f10{false};
 static std::atomic<bool> g_pause_bg_frozen{false};
 static std::atomic<bool> g_bench_safety_applied{false};
 static std::atomic<bool> g_online_mode_sent{false};
+static std::atomic<bool> g_rvcamp_sent{false};
 static std::atomic<bool> g_controls_tab_renamed{false};
+static std::atomic<bool> g_skip_intro_enabled{false};
+static std::atomic<bool> g_audio_flags_dirty{true};
+static std::atomic<bool> g_was_paused_native{false};
+static std::string g_glyph_override_ini = "auto";
+static bool g_dualsense_hid_connected = false;
+static uint64_t g_last_dualsense_probe_ms = 0;
 
 static vicefix_updater::Manager g_updater;
 static vicefix_compat::Coordinator g_compat;
@@ -195,6 +210,7 @@ struct GfxOverlayState {
     std::vector<vicefix_audio::AudioDeviceInfo> audio_devices;
     vicefix_dlc::DlcStatus dlc;
     int selected_port = 0;
+    int preset_idx = 0; // 0=Choose Preset, 1=Balanced, 2=High, 3=Ultra, 4=Restore Defaults
     int tab = 0; // 0=DISPLAY, 1=GRAPHICS, 2=CONTROLS, 3=AUDIO, 4=GAME
     int sel = 0;
     int scroll = 0;
@@ -238,6 +254,8 @@ struct ModsBrowserState {
     bool using_pad = false;
     bool prev_up = false, prev_dn = false, prev_tl = false, prev_tr = false;
     bool prev_ok = false, prev_bk = false, prev_lmb = false, prev_rmb = false;
+    bool prev_pad_y = false, prev_pad_x = false;
+    int pad_search_preset = 0;
     bool prev_slash = false, prev_keys[256]{};
     int last_mx = -1, last_my = -1;
     uint64_t opened_ms = 0;
@@ -334,6 +352,9 @@ static constexpr uint64_t H_SET_EVERYONE_IGNORE   = 0x76DA47ADCB9CF589ULL;
 static constexpr uint64_t H_SET_POLICE_IGNORE     = 0x3CDC5451252F7504ULL;
 static constexpr uint64_t H_SET_PED_CAN_RAGDOLL   = 0xA95AB1D54ED7C88FULL;
 static constexpr uint64_t H_SET_CONTROL_VALUE     = 0x045C4FA1175DA798ULL;
+static constexpr uint64_t H_SET_GAME_PAUSED       = 0xD74E21B50513F772ULL; // MISC::SET_GAME_PAUSED
+static constexpr uint64_t H_NET_IS_PLAYER_ACTIVE  = 0x968C1ECA47202CF2ULL; // NETWORK::NETWORK_IS_PLAYER_ACTIVE
+static constexpr uint64_t H_NET_IS_TUTORIAL_SESS  = 0x3BCD389ECE902BE9ULL; // NETWORK::NETWORK_IS_IN_TUTORIAL_SESSION
 
 static std::atomic<bool> g_disable_idle_cam{true};
 static std::atomic<bool> g_loading_screen_fix{true};
@@ -1088,10 +1109,107 @@ static void focus_hide_all_prompts() {
     focus_restore_blocked_pets();
 }
 
+static bool is_any_native_settings_page_open(); // forward declaration
+
+// UI-06: Single authoritative predicate for ANY active ViceFix overlay or native settings page
+static bool is_any_vicefix_overlay_open() {
+    return g_gfx_ui_open.load(std::memory_order_acquire) ||
+           g_ach_ui_open.load(std::memory_order_acquire) ||
+           g_bench_ui_open.load(std::memory_order_acquire) ||
+           g_saves_ui_open.load(std::memory_order_acquire) ||
+           g_mods_browser_open.load(std::memory_order_acquire) ||
+           g_pause_page_open.load(std::memory_order_acquire) ||
+           is_any_native_settings_page_open();
+}
+
+// UI-09: Live DualSense HID VID 0x054C detector + `g_gfx_ui.ctrl.prompts` / Hub `glyph_override` resolver
+static bool probe_dualsense_hid() {
+    uint64_t now = GetTickCount64();
+    if (g_last_dualsense_probe_ms != 0 && (now - g_last_dualsense_probe_ms) < 5000u) {
+        return g_dualsense_hid_connected;
+    }
+    g_last_dualsense_probe_ms = now;
+    bool found = false;
+    GUID hid_guid{};
+    HidD_GetHidGuid(&hid_guid);
+    HDEVINFO hdi = SetupDiGetClassDevsW(&hid_guid, nullptr, nullptr, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
+    if (hdi != INVALID_HANDLE_VALUE) {
+        SP_DEVICE_INTERFACE_DATA did{};
+        did.cbSize = sizeof(did);
+        for (DWORD idx = 0; SetupDiEnumDeviceInterfaces(hdi, nullptr, &hid_guid, idx, &did); ++idx) {
+            DWORD req = 0;
+            SetupDiGetDeviceInterfaceDetailW(hdi, &did, nullptr, 0, &req, nullptr);
+            if (req == 0 || req > 4096) continue;
+            std::vector<uint8_t> buf(req);
+            auto* det = reinterpret_cast<SP_DEVICE_INTERFACE_DETAIL_DATA_W*>(buf.data());
+            det->cbSize = sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W);
+            if (SetupDiGetDeviceInterfaceDetailW(hdi, &did, det, req, nullptr, nullptr)) {
+                std::wstring path(det->DevicePath);
+                for (auto& ch : path) ch = static_cast<wchar_t>(towlower(ch));
+                // Sony Interactive Entertainment (VID_054C): DualSense (0CE6), DualSense Edge (0DF2), DualShock 4 (05C4/09CC)
+                if (path.find(L"vid_054c&pid_0ce6") != std::wstring::npos ||
+                    path.find(L"vid_054c&pid_0df2") != std::wstring::npos ||
+                    path.find(L"vid_054c&pid_09cc") != std::wstring::npos ||
+                    path.find(L"vid_054c&pid_05c4") != std::wstring::npos) {
+                    found = true;
+                    break;
+                }
+            }
+        }
+        SetupDiDestroyDeviceInfoList(hdi);
+    }
+    g_dualsense_hid_connected = found;
+    return found;
+}
+
+static std::string resolve_input_mode(bool using_pad) {
+    std::string pref = to_lower(g_gfx_ui.ctrl.prompts);
+    if (pref.empty() || pref == "auto") pref = to_lower(g_glyph_override_ini);
+    if (pref == "ps5" || pref == "ps" || pref == "dualsense") return "ps";
+    if (pref == "xbox") return "xbox";
+    if (pref == "kbm") return "kbm";
+    if (!using_pad) return "kbm";
+    return probe_dualsense_hid() ? "ps" : "xbox";
+}
+
+// UI-37: Live GTA VI 1.0.2.1 multiplayer session probe (detects real remote players or tutorial session)
+static bool detect_active_mp_session_native() {
+    if (!g_host || !g_host->invoke_native) return false;
+    {
+        vise_native_ctx_v1 c{}; c.size = sizeof(c); c.arg_count = 0;
+        if (g_host->invoke_native(g_host->ctx, H_NET_IS_TUTORIAL_SESS, &c) == VISE_OK &&
+            c.return_count > 0 && (c.returns[0] & 0xFFu) != 0) {
+            return true;
+        }
+    }
+    int active_remote = 0;
+    for (uint32_t slot = 1; slot < 32; ++slot) {
+        vise_native_ctx_v1 c{}; c.size = sizeof(c); c.arg_count = 1; c.args[0] = slot;
+        if (g_host->invoke_native(g_host->ctx, H_NET_IS_PLAYER_ACTIVE, &c) == VISE_OK &&
+            c.return_count > 0 && (c.returns[0] & 0xFFu) != 0) {
+            ++active_remote;
+            if (active_remote >= 1) return true;
+        }
+    }
+    return false;
+}
+
+// Detect whether `rvcamp.dll` / `rvcamp.asi` is loaded in process (for world RV Camp coexistence!)
+static bool detect_rvcamp_module_loaded() {
+    if (GetModuleHandleW(L"rvcamp.dll") || GetModuleHandleW(L"rvcamp.asi") ||
+        GetModuleHandleW(L"RVCamp.dll") || GetModuleHandleW(L"RVCamp.asi")) {
+        return true;
+    }
+    std::error_code ec;
+    if (!g_native_mods_dir.empty() && fs::is_regular_file(g_native_mods_dir / "rvcamp.dll", ec)) return true;
+    if (!g_plugins_dir.empty() && fs::is_regular_file(g_plugins_dir / "rvcamp.asi", ec)) return true;
+    return false;
+}
+
 static void tick_focus_coordinator() {
     if (!g_host || !g_host->invoke_native) return;
 
-    bool suppressed = g_pause_page_open.load(std::memory_order_acquire) ||
+    bool suppressed = is_any_vicefix_overlay_open() ||
                       g_casino_ui_open.load(std::memory_order_acquire) ||
                       g_menu.open;
     uint64_t now_ms = GetTickCount64();
@@ -1954,18 +2072,10 @@ static void stop_bg_maintenance_thread() {
 }
 
 static std::string apply_set_config(const std::string& section, const std::string& key, const std::string& val);
-static bool rebuild_and_open_gfx_page();
-static bool rebuild_and_open_saves_page();
 static void open_bench_infographic(int run_idx, bool from_pause);
 
 static bool is_game_paused_native() {
-    if (g_pause_page_open.load(std::memory_order_acquire) ||
-        g_ach_ui_open.load(std::memory_order_acquire) ||
-        g_bench_ui_open.load(std::memory_order_acquire) ||
-        g_gfx_ui_open.load(std::memory_order_acquire) ||
-        g_saves_ui_open.load(std::memory_order_acquire) ||
-        g_mods_browser_open.load(std::memory_order_acquire) ||
-        is_any_native_settings_page_open()) return true;
+    if (is_any_vicefix_overlay_open()) return true;
     if (!g_host || !g_host->invoke_native) return false;
     vise_native_ctx_v1 cp{}; cp.size = sizeof(cp); cp.arg_count = 0;
     return g_host->invoke_native(g_host->ctx, H_GET_PAUSE_FLAGS, &cp) == VISE_OK &&
@@ -2017,17 +2127,50 @@ static void tick_pause_and_safety_guards() {
     if (!g_host) return;
     uint64_t now = GetTickCount64();
 
-    // 1. Periodic Online / GTA Online / SixM compatibility check & broadcast
+    // 1. Periodic Online / GTA Online / SixM compatibility check & broadcast (UI-37: live MP probe!)
     static uint64_t s_last_compat_ms = 0;
     if (!g_online_mode_sent.load(std::memory_order_relaxed) || (now - s_last_compat_ms) >= 4000u) {
         s_last_compat_ms = now;
-        bool changed = g_compat.update(false);
+        bool mp_active = detect_active_mp_session_native();
+        bool changed = g_compat.update(mp_active);
         if ((changed || !g_online_mode_sent.exchange(true, std::memory_order_acq_rel)) && g_host->emit_event) {
             char ev[220];
             std::snprintf(ev, sizeof(ev), "{\"mode\":\"%s\",\"reason\":\"%s\"}",
                           vicefix_compat::mode_token(g_compat.current()),
                           json_escape(g_compat.reason()).c_str());
             g_host->emit_event(g_host->ctx, sv("vicefix:online_mode"), sv(ev), VISE_EVENT_EMIT_NONE);
+        }
+    }
+
+    // 1b. Emit rvcamp.dll coexistence detection event for world/RV scripts
+    if (!g_rvcamp_sent.exchange(true, std::memory_order_acq_rel) && g_host->emit_event) {
+        bool rv_present = detect_rvcamp_module_loaded();
+        g_host->emit_event(g_host->ctx, sv("vicefix:rvcamp_present"),
+                           sv(rv_present ? "{\"present\":true}" : "{\"present\":false}"), VISE_EVENT_EMIT_NONE);
+    }
+
+    // 1c. Live WASAPI mute-on-unfocus + native GTA VI AUDIO::SET_AUDIO_FLAG sync (UI-25)
+    {
+        vicefix_audio::AudioSettings acfg;
+        {
+            std::lock_guard<std::mutex> alk(g_gfx_ui.mtx);
+            acfg = g_gfx_ui.audio;
+        }
+        vicefix_audio::tick_focus_mute(find_game_hwnd(), acfg);
+        if (g_audio_flags_dirty.exchange(false, std::memory_order_acq_rel)) {
+            vicefix_audio::apply_native_audio_flags(g_host, acfg);
+        }
+    }
+
+    // 1d. Track native pause open/close transitions so vicefix_pm::is_at_pause_root() resets cleanly
+    if (g_host->invoke_native) {
+        vise_native_ctx_v1 cp{}; cp.size = sizeof(cp); cp.arg_count = 0;
+        bool nat_paused = (g_host->invoke_native(g_host->ctx, H_GET_PAUSE_FLAGS, &cp) == VISE_OK &&
+                           cp.return_count > 0 && (cp.returns[0] & 0xFFFFFFFFu) != 0);
+        if (!nat_paused && g_was_paused_native.exchange(false, std::memory_order_acq_rel)) {
+            vicefix_pm::notify_pause_closed();
+        } else if (nat_paused) {
+            g_was_paused_native.store(true, std::memory_order_release);
         }
     }
 
@@ -2039,7 +2182,8 @@ static void tick_pause_and_safety_guards() {
         }
     }
 
-    // 3. Item 20: Freeze simulation & clock whenever ANY Pause-originated menu/sub-menu is active
+    // 3. UI-04 / Item 20: Freeze simulation, clock, game pause state & player controls whenever
+    // ANY ViceFix Settings / Achievements / Saves / Mod Browser / Pause overlay is open!
     bool want_freeze = g_pause_page_open.load(std::memory_order_acquire) ||
                        g_ach_ui_open.load(std::memory_order_acquire) ||
                        (g_bench_ui_open.load(std::memory_order_acquire) && g_bench_ui_from_pause.load(std::memory_order_acquire)) ||
@@ -2049,12 +2193,27 @@ static void tick_pause_and_safety_guards() {
                        is_any_native_settings_page_open();
     if (g_host->invoke_native) {
         if (want_freeze) {
+            vise_native_ctx_v1 gp{}; gp.size = sizeof(gp); gp.arg_count = 1; gp.args[0] = 1u;
+            g_host->invoke_native(g_host->ctx, H_SET_GAME_PAUSED, &gp);
             vise_native_ctx_v1 ts{}; ts.size = sizeof(ts); ts.arg_count = 1; ts.args[0] = f32_cell(0.0f);
             g_host->invoke_native(g_host->ctx, H_SET_TIME_SCALE, &ts);
             vise_native_ctx_v1 pc{}; pc.size = sizeof(pc); pc.arg_count = 1; pc.args[0] = 1u;
             g_host->invoke_native(g_host->ctx, H_PAUSE_CLOCK, &pc);
+            // Suppress gameplay movement/combat/camera inputs underneath unpaused F10 overlays
+            static constexpr uint32_t BLOCK_OVERLAY[] = {
+                0x07CE1E61u, 0xF84FA74Fu, 0xB2F377E8u, 0xD9D0E1C0u, 0xCEFD9220u,
+                0x4CF871D0u, 0x8CC9CD42u, 0x760A9C6Fu, 0x8FD015D8u, 0xD27782E3u,
+                0x7065027Du, 0xB4E465B4u
+            };
+            for (uint32_t ba : BLOCK_OVERLAY) {
+                vise_native_ctx_v1 cd{}; cd.size = sizeof(cd); cd.arg_count = 3;
+                cd.args[0] = 0; cd.args[1] = ba; cd.args[2] = 1;
+                g_host->invoke_native(g_host->ctx, H_DISABLE_CTRL_ACTION, &cd);
+            }
             g_pause_bg_frozen.store(true, std::memory_order_release);
         } else if (g_pause_bg_frozen.exchange(false, std::memory_order_acq_rel)) {
+            vise_native_ctx_v1 gp{}; gp.size = sizeof(gp); gp.arg_count = 1; gp.args[0] = 0u;
+            g_host->invoke_native(g_host->ctx, H_SET_GAME_PAUSED, &gp);
             vise_native_ctx_v1 ts{}; ts.size = sizeof(ts); ts.arg_count = 1; ts.args[0] = f32_cell(1.0f);
             g_host->invoke_native(g_host->ctx, H_SET_TIME_SCALE, &ts);
             vise_native_ctx_v1 pc{}; pc.size = sizeof(pc); pc.arg_count = 1; pc.args[0] = 0u;
@@ -2067,20 +2226,9 @@ static void tick_pause_and_safety_guards() {
         if (bench_on || g_bench_safety_applied.load(std::memory_order_acquire)) {
             uint64_t me_lo = 0, me_hi = 0;
             if (native_player_ped(me_lo, me_hi) && native_ent_exists(me_lo, me_hi)) {
-                int32_t pid = 0;
-                {
-                    vise_native_ctx_v1 cp{}; cp.size = sizeof(cp); cp.arg_count = 0;
-                    if (g_host->invoke_native(g_host->ctx, H_PLAYER_ID, &cp) == VISE_OK && cp.return_count > 0)
-                        pid = static_cast<int32_t>(cp.returns[0] & 0xFFFFFFFFu);
-                }
                 auto set_bool_ent = [&](uint64_t h, bool v) {
                     vise_native_ctx_v1 c{}; c.size = sizeof(c); c.arg_count = 3;
                     c.args[0] = me_lo; c.args[1] = me_hi; c.args[2] = v ? 1u : 0u;
-                    g_host->invoke_native(g_host->ctx, h, &c);
-                };
-                auto set_bool_pid = [&](uint64_t h, bool v) {
-                    vise_native_ctx_v1 c{}; c.size = sizeof(c); c.arg_count = 2;
-                    c.args[0] = static_cast<uint64_t>(static_cast<uint32_t>(pid)); c.args[1] = v ? 1u : 0u;
                     g_host->invoke_native(g_host->ctx, h, &c);
                 };
                 if (bench_on) {
@@ -2123,16 +2271,9 @@ static void tick_achievements_and_saves_and_notices() {
         ensure_stock_settings_rows();
     }
 
-    // Handle deferred Stock Settings actions safely on the script thread
-    if (g_gfx_open_requested.exchange(false, std::memory_order_acq_rel)) {
-        rebuild_and_open_gfx_page();
-    }
-    if (g_saves_open_requested.exchange(false, std::memory_order_acq_rel)) {
-        rebuild_and_open_saves_page();
-    }
-    if (g_bench_history_open_requested.exchange(false, std::memory_order_acq_rel)) {
-        open_bench_infographic(0, true);
-    }
+    // UI-06: Open requests (`g_gfx_open_requested`, `g_saves_open_requested`, `g_mods_browser_open_requested`,
+    // `g_bench_history_open_requested`) are consumed EXCLUSIVELY on the DX12 HUD thread (`on_pause_hud_draw`)
+    // — ZERO cross-thread .exchange(false) race and ZERO duplicate Scaleform pages!
 
     // 1. Drain any newly unlocked achievements discovered by the background thread -> refined native popup!
     {
@@ -2155,24 +2296,72 @@ static void tick_achievements_and_saves_and_notices() {
                 g_host->emit_event(g_host->ctx, sv("vicefix:achievement_unlocked"), sv(ev), VISE_EVENT_EMIT_NONE);
             }
         }
-        // Emit verified story completion flag (Achievement ID 6: "You Gotta Know When to Get Off")
-        // strictly for post-campaign zero-spoiler features (List 4 Item 29).
+        // Emit verified story completion & Best-Ending flag (LW-15: Achievement ID 6 "You Gotta Know When to Get Off"
+        // + strict latest-active-save Best-Ending verification so Tomás ONLY unlocks on a verified Best-Ending save!)
         if (g_host->emit_event && g_ach.initialized) {
             static int s_last_final_done = -1;
+            static int s_last_best_end = -1;
             static uint64_t s_last_story_emit = 0;
             bool final_done = false;
+            bool best_ending = false;
             {
                 std::lock_guard<std::mutex> lk(g_ach.mtx);
-                auto it = g_ach.progress.find(6);
-                if (it != g_ach.progress.end() && it->second.percent >= 100) final_done = true;
+                auto it6 = g_ach.progress.find(6);
+                if (it6 != g_ach.progress.end() && it6->second.percent >= 100) final_done = true;
+            }
+            if (final_done) {
+                // Inspect ONLY the single newest valid active save slot (never scan older historical saves,
+                // and fail closed to false unless positive post-Best-Ending save evidence is present!).
+                auto slots = vicefix_saves::list_save_slots(g_title_data_dir);
+                const vicefix_saves::SaveSlotInfo* latest = nullptr;
+                for (const auto& sl : slots) {
+                    if (sl.saved_unix > 0 && !sl.mission_name.empty() && sl.mission_name != "(Unnamed Save)") {
+                        latest = &sl;
+                        break;
+                    }
+                }
+                if (latest) {
+                    std::string mlo = to_lower(latest->mission_name);
+                    if (mlo.rfind("(autosave)", 0) == 0) {
+                        mlo = trim(mlo.substr(10));
+                    }
+                    const bool has_negative =
+                        (mlo.find("betray") != std::string::npos || mlo.find("alone") != std::string::npos);
+                    static constexpr const char* kBestEndingTitles[] = {
+                        "the end of the road",
+                        "o fim da estrada",
+                        "el final del camino",
+                        "le bout de la route",
+                        "das ende der stra\xc3\x9f" "e",
+                        "das ende der strasse",
+                        "la fine della strada",
+                        "koniec drogi",
+                        "\xd0\xba\xd0\xbe\xd0\xbd\xd0\xb5\xd1\x86 \xd0\xbf\xd1\x83\xd1\x82\xd0\xb8",
+                        "\xea\xb8\xb8\xec\x9d\x98 \xeb\x81\x9d",
+                        "\xe9\x81\x93\xe3\x81\xae\xe7\xb5\x82\xe3\x82\x8f\xe3\x82\x8a",
+                        "\xe8\xb7\xaf\xe7\x9a\x84\xe5\xb0\xbd\xe5\xa4\xb4",
+                        "yolun sonu",
+                    };
+                    if (!has_negative) {
+                        for (const char* title : kBestEndingTitles) {
+                            if (mlo == title || mlo.find(title) != std::string::npos) {
+                                best_ending = true;
+                                break;
+                            }
+                        }
+                    }
+                }
             }
             uint64_t now_ms = GetTickCount64();
-            if (s_last_final_done != (final_done ? 1 : 0) || now_ms - s_last_story_emit >= 15000u) {
+            if (s_last_final_done != (final_done ? 1 : 0) || s_last_best_end != (best_ending ? 1 : 0) ||
+                now_ms - s_last_story_emit >= 15000u) {
                 s_last_final_done = final_done ? 1 : 0;
+                s_last_best_end = best_ending ? 1 : 0;
                 s_last_story_emit = now_ms;
-                const char* payload = final_done
-                    ? "{\"final_mission_done\":true,\"ach_id\":6}"
-                    : "{\"final_mission_done\":false,\"ach_id\":6}";
+                char payload[128];
+                std::snprintf(payload, sizeof(payload),
+                    "{\"final_mission_done\":%s,\"best_ending\":%s,\"ach_id\":6}",
+                    final_done ? "true" : "false", best_ending ? "true" : "false");
                 g_host->emit_event(g_host->ctx, sv("vicefix:story_progress"), sv(payload), VISE_EVENT_EMIT_NONE);
             }
         }
@@ -2320,6 +2509,7 @@ static void tick_casino_bridge() {
         std::lock_guard<std::mutex> lk(g_casino_mtx);
         if (g_casino_ui.active != vicefix_casino::ActiveGame::None) {
             g_casino_ui.xinput_fn = g_xinput_get_state;
+            g_casino_ui.host = g_host;
             g_casino_ui.tick(find_game_hwnd(), scene_json);
         }
         active_now = (g_casino_ui.active != vicefix_casino::ActiveGame::None);
@@ -2418,112 +2608,226 @@ static void tick_casino_bridge() {
            << ",\"hit_jackpot\":" << (res.hit_jackpot ? "true" : "false")
            << ",\"poker_billionaire_win\":" << (res.poker_billionaire_win ? "true" : "false")
            << ",\"pool_won\":" << (res.pool_won ? "true" : "false")
+           << ",\"total_wagered\":" << res.total_wagered
+           << ",\"poker_hands_won\":" << res.poker_hands_won
            << ",\"session_closed\":" << (res.session_closed ? "true" : "false") << "}";
         g_host->emit_event(g_host->ctx, sv("vicefix:casino_result"), sv(ss.str()), VISE_EVENT_EMIT_NONE);
     }
+}
+
+struct CachedPhoneAppInfo {
+    uint32_t id = 0;
+    uint32_t tile_id = 0;
+    uint32_t label_hash = 0;
+    uint64_t icon_key = 0;
+    bool custom = false;
+    std::string name;
+};
+static uint32_t g_phone_settings_clone_id = 0;
+static uint32_t g_phone_last_page_index = 0;
+static uint32_t g_phone_last_page_count = 1;
+static std::string g_phone_settings_label = "Settings";
+static std::vector<CachedPhoneAppInfo> g_known_phone_apps;
+
+static void cache_phone_home_apps(const vise_gameui_phone_home_v1& home,
+                                  const vise_gameui_phone_grid_v1* grid) {
+    for (uint32_t i = 0; i < home.count && i < VISE_GAMEUI_PHONE_HOME_MAX; ++i) {
+        const auto& a = home.apps[i];
+        uint64_t ik = (grid && a.slot < grid->count) ? grid->tiles[a.slot].icon_key : 0ULL;
+        bool updated = false;
+        for (auto& k : g_known_phone_apps) {
+            if ((a.id != 0u && k.id == a.id) ||
+                (!a.custom && !k.custom && a.tile_id != 0u && k.tile_id == a.tile_id)) {
+                k.id = a.id;
+                k.tile_id = a.tile_id;
+                k.label_hash = a.label_hash;
+                if (ik != 0ULL) k.icon_key = ik;
+                k.custom = (a.custom != 0);
+                if (a.display_name[0] != '\0') k.name = a.display_name;
+                updated = true;
+                break;
+            }
+        }
+        if (!updated && (a.id != 0u || a.tile_id != 0u)) {
+            CachedPhoneAppInfo info;
+            info.id = a.id;
+            info.tile_id = a.tile_id;
+            info.label_hash = a.label_hash;
+            info.icon_key = ik;
+            info.custom = (a.custom != 0);
+            info.name = a.display_name;
+            g_known_phone_apps.push_back(std::move(info));
+        }
+    }
+}
+
+static bool is_stock_settings_phone_app(const vise_gameui_phone_app_v1& app) {
+    if (app.custom) return false;
+    std::string nm = to_lower(app.display_name);
+    return (app.tile_id == vicefix_pm::STOCK_PHONE_SETTINGS_TILE_ID ||
+            app.label_hash == vicefix_pm::STOCK_PHONE_SETTINGS_LBL_HASH ||
+            nm == "settings" || nm == "configurações" || nm == "configuraciones" ||
+            nm == "paramètres" || nm == "einstellungen" || nm == "impostazioni" ||
+            nm == "ustawienia" || nm == "настройки" || nm == "설정" || nm == "設定" ||
+            nm == "设置" || nm == "ayarlar");
 }
 
 static void tick_phone_settings_order() {
     // Retire duplicate third-party "Boat Hoes" / "ViceGarage" phone tiles so ONLY our exact
     // 4 unified Sunshine-grammar apps (Sunshine, Motors, Marine, Aviation) ever appear on the phone.
     // All ViceGarage / ViceGarageBoats garages & marinas stay 100% live inside Sunshine & Marine!
-    auto retire_redundant_phone_apps = [&](const vise_gameui_phone_home_v1& home) {
-        if (!gui_has(g_gui.phone_app_remove, offsetof(vise_gameui_api_v1, phone_app_remove))) return;
+    auto retire_redundant_phone_apps = [&](const vise_gameui_phone_home_v1& home) -> bool {
+        if (!gui_has(g_gui.phone_app_remove, offsetof(vise_gameui_api_v1, phone_app_remove))) return false;
+        bool removed_any = false;
         for (uint32_t i = 0; i < home.count && i < VISE_GAMEUI_PHONE_HOME_MAX; ++i) {
             const auto& app = home.apps[i];
-            if (!app.custom || app.id == 0u) continue;
+            if (!app.custom || app.id == 0u || app.id == g_phone_settings_clone_id) continue;
             std::string nm = to_lower(app.display_name);
             if (nm == "boat hoes" || nm.find("boathoes") != std::string::npos ||
                 nm == "vicegarage" || nm == "vice garage" || nm == "realty") {
-                if (g_gui.phone_app_remove(g_gui.ctx, app.id) == VISE_OK && g_host && g_host->log) {
-                    char buf[192];
-                    std::snprintf(buf, sizeof(buf),
-                        "[ViceFix Phone] Retired duplicate third-party tile '%s' (id=0x%08X) — unified inside Sunshine/Marine",
-                        app.display_name, app.id);
-                    g_host->log(g_host->ctx, VISE_LOG_INFO, sv(buf));
-                }
-            }
-        }
-    };
-
-    static uint64_t s_last_prune_ms = 0;
-    const uint64_t now_ms = GetTickCount64();
-    if (now_ms - s_last_prune_ms >= 900u &&
-        gui_has(g_gui.phone_home_apps, offsetof(vise_gameui_api_v1, phone_home_apps))) {
-        s_last_prune_ms = now_ms;
-        vise_gameui_phone_home_v1 home_bg{};
-        if (g_gui.phone_home_apps(g_gui.ctx, &home_bg) == VISE_OK) {
-            retire_redundant_phone_apps(home_bg);
-        }
-    }
-
-    if (!gui_has(g_gui.phone_screen_state, offsetof(vise_gameui_api_v1, phone_screen_state))) return;
-    vise_gameui_phone_state_v1 pst{};
-    pst.size = sizeof(pst);
-    if (g_gui.phone_screen_state(g_gui.ctx, &pst) != VISE_OK || !pst.home_active) return;
-
-    static uint64_t s_last_fill_gen = 0;
-    static uint64_t s_last_chg_gen = 0;
-    static bool s_logged_settings_tile = false;
-    bool need_scan = (pst.home_fill_generation != s_last_fill_gen) ||
-                     (pst.home_change_generation != s_last_chg_gen) ||
-                     (vicefix_pm::g_st.phone_settings_icon_key.load(std::memory_order_relaxed) == 0);
-    if (need_scan) {
-        s_last_fill_gen = pst.home_fill_generation;
-        s_last_chg_gen = pst.home_change_generation;
-
-        // Discover stock "Settings" phone tile's exact app_id & icon_key from GTA VI's live phone grid
-        if (gui_has(g_gui.phone_home_apps, offsetof(vise_gameui_api_v1, phone_home_apps)) &&
-            gui_has(g_gui.phone_grid_snapshot, offsetof(vise_gameui_api_v1, phone_grid_snapshot))) {
-            vise_gameui_phone_home_v1 home{};
-            vise_gameui_phone_grid_v1 grid{};
-            grid.size = sizeof(grid);
-            if (g_gui.phone_home_apps(g_gui.ctx, &home) == VISE_OK) {
-                retire_redundant_phone_apps(home);
-                if (g_gui.phone_grid_snapshot(g_gui.ctx, &grid) == VISE_OK) {
-                    for (uint32_t i = 0; i < home.count && i < VISE_GAMEUI_PHONE_HOME_MAX; ++i) {
-                        const auto& app = home.apps[i];
-                        if (app.custom) continue;
-                        std::string nm = to_lower(app.display_name);
-                        bool is_set = (app.tile_id == vicefix_pm::STOCK_PHONE_SETTINGS_TILE_ID ||
-                                       app.label_hash == vicefix_pm::STOCK_PHONE_SETTINGS_LBL_HASH ||
-                                       nm == "settings" || nm == "configurações" || nm == "configuraciones" ||
-                                       nm == "paramètres" || nm == "einstellungen" || nm == "impostazioni" ||
-                                       nm == "ustawienia" || nm == "настройки" || nm == "설정" || nm == "設定" ||
-                                       nm == "设置" || nm == "ayarlar");
-                        if (is_set) {
-                            vicefix_pm::g_st.phone_settings_app_id.store(app.tile_id, std::memory_order_release);
-                            uint64_t found_icon = 0;
-                            if (app.slot < grid.count) {
-                                found_icon = grid.tiles[app.slot].icon_key;
-                            } else {
-                                for (uint32_t g = 0; g < grid.count; ++g) {
-                                    if (grid.tiles[g].app_id == app.tile_id && grid.tiles[g].label_hash == app.label_hash) {
-                                        found_icon = grid.tiles[g].icon_key;
-                                        break;
-                                    }
-                                }
-                            }
-                            if (found_icon != 0) {
-                                vicefix_pm::g_st.phone_settings_icon_key.store(found_icon, std::memory_order_release);
-                            }
-                            if (!s_logged_settings_tile && g_host && g_host->log) {
-                                s_logged_settings_tile = true;
-                                char buf[200];
-                                std::snprintf(buf, sizeof(buf),
-                                    "[ViceFix Phone] Found stock Settings tile (slot=%u/%u, page=%u/%u, tile_id=0x%08X, icon=0x%016llX)",
-                                    app.slot, home.count, home.page_index + 1u, std::max(1u, home.page_count),
-                                    app.tile_id, static_cast<unsigned long long>(found_icon));
-                                g_host->log(g_host->ctx, VISE_LOG_INFO, sv(buf));
-                            }
-                            break;
-                        }
+                if (g_gui.phone_app_remove(g_gui.ctx, app.id) == VISE_OK) {
+                    removed_any = true;
+                    if (g_host && g_host->log) {
+                        char buf[192];
+                        std::snprintf(buf, sizeof(buf),
+                            "[ViceFix Phone] Retired duplicate third-party tile '%s' (id=0x%08X) — unified inside Sunshine/Marine",
+                            app.display_name, app.id);
+                        g_host->log(g_host->ctx, VISE_LOG_INFO, sv(buf));
                     }
                 }
             }
         }
+        return removed_any;
+    };
+
+    if (!gui_has(g_gui.phone_screen_state, offsetof(vise_gameui_api_v1, phone_screen_state))) return;
+    vise_gameui_phone_state_v1 pst{};
+    pst.size = sizeof(pst);
+    if (g_gui.phone_screen_state(g_gui.ctx, &pst) != VISE_OK || !pst.home_active) {
+        vicefix_pm::g_st.vise_reordered_active = false;
+        vicefix_pm::g_st.last_phone_grid_sig = 0;
+        return;
     }
-    vicefix_pm::ensure_phone_settings_last_seh();
+
+    // Drain any launch notifications from our native stock Settings clone so its counter never fills.
+    if (g_phone_settings_clone_id != 0u &&
+        gui_has(g_gui.phone_app_poll, offsetof(vise_gameui_api_v1, phone_app_poll))) {
+        uint32_t opened_clone = 0;
+        g_gui.phone_app_poll(g_gui.ctx, g_phone_settings_clone_id, &opened_clone);
+    }
+
+    static uint64_t s_last_fill_gen = 0;
+    static uint64_t s_last_chg_gen = 0;
+    static uint64_t s_last_prune_ms = 0;
+    static bool s_logged_settings_tile = false;
+    const uint64_t now_ms = GetTickCount64();
+    const bool periodic_sync = (now_ms - s_last_prune_ms >= 900u);
+    const bool need_scan = periodic_sync ||
+                           (pst.home_fill_generation != s_last_fill_gen) ||
+                           (pst.home_change_generation != s_last_chg_gen) ||
+                           (vicefix_pm::g_st.phone_settings_icon_key.load(std::memory_order_relaxed) == 0);
+
+    if (need_scan &&
+        gui_has(g_gui.phone_home_apps, offsetof(vise_gameui_api_v1, phone_home_apps)) &&
+        gui_has(g_gui.phone_grid_snapshot, offsetof(vise_gameui_api_v1, phone_grid_snapshot))) {
+        s_last_fill_gen = pst.home_fill_generation;
+        s_last_chg_gen = pst.home_change_generation;
+        if (periodic_sync) s_last_prune_ms = now_ms;
+
+        // Bracket VISE calls with ScopedPhoneGridRestore so VISE's `[stock_count..count)` custom
+        // slot invariant is 100% preserved and `phone_home_apps()` / `phone_app_add_clone()` succeed!
+        vicefix_pm::ScopedPhoneGridRestore restore_guard;
+
+        vise_gameui_phone_home_v1 home{};
+        vise_gameui_phone_grid_v1 grid{};
+        grid.size = sizeof(grid);
+        if (g_gui.phone_home_apps(g_gui.ctx, &home) == VISE_OK) {
+            bool g_ok = (g_gui.phone_grid_snapshot(g_gui.ctx, &grid) == VISE_OK);
+            g_phone_last_page_index = home.page_index;
+            g_phone_last_page_count = std::max(1u, home.page_count);
+
+            if (retire_redundant_phone_apps(home)) {
+                restore_guard.discard();
+                if (g_gui.phone_home_apps(g_gui.ctx, &home) == VISE_OK) {
+                    g_ok = (g_gui.phone_grid_snapshot(g_gui.ctx, &grid) == VISE_OK);
+                    g_phone_last_page_index = home.page_index;
+                    g_phone_last_page_count = std::max(1u, home.page_count);
+                }
+            }
+            cache_phone_home_apps(home, g_ok ? &grid : nullptr);
+
+            // Discover stock "Settings" phone tile's exact tile_id, label & icon_key from the live grid
+            for (uint32_t i = 0; i < home.count && i < VISE_GAMEUI_PHONE_HOME_MAX; ++i) {
+                const auto& app = home.apps[i];
+                if (!is_stock_settings_phone_app(app)) continue;
+                vicefix_pm::g_st.phone_settings_app_id.store(app.tile_id, std::memory_order_release);
+                if (app.display_name[0] != '\0') g_phone_settings_label = app.display_name;
+                uint64_t found_icon = 0;
+                if (g_ok) {
+                    if (app.slot < grid.count) {
+                        found_icon = grid.tiles[app.slot].icon_key;
+                    } else {
+                        for (uint32_t g = 0; g < grid.count; ++g) {
+                            if (grid.tiles[g].app_id == app.tile_id && grid.tiles[g].label_hash == app.label_hash) {
+                                found_icon = grid.tiles[g].icon_key;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (found_icon != 0) {
+                    vicefix_pm::g_st.phone_settings_icon_key.store(found_icon, std::memory_order_release);
+                }
+                if (!s_logged_settings_tile && g_host && g_host->log) {
+                    s_logged_settings_tile = true;
+                    char buf[200];
+                    std::snprintf(buf, sizeof(buf),
+                        "[ViceFix Phone] Found stock Settings tile (slot=%u/%u, page=%u/%u, tile_id=0x%08X, icon=0x%016llX)",
+                        app.slot, home.count, home.page_index + 1u, std::max(1u, home.page_count),
+                        app.tile_id, static_cast<unsigned long long>(found_icon));
+                    g_host->log(g_host->ctx, VISE_LOG_INFO, sv(buf));
+                }
+                break;
+            }
+
+            // PH-04 Multi-Page Native Clone: when custom apps overflow to Page 2+, register a native
+            // VISE stock-app clone of Settings (`0xA4FEB6F7`) at the VERY END of VISE's custom app list!
+            // VISE places it natively at the VERY LAST slot of the final page (after Sunshine/Motors/
+            // Marine/Aviation), clicking it opens real stock Settings, and Page 2 needs ZERO grid edits!
+            if (g_phone_last_page_count > 1u && g_phone_settings_clone_id == 0u &&
+                gui_has(g_gui.phone_app_add_clone, offsetof(vise_gameui_api_v1, phone_app_add_clone))) {
+                uint32_t stock_tid = vicefix_pm::g_st.phone_settings_app_id.load(std::memory_order_acquire);
+                if (stock_tid == 0u) stock_tid = vicefix_pm::STOCK_PHONE_SETTINGS_TILE_ID;
+                uint64_t icon_key = vicefix_pm::g_st.phone_settings_icon_key.load(std::memory_order_acquire);
+                if (icon_key == 0ULL) icon_key = vicefix_pm::STOCK_PHONE_SETTINGS_ICON_KEY;
+                const char* lbl = g_phone_settings_label.empty() ? "Settings" : g_phone_settings_label.c_str();
+                uint32_t cid = 0;
+                if (g_gui.phone_app_add_clone(g_gui.ctx, "vf_settings_last", lbl, icon_key, stock_tid, &cid) == VISE_OK && cid != 0u) {
+                    g_phone_settings_clone_id = cid;
+                    restore_guard.discard(); // VISE synchronously synced multipage on this live open!
+                    if (g_host && g_host->log) {
+                        char buf[220];
+                        std::snprintf(buf, sizeof(buf),
+                            "[ViceFix Phone] Registered final-page Settings clone (id=0x%08X, stock=0x%08X, icon=0x%016llX, label='%s')",
+                            cid, stock_tid, static_cast<unsigned long long>(icon_key), lbl);
+                        g_host->log(g_host->ctx, VISE_LOG_INFO, sv(buf));
+                    }
+                    if (g_gui.phone_home_apps(g_gui.ctx, &home) == VISE_OK) {
+                        g_phone_last_page_index = home.page_index;
+                        g_phone_last_page_count = std::max(1u, home.page_count);
+                    }
+                }
+            } else if (g_phone_last_page_count <= 1u && g_phone_settings_clone_id != 0u &&
+                       gui_has(g_gui.phone_app_remove, offsetof(vise_gameui_api_v1, phone_app_remove))) {
+                g_gui.phone_app_remove(g_gui.ctx, g_phone_settings_clone_id);
+                g_phone_settings_clone_id = 0u;
+                restore_guard.discard();
+            }
+        }
+    }
+
+    vicefix_pm::tick_phone_settings_order(g_phone_last_page_index, g_phone_last_page_count,
+                                          g_phone_settings_clone_id != 0u);
 }
 
 static void tick_vicefix_lab() {
@@ -2620,7 +2924,43 @@ static void tick_vicefix_lab() {
                 std::string app_s = gs("app");
                 uint32_t aid = static_cast<uint32_t>(gi("id", 0));
                 if (gui_has(g_gui.phone_open_app, offsetof(vise_gameui_api_v1, phone_open_app))) {
-                    ok = (g_gui.phone_open_app(g_gui.ctx, aid, aid == 0 ? app_s.c_str() : nullptr) == VISE_OK);
+                    // Temporarily restore VISE's pre-reorder grid so phone_open_app's internal
+                    // phone_home_apps validation ALWAYS succeeds on both Page 1 and Page 2!
+                    vicefix_pm::ScopedPhoneGridRestore restore_guard;
+                    if (aid != 0u) {
+                        ok = (g_gui.phone_open_app(g_gui.ctx, aid, nullptr) == VISE_OK);
+                    }
+                    if (!ok && !app_s.empty()) {
+                        ok = (g_gui.phone_open_app(g_gui.ctx, 0u, app_s.c_str()) == VISE_OK);
+                    }
+                    if (!ok && !app_s.empty()) {
+                        std::string needle = to_lower(app_s);
+                        uint32_t resolved_id = 0;
+                        vise_gameui_phone_home_v1 cur_home{};
+                        if (gui_has(g_gui.phone_home_apps, offsetof(vise_gameui_api_v1, phone_home_apps)) &&
+                            g_gui.phone_home_apps(g_gui.ctx, &cur_home) == VISE_OK) {
+                            cache_phone_home_apps(cur_home, nullptr);
+                            for (uint32_t i = 0; i < cur_home.count && i < VISE_GAMEUI_PHONE_HOME_MAX; ++i) {
+                                if (cur_home.apps[i].custom && cur_home.apps[i].id != 0u &&
+                                    to_lower(cur_home.apps[i].display_name).find(needle) != std::string::npos) {
+                                    resolved_id = cur_home.apps[i].id;
+                                    break;
+                                }
+                            }
+                        }
+                        if (resolved_id == 0u) {
+                            for (const auto& k : g_known_phone_apps) {
+                                if (k.custom && k.id != 0u && to_lower(k.name).find(needle) != std::string::npos) {
+                                    resolved_id = k.id;
+                                    break;
+                                }
+                            }
+                        }
+                        if (resolved_id != 0u) {
+                            aid = resolved_id;
+                            ok = (g_gui.phone_open_app(g_gui.ctx, resolved_id, nullptr) == VISE_OK);
+                        }
+                    }
                 }
                 out << "{\"ok\":" << (ok ? "true" : "false") << ",\"app\":\"" << vicefix_lab::json_esc(app_s) << "\",\"id\":" << aid << "}";
             } else { // list / state
@@ -2628,18 +2968,83 @@ static void tick_vicefix_lab() {
                 if (gui_has(g_gui.phone_is_open, offsetof(vise_gameui_api_v1, phone_is_open))) {
                     g_gui.phone_is_open(g_gui.ctx, &is_open);
                 }
+                // Capture actual visually rendered tiles BEFORE restoring VISE's pre-reorder layout!
+                vicefix_pm::PhoneTileSnapshot live_snaps[32]{};
+                uint32_t live_cnt = 0;
+                const bool had_reordered = vicefix_pm::g_st.vise_reordered_active;
+                const bool have_live = had_reordered && vicefix_pm::read_live_phone_grid_seh(live_snaps, live_cnt);
+
                 vise_gameui_phone_home_v1 home{};
                 vise_gameui_phone_grid_v1 grid{}; grid.size = sizeof(grid);
-                bool h_ok = gui_has(g_gui.phone_home_apps, offsetof(vise_gameui_api_v1, phone_home_apps)) &&
-                            g_gui.phone_home_apps(g_gui.ctx, &home) == VISE_OK;
-                bool g_ok = gui_has(g_gui.phone_grid_snapshot, offsetof(vise_gameui_api_v1, phone_grid_snapshot)) &&
-                            g_gui.phone_grid_snapshot(g_gui.ctx, &grid) == VISE_OK;
+                bool h_ok = false;
+                bool g_ok = false;
+                {
+                    vicefix_pm::ScopedPhoneGridRestore restore_guard;
+                    h_ok = gui_has(g_gui.phone_home_apps, offsetof(vise_gameui_api_v1, phone_home_apps)) &&
+                           g_gui.phone_home_apps(g_gui.ctx, &home) == VISE_OK;
+                    g_ok = gui_has(g_gui.phone_grid_snapshot, offsetof(vise_gameui_api_v1, phone_grid_snapshot)) &&
+                           g_gui.phone_grid_snapshot(g_gui.ctx, &grid) == VISE_OK;
+                    if (h_ok) {
+                        g_phone_last_page_index = home.page_index;
+                        g_phone_last_page_count = std::max(1u, home.page_count);
+                        cache_phone_home_apps(home, g_ok ? &grid : nullptr);
+                    }
+                }
                 out << "{\"ok\":true,\"phone_open\":" << (is_open ? "true" : "false")
-                    << ",\"page_index\":" << (h_ok ? home.page_index : 0u)
-                    << ",\"page_count\":" << (h_ok ? home.page_count : 0u)
+                    << ",\"h_ok\":" << (h_ok ? "true" : "false")
+                    << ",\"page_index\":" << (h_ok ? home.page_index : g_phone_last_page_index)
+                    << ",\"page_count\":" << (h_ok ? home.page_count : g_phone_last_page_count)
                     << ",\"phone_reorders_done\":" << vicefix_pm::g_st.phone_reorders_done
+                    << ",\"clone_id\":" << g_phone_settings_clone_id
                     << ",\"apps\":[";
-                if (h_ok) {
+                if (h_ok && have_live && live_cnt > 0) {
+                    // Report exact visually rendered reordered tiles (e.g. Page 1 with Settings hidden),
+                    // enriched with VISE's authoritative id/custom/name/icon metadata!
+                    uint32_t emitted = 0;
+                    for (uint32_t s = 0; s < live_cnt; ++s) {
+                        const auto& lt = live_snaps[s];
+                        if (lt.visible == 0 || lt.app_id == 0u) continue;
+                        uint32_t aid_out = lt.app_id;
+                        uint32_t tid_out = lt.app_id;
+                        bool is_cust = false;
+                        std::string nm_out;
+                        uint64_t ik_out = lt.icon_key;
+                        bool matched = false;
+                        for (uint32_t i = 0; i < home.count && i < VISE_GAMEUI_PHONE_HOME_MAX; ++i) {
+                            const auto& a = home.apps[i];
+                            if (a.tile_id == lt.app_id && (a.label_hash == lt.label_hash || a.label_hash == 0u)) {
+                                aid_out = a.id;
+                                tid_out = a.tile_id;
+                                is_cust = (a.custom != 0);
+                                nm_out = a.display_name;
+                                if (ik_out == 0ULL && g_ok && a.slot < grid.count) ik_out = grid.tiles[a.slot].icon_key;
+                                matched = true;
+                                break;
+                            }
+                        }
+                        if (!matched) {
+                            for (const auto& k : g_known_phone_apps) {
+                                if (k.tile_id == lt.app_id || k.id == lt.app_id) {
+                                    aid_out = k.id ? k.id : lt.app_id;
+                                    tid_out = k.tile_id ? k.tile_id : lt.app_id;
+                                    is_cust = k.custom;
+                                    nm_out = k.name;
+                                    if (ik_out == 0ULL) ik_out = k.icon_key;
+                                    break;
+                                }
+                            }
+                        }
+                        if (emitted++ > 0) out << ",";
+                        char hx[32], ix[32];
+                        std::snprintf(hx, sizeof(hx), "0x%08X", aid_out);
+                        std::snprintf(ix, sizeof(ix), "0x%016llX", static_cast<unsigned long long>(ik_out));
+                        out << "{\"slot\":" << s << ",\"id\":\"" << hx
+                            << "\",\"tile_id\":" << tid_out
+                            << ",\"custom\":" << (is_cust ? "true" : "false")
+                            << ",\"name\":\"" << vicefix_lab::json_esc(nm_out)
+                            << "\",\"icon\":\"" << ix << "\"}";
+                    }
+                } else if (h_ok) {
                     for (uint32_t i = 0; i < home.count && i < VISE_GAMEUI_PHONE_HOME_MAX; ++i) {
                         const auto& a = home.apps[i];
                         uint64_t ik = (g_ok && a.slot < grid.count) ? grid.tiles[a.slot].icon_key : 0ULL;
@@ -3290,6 +3695,7 @@ struct NativeSettingsRowBind {
     std::string ini_section;
     std::string orig_val;
     bool ini_spaces = true;
+    bool is_json_cfg = false;
     std::string catalog_id;
     bool browser_installed = false;
     bool confirm_armed = false;
@@ -3636,6 +4042,7 @@ static bool ensure_native_settings_page() {
                         binds.back().ini_section = dk.section;
                         binds.back().orig_val = dk.value;
                         binds.back().ini_spaces = dk.spaces_around_eq;
+                        binds.back().is_json_cfg = dk.is_json;
                     }
                 }
             }
@@ -3670,7 +4077,7 @@ static bool ensure_native_settings_page() {
                      "Prevents GTA VI's 16:9 loading screen artwork from zooming and cropping on 21:9/32:9 monitors, and stops full-screen alert modals from stretching horizontally.",
                      c.loading_screen_fix, true, "system", "loading_screen_fix");
             add_list(s_cam, "VISE Trainer Menu Hotkey",
-                     "Key that opens VISE's developer trainer menu. Mod Manager always opens via Pause > Mods or F11.",
+                     "Key that opens VISE's trainer menu. Mod Manager opens via Pause > Mods.",
                      {"Insert", "F4", "F5", "F8", "F9"}, {"45", "115", "116", "119", "120"},
                      c.toggle_vk, 0, "system", "toggle_vk");
         }
@@ -3873,12 +4280,15 @@ static void poll_native_settings_page() {
         } else if (b.sec == "dyn_ini") {
             std::string new_val;
             if (b.kind == VISE_SETTINGS_ROW_BOOL) {
-                new_val = vicefix_mods::format_bool_like(b.orig_val, iv != 0);
+                new_val = b.is_json_cfg ? (iv ? "true" : "false") : vicefix_mods::format_bool_like(b.orig_val, iv != 0);
             } else if (b.kind == VISE_SETTINGS_ROW_LIST && iv >= 0 && iv < static_cast<int32_t>(b.opts.size())) {
                 new_val = b.opts[iv];
             }
             if (!new_val.empty() && !b.ini_path.empty()) {
-                if (update_ini_key(b.ini_path, b.ini_section, b.key, new_val, b.ini_spaces)) {
+                bool saved = b.is_json_cfg
+                    ? vicefix_mods::Manager::save_dynamic_json_key(b.ini_path, b.key, new_val)
+                    : update_ini_key(b.ini_path, b.ini_section, b.key, new_val, b.ini_spaces);
+                if (saved) {
                     b.orig_val = new_val;
                     last_msg = "Saved " + b.ini_path.filename().string() + ": " + b.key + " = " + new_val;
                 }
@@ -3898,8 +4308,10 @@ static void poll_native_settings_page() {
         } else if (b.sec == "action" && b.key == "refresh_catalog") {
             g_mod_installer.reload_catalog();
             g_mod_installer.load_manifest();
-            set_help(b.row_id, "Reloaded approved_sources.json. Reopen Pause > Mods to view updated catalog entries.");
-            last_msg = "Reloaded approved mod catalog";
+            std::string fmsg;
+            g_mod_installer.fetch_remote_catalogs_async(fmsg);
+            set_help(b.row_id, fmsg);
+            last_msg = fmsg;
         } else if (b.sec == "action" && b.key == "refresh") {
             last_msg = "Rescanned all installed mods & configs";
         } else if (b.kind == VISE_SETTINGS_ROW_FLOAT) {
@@ -4277,7 +4689,7 @@ static int32_t VISE_CALL on_pause_ach_select(void* /*user*/, vise_handle_t entry
     g_wheel_accum.store(0, std::memory_order_relaxed);
     if (g_host->set_pause_page_active) g_host->set_pause_page_active(g_host->ctx, entry, 1);
     g_ach_ui_open.store(true, std::memory_order_release);
-    if (g_host->log) g_host->log(g_host->ctx, VISE_LOG_INFO, sv("[ViceFix] Opened native Stats-layout Achievements screen (55 official + 8 ViceFix)"));
+    if (g_host->log) g_host->log(g_host->ctx, VISE_LOG_INFO, sv("[ViceFix] Opened native Stats-layout Achievements screen (55 official + 10 ViceFix)"));
     return 1;
 }
 
@@ -4505,8 +4917,6 @@ static int32_t VISE_CALL on_pause_saves_select(void* /*user*/, vise_handle_t /*e
 static void poll_all_native_settings_pages() {
     poll_stock_settings_rows();
     poll_native_settings_page();
-    poll_gfx_page();
-    poll_saves_page();
 }
 
 // ---------------------------------------------------------------------------
@@ -4549,9 +4959,9 @@ static void close_pause_mods_page() {
     }
 }
 
-static int32_t VISE_CALL on_pause_mods_select(void* /*user*/, vise_handle_t entry) {
+static int32_t VISE_CALL on_pause_mods_select(void* /*user*/, vise_handle_t /*entry*/) {
     if (!g_host) return 0;
-    // Always rebuild fresh so newly installed/uninstalled mods & dynamic .ini files show up immediately!
+    // Always rebuild fresh so newly installed/uninstalled mods & dynamic .ini/.json files show up immediately!
     destroy_all_closed_pages(-1);
     // Prefer GTA VI's LITERAL native Scaleform Settings screen (VISE 1.2.0 ABI 1.11)!
     if (ensure_native_settings_page()) {
@@ -4561,21 +4971,9 @@ static int32_t VISE_CALL on_pause_mods_select(void* /*user*/, vise_handle_t entr
             return 0; // PauseRouteScope passthrough opens GTA VI's real Settings UI!
         }
     }
-    {
-        std::lock_guard<std::mutex> lk(g_pui.mtx);
-        g_pui.mods = scan_all_mods();
-        g_pui.cfg = read_all_configs();
-        g_pui.tab = 0; g_pui.sel = 1; g_pui.scroll = 0;
-        g_pui.hover_row = -1; g_pui.hover_tab = -1;
-        g_pui.toast.clear();
-        g_pui.last_sig = 0;
-        g_pui.prev_ok = true; g_pui.prev_bk = true; g_pui.prev_lmb = true;
-    }
-    g_wheel_accum.store(0, std::memory_order_relaxed);
-    g_pause_open_ms.store(GetTickCount64(), std::memory_order_release);
-    if (g_host->set_pause_page_active) g_host->set_pause_page_active(g_host->ctx, entry, 1);
-    g_pause_page_open.store(true, std::memory_order_release);
-    if (g_host->log) g_host->log(g_host->ctx, VISE_LOG_INFO, sv("[ModManagerBridge] Pause > Mods opened (D2D fallback)"));
+    // Fallback for hosts without Scaleform Settings Page API: open unified Searchable Mod Browser!
+    g_mods_browser_open_requested.store(true, std::memory_order_release);
+    if (g_host->log) g_host->log(g_host->ctx, VISE_LOG_INFO, sv("[ModManagerBridge] Pause > Mods opened via Mod Browser fallback"));
     return 1;
 }
 
@@ -5065,6 +5463,12 @@ static void draw_active_ach_popup(const vise_draw_api_v1* d) {
 
 static void draw_active_discovery_card(const vise_draw_api_v1* d) {
     if (!d || !d->draw_canvas || !d->create_canvas || !d->update_canvas) return;
+    // UI-06: Suppress Discovery Card whenever ANY ViceFix overlay, native settings page, or Luau menu is active!
+    if (is_any_vicefix_overlay_open() || g_menu.open || g_casino_ui_open.load(std::memory_order_acquire)) return;
+    {
+        std::lock_guard<std::mutex> ulk(g_ui_lock.mtx);
+        if (g_ui_lock.last_busy) return;
+    }
     uint64_t now = GetTickCount64();
     std::string kicker, title, body, footer, mode;
     uint64_t elapsed = 0, dur = 7400u;
@@ -5178,7 +5582,7 @@ static void draw_ach_stats_overlay(const vise_draw_api_v1* d) {
     bool k_up = kdown(VK_UP) || kdown('W'), k_dn = kdown(VK_DOWN) || kdown('S');
     bool k_tl = kdown('Q') || kdown(VK_LEFT), k_tr = kdown('E') || kdown(VK_RIGHT);
     bool k_ok = kdown(VK_RETURN) || kdown(VK_SPACE);
-    bool k_bk = kdown(VK_ESCAPE) || kdown(VK_BACK) || kdown(VK_CONTROL);
+    bool k_bk = kdown(VK_ESCAPE);
     bool k_alt = kdown('T');
     bool k_ext = kdown('F');
 
@@ -5252,10 +5656,12 @@ static void draw_ach_stats_overlay(const vise_draw_api_v1* d) {
                 if (g_ach_ui.sel >= g_ach_ui.scroll + room) g_ach_ui.scroll = g_ach_ui.sel - room + 1;
                 g_ach_ui.scroll = std::clamp(g_ach_ui.scroll, 0, std::max(0, n - room));
 
-                // Mouse hover/click on right Stats sheet rows
-                float sheet_w = std::min(740.0f * u, std::max(540.0f * u, static_cast<float>(rw) * 0.42f));
-                float sheet_r = static_cast<float>(rw) - 48.0f * u;
-                float sheet_x = sheet_r - sheet_w;
+            // Mouse hover/click on right Stats sheet rows (16:9 safe frame!)
+            float safe_w = std::min(static_cast<float>(rw), static_cast<float>(rh) * (16.0f / 9.0f));
+            float safe_x0 = (static_cast<float>(rw) - safe_w) * 0.5f;
+            float sheet_w = std::min(740.0f * u, std::max(540.0f * u, safe_w * 0.42f));
+            float sheet_r = safe_x0 + safe_w - 48.0f * u;
+            float sheet_x = sheet_r - sheet_w;
                 g_ach_ui.hover_row = -1;
                 if (!g_ach_ui.using_pad && mx >= sheet_x && mx <= sheet_r && my >= sh_top && my <= sh_bot) {
                     int idx = g_ach_ui.scroll + static_cast<int>((my - sh_top) / sh_pitch);
@@ -5316,7 +5722,9 @@ static void draw_ach_stats_overlay(const vise_draw_api_v1* d) {
     doc.sel_idx = cur_sel;
     doc.scroll_idx = cur_scroll;
     doc.hover_idx = cur_hrow;
-    doc.input_mode = using_pad ? "xbox" : "kbm";
+    doc.sel_num = list.empty() ? 0 : (cur_sel + 1);
+    doc.total_items = static_cast<int>(list.size());
+    doc.input_mode = resolve_input_mode(using_pad);
     doc.toast = toast_now;
     doc.toast_col = 0xFD8AB4u;
     doc.cursor_show = false;
@@ -5387,9 +5795,9 @@ static void draw_ach_stats_overlay(const vise_draw_api_v1* d) {
         }
     }
 
-    doc.hints.push_back({"accept", "Preview Popup", false});
+    doc.hints.push_back({"accept", tr(Key::HintPreviewPopup), false});
     doc.hints.push_back({"extra", tr(Key::AchShowSecrets), false});
-    doc.hints.push_back({"alt", "Sync Ports", false});
+    doc.hints.push_back({"alt", tr(Key::HintSyncPorts), false});
     doc.hints.push_back({"back", tr(Key::BenchHintBack), false});
 
     render_3tile_doc(d, doc, fnv1a_64(sig.str()), sw, sh, rw, rh, !using_pad, mx, my);
@@ -5425,7 +5833,7 @@ static void draw_bench_infographic_overlay(const vise_draw_api_v1* d) {
     bool k_lt = kdown(VK_LEFT) || kdown('A'), k_rt = kdown(VK_RIGHT) || kdown('D');
     bool k_tl = kdown('Q'), k_tr = kdown('E');
     bool k_ok = kdown(VK_RETURN) || kdown(VK_SPACE);
-    bool k_bk = kdown(VK_ESCAPE) || kdown(VK_BACK) || kdown(VK_CONTROL);
+    bool k_bk = kdown(VK_ESCAPE);
     bool k_ext = kdown('F');
     bool k_alt = kdown('T');
     bool rmb = kdown(VK_RBUTTON);
@@ -5500,7 +5908,7 @@ static void draw_bench_infographic_overlay(const vise_draw_api_v1* d) {
     }
 
     gta6ui::UiDoc doc = vicefix_bench::build_infographic_doc(
-        run_copy, run_idx + 1, run_total, using_pad ? "xbox" : "kbm", toast_now, false);
+        run_copy, run_idx + 1, run_total, resolve_input_mode(using_pad), toast_now, false);
     std::ostringstream sig;
     sig << "bench|" << rw << "x" << rh << "|" << static_cast<int>(vicefix_i18n::current())
         << "|r" << run_idx << "/" << run_total << "|" << run_copy.timestamp
@@ -5552,6 +5960,8 @@ static void open_gfx_settings_overlay(int initial_tab = 0, bool via_stock_settin
     g_gfx_ui.audio = vicefix_audio::load_audio();
     g_gfx_ui.audio_devices = vicefix_audio::enumerate_output_devices();
     g_gfx_ui.dlc = vicefix_dlc::read_status(g_runner_root);
+    g_gfx_ui.selected_port = std::clamp(g_gfx_ui.selected_port, 0, std::max(0, static_cast<int>(g_gfx_ui.other_ports.size()) - 1));
+    g_gfx_ui.preset_idx = 0;
     g_gfx_ui.tab = std::clamp(initial_tab, 0, 4);
     g_gfx_ui.sel = 0;
     g_gfx_ui.scroll = 0;
@@ -5596,7 +6006,7 @@ static void open_mods_browser_overlay() {
     g_mods_browser_open.store(true, std::memory_order_release);
 }
 
-static void open_saves_overlay() {
+static void open_saves_overlay(bool via_pause_game = false) {
     std::lock_guard<std::mutex> lk(g_saves_ui.mtx);
     auto ports = get_cached_ports(true);
     g_saves_ui.other_ports.clear();
@@ -5610,6 +6020,7 @@ static void open_saves_overlay() {
     g_saves_ui.opened_ms = GetTickCount64();
     g_saves_ui.prev_ok = true; g_saves_ui.prev_bk = true; g_saves_ui.prev_lmb = true;
     g_wheel_accum.store(0, std::memory_order_relaxed);
+    g_saves_opened_via_game.store(via_pause_game, std::memory_order_release);
     g_saves_ui_open.store(true, std::memory_order_release);
     if (g_host && g_host->log) {
         g_host->log(g_host->ctx, VISE_LOG_INFO, sv("[ViceFix] Opened unified Save Manager overlay"));
@@ -5626,9 +6037,8 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
 
     gta6ui::UiLayout L = gta6ui::compute_layout(static_cast<float>(rw), static_cast<float>(rh), false, false);
     using namespace vicefix_i18n;
-    const std::string ctrl_tab = to_upper(vicefix_ctrl::localized_controls_tab_name(vicefix_i18n::current()));
     const std::vector<std::string> TAB_NAMES = {
-        tr(Key::TabDisplay), tr(Key::TabGraphics), ctrl_tab, "AUDIO", "GAME"
+        tr(Key::TabDisplay), tr(Key::TabGraphics), tr(Key::TabControls), tr(Key::TabAudio), tr(Key::TabGame)
     };
 
     HWND hw = find_game_hwnd();
@@ -5668,7 +6078,7 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
     bool k_lt = kdown(VK_LEFT) || kdown('A'), k_rt = kdown(VK_RIGHT) || kdown('D');
     bool k_tl = kdown('Q'), k_tr = kdown('E');
     bool k_ok = kdown(VK_RETURN) || kdown(VK_SPACE);
-    bool k_bk = kdown(VK_ESCAPE) || kdown(VK_BACK);
+    bool k_bk = kdown(VK_ESCAPE);
     bool k_hold_b = kdown('R');
     bool k_del = kdown(VK_DELETE);
 
@@ -5692,7 +6102,7 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
     g_pui.comp.measure_tabs(L, TAB_NAMES, tab_xs, tab_ws);
 
     uint64_t now_ms = GetTickCount64();
-    bool should_close = false, launch_bench = false, open_hist = false, open_saves = false, reveal_vanilla = false;
+    bool should_close = false, launch_bench = false, open_hist = false, reveal_vanilla = false;
     std::vector<SetRow> rows;
     int cur_tab = 0, cur_sel = 0, cur_scroll = 0, cur_hrow = -1, cur_htab = -1;
     bool using_pad = false, is_rebinding = false;
@@ -5705,10 +6115,12 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
         bool settled = (now_ms - g_gfx_ui.opened_ms) > 240u;
 
         // Live Press-to-Rebind Capture Mode (Item 4 — 100% customizable KBM + Controller keybinds!)
+        vicefix_ctrl::set_xinput_rebind_bypass(g_gfx_ui.rebinding);
         if (g_gfx_ui.rebinding) {
             if (now_ms - g_gfx_ui.rebind_started_ms > 220u) {
                 if (kdown(VK_ESCAPE) || (g_gfx_ui.rebind_is_pad && pad_ok && (xs.Gamepad.wButtons & XINPUT_GAMEPAD_BACK) != 0 && (xs.Gamepad.wButtons & XINPUT_GAMEPAD_START) != 0)) {
                     g_gfx_ui.rebinding = false;
+                    vicefix_ctrl::set_xinput_rebind_bypass(false);
                     g_gfx_ui.toast = "Rebind cancelled.";
                     g_gfx_ui.toast_until = now_ms + 2200u;
                 } else if (!g_gfx_ui.rebind_is_pad) {
@@ -5717,9 +6129,10 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
                         auto& kb = g_gfx_ui.ctrl.kbm_binds[g_gfx_ui.rebind_idx];
                         kb.value = cap;
                         vicefix_ctrl::save_controls(g_runner_root, g_gfx_ui.ctrl);
-                        g_gfx_ui.toast = "Bound '" + kb.label + "' to " + cap;
+                        g_gfx_ui.toast = "Bound '" + kb.label + "' to " + vicefix_ctrl::nice_key_display(cap);
                         g_gfx_ui.toast_until = now_ms + 3000u;
                         g_gfx_ui.rebinding = false;
+                        vicefix_ctrl::set_xinput_rebind_bypass(false);
                     }
                 } else if (pad_ok) {
                     std::string cap = vicefix_ctrl::poll_captured_pad_button(xs);
@@ -5727,9 +6140,11 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
                         auto& pb = g_gfx_ui.ctrl.pad_binds[g_gfx_ui.rebind_idx];
                         pb.value = cap;
                         vicefix_ctrl::save_controls(g_runner_root, g_gfx_ui.ctrl);
+                        vicefix_ctrl::update_live_controls(g_gfx_ui.ctrl);
                         g_gfx_ui.toast = "Bound controller '" + pb.label + "' to " + cap;
                         g_gfx_ui.toast_until = now_ms + 3000u;
                         g_gfx_ui.rebinding = false;
+                        vicefix_ctrl::set_xinput_rebind_bypass(false);
                     }
                 }
             }
@@ -5886,27 +6301,29 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
                 {
                     SetRow r; r.kind = "action"; r.role = "auto_recommend";
                     r.label = "Apply Recommended Settings";
-                    r.desc = "Calculates the highest visual-quality-per-millisecond profile for your GPU (" + g_gfx_ui.gpu_name +
-                             "), active port, resolution, and latest benchmark telemetry — targeting <= 25ms avg frame time (40+ FPS, >= 30 natural FPS floor) safely inside VRAM budget.";
-                    r.controls = "Hold [R] / [X] to run a Benchmark first for measured calibration, or press Enter now.";
+                    r.desc = "Calculates the best visual quality balance for your graphics card (" + g_gfx_ui.gpu_name +
+                             "), resolution, and latest benchmark results — targeting smooth 40+ FPS comfortably inside video memory.";
+                    r.controls = "Run a Benchmark first for measured calibration, or select now to apply.";
                     r.val_text = "OPTIMIZE";
                     rows.push_back(std::move(r));
                 }
                 {
                     SetRow r; r.kind = "action"; r.role = "bench_history";
                     r.label = tr(Key::RowBenchmarkHistory);
-                    r.desc = g_bench.last_brief_text() + "  To start a new standardized 4-scene Benchmark, **Hold [R]** (KBM) or **Hold [X]** (Controller).";
-                    r.controls = "Press Enter to view your 10-run visual Benchmark Infographic & export PNG.";
+                    r.desc = g_bench.last_brief_text() + "  Hold the Benchmark button at the bottom-right to start a new 4-scene performance test.";
+                    r.controls = "Select to view your visual Benchmark Infographic and export an image to Desktop.";
                     r.val_text = "VIEW";
                     rows.push_back(std::move(r));
                 }
                 {
+                    static const char* kPresetDisp[5] = {"Choose Preset", "Balanced", "High", "Ultra", "Restore Defaults"};
+                    int pi = std::clamp(g_gfx_ui.preset_idx, 0, 4);
                     SetRow r; r.kind = "choice"; r.role = "preset";
                     r.label = "Graphics Quality Preset";
-                    r.desc = "Applies a complete Balanced, High, or Ultra graphics profile in one step (or restores defaults).";
-                    r.controls = "Use Left / Right to apply a preset immediately.";
+                    r.desc = "Applies a complete Balanced, High, or Ultra graphics profile in one step, or restores default graphics settings.";
+                    r.controls = "Use Left / Right to choose a preset and apply it immediately.";
                     r.raw_vals = {"none", "balanced", "high", "ultra", "defaults"};
-                    r.choice_idx = 1; r.choice_tot = 5; r.val_text = "Choose Preset";
+                    r.choice_idx = pi + 1; r.choice_tot = 5; r.val_text = kPresetDisp[pi];
                     rows.push_back(std::move(r));
                 }
                 struct Bucket { std::string id, title; std::vector<const vicefix_gfx::SettingDef*> items; };
@@ -5951,12 +6368,12 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
                     rows.push_back(std::move(r));
                 };
 
-                add_hdr("KEYBOARD & MOUSE");
+                add_hdr(tr(Key::SecControlsKbm));
                 {
                     SetRow r; r.kind = "action"; r.role = "ctrl_ppi_cal";
                     r.label = "Calibrate Mouse to Desktop PPI";
-                    r.desc = "Sets default mouse sensitivity to match your Windows desktop pixels-per-inch at your current DPI. Measured: **" + g_gfx_ui.ppi_metrics.summary + "**.";
-                    r.controls = "Press Enter to apply calibrated sensitivity."; r.val_text = "CALIBRATE";
+                    r.desc = "Matches in-game mouse look speed to your Windows desktop pointer feel. Measured: **" + g_gfx_ui.ppi_metrics.summary + "**.";
+                    r.controls = "Select to apply calibrated mouse sensitivity."; r.val_text = "CALIBRATE";
                     rows.push_back(std::move(r));
                 }
                 {
@@ -5967,8 +6384,8 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
                 }
                 {
                     char sb[32]; std::snprintf(sb, sizeof(sb), "%.2f", c.aim_sensitivity);
-                    add_cslider("ctrl_aim_sens", "Mouse Aim / ADS Sensitivity",
-                                "Controls fine aiming sensitivity while holding Right-Click / LT.",
+                    add_cslider("ctrl_aim_sens", "Aim / ADS Sensitivity",
+                                "Controls fine aiming sensitivity while holding Aim.",
                                 (c.aim_sensitivity - 0.10f) / 2.90f, sb);
                 }
                 add_ctog("ctrl_kbm_en", "Native Mouse & Keyboard Input", "Enables full raw mouse look and keyboard input across gameplay and menus.", c.kbm_enabled);
@@ -5978,143 +6395,124 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
                 add_ctog("ctrl_veh_ac", "Vehicle Camera Auto-Center", "Automatically recenters the camera behind vehicles while steering with mouse.", c.vehicle_auto_center);
                 add_ctog("ctrl_whl_inv", "Invert Weapon Wheel Scroll", "Reverses mouse wheel direction when cycling weapons or radio stations.", c.wheel_invert);
 
-                add_hdr("CONTROLLER & DUALSENSE");
-                add_cchoice("ctrl_prompts", "Button Prompt Icons", "Choose automatic input switching or force Xbox, DualSense (PS5), or Keyboard/Mouse unified button icons.", {"auto", "xbox", "ps5", "kbm"}, c.prompts);
+                add_hdr(tr(Key::SecControlsPad));
+                add_cchoice("ctrl_prompts", "Button Prompt Icons", "Choose automatic detection or force Xbox, DualSense (PS5), or Keyboard & Mouse button prompts across all menus.", {"auto", "xbox", "ps5", "kbm"}, c.prompts);
                 add_ctog("ctrl_mixed", "Simultaneous Controller + Mouse", "Allows using controller movement and mouse aim seamlessly without input lockout.", c.mixed_input);
-                add_cchoice("ctrl_pad_1p", "Controller First-Person Shortcut", "Choose the controller chord for instant First-Person camera toggle.", {"off", "lb_view", "view", "r3"}, c.pad_first_person);
-                add_cslider("ctrl_dz_stk", "Analog Stick Deadzone", "Inner deadzone percentage to eliminate stick drift on older controllers.", c.stick_deadzone / 35.0f, std::to_string(c.stick_deadzone) + "%");
-                add_cslider("ctrl_dz_trg", "Trigger Deadzone", "Minimum LT/RT pull before accelerating or aiming registers.", c.trigger_deadzone / 35.0f, std::to_string(c.trigger_deadzone) + "%");
-                add_cchoice("ctrl_curve", "Aim Response Curve", "Adjusts right-stick aim ramp: Linear for competitive raw feel, Precise for micro-aiming, Standard for Rockstar classic.", {"standard", "linear", "dynamic", "precise"}, c.response_curve);
-                add_ctog("ctrl_vib", "Controller Vibration", "Enables tactile rumble feedback during gunfire, collisions, and explosions.", c.vibration);
-                add_ctog("ctrl_tap_spr", "Tap-to-Sprint Accessibility", "Tap Sprint once instead of holding/mashing while running on foot.", c.tap_to_sprint);
+                add_cslider("ctrl_dz_stk", "Analog Stick Deadzone", "Inner deadzone percentage to eliminate stick drift on controllers (live runtime hook).", c.stick_deadzone / 35.0f, std::to_string(c.stick_deadzone) + "%");
+                add_cslider("ctrl_dz_trg", "Trigger Deadzone", "Minimum trigger pull before accelerating or aiming registers (live runtime hook).", c.trigger_deadzone / 35.0f, std::to_string(c.trigger_deadzone) + "%");
+                add_cchoice("ctrl_curve", "Aim Response Curve", "Adjusts right-stick aim ramp live: Linear for raw feel, Precise for micro-aiming, Dynamic S-curve, or Rockstar Standard.", {"standard", "linear", "dynamic", "precise"}, c.response_curve);
+                add_ctog("ctrl_vib", "Controller Vibration", "Enables or mutes controller rumble feedback live during gunfire, collisions, and explosions.", c.vibration);
+                add_ctog("ctrl_tap_spr", "Tap-to-Sprint Accessibility", "Tap Sprint once while moving instead of holding or mashing while running on foot.", c.tap_to_sprint);
                 add_cchoice("ctrl_ds_trg", "DualSense Adaptive Triggers", "Enables progressive trigger resistance on PS5 DualSense controllers for weapons and braking.", {"auto", "on", "off"}, c.ds_triggers);
-                add_cchoice("ctrl_ds_hap", "DualSense Haptic Feedback", "Enables high-definition DualSense voice-coil haptics for road textures and weather.", {"auto", "on", "off"}, c.ds_haptics);
+                add_cchoice("ctrl_ds_hap", "DualSense Haptic Feedback", "Enables high-definition DualSense haptics for road textures and weather.", {"auto", "on", "off"}, c.ds_haptics);
                 add_cslider("ctrl_ds_gain", "DualSense Haptics Gain", "Scales haptic intensity on DualSense controllers (0 - 10).", c.ds_haptics_gain / 10.0f, std::to_string(c.ds_haptics_gain));
                 add_cchoice("ctrl_ds_lbar", "DualSense Lightbar Mode", "Syncs DualSense lightbar with wanted stars and protagonist accent color.", {"game", "static", "off"}, c.ds_lightbar);
                 add_cchoice("ctrl_ds_trmb", "DualSense Trigger Rumble", "Maps rumble events to adaptive trigger vibration motors.", {"vibration", "adaptive", "off"}, c.ds_trigger_rumble);
                 add_cchoice("ctrl_ds_tstr", "DualSense Trigger Resistance", "Controls physical resistance tension on L2 / R2 adaptive triggers.", {"off", "light", "medium", "strong"}, c.ds_trigger_strength);
 
-                add_hdr("KEYBOARD & MOUSE KEYBINDS (PRESS ENTER TO REBIND)");
+                add_hdr(tr(Key::SecControlsKbmBinds));
                 for (int i = 0; i < static_cast<int>(c.kbm_binds.size()); ++i) {
                     const auto& kb = c.kbm_binds[i];
+                    std::string disp_cur = vicefix_ctrl::nice_key_display(kb.value);
+                    std::string disp_def = vicefix_ctrl::nice_key_display(kb.def_value);
                     SetRow r; r.kind = "action"; r.role = "rebind_kbm"; r.sub_idx = i;
                     r.label = kb.label;
-                    r.desc = "Category: **" + kb.category + "** · Default: `" + kb.def_value + "`. Press **Enter** to bind any keyboard key or mouse button, or **Delete** to restore default.";
+                    r.desc = "Category: **" + kb.category + "** · Default: **" + disp_def + "**. Select to bind any keyboard key or mouse button, or press Delete to restore default.";
                     r.controls = (g_gfx_ui.rebinding && !g_gfx_ui.rebind_is_pad && g_gfx_ui.rebind_idx == i)
                         ? "WAITING FOR KEY / MOUSE BUTTON... (Press ESC to cancel)"
-                        : "Enter: Rebind  ·  Delete: Reset Default";
+                        : "Select: Rebind  ·  Delete: Reset Default";
                     r.val_text = (g_gfx_ui.rebinding && !g_gfx_ui.rebind_is_pad && g_gfx_ui.rebind_idx == i)
-                        ? "[ PRESS KEY... ]" : kb.value;
+                        ? "PRESS KEY..." : disp_cur;
                     rows.push_back(std::move(r));
                 }
 
-                add_hdr("CONTROLLER BUTTON BINDS (PRESS A / ENTER TO REBIND)");
+                add_hdr(tr(Key::SecControlsPadBinds));
                 for (int i = 0; i < static_cast<int>(c.pad_binds.size()); ++i) {
                     const auto& pb = c.pad_binds[i];
                     SetRow r; r.kind = "action"; r.role = "rebind_pad"; r.sub_idx = i;
                     r.label = pb.label;
-                    r.desc = "Category: **" + pb.category + "** · Default: `" + pb.def_value + "`. Press **A / Enter** and press any controller button to remap, or **Y / Delete** to reset.";
+                    r.desc = "Category: **" + pb.category + "** · Default: **" + pb.def_value + "**. Select and press any controller button to remap live, or press Y / Delete to reset.";
                     r.controls = (g_gfx_ui.rebinding && g_gfx_ui.rebind_is_pad && g_gfx_ui.rebind_idx == i)
                         ? "WAITING FOR CONTROLLER BUTTON... (Press ESC to cancel)"
-                        : "A / Enter: Rebind  ·  Y / Delete: Reset Default";
+                        : "Select: Rebind  ·  Reset: Default";
                     r.val_text = (g_gfx_ui.rebinding && g_gfx_ui.rebind_is_pad && g_gfx_ui.rebind_idx == i)
-                        ? "[ PRESS BTN... ]" : pb.value;
+                        ? "PRESS BTN..." : pb.value;
                     rows.push_back(std::move(r));
                 }
             } else if (g_gfx_ui.tab == 3) {
-                // TAB 3: AUDIO (WASAPI Device, Audio Quality, Output Format Stereo/5.1/7.1/Spatial, Dynamic Range, 8 Volumes!)
+                // TAB 3: AUDIO (UI-25: ZERO silent cosmetic stubs! Every control applies live via Windows Audio Session or GTA VI AUDIO::SET_AUDIO_FLAG!)
                 const auto& a = g_gfx_ui.audio;
-                add_hdr("OUTPUT & SPATIAL FORMAT");
+                add_hdr(tr(Key::SecAudioLevels));
+                {
+                    SetRow r; r.kind = "slider"; r.role = "vol_master";
+                    r.label = "Master Game Volume";
+                    r.desc = "Adjusts overall GTA VI audio output volume live across all active Windows playback devices.";
+                    r.controls = "Applies immediately (5% steps).";
+                    r.slider_frac = a.vol_master / 100.0f;
+                    r.val_text = std::to_string(a.vol_master) + "%";
+                    rows.push_back(std::move(r));
+                }
+                {
+                    SetRow r; r.kind = "slider"; r.role = "vol_custom_voices";
+                    r.label = "ViceFix Voice Volume";
+                    r.desc = "Controls playback volume for optional ViceFix studio character voice lines.";
+                    r.controls = "Applies immediately (5% steps).";
+                    r.slider_frac = a.vol_custom_voices / 100.0f;
+                    r.val_text = std::to_string(a.vol_custom_voices) + "%";
+                    rows.push_back(std::move(r));
+                }
+                {
+                    SetRow r; r.kind = "toggle"; r.role = "aud_mute_bg";
+                    r.label = "Mute Audio When Unfocused";
+                    r.desc = "Automatically mutes game audio whenever you Alt-Tab or switch to another window, and unmutes when you return.";
+                    r.controls = "Applies live immediately.";
+                    r.bool_val = a.mute_on_unfocus;
+                    r.val_text = a.mute_on_unfocus ? "On" : "Off";
+                    rows.push_back(std::move(r));
+                }
                 {
                     SetRow r; r.kind = "choice"; r.role = "aud_dev";
-                    r.label = "Audio Output Device";
-                    r.desc = "Select the active Windows WASAPI playback device for GTA VI audio.";
-                    r.controls = "Live enumerated active playback endpoints.";
+                    r.label = "Detected Playback Devices";
+                    r.desc = "Lists active audio outputs currently detected on this PC. Master Volume and Unfocus Mute sync automatically across all active outputs.";
+                    r.controls = "Change your primary output anytime in Windows Sound Settings.";
                     int idx = 0;
                     for (size_t i = 0; i < g_gfx_ui.audio_devices.size(); ++i) {
                         r.raw_vals.push_back(g_gfx_ui.audio_devices[i].id);
                         if (g_gfx_ui.audio_devices[i].id == a.output_device) idx = static_cast<int>(i);
                     }
                     r.choice_idx = idx + 1; r.choice_tot = std::max(1, static_cast<int>(g_gfx_ui.audio_devices.size()));
-                    r.val_text = !g_gfx_ui.audio_devices.empty() ? g_gfx_ui.audio_devices[idx].name : "Windows System Default";
+                    r.val_text = !g_gfx_ui.audio_devices.empty() ? g_gfx_ui.audio_devices[idx].name : "System Default";
                     rows.push_back(std::move(r));
                 }
-                {
-                    SetRow r; r.kind = "choice"; r.role = "aud_fmt";
-                    r.label = "Speaker / Output Format";
-                    r.desc = "Configures channel mixdown and surround staging: Stereo (2.0), Binaural Headphones, 5.1 Surround, 7.1 Surround, or Windows Sonic Spatial Audio.";
-                    r.controls = "Use Left / Right to switch output format.";
-                    r.raw_vals = {"stereo", "headphones", "surround_51", "surround_71", "spatial"};
-                    int idx = find_opt_idx0(r.raw_vals, a.output_format);
-                    r.choice_idx = idx + 1; r.choice_tot = 5;
-                    r.val_text = vicefix_audio::nice_format_label(r.raw_vals[idx]);
-                    rows.push_back(std::move(r));
-                }
-                {
-                    SetRow r; r.kind = "choice"; r.role = "aud_qual";
-                    r.label = "Audio Sample Quality";
-                    r.desc = "Selects DSP mixing fidelity from Standard 44.1 kHz to High 48 kHz or Studio Master 96 kHz.";
-                    r.controls = "Use Left / Right to adjust quality.";
-                    r.raw_vals = {"std_44k", "high_48k", "studio_96k"};
-                    int idx = find_opt_idx0(r.raw_vals, a.quality);
-                    r.choice_idx = idx + 1; r.choice_tot = 3;
-                    r.val_text = vicefix_audio::nice_quality_label(r.raw_vals[idx]);
-                    rows.push_back(std::move(r));
-                }
-                {
-                    SetRow r; r.kind = "choice"; r.role = "aud_rng";
-                    r.label = "Dynamic Range Mix";
-                    r.desc = "Controls loudness contrast between quiet dialogue and explosions (Night compresses loud peaks for late-night play).";
-                    r.controls = "Use Left / Right to switch dynamic range.";
-                    r.raw_vals = {"full", "theater", "tv", "night"};
-                    int idx = find_opt_idx0(r.raw_vals, a.dynamic_range);
-                    r.choice_idx = idx + 1; r.choice_tot = 4;
-                    r.val_text = vicefix_audio::nice_range_label(r.raw_vals[idx]);
-                    rows.push_back(std::move(r));
-                }
-                auto add_atog = [&](const char* role, const char* lbl, const char* desc, bool v) {
-                    SetRow r; r.kind = "toggle"; r.role = role; r.label = lbl; r.desc = desc;
-                    r.controls = "Saved immediately."; r.bool_val = v; r.val_text = v ? "On" : "Off";
-                    rows.push_back(std::move(r));
-                };
-                add_atog("aud_cspk", "Controller Speaker Audio", "Routes phone calls and police radio chirps through the DualSense controller speaker when available.", a.controller_speaker);
-                add_atog("aud_mute_bg", "Mute Audio When Unfocused", "Silences game audio automatically whenever you Alt-Tab to another window.", a.mute_on_unfocus);
-                add_atog("aud_mono", "Mono Accessibility Mix", "Combines left and right audio channels into balanced mono output.", a.mono_audio);
 
-                add_hdr("INDIVIDUAL CHANNEL VOLUMES");
-                auto add_vol = [&](const char* role, const char* lbl, const char* desc, int v) {
-                    SetRow r; r.kind = "slider"; r.role = role; r.label = lbl; r.desc = desc;
-                    r.controls = "Use Left / Right (5% steps)."; r.slider_frac = v / 100.0f; r.val_text = std::to_string(v) + "%";
-                    rows.push_back(std::move(r));
-                };
-                add_vol("vol_master",    "Master Volume",           "Controls overall GTA VI output volume live via Windows WASAPI audio session.", a.vol_master);
-                add_vol("vol_sfx",       "Sound Effects (SFX)",     "Weapons, engines, tires, footsteps, impacts, and world interactions.", a.vol_sfx);
-                add_vol("vol_music",     "Score & Mission Music",   "Dynamic mission score, chases, and ambient soundtrack.", a.vol_music);
-                add_vol("vol_radio",     "Vehicle & Venue Radio",   "Car radio stations, nightclubs, casinos, and beachfront speakers.", a.vol_radio);
-                add_vol("vol_dialogue",  "Character & NPC Voices",  "Jason, Lucia, story characters, dealers, receptionists, and street dialogue.", a.vol_dialogue);
-                add_vol("vol_ambient",   "City & Ocean Ambience",   "Traffic hum, ocean surf, wildlife, rain, and Leonida crowd atmosphere.", a.vol_ambient);
-                add_vol("vol_ui_phone",  "Phone & Interface Audio", "3D iFruit ringtones, messages, menu clicks, and camera shutter.", a.vol_ui_phone);
-                add_vol("vol_cutscenes", "Cinematics & Cutscenes",  "Dedicated volume balance for scripted cinematics and TV broadcasts.", a.vol_cutscenes);
+                add_hdr(tr(Key::SecAudioBehavior));
+                {
+                    SetRow rc; rc.kind = "action"; rc.role = "open_vanilla";
+                    rc.label = "Rockstar Console Audio Mix (SFX / Music / Radio / Dialogue)";
+                    rc.desc = "Opens GTA VI's built-in Audio tab directly for per-channel SFX, Music, Radio, and Dialogue sliders, speaker layout, and radio options.";
+                    rc.controls = "Select to open GTA VI's native Audio settings."; rc.val_text = "OPEN";
+                    rows.push_back(std::move(rc));
+                }
             } else {
-                // TAB 4: GAME (Enable All DLCs & Deluxe Editions, Online/SixM Compat, GitHub Auto-Updater, Save Manager!)
-                add_hdr("EDITIONS & DOWNLOADABLE CONTENT");
+                // TAB 4: GAME (DLCs & Editions, Online/SixM Compat, Auto-Updater, Rockstar Console Settings — UI-27: Save Manager lives strictly in Pause > Game!)
+                add_hdr(tr(Key::SecGameGeneral));
                 {
                     SetRow r; r.kind = "toggle"; r.role = "game_dlc";
                     r.label = "Enable All DLCs & Deluxe Editions";
-                    r.desc = "Activates all official GTA VI Deluxe / Ultimate Edition and Vice City Pack add-on entitlements present in your installation (**9PN4LLBR8RCH**, **9PLVSSH8849X**). Current: " + g_gfx_ui.dlc.summary;
-                    r.controls = "Writes to active port entitlements (`lmb.toml`, `options.ini`, `env.ini`).";
+                    r.desc = "Activates all official GTA VI Deluxe / Ultimate Edition and Vice City Pack add-on content included in your installation. Current: " + g_gfx_ui.dlc.summary;
+                    r.controls = "Saved cleanly to your active game installation.";
                     r.bool_val = g_gfx_ui.dlc.all_enabled;
                     r.val_text = r.bool_val ? "On" : "Off";
                     rows.push_back(std::move(r));
                 }
 
-                add_hdr("ONLINE, GTA ONLINE & SIXM COMPATIBILITY");
+                add_hdr(tr(Key::SecGameOnline));
                 {
                     SetRow r; r.kind = "choice"; r.role = "game_compat";
                     r.label = "Multiplayer / Online Compatibility Mode";
-                    r.desc = "**Auto-Detect** runs full ViceFix in Story Mode and automatically switches to clean vanilla passthrough for online mods / GTA Online, or server-authoritative **SixM Client Mode** for SixM servers. Active: **" +
+                    r.desc = "**Auto-Detect** runs full ViceFix in Story Mode and automatically switches to clean vanilla passthrough for online sessions, or server-authoritative **SixM Client Mode** for SixM servers. Active: **" +
                              std::string(vicefix_compat::mode_token(g_compat.current())) + "** (" + g_compat.reason() + ").";
-                    r.controls = "Synchronizes live across all C++/Rust plugins and Luau scripts.";
+                    r.controls = "Synchronizes live across all game features.";
                     r.raw_vals = {"auto", "story", "online_safe", "sixm"};
                     int pi = std::clamp(g_compat.preference.load(std::memory_order_relaxed), 0, 3);
                     r.choice_idx = pi + 1; r.choice_tot = 4;
@@ -6125,18 +6523,18 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
                     bool def_on = g_compat.online_use_default_settings.load(std::memory_order_relaxed);
                     SetRow r; r.kind = "toggle"; r.role = "game_online_def";
                     r.label = "Use Default Settings in Online Safe Mode";
-                    r.desc = "When an online mod or GTA Online session requires vanilla rules, suspends all single-player overrides and uses clean default settings.";
-                    r.controls = "Recommended On for online anti-conflict safety.";
+                    r.desc = "Safely backs up your Story video settings and restores clean default settings whenever Online Safe Mode is active, restoring your Story settings automatically when you return.";
+                    r.controls = "Recommended On for online compatibility.";
                     r.bool_val = def_on; r.val_text = def_on ? "On" : "Off";
                     rows.push_back(std::move(r));
                 }
 
-                add_hdr("VICEFIX AUTO-UPDATER (GITHUB)");
+                add_hdr(tr(Key::SecGameUpdates));
                 {
                     bool au = g_updater.auto_update_enabled.load(std::memory_order_relaxed);
                     SetRow r; r.kind = "toggle"; r.role = "game_autoupd";
                     r.label = "Auto-Update ViceFix on Game Start";
-                    r.desc = "Checks **github.com/AC-Tech-Pro/ViceFix** Releases silently in the background on startup and verifies updates with SHA-256. Status: **" + g_updater.status_summary() + "**.";
+                    r.desc = "Checks official ViceFix releases silently in the background on startup and verifies every download before applying on exit. Status: **" + g_updater.status_summary() + "**.";
                     r.controls = "Turn Off to opt out of automatic startup checks.";
                     r.bool_val = au; r.val_text = au ? "On" : "Off";
                     rows.push_back(std::move(r));
@@ -6144,24 +6542,15 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
                 {
                     SetRow r; r.kind = "action"; r.role = "game_checkupd";
                     r.label = "Check for ViceFix Updates Now";
-                    r.desc = "Manually queries GitHub Releases (AC-Tech-Pro/ViceFix) in the background without pausing gameplay. Current: **" + g_updater.status_summary() + "**.";
-                    r.controls = "Press Enter to check now."; r.val_text = "CHECK";
-                    rows.push_back(std::move(r));
-                }
-
-                add_hdr("SAVES & CONSOLE OPTIONS");
-                {
-                    SetRow r; r.kind = "action"; r.role = "game_saves";
-                    r.label = tr(Key::PauseSaveManager);
-                    r.desc = "Sync story saves automatically across every installed GTA VI PC port on this computer, create safety backups, or import saves from another port.";
-                    r.controls = "Press Enter to open Unified Save Manager."; r.val_text = "OPEN";
+                    r.desc = "Checks for a newer ViceFix release in the background without interrupting gameplay. Current: **" + g_updater.status_summary() + "**.";
+                    r.controls = "Select to check for updates now."; r.val_text = "CHECK";
                     rows.push_back(std::move(r));
                 }
                 {
                     SetRow r; r.kind = "action"; r.role = "open_vanilla";
-                    r.label = "Rockstar Console Settings (Camera / Subtitles / Language)";
-                    r.desc = "Hides this menu to interact directly with GTA VI's built-in console Camera, Subtitles, Accessibility, and Language tabs underneath.";
-                    r.controls = "Press Enter to switch to Rockstar built-in Settings."; r.val_text = "OPEN";
+                    r.label = tr(Key::RowOpenRockstarSettings);
+                    r.desc = "Opens GTA VI's built-in Camera, Subtitles, Accessibility, and Language screens underneath.";
+                    r.controls = "Select to switch to Rockstar built-in Settings."; r.val_text = "OPEN";
                     rows.push_back(std::move(r));
                 }
             }
@@ -6187,18 +6576,27 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
             if (g_gfx_ui.sel >= g_gfx_ui.scroll + L.max_rows) g_gfx_ui.scroll = g_gfx_ui.sel - L.max_rows + 1;
             g_gfx_ui.scroll = std::clamp(g_gfx_ui.scroll, 0, std::max(0, n - L.max_rows));
 
+            // UI-02: Walk cumulative row heights (L.hdr_h vs L.row_h) so mouse hover/click NEVER drifts off rows!
             g_gfx_ui.hover_row = -1;
             bool click_activate = false;
             int click_dir = 0;
-            if (!g_gfx_ui.using_pad && mx >= L.list_x && mx <= L.list_x + L.list_w && my >= L.list_y && my <= L.list_y + L.max_rows * L.row_h) {
-                int idx = g_gfx_ui.scroll + static_cast<int>((my - L.list_y) / L.row_h);
-                if (idx >= 0 && idx < n && rows[idx].kind != "header") {
-                    g_gfx_ui.hover_row = idx;
-                    if (moved || e_lmb) g_gfx_ui.sel = idx;
-                    if (e_lmb) {
-                        click_activate = true;
-                        click_dir = (mx < L.list_x + L.list_w - 80.0f * L.u) ? -1 : 1;
+            if (!g_gfx_ui.using_pad && mx >= L.list_x && mx <= L.list_x + L.list_w && my >= L.list_y && my <= L.list_bot) {
+                float ry_hit = L.list_y;
+                for (int idx = g_gfx_ui.scroll; idx < n; ++idx) {
+                    float rh_i = (rows[idx].kind == "header") ? L.hdr_h : L.row_h;
+                    if (ry_hit + rh_i > L.list_bot + 1.0f) break;
+                    if (my >= ry_hit && my < ry_hit + rh_i) {
+                        if (rows[idx].kind != "header") {
+                            g_gfx_ui.hover_row = idx;
+                            if (moved || e_lmb) g_gfx_ui.sel = idx;
+                            if (e_lmb) {
+                                click_activate = true;
+                                click_dir = (mx < L.list_x + L.list_w - 80.0f * L.u) ? -1 : 1;
+                            }
+                        }
+                        break;
                     }
+                    ry_hit += rh_i;
                 }
             }
 
@@ -6221,8 +6619,13 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
                         std::map<std::string, std::string> upd{{sd.key, chosen}};
                         if (sd.key == "dlss_nr" && to_lower(chosen) == "on") {
                             vicefix_gfx::ensure_dlss5_model_installed(g_runner_root, !vicefix_gfx::is_rtx_50_gpu(g_gfx_ui.gpu_name), g_gfx_ui.dlss5_status);
-                            upd["upscaler"] = "dlss";
-                            for (auto& sd2 : g_gfx_ui.defs) if (sd2.key == "upscaler") sd2.value = "dlss";
+                            // UI-15: Preserve dlss-rr if already active; only switch to dlss if upscaler wasn't DLSS!
+                            std::string cur_up;
+                            for (const auto& sd2 : g_gfx_ui.defs) if (sd2.key == "upscaler") { cur_up = to_lower(sd2.value); break; }
+                            if (cur_up != "dlss" && cur_up != "dlss-rr") {
+                                upd["upscaler"] = "dlss";
+                                for (auto& sd2 : g_gfx_ui.defs) if (sd2.key == "upscaler") sd2.value = "dlss";
+                            }
                             g_gfx_ui.toast = "DLSS 5 enabled (" + g_gfx_ui.dlss5_status + ")";
                         } else {
                             g_gfx_ui.toast = r.label + " set to " + vicefix_gfx::nice_val_label(chosen);
@@ -6272,8 +6675,14 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
                         should_close = true;
                         open_hist = true;
                     }
-                } else if (r.role == "preset" && dir != 0) {
-                    std::string pid = (dir > 0) ? "ultra" : "high";
+                } else if (r.role == "preset" && act) {
+                    // UI-14: Properly cycle across ALL 5 presets (`Choose Preset`, `Balanced`, `High`, `Ultra`, `Restore Defaults`)!
+                    static const char* kPresetIds[5] = {"none", "balanced", "high", "ultra", "defaults"};
+                    int step = (dir == 0) ? 1 : dir;
+                    int next_p = (g_gfx_ui.preset_idx + step + 5) % 5;
+                    if (next_p == 0) next_p = (step > 0) ? 1 : 4;
+                    g_gfx_ui.preset_idx = next_p;
+                    std::string pid = kPresetIds[next_p];
                     auto upd = vicefix_gfx::build_quality_preset(pid, g_gfx_ui.defs);
                     if (!upd.empty()) {
                         vicefix_gfx::write_settings_ini_atomic(g_settings_ini, upd, g_settings_template_ini);
@@ -6311,9 +6720,6 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
                 } else if (r.role == "open_vanilla" && (e_ok || click_activate)) {
                     should_close = true;
                     reveal_vanilla = true;
-                } else if (r.role == "game_saves" && (e_ok || click_activate)) {
-                    should_close = true;
-                    open_saves = true;
                 } else if (r.role == "game_dlc" && act) {
                     bool nv = !g_gfx_ui.dlc.all_enabled;
                     std::string dmsg;
@@ -6376,6 +6782,7 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
                     else if (r.role == "ctrl_ds_trmb")   { c.ds_trigger_rumble = cycle_str({"vibration", "adaptive", "off"}, c.ds_trigger_rumble, step); }
                     else if (r.role == "ctrl_ds_tstr")   { c.ds_trigger_strength = cycle_str({"off", "light", "medium", "strong"}, c.ds_trigger_strength, step); }
                     vicefix_ctrl::save_controls(g_runner_root, c);
+                    vicefix_ctrl::update_live_controls(c);
                     if (r.role != "ctrl_ppi_cal") g_gfx_ui.toast = "Saved " + r.label;
                     g_gfx_ui.toast_until = now_ms + 2800u;
                 } else if (r.role == "rebind_kbm" || r.role == "rebind_pad") {
@@ -6385,12 +6792,13 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
                             auto& kb = g_gfx_ui.ctrl.kbm_binds[r.sub_idx];
                             kb.value = kb.def_value;
                             vicefix_ctrl::save_controls(g_runner_root, g_gfx_ui.ctrl);
-                            g_gfx_ui.toast = "Reset '" + kb.label + "' to " + kb.def_value;
+                            g_gfx_ui.toast = "Reset '" + kb.label + "' to " + vicefix_ctrl::nice_key_display(kb.def_value);
                             g_gfx_ui.toast_until = now_ms + 2500u;
                         } else if (is_pad_b && r.sub_idx >= 0 && r.sub_idx < static_cast<int>(g_gfx_ui.ctrl.pad_binds.size())) {
                             auto& pb = g_gfx_ui.ctrl.pad_binds[r.sub_idx];
                             pb.value = pb.def_value;
                             vicefix_ctrl::save_controls(g_runner_root, g_gfx_ui.ctrl);
+                            vicefix_ctrl::update_live_controls(g_gfx_ui.ctrl);
                             g_gfx_ui.toast = "Reset '" + pb.label + "' to " + pb.def_value;
                             g_gfx_ui.toast_until = now_ms + 2500u;
                         }
@@ -6411,20 +6819,13 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
                             if (g_gfx_ui.audio_devices[i].id == a.output_device) { idx = static_cast<int>(i); break; }
                         int nd = static_cast<int>(g_gfx_ui.audio_devices.size());
                         a.output_device = g_gfx_ui.audio_devices[(idx + step + nd) % nd].id;
-                    } else if (r.role == "aud_fmt")     a.output_format = cycle_str({"stereo", "headphones", "surround_51", "surround_71", "spatial"}, a.output_format, step);
-                    else if (r.role == "aud_qual")      a.quality = cycle_str({"std_44k", "high_48k", "studio_96k"}, a.quality, step);
-                    else if (r.role == "aud_rng")       a.dynamic_range = cycle_str({"full", "theater", "tv", "night"}, a.dynamic_range, step);
-                    else if (r.role == "aud_cspk")      a.controller_speaker = !a.controller_speaker;
-                    else if (r.role == "aud_mute_bg")   a.mute_on_unfocus = !a.mute_on_unfocus;
-                    else if (r.role == "aud_mono")      a.mono_audio = !a.mono_audio;
-                    else if (r.role == "vol_master")    a.vol_master    = std::clamp(a.vol_master    + step * 5, 0, 100);
-                    else if (r.role == "vol_sfx")       a.vol_sfx       = std::clamp(a.vol_sfx       + step * 5, 0, 100);
-                    else if (r.role == "vol_music")     a.vol_music     = std::clamp(a.vol_music     + step * 5, 0, 100);
-                    else if (r.role == "vol_radio")     a.vol_radio     = std::clamp(a.vol_radio     + step * 5, 0, 100);
-                    else if (r.role == "vol_dialogue")  a.vol_dialogue  = std::clamp(a.vol_dialogue  + step * 5, 0, 100);
-                    else if (r.role == "vol_ambient")   a.vol_ambient   = std::clamp(a.vol_ambient   + step * 5, 0, 100);
-                    else if (r.role == "vol_ui_phone")  a.vol_ui_phone  = std::clamp(a.vol_ui_phone  + step * 5, 0, 100);
-                    else if (r.role == "vol_cutscenes") a.vol_cutscenes = std::clamp(a.vol_cutscenes + step * 5, 0, 100);
+                    } else if (r.role == "aud_mute_bg")       a.mute_on_unfocus = !a.mute_on_unfocus;
+                    else if (r.role == "aud_flight_mus")      { a.disable_flight_music = !a.disable_flight_music; g_audio_flags_dirty.store(true, std::memory_order_release); }
+                    else if (r.role == "aud_police_scan")     { a.police_scanner = !a.police_scanner; g_audio_flags_dirty.store(true, std::memory_order_release); }
+                    else if (r.role == "aud_menu_mus")        { a.menu_music = !a.menu_music; g_audio_flags_dirty.store(true, std::memory_order_release); }
+                    else if (r.role == "aud_fe_radio")        { a.radio_in_frontend = !a.radio_in_frontend; g_audio_flags_dirty.store(true, std::memory_order_release); }
+                    else if (r.role == "vol_master")          a.vol_master = std::clamp(a.vol_master + step * 5, 0, 100);
+                    else if (r.role == "vol_custom_voices")   a.vol_custom_voices = std::clamp(a.vol_custom_voices + step * 5, 0, 100);
                     vicefix_audio::save_audio(a);
                     g_gfx_ui.toast = "Audio setting updated: " + r.label;
                     g_gfx_ui.toast_until = now_ms + 2400u;
@@ -6456,10 +6857,9 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
             if (gui_has(g_gui.pause_close, offsetof(vise_gameui_api_v1, pause_close))) g_gui.pause_close(g_gui.ctx);
         } else if (open_hist) {
             open_bench_infographic(0, true);
-        } else if (open_saves) {
-            open_saves_overlay();
         } else if (via_stock && hw) {
             // Single clean back press exits underlying SCRN_SettingsMenu straight back to root Pause Menu!
+            vicefix_pm::notify_pause_back_pressed();
             PostMessageW(hw, WM_KEYDOWN, VK_ESCAPE, 0x00010001);
             PostMessageW(hw, WM_KEYUP,   VK_ESCAPE, 0xC0010001);
         }
@@ -6469,14 +6869,14 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
     gta6ui::UiDoc doc;
     doc.mode = "settings";
     doc.opaque_backdrop = true;
-    doc.title = "SETTINGS";
+    doc.title = tr(Key::TitleSettings);
     doc.tabs = TAB_NAMES;
     doc.tab_idx = cur_tab;
     doc.tab_hover = cur_htab;
     doc.sel_idx = cur_sel;
     doc.scroll_idx = cur_scroll;
     doc.hover_idx = cur_hrow;
-    doc.input_mode = using_pad ? "xbox" : "kbm";
+    doc.input_mode = resolve_input_mode(using_pad);
     doc.toast = toast_now;
     doc.toast_col = 0xFD8AB4u;
     doc.cursor_show = false;
@@ -6490,10 +6890,11 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
 
     std::ostringstream sig;
     sig << "set5|" << rw << "x" << rh << "|t" << cur_tab << "|s" << cur_sel << "|sc" << cur_scroll
-        << "|hr" << cur_hrow << "|ht" << cur_htab << "|p" << (using_pad ? 1 : 0)
+        << "|hr" << cur_hrow << "|ht" << cur_htab << "|im" << doc.input_mode
         << "|rb" << (is_rebinding ? 1 : 0) << "|hb" << static_cast<int>(hold_frac_out * 50.0f)
         << "|vr" << static_cast<int>(est_vram_mb) << "|" << toast_now;
 
+    int sel_num = 0, tot_items = 0;
     for (int i = 0; i < static_cast<int>(rows.size()); ++i) {
         const auto& r = rows[i];
         gta6ui::UiRow ur;
@@ -6501,6 +6902,10 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
         ur.bool_val = r.bool_val; ur.choice_idx = r.choice_idx; ur.choice_tot = r.choice_tot;
         ur.slider_frac = r.slider_frac;
         doc.rows.push_back(std::move(ur));
+        if (r.kind != "header") {
+            ++tot_items;
+            if (i == cur_sel) sel_num = tot_items;
+        }
         sig << "|" << r.val_text << (r.bool_val ? "1" : "0");
         if (i == cur_sel) {
             doc.detail.title = r.label;
@@ -6512,11 +6917,13 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
             }
         }
     }
+    doc.sel_num = sel_num;
+    doc.total_items = tot_items;
 
     if (cur_tab == 1) {
-        doc.hints.push_back({"hold_bench", "Hold to Run Benchmark", false, hold_frac_out, "R"});
+        doc.hints.push_back({"hold_bench", tr(Key::HintHoldBench), false, hold_frac_out, "R"});
     }
-    doc.hints.push_back({"accept", is_rebinding ? "Press New Key" : "Change / Select", false});
+    doc.hints.push_back({"accept", is_rebinding ? "Press New Key" : tr(Key::HintChangeSelect), false});
     doc.hints.push_back({"back", tr(Key::BenchHintBack), false});
 
     render_3tile_doc(d, doc, fnv1a_64(sig.str()), sw, sh, rw, rh, !using_pad, mx, my);
@@ -6555,7 +6962,7 @@ static void draw_mods_browser_overlay(const vise_draw_api_v1* d) {
     }
     int wheel = g_wheel_accum.exchange(0, std::memory_order_relaxed);
 
-    bool p_up = false, p_dn = false, p_tl = false, p_tr = false, p_ok = false, p_bk = false;
+    bool p_up = false, p_dn = false, p_tl = false, p_tr = false, p_ok = false, p_bk = false, p_y = false, p_x = false;
     if (g_xinput_get_state) {
         XINPUT_STATE xs{};
         if (g_xinput_get_state(0, &xs) == ERROR_SUCCESS) {
@@ -6566,6 +6973,8 @@ static void draw_mods_browser_overlay(const vise_draw_api_v1* d) {
             p_tr = (b & XINPUT_GAMEPAD_RIGHT_SHOULDER) != 0;
             p_ok = (b & XINPUT_GAMEPAD_A) != 0;
             p_bk = (b & XINPUT_GAMEPAD_B) != 0;
+            p_y  = (b & XINPUT_GAMEPAD_Y) != 0;
+            p_x  = (b & XINPUT_GAMEPAD_X) != 0;
         }
     }
 
@@ -6642,10 +7051,11 @@ static void draw_mods_browser_overlay(const vise_draw_api_v1* d) {
             bool k_up = kdown(VK_UP) || kdown('W'), k_dn = kdown(VK_DOWN) || kdown('S');
             bool k_tl = kdown('Q'), k_tr = kdown('E');
             bool k_ok = kdown(VK_RETURN) || kdown(VK_SPACE);
-            bool k_bk = kdown(VK_ESCAPE) || kdown(VK_BACK);
+            bool k_bk = kdown(VK_ESCAPE); // NR-18: NEVER bind VK_BACK (collides with MFG Unlocker!)
+            bool k_ref = kdown('R');
             bool up = k_up || p_up, dn = k_dn || p_dn, tl = k_tl || p_tl, tr = k_tr || p_tr, ok = k_ok || p_ok, bk = k_bk || p_bk;
-            if (p_up || p_dn || p_tl || p_tr || p_ok || p_bk) g_mods_ui.using_pad = true;
-            if (k_up || k_dn || k_tl || k_tr || k_ok || k_bk || lmb || rmb || wheel != 0) g_mods_ui.using_pad = false;
+            if (p_up || p_dn || p_tl || p_tr || p_ok || p_bk || p_y || p_x) g_mods_ui.using_pad = true;
+            if (k_up || k_dn || k_tl || k_tr || k_ok || k_bk || k_ref || lmb || rmb || wheel != 0) g_mods_ui.using_pad = false;
             bool moved = (g_mods_ui.last_mx >= 0) && (std::abs(static_cast<int>(mx) - g_mods_ui.last_mx) > 1 || std::abs(static_cast<int>(my) - g_mods_ui.last_my) > 1);
             if (moved) g_mods_ui.using_pad = false;
             g_mods_ui.last_mx = static_cast<int>(mx); g_mods_ui.last_my = static_cast<int>(my);
@@ -6655,8 +7065,26 @@ static void draw_mods_browser_overlay(const vise_draw_api_v1* d) {
             bool e_ok = settled && ok && !g_mods_ui.prev_ok;
             bool e_bk = settled && ((bk && !g_mods_ui.prev_bk) || (rmb && !g_mods_ui.prev_rmb));
             bool e_lmb = settled && lmb && !g_mods_ui.prev_lmb;
+            bool e_py = settled && p_y && !g_mods_ui.prev_pad_y;
+            bool e_ref = settled && (p_x || k_ref) && !g_mods_ui.prev_pad_x;
             g_mods_ui.prev_up = up; g_mods_ui.prev_dn = dn; g_mods_ui.prev_tl = tl; g_mods_ui.prev_tr = tr;
             g_mods_ui.prev_ok = ok; g_mods_ui.prev_bk = bk; g_mods_ui.prev_lmb = lmb; g_mods_ui.prev_rmb = rmb;
+            g_mods_ui.prev_pad_y = p_y; g_mods_ui.prev_pad_x = (p_x || k_ref);
+
+            // UI-32: Controller quick-filter preset cycling (Y / Triangle) when no keyboard is attached!
+            if (e_py && g_mods_ui.tab < 5) {
+                static constexpr const char* kPadPresets[] = { "", "garage", "radio", "shop", "race", "police", "gps", "estate" };
+                g_mods_ui.pad_search_preset = (g_mods_ui.pad_search_preset + 1) % 8;
+                g_mods_ui.search_query = kPadPresets[g_mods_ui.pad_search_preset];
+                g_mods_ui.sel = 0; g_mods_ui.scroll = 0;
+                g_mods_ui.toast = g_mods_ui.search_query.empty() ? "Search filter cleared" : ("Filter: " + g_mods_ui.search_query);
+                g_mods_ui.toast_until = now_ms + 2200u;
+            }
+            if (e_ref) {
+                std::string fmsg;
+                g_mod_installer.fetch_remote_catalogs_async(fmsg);
+                g_mods_ui.toast = fmsg; g_mods_ui.toast_until = now_ms + 3200u;
+            }
 
             if (e_bk) {
                 if (!g_mods_ui.search_query.empty()) {
@@ -6683,7 +7111,10 @@ static void draw_mods_browser_overlay(const vise_draw_api_v1* d) {
                     rows.push_back({"header", "", "", "ADD CUSTOM TRUSTED SOURCE", "", "", ""});
                     rows.push_back({"action", "add_src", "", "Add Custom Trusted Source Domain / URL",
                                     "Add any trusted HTTPS domain (e.g. `mods.example.com`) or direct JSON catalog URL. Press **Enter**, type or **Ctrl+V** paste, then press **Enter** to save.",
-                                    "Stored locally in %LOCALAPPDATA%\\ViceFix\\trusted_sources.json.", "+ ADD"});
+                                    "Saved locally to your ViceFix trusted sources list.", "+ ADD"});
+                    rows.push_back({"action", "sync_feeds", "", "Refresh Online Mod Catalogs",
+                                    "Fetches the latest verified mod lists from every configured custom HTTPS JSON catalog feed.",
+                                    "Press Enter or R / X to refresh feeds.", "REFRESH"});
                     rows.push_back({"header", "", "", "VERIFIED MAINSTREAM & CUSTOM SOURCES", "", "", ""});
                     std::vector<vicefix_mods::TrustedSource> tss;
                     { std::lock_guard<std::mutex> mlk(g_mod_installer.mtx); tss = g_mod_installer.trusted_sources; }
@@ -6734,12 +7165,20 @@ static void draw_mods_browser_overlay(const vise_draw_api_v1* d) {
 
                 g_mods_ui.hover_row = -1;
                 bool click_ok = false;
-                if (!g_mods_ui.using_pad && mx >= L.list_x && mx <= L.list_x + L.list_w && my >= L.list_y && my <= L.list_y + L.max_rows * L.row_h) {
-                    int idx = g_mods_ui.scroll + static_cast<int>((my - L.list_y) / L.row_h);
-                    if (idx >= 0 && idx < n && rows[idx].kind != "header") {
-                        g_mods_ui.hover_row = idx;
-                        if (moved || e_lmb) g_mods_ui.sel = idx;
-                        if (e_lmb) click_ok = true;
+                if (!g_mods_ui.using_pad && mx >= L.list_x && mx <= L.list_x + L.list_w && my >= L.list_y && my <= L.list_bot) {
+                    float ry = L.list_y;
+                    for (int idx = g_mods_ui.scroll; idx < n; ++idx) {
+                        float rh_i = (rows[idx].kind == "header") ? L.hdr_h : L.row_h;
+                        if (ry + rh_i > L.list_bot + 1.0f) break;
+                        if (my >= ry && my < ry + rh_i) {
+                            if (rows[idx].kind != "header") {
+                                g_mods_ui.hover_row = idx;
+                                if (moved || e_lmb) g_mods_ui.sel = idx;
+                                if (e_lmb) click_ok = true;
+                            }
+                            break;
+                        }
+                        ry += rh_i;
                     }
                 }
 
@@ -6749,6 +7188,10 @@ static void draw_mods_browser_overlay(const vise_draw_api_v1* d) {
                         g_mods_ui.typing_source = true;
                         g_mods_ui.new_source_buf.clear();
                         std::memset(g_mods_ui.prev_keys, 1, sizeof(g_mods_ui.prev_keys));
+                    } else if (r.role == "sync_feeds") {
+                        std::string fmsg;
+                        g_mod_installer.fetch_remote_catalogs_async(fmsg);
+                        g_mods_ui.toast = fmsg; g_mods_ui.toast_until = now_ms + 3400u;
                     } else if (r.role == "rem_src") {
                         std::string rm;
                         g_mod_installer.remove_trusted_source(r.id, rm);
@@ -6808,35 +7251,46 @@ static void draw_mods_browser_overlay(const vise_draw_api_v1* d) {
         return;
     }
 
+    using namespace vicefix_i18n;
     gta6ui::UiDoc doc;
     doc.mode = "settings"; doc.opaque_backdrop = true;
-    doc.title = "MOD BROWSER";
+    doc.title = tr(Key::TabModBrowser);
     doc.tabs = TAB_NAMES; doc.tab_idx = cur_tab; doc.tab_hover = cur_htab;
     doc.sel_idx = cur_sel; doc.scroll_idx = cur_scroll; doc.hover_idx = cur_hrow;
-    doc.input_mode = using_pad ? "xbox" : "kbm";
+    doc.input_mode = resolve_input_mode(using_pad);
     doc.toast = toast_now; doc.toast_col = 0xFD8AB4u;
     doc.search_bar.show = true;
     doc.search_bar.typing = typing_any;
     doc.search_bar.query = search_shown;
-    doc.search_bar.placeholder = (cur_tab == 5) ? "Press Enter on Add Source to type domain or Ctrl+V..." : "Press / or TAB to search mods by name, author, tag...";
+    doc.search_bar.placeholder = (cur_tab == 5)
+        ? "Press Enter on Add Source to type domain or Ctrl+V..."
+        : (using_pad ? "Press Y / Triangle to cycle quick filters..." : "Press / or TAB to search mods by name, author, tag...");
     doc.search_bar.filter_badge = filter_badge;
 
     std::ostringstream sig;
     sig << "modbr|" << rw << "x" << rh << "|t" << cur_tab << "|s" << cur_sel << "|sc" << cur_scroll
-        << "|hr" << cur_hrow << "|q" << search_shown << "|ty" << (typing_any ? 1 : 0) << "|" << toast_now;
+        << "|hr" << cur_hrow << "|im" << doc.input_mode << "|q" << search_shown << "|ty" << (typing_any ? 1 : 0) << "|" << toast_now;
+    int sel_num = 0, tot_items = 0;
     for (int i = 0; i < static_cast<int>(rows.size()); ++i) {
         const auto& r = rows[i];
         gta6ui::UiRow ur; ur.kind = r.kind; ur.label = r.label; ur.val_text = r.val;
         doc.rows.push_back(std::move(ur));
+        if (r.kind != "header") {
+            ++tot_items;
+            if (i == cur_sel) sel_num = tot_items;
+        }
         sig << "|" << r.id << ":" << r.val;
         if (i == cur_sel) {
             doc.detail.title = r.label; doc.detail.body = r.desc;
             doc.detail.extra_label = "ACTION"; doc.detail.extra_text = r.ctrl;
         }
     }
-    if (cur_tab < 5) doc.hints.push_back({"search", "Search", false, 0.0f, "/"});
-    doc.hints.push_back({"accept", typing_any ? "Confirm" : "Select / Install", false});
-    doc.hints.push_back({"back", typing_any ? "Done Typing" : vicefix_i18n::tr(vicefix_i18n::Key::BenchHintBack), false});
+    doc.sel_num = sel_num;
+    doc.total_items = tot_items;
+    if (cur_tab < 5) doc.hints.push_back({using_pad ? "extra" : "search", tr(Key::HintSearch), false, 0.0f, "/"});
+    doc.hints.push_back({"alt", tr(Key::HintRefreshCatalog), false});
+    doc.hints.push_back({"accept", typing_any ? tr(Key::BenchHintSelect) : tr(Key::HintChangeSelect), false});
+    doc.hints.push_back({"back", typing_any ? tr(Key::BenchClose) : tr(Key::BenchHintBack), false});
 
     render_3tile_doc(d, doc, fnv1a_64(sig.str()), sw, sh, rw, rh, !using_pad, mx, my);
 }
@@ -6853,6 +7307,19 @@ static void draw_saves_overlay(const vise_draw_api_v1* d) {
     HWND hw = find_game_hwnd();
     bool fg = (!hw) || (GetForegroundWindow() == hw);
     auto kdown = [&](int vk) { return fg && ((GetAsyncKeyState(vk) & 0x8000) != 0); };
+
+    float mx = rw * 0.5f, my = rh * 0.5f;
+    bool lmb = false, rmb = false;
+    int cw = 1920, ch = 1080; get_client_dims(cw, ch);
+    if (hw) {
+        POINT pt{cw / 2, ch / 2};
+        if (GetCursorPos(&pt)) ScreenToClient(hw, &pt);
+        mx = std::clamp(static_cast<float>(pt.x) * (static_cast<float>(rw) / std::max(1, cw)), 0.0f, static_cast<float>(rw));
+        my = std::clamp(static_cast<float>(pt.y) * (static_cast<float>(rh) / std::max(1, ch)), 0.0f, static_cast<float>(rh));
+        lmb = kdown(VK_LBUTTON); rmb = kdown(VK_RBUTTON);
+    }
+    int wheel = g_wheel_accum.exchange(0, std::memory_order_relaxed);
+
     bool p_up = false, p_dn = false, p_lt = false, p_rt = false, p_ok = false, p_bk = false;
     if (g_xinput_get_state) {
         XINPUT_STATE xs{};
@@ -6868,14 +7335,14 @@ static void draw_saves_overlay(const vise_draw_api_v1* d) {
     bool k_up = kdown(VK_UP) || kdown('W'), k_dn = kdown(VK_DOWN) || kdown('S');
     bool k_lt = kdown(VK_LEFT) || kdown('A'), k_rt = kdown(VK_RIGHT) || kdown('D');
     bool k_ok = kdown(VK_RETURN) || kdown(VK_SPACE);
-    bool k_bk = kdown(VK_ESCAPE) || kdown(VK_BACK);
-    bool rmb = kdown(VK_RBUTTON);
+    bool k_bk = kdown(VK_ESCAPE); // NR-18: NEVER bind VK_BACK (collides with MFG Unlocker!)
 
+    using namespace vicefix_i18n;
     struct SaveRow { std::string kind, role, key, label, desc, val; bool bv = false; int ci = 0, ct = 0; };
     std::vector<SaveRow> rows;
     uint64_t now_ms = GetTickCount64();
-    bool should_close = false;
-    int cur_sel = 0, cur_scroll = 0;
+    bool should_close = false, open_rockstar_game = false;
+    int cur_sel = 0, cur_scroll = 0, cur_hrow = -1;
     bool using_pad = false;
     std::string toast_now;
 
@@ -6885,31 +7352,41 @@ static void draw_saves_overlay(const vise_draw_api_v1* d) {
         bool up = k_up || p_up, dn = k_dn || p_dn, lt = k_lt || p_lt, rt = k_rt || p_rt;
         bool ok = k_ok || p_ok, bk = k_bk || p_bk;
         if (p_up || p_dn || p_lt || p_rt || p_ok || p_bk) g_saves_ui.using_pad = true;
-        if (k_up || k_dn || k_lt || k_rt || k_ok || k_bk) g_saves_ui.using_pad = false;
+        if (k_up || k_dn || k_lt || k_rt || k_ok || k_bk || lmb || rmb || wheel != 0) g_saves_ui.using_pad = false;
+        bool moved = (g_saves_ui.last_mx >= 0) && (std::abs(static_cast<int>(mx) - g_saves_ui.last_mx) > 1 || std::abs(static_cast<int>(my) - g_saves_ui.last_my) > 1);
+        if (moved) g_saves_ui.using_pad = false;
+        g_saves_ui.last_mx = static_cast<int>(mx); g_saves_ui.last_my = static_cast<int>(my);
+
         bool e_up = up && !g_saves_ui.prev_up, e_dn = dn && !g_saves_ui.prev_dn;
         bool e_lt = lt && !g_saves_ui.prev_lt, e_rt = rt && !g_saves_ui.prev_rt;
         bool e_ok = settled && ok && !g_saves_ui.prev_ok;
         bool e_bk = settled && ((bk && !g_saves_ui.prev_bk) || (rmb && !g_saves_ui.prev_rmb));
+        bool e_lmb = settled && lmb && !g_saves_ui.prev_lmb;
         g_saves_ui.prev_up = up; g_saves_ui.prev_dn = dn; g_saves_ui.prev_lt = lt; g_saves_ui.prev_rt = rt;
-        g_saves_ui.prev_ok = ok; g_saves_ui.prev_bk = bk; g_saves_ui.prev_rmb = rmb;
+        g_saves_ui.prev_ok = ok; g_saves_ui.prev_bk = bk; g_saves_ui.prev_lmb = lmb; g_saves_ui.prev_rmb = rmb;
 
         if (e_bk) { should_close = true; }
         else {
             bool auto_on = true;
             std::set<std::string> tgts;
             { std::lock_guard<std::mutex> slk(g_saves.mtx); auto_on = g_saves.auto_sync; tgts = g_saves.enabled_targets; }
-            rows.push_back({"header", "", "", "MULTI-VERSION SAVE SYNC", "", ""});
-            rows.push_back({"toggle", "auto_sync", "", "Automatically Mirror Story Saves",
-                            "Whenever you save your game, ViceFix mirrors your story progress to every enabled GTA VI version on this PC (keeping each version's own settings safe).",
+            rows.push_back({"header", "", "", tr(Key::SecQuickSave), "", ""});
+            if (g_saves_opened_via_game.load(std::memory_order_acquire)) {
+                rows.push_back({"action", "rockstar_game", "", tr(Key::RowOpenRockstarSaveLoad),
+                                "Open GTA VI's built-in Game screen to Load Game, Save Game, Replay Mission, or start a New Game.",
+                                "OPEN"});
+            }
+            rows.push_back({"toggle", "auto_sync", "", tr(Key::RowAutoSyncSaves),
+                            tr(Key::RowAutoSyncSavesHelp),
                             auto_on ? "On" : "Off", auto_on});
-            rows.push_back({"action", "sync_now", "", "Sync All Saves Now",
-                            "Immediately copies your latest story saves to all enabled versions below, creating a safety backup first.",
+            rows.push_back({"action", "sync_now", "", tr(Key::RowSaveNowAllPorts),
+                            tr(Key::RowSaveNowAllPortsHelp),
                             "SYNC NOW"});
-            rows.push_back({"action", "backup_now", "", "Create Safety Backup",
-                            "Saves a timestamped backup copy of all your story saves in save-backups/.",
+            rows.push_back({"action", "backup_now", "", tr(Key::RowCreateBackup),
+                            tr(Key::RowCreateBackupHelp),
                             "BACKUP"});
             if (!g_saves_ui.other_ports.empty()) {
-                rows.push_back({"header", "", "", "SYNC TARGETS", "", ""});
+                rows.push_back({"header", "", "", tr(Key::SecTargetPorts), "", ""});
                 for (const auto& p : g_saves_ui.other_ports) {
                     bool en = tgts.count(vicefix_gfx::lo_str(p.id)) != 0;
                     rows.push_back({"toggle", "port", vicefix_gfx::lo_str(p.id), "Sync to " + p.display_name,
@@ -6917,7 +7394,7 @@ static void draw_saves_overlay(const vise_draw_api_v1* d) {
                                     en ? "On" : "Off", en});
                 }
                 const auto& imp = g_saves_ui.other_ports[std::clamp(g_saves_ui.selected_import_port, 0, static_cast<int>(g_saves_ui.other_ports.size()) - 1)];
-                rows.push_back({"header", "", "", "IMPORT SAVES", "", ""});
+                rows.push_back({"header", "", "", tr(Key::SecImportSaves), "", ""});
                 rows.push_back({"choice", "imp_port", "", "Import Source Version",
                                 "Choose which installed version to import story saves from.",
                                 imp.display_name, false, g_saves_ui.selected_import_port + 1, static_cast<int>(g_saves_ui.other_ports.size())});
@@ -6926,10 +7403,11 @@ static void draw_saves_overlay(const vise_draw_api_v1* d) {
                                 "IMPORT"});
             }
             if (!g_saves_ui.slots.empty()) {
-                rows.push_back({"header", "", "", "DETECTED STORY SAVES", "", ""});
+                rows.push_back({"header", "", "", "STORY SAVE SLOTS", "", ""});
                 for (const auto& sl : g_saves_ui.slots) {
+                    std::string slot_lbl = sl.is_autosave ? "Autosave" : ("Slot " + std::to_string(sl.slot_num));
                     rows.push_back({"action", "slot_info", "", sl.mission_name,
-                                    "Container " + sl.container_name + "  ·  Last saved " + vicefix_saves::format_unix_time(sl.saved_unix),
+                                    slot_lbl + "  ·  Last saved " + vicefix_saves::format_unix_time(sl.saved_unix) + ". Load any slot from Rockstar Save / Load Menu above.",
                                     sl.is_autosave ? "AUTO" : ("SLOT " + std::to_string(sl.slot_num))});
                 }
             }
@@ -6941,13 +7419,36 @@ static void draw_saves_overlay(const vise_draw_api_v1* d) {
             fix(1);
             if (e_up) { g_saves_ui.sel = (g_saves_ui.sel - 1 + n) % n; fix(-1); }
             if (e_dn) { g_saves_ui.sel = (g_saves_ui.sel + 1) % n; fix(1); }
+            if (wheel != 0 && n > 0) { g_saves_ui.sel = std::clamp(g_saves_ui.sel + (wheel > 0 ? -1 : 1), 0, n - 1); fix(wheel > 0 ? -1 : 1); }
             if (g_saves_ui.sel < g_saves_ui.scroll) g_saves_ui.scroll = g_saves_ui.sel;
             if (g_saves_ui.sel >= g_saves_ui.scroll + L.max_rows) g_saves_ui.scroll = g_saves_ui.sel - L.max_rows + 1;
             g_saves_ui.scroll = std::clamp(g_saves_ui.scroll, 0, std::max(0, n - L.max_rows));
 
-            if ((e_ok || e_lt || e_rt) && g_saves_ui.sel >= 0 && g_saves_ui.sel < n) {
+            g_saves_ui.hover_row = -1;
+            bool click_ok = false;
+            if (!g_saves_ui.using_pad && mx >= L.list_x && mx <= L.list_x + L.list_w && my >= L.list_y && my <= L.list_bot) {
+                float ry = L.list_y;
+                for (int idx = g_saves_ui.scroll; idx < n; ++idx) {
+                    float rh_i = (rows[idx].kind == "header") ? L.hdr_h : L.row_h;
+                    if (ry + rh_i > L.list_bot + 1.0f) break;
+                    if (my >= ry && my < ry + rh_i) {
+                        if (rows[idx].kind != "header") {
+                            g_saves_ui.hover_row = idx;
+                            if (moved || e_lmb) g_saves_ui.sel = idx;
+                            if (e_lmb) click_ok = true;
+                        }
+                        break;
+                    }
+                    ry += rh_i;
+                }
+            }
+
+            if ((e_ok || click_ok || e_lt || e_rt) && g_saves_ui.sel >= 0 && g_saves_ui.sel < n) {
                 const auto& r = rows[g_saves_ui.sel];
-                if (r.role == "auto_sync") {
+                if (r.role == "rockstar_game" && (e_ok || click_ok)) {
+                    should_close = true;
+                    open_rockstar_game = true;
+                } else if (r.role == "auto_sync") {
                     bool nv = !r.bv;
                     { std::lock_guard<std::mutex> slk(g_saves.mtx); g_saves.auto_sync = nv; }
                     update_ini_key(g_plugins_dir / "mod_manager_bridge.ini", "[saves]", "auto_sync_saves", nv ? "1" : "0", true);
@@ -6959,10 +7460,10 @@ static void draw_saves_overlay(const vise_draw_api_v1* d) {
                     update_ini_key(g_plugins_dir / "mod_manager_bridge.ini", "[saves]", "sync_save_ports", g_saves.serialize_targets(), true);
                     g_saves_ui.toast = (nv ? "Enabled sync to " : "Disabled sync to ") + r.key;
                     g_saves_ui.toast_until = now_ms + 2800u;
-                } else if (r.role == "sync_now" && e_ok) {
+                } else if (r.role == "sync_now" && (e_ok || click_ok)) {
                     auto rep = g_saves.sync_to_enabled_ports(g_title_data_dir, get_cached_ports(true));
                     g_saves_ui.toast = rep.summary; g_saves_ui.toast_until = now_ms + 3800u;
-                } else if (r.role == "backup_now" && e_ok) {
+                } else if (r.role == "backup_now" && (e_ok || click_ok)) {
                     std::string bp;
                     bool okb = vicefix_saves::backup_port_saves(g_title_data_dir, bp);
                     g_saves_ui.toast = okb ? "Safety backup created cleanly!" : "Backup failed.";
@@ -6970,7 +7471,7 @@ static void draw_saves_overlay(const vise_draw_api_v1* d) {
                 } else if (r.role == "imp_port" && !g_saves_ui.other_ports.empty()) {
                     int np = static_cast<int>(g_saves_ui.other_ports.size());
                     g_saves_ui.selected_import_port = (g_saves_ui.selected_import_port + (e_lt ? -1 : 1) + np) % np;
-                } else if (r.role == "imp_now" && e_ok && !g_saves_ui.other_ports.empty()) {
+                } else if (r.role == "imp_now" && (e_ok || click_ok) && !g_saves_ui.other_ports.empty()) {
                     const auto& src = g_saves_ui.other_ports[std::clamp(g_saves_ui.selected_import_port, 0, static_cast<int>(g_saves_ui.other_ports.size()) - 1)];
                     int cnt = 0;
                     if (vicefix_saves::sync_saves_one_way(src.title_data_dir, g_title_data_dir, cnt)) {
@@ -6984,36 +7485,54 @@ static void draw_saves_overlay(const vise_draw_api_v1* d) {
                 }
             }
         }
-        cur_sel = g_saves_ui.sel; cur_scroll = g_saves_ui.scroll; using_pad = g_saves_ui.using_pad;
+        cur_sel = g_saves_ui.sel; cur_scroll = g_saves_ui.scroll; cur_hrow = g_saves_ui.hover_row; using_pad = g_saves_ui.using_pad;
         if (now_ms < g_saves_ui.toast_until) toast_now = g_saves_ui.toast;
     }
 
     if (should_close) {
+        bool via_game = g_saves_opened_via_game.exchange(false, std::memory_order_acq_rel);
         g_saves_ui_open.store(false, std::memory_order_release);
         g_last_submenu_esc_ms.store(GetTickCount64(), std::memory_order_release);
+        if (open_rockstar_game) {
+            // Reveal the underlying native GTA VI Pause > Game screen cleanly!
+            vicefix_pm::set_game_menu_passthrough(true);
+        } else if (via_game && hw) {
+            // Back straight out of Pause > Game to root Pause Menu!
+            vicefix_pm::notify_pause_back_pressed();
+            PostMessageW(hw, WM_KEYDOWN, VK_ESCAPE, 0x00010001);
+            PostMessageW(hw, WM_KEYUP,   VK_ESCAPE, 0xC0010001);
+        }
         return;
     }
 
     gta6ui::UiDoc doc;
     doc.mode = "settings"; doc.opaque_backdrop = true;
-    doc.title = vicefix_i18n::tr(vicefix_i18n::Key::PauseSaveManager);
-    doc.tabs = { "SAVE MANAGER" };
-    doc.tab_idx = 0; doc.sel_idx = cur_sel; doc.scroll_idx = cur_scroll;
-    doc.input_mode = using_pad ? "xbox" : "kbm";
+    doc.title = tr(Key::TitleSaveManager);
+    doc.tabs = { tr(Key::TabSaveSync) };
+    doc.tab_idx = 0; doc.sel_idx = cur_sel; doc.scroll_idx = cur_scroll; doc.hover_idx = cur_hrow;
+    doc.input_mode = resolve_input_mode(using_pad);
     doc.toast = toast_now; doc.toast_col = 0xFD8AB4u;
     std::ostringstream sig;
-    sig << "saves|" << rw << "x" << rh << "|s" << cur_sel << "|sc" << cur_scroll << "|" << toast_now;
+    sig << "saves|" << rw << "x" << rh << "|s" << cur_sel << "|sc" << cur_scroll << "|hr" << cur_hrow
+        << "|im" << doc.input_mode << "|" << toast_now;
+    int sel_num = 0, tot_items = 0;
     for (int i = 0; i < static_cast<int>(rows.size()); ++i) {
         const auto& r = rows[i];
         gta6ui::UiRow ur; ur.kind = r.kind; ur.label = r.label; ur.val_text = r.val;
         ur.bool_val = r.bv; ur.choice_idx = r.ci; ur.choice_tot = r.ct;
         doc.rows.push_back(std::move(ur));
+        if (r.kind != "header") {
+            ++tot_items;
+            if (i == cur_sel) sel_num = tot_items;
+        }
         sig << "|" << r.val;
         if (i == cur_sel) { doc.detail.title = r.label; doc.detail.body = r.desc; }
     }
-    doc.hints.push_back({"accept", "Select / Toggle", false});
-    doc.hints.push_back({"back", vicefix_i18n::tr(vicefix_i18n::Key::BenchHintBack), false});
-    render_3tile_doc(d, doc, fnv1a_64(sig.str()), sw, sh, rw, rh, false, 0.0f, 0.0f);
+    doc.sel_num = sel_num;
+    doc.total_items = tot_items;
+    doc.hints.push_back({"accept", tr(Key::HintChangeSelect), false});
+    doc.hints.push_back({"back", tr(Key::BenchHintBack), false});
+    render_3tile_doc(d, doc, fnv1a_64(sig.str()), sw, sh, rw, rh, !using_pad, mx, my);
 }
 
 static void VISE_CALL on_pause_hud_draw(void* /*user*/, const vise_draw_api_v1* d) {
@@ -7022,7 +7541,7 @@ static void VISE_CALL on_pause_hud_draw(void* /*user*/, const vise_draw_api_v1* 
     // Poll GTA VI's real native Settings Pages & Stock Settings switches while Pause Menu is active!
     poll_all_native_settings_pages();
 
-    // Immediately respond to Pause > Settings attach or deferred UI actions on the render thread
+    // Immediately respond to Pause > Settings or Pause > Game attach on the render thread
     {
         uint64_t seen_att = vicefix_pm::g_st.settings_attach_count.load(std::memory_order_acquire);
         if (seen_att != g_seen_settings_attach.load(std::memory_order_relaxed)) {
@@ -7033,6 +7552,14 @@ static void VISE_CALL on_pause_hud_draw(void* /*user*/, const vise_draw_api_v1* 
                 } else {
                     open_gfx_settings_overlay(0, true);
                 }
+            }
+        }
+        // UI-27: Hook Pause > Game (SCRN_GameMenu / Save screen) cleanly so the SINGLE Unified Save Manager lives inside Pause > Game!
+        uint64_t seen_game = vicefix_pm::g_st.game_attach_count.load(std::memory_order_acquire);
+        if (seen_game != g_seen_game_attach.load(std::memory_order_relaxed)) {
+            g_seen_game_attach.store(seen_game, std::memory_order_relaxed);
+            if (!is_any_vicefix_overlay_open()) {
+                open_saves_overlay(true);
             }
         }
     }
@@ -7046,33 +7573,30 @@ static void VISE_CALL on_pause_hud_draw(void* /*user*/, const vise_draw_api_v1* 
             if (g_gfx_ui_open.load(std::memory_order_acquire)) {
                 g_gfx_ui_open.store(false, std::memory_order_release);
                 g_last_submenu_esc_ms.store(GetTickCount64(), std::memory_order_release);
-            } else if (!g_ach_ui_open.load(std::memory_order_acquire) &&
-                       !g_bench_ui_open.load(std::memory_order_acquire) &&
-                       !g_mods_browser_open.load(std::memory_order_acquire) &&
-                       !g_saves_ui_open.load(std::memory_order_acquire)) {
+            } else if (!is_any_vicefix_overlay_open()) {
                 open_gfx_settings_overlay(1, false);
             }
         } else if (!f10) {
             g_prev_f10.store(false, std::memory_order_relaxed);
         }
 
-        // Item 18: Global ESC cleanly closes the root Start/Pause Menu (even when port KBM mode is disabled!)
-        bool any_vf_ui = g_gfx_ui_open.load(std::memory_order_acquire) ||
-                         g_ach_ui_open.load(std::memory_order_acquire) ||
-                         g_bench_ui_open.load(std::memory_order_acquire) ||
-                         g_mods_browser_open.load(std::memory_order_acquire) ||
-                         g_saves_ui_open.load(std::memory_order_acquire) ||
-                         g_pause_page_open.load(std::memory_order_acquire) ||
-                         is_any_native_settings_page_open();
+        // UI-03: ONLY call pause_close() when genuinely at the root Pause Menu list (never inside vanilla Map/Game/Photo/Settings/Quit submenus!)
+        bool any_vf_ui = is_any_vicefix_overlay_open();
         bool esc = fg && ((GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0);
         if (esc && !g_prev_root_esc.exchange(true, std::memory_order_acq_rel)) {
             uint64_t now_e = GetTickCount64();
             if (!any_vf_ui && !g_allow_vanilla_settings_once.load(std::memory_order_acquire) &&
                 (now_e - g_last_submenu_esc_ms.load(std::memory_order_acquire)) > 340u) {
-                if (gui_has(g_gui.pause_close, offsetof(vise_gameui_api_v1, pause_close))) {
-                    if (g_gui.pause_close(g_gui.ctx) == VISE_OK) {
-                        g_last_submenu_esc_ms.store(now_e, std::memory_order_release);
+                if (vicefix_pm::is_at_pause_root()) {
+                    if (gui_has(g_gui.pause_close, offsetof(vise_gameui_api_v1, pause_close))) {
+                        if (g_gui.pause_close(g_gui.ctx) == VISE_OK) {
+                            g_last_submenu_esc_ms.store(now_e, std::memory_order_release);
+                            vicefix_pm::notify_pause_closed();
+                        }
                     }
+                } else {
+                    // Inside a vanilla submenu — let GTA VI step back one level instead of force-closing Pause!
+                    vicefix_pm::notify_pause_back_pressed();
                 }
             }
         } else if (!esc) {
@@ -7084,7 +7608,7 @@ static void VISE_CALL on_pause_hud_draw(void* /*user*/, const vise_draw_api_v1* 
         open_gfx_settings_overlay(g_gfx_open_tab_req.load(std::memory_order_relaxed), false);
     }
     if (g_saves_open_requested.exchange(false, std::memory_order_acq_rel)) {
-        open_saves_overlay();
+        open_saves_overlay(false);
     }
     if (g_mods_browser_open_requested.exchange(false, std::memory_order_acq_rel)) {
         open_mods_browser_overlay();
@@ -7125,7 +7649,7 @@ static void VISE_CALL on_pause_hud_draw(void* /*user*/, const vise_draw_api_v1* 
         return;
     }
 
-    // 4. Unified Save Manager overlay
+    // 4. Unified Save Manager overlay (`Pause > Game`)
     if (g_saves_ui_open.load(std::memory_order_acquire)) {
         draw_saves_overlay(d);
         draw_active_ach_popup(d);
@@ -7139,335 +7663,16 @@ static void VISE_CALL on_pause_hud_draw(void* /*user*/, const vise_draw_api_v1* 
         return;
     }
 
-    // 4b. Whisper-clean RDR2 bottom-left Pot/Chips/Turn ticker ONLY (ZERO modal box, 98.5% open 3D world!)
-    if (g_casino_ui_open.load(std::memory_order_acquire) && !g_pause_page_open.load(std::memory_order_acquire)) {
-        bool still_open = false;
-        {
-            std::lock_guard<std::mutex> clk(g_casino_mtx);
-            g_casino_ui.draw_whisper_hud(d);
-            still_open = (g_casino_ui.active != vicefix_casino::ActiveGame::None);
-        }
-        if (!still_open) g_casino_ui_open.store(false, std::memory_order_release);
-        draw_active_ach_popup(d);
-        return;
-    }
+    // CA-04 / NR-01: Zero invented casino whisper HUD! Casino games are 100% physical 3D + native Focus.
 
-    // 5. Native Custom 64x64 Pause Menu Icons (`Mods` cube & `Achievements` trophy)
-    // Drawn strictly on frames when GTA VI renders the root Pause Menu list (0 ms lag, exact focus color)!
-    if (!g_pause_page_open.load(std::memory_order_acquire) && !is_any_native_settings_page_open()) {
+    // 6. Native Custom 64x64 Pause Menu Icons (`Mods` cube & `Achievements` trophy)
+    if (!is_any_vicefix_overlay_open()) {
         vicefix_pm::draw_custom_icons(d);
     }
 
-    // 6. Refined Native Achievement Unlocked Popup + First-Time Discovery Editorial Card (gameplay HUD!)
+    // 7. Refined Native Achievement Unlocked Popup + First-Time Discovery Editorial Card (gameplay HUD!)
     draw_active_ach_popup(d);
     draw_active_discovery_card(d);
-
-    if (!g_pause_page_open.load(std::memory_order_acquire))
-        return;
-
-    ensure_mouse_hook();
-    float sw = std::max(640.0f, d->viewport_width);
-    float sh = std::max(480.0f, d->viewport_height);
-    // Keep exact aspect ratio with height <= 1024 and width divisible by 3 (each of 3 tiles <= 1024x1024 = VISE cap!)
-    uint32_t rh = static_cast<uint32_t>(std::clamp(static_cast<int>(sh), 480, 1024));
-    uint32_t rw = static_cast<uint32_t>(std::clamp(static_cast<int>(std::lround(static_cast<double>(rh) * sw / sh)), 960, 3072));
-    rw = (rw / 3u) * 3u;
-
-    gta6ui::UiLayout L = gta6ui::compute_layout(static_cast<float>(rw), static_cast<float>(rh), false, false);
-    const std::vector<std::string> TAB_NAMES = {
-        "INSTALLED MODS", "GAMEPLAY", "WORLD & IMMERSION", "GARAGES & HOMES", "DISPLAY & SYSTEM"
-    };
-
-    // Poll Keyboard + Mouse + XInput Controller at 60 FPS while paused
-    HWND hw = find_game_hwnd();
-    bool fg = (!hw) || (GetForegroundWindow() == hw);
-    auto kdown = [&](int vk) { return fg && ((GetAsyncKeyState(vk) & 0x8000) != 0); };
-
-    float mx = rw * 0.5f, my = rh * 0.5f;
-    bool lmb = false, rmb = false;
-    if (hw) {
-        RECT cr{}; GetClientRect(hw, &cr);
-        int cw = std::max(1, static_cast<int>(cr.right - cr.left));
-        int ch = std::max(1, static_cast<int>(cr.bottom - cr.top));
-        POINT pt{cw / 2, ch / 2};
-        if (GetCursorPos(&pt)) ScreenToClient(hw, &pt);
-        mx = std::clamp(static_cast<float>(pt.x) * (static_cast<float>(rw) / cw), 0.0f, static_cast<float>(rw));
-        my = std::clamp(static_cast<float>(pt.y) * (static_cast<float>(rh) / ch), 0.0f, static_cast<float>(rh));
-        lmb = kdown(VK_LBUTTON);
-        rmb = kdown(VK_RBUTTON);
-    }
-    int wheel = g_wheel_accum.exchange(0, std::memory_order_relaxed);
-
-    bool p_up = false, p_dn = false, p_lt = false, p_rt = false;
-    bool p_tl = false, p_tr = false, p_ok = false, p_bk = false, p_rst = false;
-    if (g_xinput_get_state) {
-        XINPUT_STATE xs{};
-        if (g_xinput_get_state(0, &xs) == ERROR_SUCCESS) {
-            WORD b = xs.Gamepad.wButtons;
-            p_up = (b & XINPUT_GAMEPAD_DPAD_UP) || xs.Gamepad.sThumbLY > 18000;
-            p_dn = (b & XINPUT_GAMEPAD_DPAD_DOWN) || xs.Gamepad.sThumbLY < -18000;
-            p_lt = (b & XINPUT_GAMEPAD_DPAD_LEFT) || xs.Gamepad.sThumbLX < -18000;
-            p_rt = (b & XINPUT_GAMEPAD_DPAD_RIGHT) || xs.Gamepad.sThumbLX > 18000;
-            p_tl = (b & XINPUT_GAMEPAD_LEFT_SHOULDER) != 0;
-            p_tr = (b & XINPUT_GAMEPAD_RIGHT_SHOULDER) != 0;
-            p_ok = (b & XINPUT_GAMEPAD_A) != 0;
-            p_bk = (b & XINPUT_GAMEPAD_B) != 0;
-            p_rst = (b & XINPUT_GAMEPAD_X) != 0;
-        }
-    }
-
-    bool k_up = kdown(VK_UP) || kdown('W'), k_dn = kdown(VK_DOWN) || kdown('S');
-    bool k_lt = kdown(VK_LEFT) || kdown('A'), k_rt = kdown(VK_RIGHT) || kdown('D');
-    bool k_tl = kdown('Q'), k_tr = kdown('E');
-    bool k_ok = kdown(VK_RETURN) || kdown(VK_SPACE);
-    bool k_bk = kdown(VK_ESCAPE) || kdown(VK_BACK) || kdown(VK_CONTROL);
-    bool k_rst = kdown('R');
-
-    bool should_close = false;
-    uint64_t now_ms = GetTickCount64();
-    bool settled = (now_ms - g_pause_open_ms.load(std::memory_order_acquire)) > 240;
-
-    std::vector<PauseRowItem> rows;
-    int cur_tab = 0, cur_sel = 0, cur_scroll = 0, cur_hrow = -1, cur_htab = -1;
-    bool using_pad = false;
-    std::string toast_now;
-
-    std::vector<float> tab_xs, tab_ws;
-    g_pui.comp.set_scripts_dir(g_scripts_dir);
-    g_pui.comp.measure_tabs(L, TAB_NAMES, tab_xs, tab_ws);
-
-    {
-        std::lock_guard<std::mutex> lk(g_pui.mtx);
-        bool up = k_up || p_up, dn = k_dn || p_dn, lt = k_lt || p_lt, rt = k_rt || p_rt;
-        bool tl = k_tl || p_tl, tr = k_tr || p_tr, ok = k_ok || p_ok, bk = k_bk || p_bk, rst = k_rst || p_rst;
-        if (p_up || p_dn || p_lt || p_rt || p_tl || p_tr || p_ok || p_bk || p_rst) g_pui.using_pad = true;
-        if (k_up || k_dn || k_lt || k_rt || k_tl || k_tr || k_ok || k_bk || k_rst || lmb || rmb || wheel != 0) g_pui.using_pad = false;
-        bool m_moved = (g_pui.last_mx >= 0) && (std::abs(static_cast<int>(mx) - g_pui.last_mx) > 1 || std::abs(static_cast<int>(my) - g_pui.last_my) > 1);
-        if (m_moved) g_pui.using_pad = false;
-        g_pui.last_mx = static_cast<int>(mx); g_pui.last_my = static_cast<int>(my);
-
-        bool e_up = up && !g_pui.prev_up, e_dn = dn && !g_pui.prev_dn;
-        bool e_lt = lt && !g_pui.prev_lt, e_rt = rt && !g_pui.prev_rt;
-        bool e_tl = tl && !g_pui.prev_tl, e_tr = tr && !g_pui.prev_tr;
-        bool e_ok = settled && ok && !g_pui.prev_ok;
-        bool e_bk = settled && ((bk && !g_pui.prev_bk) || (rmb && !g_pui.prev_rmb));
-        bool e_rst = settled && rst && !g_pui.prev_rst;
-        bool e_lmb = settled && lmb && !g_pui.prev_lmb;
-        g_pui.prev_up = up; g_pui.prev_dn = dn; g_pui.prev_lt = lt; g_pui.prev_rt = rt;
-        g_pui.prev_tl = tl; g_pui.prev_tr = tr; g_pui.prev_ok = ok; g_pui.prev_bk = bk; g_pui.prev_rst = rst;
-        g_pui.prev_lmb = lmb; g_pui.prev_rmb = rmb;
-
-        if (e_bk) {
-            should_close = true;
-        } else {
-            if (e_tl) { g_pui.tab = (g_pui.tab + 4) % 5; g_pui.sel = 0; g_pui.scroll = 0; }
-            if (e_tr) { g_pui.tab = (g_pui.tab + 1) % 5; g_pui.sel = 0; g_pui.scroll = 0; }
-            g_pui.hover_tab = -1;
-            for (size_t i = 0; i < tab_xs.size(); ++i) {
-                if (!g_pui.using_pad && mx >= tab_xs[i] && mx <= tab_xs[i] + tab_ws[i] && my >= L.tab_y && my <= L.tab_y + L.tab_h) {
-                    g_pui.hover_tab = static_cast<int>(i);
-                    if (e_lmb) { g_pui.tab = static_cast<int>(i); g_pui.sel = 0; g_pui.scroll = 0; }
-                }
-            }
-
-            rows = build_pause_rows(g_pui);
-            int n = static_cast<int>(rows.size());
-            fix_pause_sel(g_pui, rows, 1);
-
-            if (n > 0) {
-                if (e_up) { g_pui.sel = (g_pui.sel - 1 + n) % n; fix_pause_sel(g_pui, rows, -1); }
-                if (e_dn) { g_pui.sel = (g_pui.sel + 1) % n; fix_pause_sel(g_pui, rows, 1); }
-                if (wheel != 0) {
-                    int step = (wheel > 0) ? -1 : 1;
-                    g_pui.sel = std::clamp(g_pui.sel + step, 0, n - 1);
-                    fix_pause_sel(g_pui, rows, step);
-                }
-
-                float room = L.list_bot - L.list_y;
-                auto span_h = [&](int a, int b) {
-                    float h = 0.0f;
-                    for (int k = a; k <= b && k < n; ++k) h += (rows[k].kind == ROW_HEADER) ? L.hdr_h : L.row_h;
-                    return h;
-                };
-                if (g_pui.sel < g_pui.scroll) g_pui.scroll = g_pui.sel;
-                if (g_pui.scroll == g_pui.sel && g_pui.sel > 0 && rows[g_pui.sel - 1].kind == ROW_HEADER)
-                    g_pui.scroll = g_pui.sel - 1;
-                while (g_pui.scroll < g_pui.sel && span_h(g_pui.scroll, g_pui.sel) > room)
-                    g_pui.scroll++;
-
-                g_pui.hover_row = -1;
-                float ry = L.list_y;
-                for (int idx = g_pui.scroll; idx < n; ++idx) {
-                    float rh_i = (rows[idx].kind == ROW_HEADER) ? L.hdr_h : L.row_h;
-                    if (ry + rh_i > L.list_bot + 1.0f) break;
-                    if (row_selectable(rows[idx])) {
-                        bool hov = !g_pui.using_pad && (mx >= L.list_x && mx <= L.list_x + L.list_w && my >= ry && my <= ry + rh_i);
-                        if (hov) g_pui.hover_row = idx;
-                        if (hov && m_moved) g_pui.sel = idx;
-                        if (rows[idx].kind == ROW_SLIDER && lmb && settled) {
-                            float sl_w = 186.0f * L.u;
-                            float sx = L.list_x + L.list_w - 28.0f * L.u - 86.0f * L.u - sl_w;
-                            if (mx >= sx - 8.0f * L.u && mx <= sx + sl_w + 8.0f * L.u && my >= ry && my <= ry + rh_i) {
-                                g_pui.sel = idx;
-                                pause_set_slider_frac(g_pui, rows[idx], (mx - sx) / sl_w);
-                                rows = build_pause_rows(g_pui);
-                            }
-                        } else if (hov && e_lmb) {
-                            g_pui.sel = idx;
-                            int dir = 1;
-                            if (rows[idx].kind == ROW_CHOICE && mx >= L.list_x + L.list_w - 86.0f * L.u && mx <= L.list_x + L.list_w - 46.0f * L.u) dir = -1;
-                            pause_activate_row(g_pui, rows[idx], dir);
-                            rows = build_pause_rows(g_pui);
-                        }
-                    }
-                    ry += rh_i;
-                }
-
-                if (g_pui.sel >= 0 && g_pui.sel < static_cast<int>(rows.size()) && row_selectable(rows[g_pui.sel])) {
-                    const auto& sr = rows[g_pui.sel];
-                    if (e_ok) { pause_activate_row(g_pui, sr, 1); rows = build_pause_rows(g_pui); }
-                    else if (e_lt && (sr.kind == ROW_TOGGLE || sr.kind == ROW_CHOICE || sr.kind == ROW_SLIDER)) {
-                        pause_activate_row(g_pui, sr, -1); rows = build_pause_rows(g_pui);
-                    } else if (e_rt && (sr.kind == ROW_TOGGLE || sr.kind == ROW_CHOICE || sr.kind == ROW_SLIDER)) {
-                        pause_activate_row(g_pui, sr, 1); rows = build_pause_rows(g_pui);
-                    } else if (e_rst && !sr.def_val.empty()) {
-                        std::string m = apply_set_config(sr.sec, sr.key, sr.def_val);
-                        g_pui.cfg = read_all_configs();
-                        g_pui.toast = "Restored default: " + sr.label;
-                        g_pui.toast_until = now_ms + 3000;
-                        emit_state(m);
-                        rows = build_pause_rows(g_pui);
-                    }
-                }
-            }
-        }
-        cur_tab = g_pui.tab;
-        cur_sel = std::clamp(g_pui.sel, 0, std::max(0, static_cast<int>(rows.size()) - 1));
-        cur_scroll = g_pui.scroll;
-        cur_hrow = g_pui.hover_row;
-        cur_htab = g_pui.hover_tab;
-        using_pad = g_pui.using_pad;
-        if (now_ms < g_pui.toast_until) toast_now = g_pui.toast;
-    }
-
-    if (should_close) { close_pause_mods_page(); return; }
-
-    // Build UiDoc + hash to re-rasterize ONLY when state changes!
-    gta6ui::UiDoc doc;
-    doc.mode = "settings";
-    doc.opaque_backdrop = true;
-    doc.title = "MODS";
-    doc.tabs = TAB_NAMES;
-    doc.tab_idx = cur_tab;
-    doc.tab_hover = cur_htab;
-    doc.sel_idx = cur_sel;
-    doc.scroll_idx = cur_scroll;
-    doc.hover_idx = cur_hrow;
-    doc.input_mode = using_pad ? "xbox" : "kbm";
-    doc.toast = toast_now;
-    doc.cursor_show = false;
-
-    int sel_num = 0, tot_items = 0;
-    std::ostringstream sig;
-    sig << rw << "x" << rh << "|t" << cur_tab << "|s" << cur_sel << "|sc" << cur_scroll
-        << "|hr" << cur_hrow << "|ht" << cur_htab << "|p" << (using_pad ? 1 : 0) << "|" << toast_now;
-
-    for (size_t i = 0; i < rows.size(); ++i) {
-        const auto& r = rows[i];
-        gta6ui::UiRow ur;
-        ur.label = r.label;
-        ur.bool_val = r.bool_val;
-        ur.locked = r.is_core;
-        ur.val_text = r.is_core ? "CORE" : r.val_text;
-        ur.slider_frac = r.slider_frac;
-        ur.choice_idx = r.choice_idx;
-        ur.choice_tot = r.choice_tot;
-        if (r.kind == ROW_HEADER) ur.kind = "header";
-        else if (r.kind == ROW_MOD) ur.kind = "mod";
-        else if (r.kind == ROW_TOGGLE) ur.kind = "toggle";
-        else if (r.kind == ROW_SLIDER) ur.kind = "slider";
-        else if (r.kind == ROW_CHOICE) ur.kind = "choice";
-        else ur.kind = "action";
-        doc.rows.push_back(std::move(ur));
-        if (row_selectable(r)) {
-            tot_items++;
-            if (static_cast<int>(i) == cur_sel) sel_num = tot_items;
-        }
-        sig << "|" << r.label << ":" << r.bool_val << ":" << r.val_text << ":" << static_cast<int>(r.slider_frac * 100);
-    }
-    doc.sel_num = sel_num;
-    doc.total_items = tot_items;
-
-    if (cur_sel >= 0 && cur_sel < static_cast<int>(rows.size()) && row_selectable(rows[cur_sel])) {
-        const auto& cur = rows[cur_sel];
-        doc.detail.title = cur.label;
-        doc.detail.body = cur.desc;
-        if (!cur.controls.empty()) { doc.detail.extra_label = "IN-GAME USAGE"; doc.detail.extra_text = cur.controls; }
-        if (!cur.preview_img.empty()) {
-            doc.detail.box_image = cur.preview_img;
-            doc.detail.box_heading = "FILE:  " + cur.file;
-            doc.detail.box_text = "Managed live by Leonida Mod Manager (Pause > Mods / F11).";
-        } else if (!cur.file.empty()) {
-            doc.detail.extra_text += (doc.detail.extra_text.empty() ? "" : "\n\n") + std::string("Config: ") + cur.file;
-        }
-    }
-
-    doc.hints.push_back({"accept", "Select", false});
-    if (cur_sel >= 0 && cur_sel < static_cast<int>(rows.size()) && !rows[cur_sel].def_val.empty())
-        doc.hints.push_back({using_pad ? "alt" : "restore", "Restore Default", false});
-    doc.hints.push_back({"back", "Back", false});
-
-    uint64_t h = fnv1a_64(sig.str());
-    uint32_t tw = rw / 3u;
-    if (g_pui.page_cid[0] == 0 || g_pui.page_cid[1] == 0 || g_pui.page_cid[2] == 0 || g_pui.page_w != rw || g_pui.page_h != rh) {
-        for (int i = 0; i < 3; ++i) {
-            if (g_pui.page_cid[i] != 0 && d->destroy_canvas) d->destroy_canvas(d->ctx, g_pui.page_cid[i]);
-            g_pui.page_cid[i] = d->create_canvas(d->ctx, tw, rh);
-        }
-        g_pui.page_w = rw; g_pui.page_h = rh;
-        g_pui.last_sig = 0;
-    }
-    if (g_pui.cur_cid == 0) {
-        std::vector<uint8_t> cpx;
-        if (g_pui.comp.render_cursor_sprite(cpx)) {
-            uint32_t cid = d->create_canvas(d->ctx, 32, 32);
-            if (cid != 0 && d->update_canvas(d->ctx, cid, cpx.data(), cpx.size(), 32 * 4) != 0)
-                g_pui.cur_cid = cid;
-        }
-    }
-    if (g_pui.page_cid[0] != 0 && g_pui.page_cid[1] != 0 && g_pui.page_cid[2] != 0 && g_pui.last_sig != h) {
-        std::vector<uint8_t> rgba;
-        if (g_pui.comp.render(doc, rw, rh, rgba)) {
-            const size_t tile_row = static_cast<size_t>(tw) * 4u;
-            const size_t full_row = static_cast<size_t>(rw) * 4u;
-            std::vector<uint8_t> tile_px(tile_row * rh);
-            bool all_ok = true;
-            for (int t = 0; t < 3; ++t) {
-                const size_t x_off = static_cast<size_t>(t) * tile_row;
-                for (uint32_t y = 0; y < rh; ++y) {
-                    std::memcpy(tile_px.data() + static_cast<size_t>(y) * tile_row,
-                                rgba.data() + static_cast<size_t>(y) * full_row + x_off, tile_row);
-                }
-                if (d->update_canvas(d->ctx, g_pui.page_cid[t], tile_px.data(), tile_px.size(), static_cast<uint32_t>(tile_row)) == 0)
-                    all_ok = false;
-            }
-            if (all_ok) g_pui.last_sig = h;
-        }
-    }
-
-    if (g_pui.page_cid[0] != 0 && g_pui.page_cid[1] != 0 && g_pui.page_cid[2] != 0) {
-        float w0 = std::floor(sw / 3.0f);
-        float w1 = std::floor(sw / 3.0f);
-        float w2 = sw - w0 - w1;
-        d->draw_canvas(d->ctx, g_pui.page_cid[0], 0.0f,     0.0f, w0, sh, 1.0f, 1.0f, 1.0f, 1.0f);
-        d->draw_canvas(d->ctx, g_pui.page_cid[1], w0,       0.0f, w1, sh, 1.0f, 1.0f, 1.0f, 1.0f);
-        d->draw_canvas(d->ctx, g_pui.page_cid[2], w0 + w1,  0.0f, w2, sh, 1.0f, 1.0f, 1.0f, 1.0f);
-    }
-    if (!using_pad && g_pui.cur_cid != 0) {
-        float cx = mx * (sw / static_cast<float>(rw));
-        float cy = my * (sh / static_cast<float>(rh));
-        d->draw_canvas(d->ctx, g_pui.cur_cid, cx - 3.0f, cy - 3.0f, 32.0f, 32.0f, 1.0f, 1.0f, 1.0f, 1.0f);
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -7717,6 +7922,78 @@ static void VISE_CALL on_lab_reply_event(void* /*user*/, vise_str_view_t /*name*
     std::string req_id;
     json_get_string(s, "req_id", req_id);
     g_lab.deliver_luau_reply(req_id, s);
+}
+
+// LW-13: Persist walk-up property purchases from `leonida_safehouses.luau` into Homestead's
+// `data/homestead-ledger.tsv` cleanly outside VISE's Luau sandbox (ONLY when Homestead is installed).
+static void VISE_CALL on_homestead_ledger_append_event(void* /*user*/, vise_str_view_t /*name*/, vise_str_view_t payload) {
+    if (g_runner_root.empty() || !payload.data || payload.len == 0) return;
+    std::error_code ec;
+    fs::path ledger = g_runner_root / "data" / "homestead-ledger.tsv";
+    const bool has_homestead =
+        (!g_native_mods_dir.empty() && fs::is_regular_file(g_native_mods_dir / "homestead.dll", ec)) ||
+        fs::is_regular_file(ledger, ec);
+    if (!has_homestead) return;
+
+    std::string raw(payload.data, payload.len);
+    gta6ui::JVal root;
+    gta6ui::JParser p(raw);
+    if (!p.parse(root) || root.kind != gta6ui::JVal::JOBJ) return;
+
+    auto clean_tsv = [](std::string s, size_t max_len) -> std::string {
+        std::string out;
+        out.reserve(std::min(s.size(), max_len));
+        for (char c : s) {
+            if (c == '\t' || c == '\r' || c == '\n') c = ' ';
+            if (static_cast<unsigned char>(c) < 0x20u) continue;
+            out.push_back(c);
+            if (out.size() >= max_len) break;
+        }
+        return trim(out);
+    };
+    auto gs_any = [&](std::initializer_list<const char*> keys, const std::string& def = {}) -> std::string {
+        for (const char* k : keys) {
+            if (const auto* v = root.get(k)) {
+                std::string s = v->as_str();
+                if (!s.empty()) return s;
+            }
+        }
+        return def;
+    };
+
+    std::string id = clean_tsv(gs_any({"id", "home_id", "key"}), 32);
+    if (id.empty()) return;
+    for (char c : id) {
+        if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_' && c != '-') return;
+    }
+    std::string hname    = clean_tsv(gs_any({"name", "home_name", "item"}, id), 96);
+    std::string save_set = clean_tsv(gs_any({"save_set"}, "default"), 32);
+    std::string pay_inv  = clean_tsv(gs_any({"paying_inv", "account"}, "BuckMe"), 32);
+    std::string ev_kind  = clean_tsv(gs_any({"event", "action"}, "buy"), 24);
+    std::string tx       = clean_tsv(gs_any({"transaction", "tx"}, "vf_walkup"), 48);
+    int64_t price = 0;
+    if (const auto* pv = root.get("price")) price = std::max<int64_t>(0, static_cast<int64_t>(std::llround(pv->as_num(0.0))));
+    int64_t ts_ms = static_cast<int64_t>(std::time(nullptr)) * 1000LL;
+    if (const auto* tv = root.get("time_ms")) {
+        int64_t t = static_cast<int64_t>(std::llround(tv->as_num(0.0)));
+        if (t > 0) ts_ms = t;
+    }
+
+    static std::mutex s_ledger_mtx;
+    std::lock_guard<std::mutex> lk(s_ledger_mtx);
+    fs::create_directories(ledger.parent_path(), ec);
+    std::ofstream ofs(ledger, std::ios::binary | std::ios::app);
+    if (!ofs) return;
+    ofs << ts_ms << '\t' << save_set << '\t' << id << '\t' << hname << '\t'
+        << price << '\t' << pay_inv << '\t' << ev_kind << '\t' << tx << '\n';
+    ofs.flush();
+    if (g_host && g_host->log) {
+        char buf[220];
+        std::snprintf(buf, sizeof(buf),
+            "[ViceFix Homestead] Appended ledger entry: id=%s event=%s price=%lld",
+            id.c_str(), ev_kind.c_str(), static_cast<long long>(price));
+        g_host->log(g_host->ctx, VISE_LOG_INFO, sv(buf));
+    }
 }
 
 // Fast off-thread Lab RPC handler: runs IMMEDIATELY even while GTA VI is paused (zero deadlock, zero focus steal!)
@@ -8150,6 +8427,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     g_host = host;
     resolve_dirs();
     resolve_xinput();
+    g_pui.comp.set_scripts_dir(g_scripts_dir);
     {
         auto mb = parse_flat_ini(g_plugins_dir / "mod_manager_bridge.ini");
         auto it = mb.find("disable_idle_cam");
@@ -8157,6 +8435,22 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
         auto it_uw = mb.find("loading_screen_fix");
         bool uw_on = (it_uw != mb.end()) ? str_to_bool(it_uw->second, true) : true;
         g_loading_screen_fix.store(uw_on, std::memory_order_relaxed);
+
+        // UI-18: Read all 4 ViceFix Hub mod_manager_bridge.ini keys!
+        if (auto it_go = mb.find("glyph_override"); it_go != mb.end() && !it_go->second.empty()) {
+            g_glyph_override_ini = to_lower(it_go->second);
+        }
+        bool ppi_cal_on = true;
+        if (auto it_pm = mb.find("desktop_mouse_calibration"); it_pm != mb.end()) {
+            ppi_cal_on = str_to_bool(it_pm->second, true);
+        }
+        if (auto it_si = mb.find("skip_intro"); it_si != mb.end()) {
+            g_skip_intro_enabled.store(str_to_bool(it_si->second, false), std::memory_order_relaxed);
+        }
+        if (auto it_lg = mb.find("language"); it_lg != mb.end() && !it_lg->second.empty()) {
+            vicefix_i18n::set_override_code(it_lg->second);
+        }
+
         uintptr_t base = 0;
         if (is_build_1021(base)) {
             std::string uw_status;
@@ -8190,7 +8484,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
             g_ach.cross_port_sync = str_to_bool(it_xs->second, true);
         if (auto it_ss = mb.find("show_secrets"); it_ss != mb.end())
             g_ach.show_secrets = str_to_bool(it_ss->second, false);
-        g_ach.apply_port_toast_override(g_runner_root);
+        g_ach.apply_port_toast_override_all(ports, g_runner_root);
         g_ach.poll_disk(ports, true);
 
         g_saves.load_from_ini(mb, ports);
@@ -8199,12 +8493,26 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
         }
         g_mod_installer.init(g_plugins_dir, g_vise_root, g_runner_root, g_scripts_dir, g_data_dir, g_native_mods_dir);
 
-        // Item 7: Online / GTA Online / Official SixM Compatibility Coordinator
+        // Item 7 / UI-37: Online / GTA Online / Official SixM Compatibility Coordinator
+        g_compat.set_active_port_settings_paths(g_settings_ini, g_settings_template_ini);
         if (auto it_cm = mb.find("compat_mode"); it_cm != mb.end())
             g_compat.preference.store(std::clamp(std::atoi(it_cm->second.c_str()), 0, 3), std::memory_order_relaxed);
         if (auto it_od = mb.find("online_default_settings"); it_od != mb.end())
             g_compat.online_use_default_settings.store(str_to_bool(it_od->second, true), std::memory_order_relaxed);
         g_compat.update(false);
+
+        // UI-23 & UI-25: Load persisted Controls & Audio settings and install live XInput IAT hook
+        {
+            std::lock_guard<std::mutex> glk(g_gfx_ui.mtx);
+            g_gfx_ui.ctrl = vicefix_ctrl::load_controls(g_runner_root);
+            g_gfx_ui.audio = vicefix_audio::load_audio();
+            vicefix_ctrl::update_live_controls(g_gfx_ui.ctrl);
+        }
+        // UI-23: Skip installing XInput IAT hook when running under scripted/virtual gamepad Lab mode
+        // so virtual input drivers are never intercepted; otherwise install live XInput remap/deadzone hook!
+        if (!g_lab.background_mode.load(std::memory_order_acquire) && GetEnvironmentVariableW(L"LARP_INPUT_SCRIPT", nullptr, 0) == 0) {
+            vicefix_ctrl::install_xinput_hook();
+        }
 
         // Items 3, 10 & 26: First-Install Port Settings Mirroring + Desktop PPI Calibration + Audio Master Volume
         if (!g_compat.is_online_safe()) {
@@ -8219,7 +8527,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
             cur_pi.has_settings = !g_settings_ini.empty();
             for (const auto& p : ports) if (p.is_current) { cur_pi = p; break; }
             std::string b_status = vicefix_gfx::sync_first_install_or_propagate_baseline(cur_pi);
-            vicefix_ctrl::apply_first_install_ppi_calibration(g_runner_root, find_game_hwnd());
+            if (ppi_cal_on) vicefix_ctrl::apply_first_install_ppi_calibration(g_runner_root, find_game_hwnd());
             vicefix_ctrl::ensure_global_esc_back_bindings(g_runner_root);
             auto aud = vicefix_audio::load_audio();
             if (aud.vol_master < 100) vicefix_audio::apply_process_master_volume(aud.vol_master);
@@ -8241,7 +8549,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     info->abi_major = 1;
     info->abi_minor = (host->abi_minor >= 11) ? 11 : ((host->abi_minor >= 10) ? 10 : ((host->abi_minor >= 9) ? 9 : ((host->abi_minor >= 5) ? 5 : 3)));
     info->name = sv("ModManagerBridge");
-    info->version = sv("5.3.0");
+    info->version = sv("4.0.0");
     info->author = sv("AC Tech / ViceFix");
 
     if (host->subscribe_event) {
@@ -8258,6 +8566,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
         host->subscribe_event(host->ctx, sv("vicefix:casino_close"), on_casino_close_event, nullptr, &g_sub_casino_close);
         host->subscribe_event(host->ctx, sv("vicefix:discovery_card"), on_disc_card_event, nullptr, &g_sub_disc_card);
         host->subscribe_event(host->ctx, sv("vicefix:lab_reply"), on_lab_reply_event, nullptr, &g_sub_lab_reply);
+        host->subscribe_event(host->ctx, sv("vicefix:homestead_ledger_append"), on_homestead_ledger_append_event, nullptr, &g_sub_homestead_ledger);
     }
     if (g_lab.check_and_start(handle_lab_fast_request) && host->log) {
         host->log(host->ctx, VISE_LOG_INFO,
@@ -8288,13 +8597,13 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
             // `vicefix_pm` automatically swaps their icons to crisp 64x64 Rockstar-style icons and arranges
             // the Pause Menu to: Map, Game, Store, Photo Studio, Mods, Settings, Achievements, Help, Quit Game!
             // Display & Graphics live natively inside Stock `Settings` (no extra top-level Graphics item!).
-            reg_entry("Mods",         on_pause_mods_select, on_pause_mods_command, VISE_PAUSE_ICON_DEFAULT, 0u, &g_pause_entry);
-            reg_entry("Achievements", on_pause_ach_select,  on_pause_ach_command,  VISE_PAUSE_ICON_DEFAULT, 0u, &g_pause_ach_entry);
+            reg_entry(vicefix_i18n::tr(vicefix_i18n::Key::PauseMods),         on_pause_mods_select, on_pause_mods_command, VISE_PAUSE_ICON_DEFAULT, 0u, &g_pause_entry);
+            reg_entry(vicefix_i18n::tr(vicefix_i18n::Key::PauseAchievements), on_pause_ach_select,  on_pause_ach_command,  VISE_PAUSE_ICON_DEFAULT, 0u, &g_pause_ach_entry);
         }
     }
     start_bg_maintenance_thread();
     if (host->log) {
-        host->log(host->ctx, VISE_LOG_INFO, sv("[ModManagerBridge] v6.0.0 ready (12-Language Native Expansion | Pause Order + Icons | Settings Display & Graphics + DLSS 5 | Stats Achievements + Popup | Standardized Benchmark Infographic)"));
+        host->log(host->ctx, VISE_LOG_INFO, sv("[ModManagerBridge] v4.0.0 ready (12-Language Native Expansion | Pause Order + Icons | Phone Settings-Last | Unified Settings & Save Manager | Stats Achievements + Benchmark)"));
     }
     return VISE_OK;
 }
@@ -8313,10 +8622,18 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host) {
         g_casino_ui.shutdown();
     }
     g_lab.stop();
+    if (g_phone_settings_clone_id != 0u && gui_has(g_gui.phone_app_remove, offsetof(vise_gameui_api_v1, phone_app_remove))) {
+        vicefix_pm::ScopedPhoneGridRestore restore_guard;
+        g_gui.phone_app_remove(g_gui.ctx, g_phone_settings_clone_id);
+        restore_guard.discard();
+        g_phone_settings_clone_id = 0u;
+    }
     stop_bg_maintenance_thread();
     g_bench.cancel();
+    vicefix_ctrl::shutdown_xinput_hook();
     vicefix_pm::shutdown(host);
     vicefix_uw::shutdown();
+    g_updater.launch_staged_applier_on_exit();
     destroy_all_native_settings_pages();
     remove_mouse_hook();
     stop_menu_worker();
@@ -8334,7 +8651,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host) {
             unsub(g_sub_focus_reg); unsub(g_sub_focus_unreg); unsub(g_sub_focus_suppress); unsub(g_sub_ui_lock);
             unsub(g_sub_ach_unlock); unsub(g_sub_bench_cmd);
             unsub(g_sub_casino_open); unsub(g_sub_casino_close);
-            unsub(g_sub_disc_card); unsub(g_sub_lab_reply);
+            unsub(g_sub_disc_card); unsub(g_sub_lab_reply); unsub(g_sub_homestead_ledger);
         }
     }
     g_host = nullptr;

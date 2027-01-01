@@ -136,7 +136,53 @@ inline std::vector<SaveSlotInfo> list_save_slots(const fs::path& title_data_dir)
             }
         }
         if (!best_vdir.empty()) {
-            fs::path hdr = best_vdir / "1";
+            // Locate the real "Save Game Header" blob using GTA VI's version `manifest`
+            // (VISE `save_data_set` prepends custom script blobs like "Leonida Storage" /
+            // "Real Garages VI" before "Save Game Data" & "Save Game Header", shifting the
+            // 296-byte header from file "1" to file "2"/"3"/etc.!).
+            fs::path hdr;
+            {
+                std::ifstream mf(best_vdir / "manifest", std::ios::binary);
+                if (mf) {
+                    std::vector<uint8_t> mb((std::istreambuf_iterator<char>(mf)),
+                                            std::istreambuf_iterator<char>());
+                    std::vector<std::string> entries;
+                    size_t off = 0;
+                    while (off + 4 <= mb.size() && entries.size() < 32) {
+                        uint32_t slen = 0;
+                        std::memcpy(&slen, mb.data() + off, 4);
+                        off += 4;
+                        if (slen > 256 || off + slen > mb.size()) break;
+                        entries.emplace_back(reinterpret_cast<const char*>(mb.data() + off), slen);
+                        off += slen;
+                    }
+                    // First 2 entries are container ID + display name; entries[2 + idx] maps to blob "<idx>".
+                    for (size_t i = 2; i < entries.size(); ++i) {
+                        if (vicefix_gfx::lo_str(entries[i]) == "save game header") {
+                            fs::path cand = best_vdir / std::to_string(i - 2);
+                            if (fs::is_regular_file(cand, ec)) { hdr = cand; break; }
+                        }
+                    }
+                }
+            }
+            // Fallback: scan numbered blobs 0..15 for a 296-byte header with valid Unix timestamp.
+            if (hdr.empty()) {
+                for (int idx = 0; idx < 16; ++idx) {
+                    fs::path cand = best_vdir / std::to_string(idx);
+                    if (!fs::is_regular_file(cand, ec)) continue;
+                    auto sz = fs::file_size(cand, ec);
+                    if (ec || sz < 256 || sz > 512) continue;
+                    std::ifstream probe(cand, std::ios::binary);
+                    uint8_t pbuf[24]{};
+                    if (probe && probe.read(reinterpret_cast<char*>(pbuf), sizeof(pbuf)) && probe.gcount() >= 20) {
+                        uint32_t pts = 0;
+                        std::memcpy(&pts, pbuf + 16, 4);
+                        if (pts > 1500000000u) { hdr = cand; break; }
+                    }
+                }
+            }
+            if (hdr.empty()) hdr = best_vdir / "1";
+
             std::ifstream in(hdr, std::ios::binary);
             if (in) {
                 uint8_t buf[300]{};

@@ -15,7 +15,6 @@
 --     during sleep fades and releases cleanly BEFORE any live car-theft wakeup!
 
 local UI = require("ui_kit")
-local Draw: any = UI.draw
 local NpcDirector = require("npc_director")
 local G = require("leonida_ui")
 local I18n = require("leonida_i18n")
@@ -27,7 +26,21 @@ local ok_gui, GameUI = pcall(function()
 end)
 
 local NO_ENTITY = string.rep("\0", 16)
-local SCEN_SLEEP_LIE = 0xCFA764BC -- verified 1.0.2.1 lying_ground_sleep_pillow
+local SLEEP_FADE_ID = vise.joaat("VICEFIX_SLEEP_FADE")
+local LUCIA_HASH = "0x0D55AC9A19F4487A" -- vise-validate: model-hash
+
+-- Verified 1.0.2.1 bed sleep animations (`catalog.db`: ambient@scenarios@characters@{jason,lucia}@buddy@lying@bed@sleep)
+local BED_ENTER_JASON = 0x06063D97 -- ambient@scenarios@characters@jason@buddy@lying@bed@sleep@male_a@stand_enter
+local BED_BASE_JASON  = 0x2A603263 -- ambient@scenarios@characters@jason@buddy@lying@bed@sleep@male_a@base
+local BED_EXIT_JASON  = 0x8EF209F9 -- ambient@scenarios@characters@jason@buddy@lying@bed@sleep@male_a@stand_exit
+local BED_ENTER_LUCIA = 0x24124F8D -- ambient@scenarios@characters@lucia@buddy@lying@bed@sleep@female_a@stand_enter
+local BED_BASE_LUCIA  = 0x80300076 -- ambient@scenarios@characters@lucia@buddy@lying@bed@sleep@female_a@base
+local BED_EXIT_LUCIA  = 0x0E804248 -- ambient@scenarios@characters@lucia@buddy@lying@bed@sleep@female_a@stand_exit
+local CLIP_ENTER      = vise.joaat("enter")
+local CLIP_BASE       = vise.joaat("base")
+local CLIP_EXIT       = vise.joaat("exit")
+
+local SCEN_SLEEP_LIE = 0xCFA764BC -- fallback ground sleep scenario if bed dict not yet streamed
 local DICT_CAR_BREAKIN = vise.joaat("gameplay@vehicles@car@jack@standard@default@front_left@normal@alive@break_in")
 local CLIP_CAR_BREAKIN = vise.joaat("break_in")
 local THIEF_MODELS: { string } = {
@@ -124,27 +137,71 @@ local SLEEP_OPTS: { SleepOpt } = {
 local menu_title = "BED"
 local menu_bed_pos: { x: number, y: number, z: number, h: number }? = nil
 local menu_car_veh: string? = nil
+local car_hint_veh: string? = nil
+local car_key_was_down = false
 local cur_clock_h = 12
 local cur_clock_m = 0
 
 local sleep_seq: {
 	mode: string, -- "bed" | "car"
 	veh: string?,
-	phase: string, -- "lie" | "fade_out" | "rest" | "fade_in"
+	back_seat: number,
+	phase: string, -- "shuffle" | "lie" | "fade_out" | "rest" | "fade_in"
 	timer: number,
 	dur: number,
-	fade: number,
 	start_h: number,
 	start_m: number,
 	target_h: number,
 	target_m: number,
 	slept_h: number,
 	bed_label: string,
+	bed_enter_dict: number?,
+	bed_exit_dict: number?,
+	anim_played: boolean,
 	breakin_roll: boolean,
 	breakin_triggered: boolean,
+	fade_active: boolean,
 }? = nil
 
-local active_thief: { ped: string?, veh: string, timer: number, smashed: boolean }? = nil
+local active_thief: {
+	ped: string?,
+	veh: string,
+	phase: string, -- "spawning" | "wait_dict" | "break_in" | "enter_steal" | "drive_away"
+	timer: number,
+	total_t: number,
+	smashed: boolean,
+}? = nil
+
+local function play_scripted_anim(ent: string, dict_hash: number, clip_hash: number, dur_ms: number)
+	if not exists(ent) then return end
+	local params = buffer.create(0x90)
+	buffer.writeu32(params, 0x08, dict_hash)
+	buffer.writeu32(params, 0x0C, clip_hash)
+	buffer.writef32(params, 0x10, 0.0)
+	buffer.writef32(params, 0x14, 1.0)
+	buffer.writef32(params, 0x18, 1.0)
+	buffer.writef32(params, 0x20, 0.22)
+	buffer.writef32(params, 0x24, 0.25)
+	buffer.writei32(params, 0x28, dur_ms)
+	buffer.writef32(params, 0x50, -1.0)
+	buffer.writeu8(params, 0x88, 0)
+	ncall("TASK::PLAY_ENTITY_SCRIPTED_ANIM", "h,sbuf->", ent, params)
+end
+
+local function is_lucia(ped: string): boolean
+	local m = string.upper(tostring(ncall("ENTITY::GET_ENTITY_MODEL", "h->u64", ped) or ""))
+	return m == string.upper(LUCIA_HASH)
+end
+
+-- Genuine GTA VI 1.0.2.1 native screen fade (zero custom UI.hud Draw.rect overlays!)
+local function native_fade_out(dur_ms: number)
+	ncall("CAMERA::_INITIATE_SCREEN_FADE_OUT", "u32,i32,i32,i32,i32,b,i32,i32->",
+		SLEEP_FADE_ID, dur_ms, 0, 0, 0, false, 0, 0)
+end
+
+local function native_fade_in(dur_ms: number)
+	ncall("CAMERA::_REVOKE_SCREEN_FADE_OUT", "u32,i32,i32->", SLEEP_FADE_ID, dur_ms, 0)
+end
 
 local function play_snd(name: string)
 	if UI.hooks.sound then pcall(UI.hooks.sound, name) end
@@ -184,7 +241,7 @@ local function is_eligible_solo_car(ped: string): string?
 	local spd = ncall("ENTITY::GET_ENTITY_SPEED", "h->f32", v) or 99.0
 	if type(spd) ~= "number" or spd > 0.75 then return nil end
 	if count_car_occupants(v) ~= 1 then return nil end -- Strictly 1 person alone!
-	local wanted = ncall("PLAYER::GET_PLAYER_WANTED_LEVEL", "i32->i32", 0) or 0
+	local wanted = ncall("PLAYER::GET_PLAYER_WANTED_LEVEL", "h->i32", ped) or 0
 	if type(wanted) == "number" and wanted > 0 then return nil end
 	return v
 end
@@ -198,44 +255,45 @@ local function roll_car_breakin(px: number, py: number, start_h: number): boolea
 	return math.random() < chance
 end
 
+-- Stateful multi-tick carjacker event:
+--   1. Spawn thief beside driver's door (zero phantom window-smash before thief exists!)
+--   2. Wait for `HAS_ANIM_DICT_LOADED(DICT_CAR_BREAKIN)`
+--   3. Play `break_in` anim cleanly WITHOUT cancelling it on the same tick
+--   4. At impact frame (~0.65s): `SMASH_VEHICLE_WINDOW` + alarm!
+--   5. After `break_in` finishes (~1.80s): `TASK_ENTER_VEHICLE` -> `TASK_VEHICLE_DRIVE_WANDER`!
 local function spawn_car_thief_event(veh: string)
 	if not exists(veh) then return end
 	local vx, vy, vz = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", veh, true)
 	if not (vx and vy and vz) then return end
 	local vh = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", veh) or 0.0
-	-- GTA VI 1.0.2.1 GET_ENTITY_HEADING returns radians directly!
 	local tx = vx - math.cos(vh) * 1.45
 	local ty = vy - math.sin(vh) * 1.45
 	local tz = vz
 
 	local thief_mdl = THIEF_MODELS[math.random(1, #THIEF_MODELS)]
 	ncall("STREAMING::REQUEST_ANIM_DICT", "u32->", DICT_CAR_BREAKIN)
-	ncall("VEHICLE::SET_VEHICLE_ALARM", "h,b->", veh, true)
-	ncall("VEHICLE::START_VEHICLE_ALARM", "h->", veh)
-	ncall("VEHICLE::SMASH_VEHICLE_WINDOW", "h,i32->", veh, 0) -- Smash driver window physically!
+	active_thief = {
+		ped = nil,
+		veh = veh,
+		phase = "spawning",
+		timer = 0.0,
+		total_t = 0.0,
+		smashed = false,
+	}
 
 	thief_cast:spawn_async({
 		model = thief_mdl, x = tx, y = ty, z = tz,
 		heading = vh - (math.pi * 0.5), snap_ground = false, invincible = false,
 		block_non_temp_events = false, mission_entity = true, behavior = "none", tag = "car_thief",
 	}, function(thief, _err)
+		if active_thief == nil then return end
 		if thief ~= nil and exists(thief) and exists(veh) then
-			local th = thief :: string
-			if ncall("STREAMING::HAS_ANIM_DICT_LOADED", "u32->b", DICT_CAR_BREAKIN) == true then
-				local params = buffer.create(0x90)
-				buffer.writeu32(params, 0x08, DICT_CAR_BREAKIN)
-				buffer.writeu32(params, 0x0C, CLIP_CAR_BREAKIN)
-				buffer.writef32(params, 0x10, 0.0)
-				buffer.writef32(params, 0x14, 1.0)
-				buffer.writef32(params, 0x18, 1.0)
-				buffer.writef32(params, 0x20, 0.15)
-				buffer.writef32(params, 0x24, 0.20)
-				buffer.writei32(params, 0x28, 1800)
-				buffer.writef32(params, 0x50, -1.0)
-				ncall("TASK::PLAY_ENTITY_SCRIPTED_ANIM", "h,sbuf->", th, params)
-			end
-			ncall("TASK::TASK_ENTER_VEHICLE", "h,h,i32,i32,f32,i32->", th, veh, 9500, -1, 2.0, 1)
-			active_thief = { ped = th, veh = veh, timer = 0.0, smashed = true }
+			active_thief.ped = thief :: string
+			active_thief.phase = "wait_dict"
+			active_thief.timer = 0.0
+			ncall("TASK::TASK_LOOK_AT_ENTITY", "h,h,i32,b,i32,u64->", thief, veh, 3500, false, 2, 0)
+		else
+			active_thief = nil
 		end
 	end)
 end
@@ -256,34 +314,38 @@ local function begin_sleep(opt: SleepOpt)
 
 	if menu_car_veh ~= nil and exists(menu_car_veh) then
 		local v = menu_car_veh :: string
-		-- Animated shift into backseat (seat 1 = rear-left, seat 2 = rear-right)
+		-- Animated shift into backseat using binary-verified 3-arg TASK_SHUFFLE_TO_NEXT_VEHICLE_SEAT ("h,h,i32->")!
 		ncall("VEHICLE::SET_VEHICLE_ENGINE_ON", "h,b,b,b->", v, false, true, true)
 		ncall("VEHICLE::SET_VEHICLE_LIGHTS", "h,i32->", v, 1)
-		ncall("TASK::TASK_SHUFFLE_TO_NEXT_VEHICLE_SEAT", "h,h->", ped, v)
 		local back_seat = if ncall("VEHICLE::IS_VEHICLE_SEAT_FREE", "h,i32->b", v, 1) == true then 1 else 2
-		ncall("PED::SET_PED_INTO_VEHICLE", "h,h,i32->", ped, v, back_seat)
+		ncall("TASK::TASK_SHUFFLE_TO_NEXT_VEHICLE_SEAT", "h,h,i32->", ped, v, back_seat)
 
 		local will_breakin = roll_car_breakin(px or 0.0, py or 0.0, sh)
 		if will_breakin then
-			-- Cut sleep short mid-rest when the carjacker arrives!
 			slept = math.max(1, math.min(slept - 1, math.random(2, 3)))
 			wh = (sh + slept) % 24
+			-- Pre-stream break-in anim dict early so it is ready on wakeup!
+			ncall("STREAMING::REQUEST_ANIM_DICT", "u32->", DICT_CAR_BREAKIN)
 		end
 		sleep_seq = {
 			mode = "car",
 			veh = v,
-			phase = "lie",
+			back_seat = back_seat,
+			phase = "shuffle",
 			timer = 0.0,
-			dur = 1.45,
-			fade = 0.0,
+			dur = 2.1,
 			start_h = sh,
 			start_m = sm,
 			target_h = wh,
 			target_m = wm,
 			slept_h = slept,
 			bed_label = "Car Backseat",
+			bed_enter_dict = nil,
+			bed_exit_dict = nil,
+			anim_played = false,
 			breakin_roll = will_breakin,
 			breakin_triggered = false,
+			fade_active = false,
 		}
 		return
 	end
@@ -293,24 +355,32 @@ local function begin_sleep(opt: SleepOpt)
 		local hdg = math.atan2(-(bed.x - px), bed.y - py)
 		ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", ped, hdg)
 	end
-	ncall("TASK::TASK_START_SCENARIO_IN_PLACE_HASH", "h,u32,i32,b,u32,f32,b->",
-		ped, SCEN_SLEEP_LIE, 4200, true, 0, -1.0, false)
+
+	local luc = is_lucia(ped :: string)
+	local enter_d = if luc then BED_ENTER_LUCIA else BED_ENTER_JASON
+	local exit_d  = if luc then BED_EXIT_LUCIA  else BED_EXIT_JASON
+	ncall("STREAMING::REQUEST_ANIM_DICT", "u32->", enter_d)
+	ncall("STREAMING::REQUEST_ANIM_DICT", "u32->", exit_d)
 
 	sleep_seq = {
 		mode = "bed",
 		veh = nil,
+		back_seat = 1,
 		phase = "lie",
 		timer = 0.0,
-		dur = 1.25,
-		fade = 0.0,
+		dur = 1.65,
 		start_h = sh,
 		start_m = sm,
 		target_h = wh,
 		target_m = wm,
 		slept_h = slept,
 		bed_label = label,
+		bed_enter_dict = enter_d,
+		bed_exit_dict = exit_d,
+		anim_played = false,
 		breakin_roll = false,
 		breakin_triggered = false,
+		fade_active = false,
 	}
 end
 
@@ -361,18 +431,6 @@ vise.events.on("leonida:trigger_sleep", function(p: any)
 	)
 end)
 
--- Pure native GTA VI black screen fade during sleep time advance (ZERO custom text or bottom banner!)
-local _fade_hud = UI.hud(function()
-	local sq = sleep_seq
-	if sq == nil then return end
-	local a = math.clamp(sq.fade, 0, 1)
-	if a <= 0.01 then return end
-	local W = Draw.width()
-	local H = Draw.height()
-	Draw.set_alpha(1.0)
-	Draw.rect(0, 0, W, H, { 0, 0, 0, a })
-end)
-
 -- World Bed & Solo Car Scanner (runs every 0.35s, zero FPS overhead!)
 local scan_t = 0.0
 local near_bed: { handle: string, x: number, y: number, z: number, h: number }? = nil
@@ -398,16 +456,16 @@ end
 
 local function scan_nearest_bed(px: number, py: number, pz: number)
 	local best_h: string? = nil
-	local best_d2 = 2.2 * 2.2
+	local best_d2 = 2.8 * 2.8
 	local bx, by, bz, bh = 0.0, 0.0, 0.0, 0.0
 	for _, hash in ipairs(BED_HASH_LIST) do
-		local obj = ncall("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "v3,f32,u64,u64,b->h", px, py, pz, 2.2, hash, 0, false)
+		local obj = ncall("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "v3,f32,u64,u64,b->h", px, py, pz, 2.8, hash, 0, false)
 		if not exists(obj) then
-			obj = ncall("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "v3,f32,u64,u64,b->h", px, py, pz, 2.2, hash, 0, true)
+			obj = ncall("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "v3,f32,u64,u64,b->h", px, py, pz, 2.8, hash, 0, true)
 		end
 		if exists(obj) then
 			local ox, oy, oz = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", obj, true)
-			if ox and oy and oz and math.abs(oz - pz) < 2.0 then
+			if ox and oy and oz and math.abs(oz - pz) < 2.2 then
 				local dx, dy = ox - px, oy - py
 				local d2 = dx * dx + dy * dy
 				if d2 < best_d2 then
@@ -441,40 +499,96 @@ vise.on_tick(function(dt: number)
 	if type(ch) == "number" then cur_clock_h = ch end
 	if type(cm) == "number" then cur_clock_m = cm end
 
-	-- Maintain active car-theft attacker for 25s then hand back to ambient AI
+	-- Advance stateful carjacker state machine: spawning -> wait_dict -> break_in (smash @ 0.65s) -> enter_steal -> drive_away
 	if active_thief ~= nil then
-		active_thief.timer += step
-		if active_thief.timer >= 25.0 or not exists(active_thief.ped) then
-			if exists(active_thief.ped) then
+		local at = active_thief
+		at.timer += step
+		at.total_t += step
+		if at.total_t >= 26.0 or (at.phase ~= "spawning" and not exists(at.ped)) or not exists(at.veh) then
+			if exists(at.ped) then
 				local b = buffer.create(16)
-				buffer.writestring(b, 0, active_thief.ped :: string, 16)
+				buffer.writestring(b, 0, at.ped :: string, 16)
 				ncall("ENTITY::SET_PED_AS_NO_LONGER_NEEDED", "buf->", b)
 			end
 			ncall("STREAMING::REMOVE_ANIM_DICT", "u32->", DICT_CAR_BREAKIN)
 			active_thief = nil
+		elseif at.phase == "wait_dict" then
+			if ncall("STREAMING::HAS_ANIM_DICT_LOADED", "u32->b", DICT_CAR_BREAKIN) == true or at.timer >= 0.85 then
+				at.phase = "break_in"
+				at.timer = 0.0
+				if exists(at.ped) and ncall("STREAMING::HAS_ANIM_DICT_LOADED", "u32->b", DICT_CAR_BREAKIN) == true then
+					play_scripted_anim(at.ped :: string, DICT_CAR_BREAKIN, CLIP_CAR_BREAKIN, 1800)
+				end
+			end
+		elseif at.phase == "break_in" then
+			if not at.smashed and at.timer >= 0.65 then
+				at.smashed = true
+				ncall("VEHICLE::SMASH_VEHICLE_WINDOW", "h,i32->", at.veh, 0)
+				ncall("VEHICLE::SET_VEHICLE_ALARM", "h,b->", at.veh, true)
+				ncall("VEHICLE::START_VEHICLE_ALARM", "h->", at.veh)
+			end
+			if at.timer >= 1.80 then
+				at.phase = "enter_steal"
+				at.timer = 0.0
+				if exists(at.ped) then
+					ncall("TASK::TASK_ENTER_VEHICLE", "h,h,i32,i32,f32,i32->", at.ped, at.veh, 9500, -1, 2.0, 1)
+				end
+			end
+		elseif at.phase == "enter_steal" then
+			local drv = ncall("VEHICLE::GET_PED_IN_VEHICLE_SEAT", "h,i32->h", at.veh, -1)
+			if exists(at.ped) and drv == at.ped then
+				at.phase = "drive_away"
+				at.timer = 0.0
+				ncall("VEHICLE::SET_VEHICLE_ENGINE_ON", "h,b,b,b->", at.veh, true, true, false)
+				-- Binary-verified 1.0.2.1 5-arg TASK_VEHICLE_DRIVE_WANDER ("h,h,f32,i32,b->")
+				ncall("TASK::TASK_VEHICLE_DRIVE_WANDER", "h,h,f32,i32,b->", at.ped, at.veh, 24.0, 786468, false)
+			end
 		end
 	end
 
-	-- Advance active sleep transition cleanly
+	-- Advance active sleep transition cleanly using native 1.0.2.1 screen fades & bed anims
 	if sleep_seq ~= nil then
 		clear_bed_prompt()
 		G.ui_heartbeat("sleep_seq")
 		G.tick_safe_scene()
 		local sq = sleep_seq
 		sq.timer += step
-		if sq.phase == "lie" then
-			sq.fade = 0.0
+		if sq.phase == "shuffle" then
+			local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
+			local in_back = false
+			if exists(ped) and sq.veh ~= nil and exists(sq.veh) then
+				local occ = ncall("VEHICLE::GET_PED_IN_VEHICLE_SEAT", "h,i32->h", sq.veh, sq.back_seat)
+				if occ == ped then in_back = true end
+			end
+			if in_back or sq.timer >= sq.dur then
+				sq.phase = "lie"
+				sq.timer = 0.0
+				sq.dur = 0.90
+			end
+		elseif sq.phase == "lie" then
+			local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
+			if sq.mode == "bed" and not sq.anim_played and exists(ped) then
+				local ed = sq.bed_enter_dict
+				if ed ~= nil and ncall("STREAMING::HAS_ANIM_DICT_LOADED", "u32->b", ed) == true then
+					sq.anim_played = true
+					play_scripted_anim(ped :: string, ed, CLIP_ENTER, 2200)
+				elseif sq.timer >= 0.55 then
+					sq.anim_played = true
+					ncall("TASK::TASK_START_SCENARIO_IN_PLACE_HASH", "h,u32,i32,b,u32,f32,b->",
+						ped, SCEN_SLEEP_LIE, 4200, true, 0, -1.0, false)
+				end
+			end
 			if sq.timer >= sq.dur then
-				local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
 				if sq.mode == "bed" and exists(ped) then
 					ncall("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", ped, true)
 				end
 				sq.phase = "fade_out"
 				sq.timer = 0.0
-				sq.dur = 0.65
+				sq.dur = 0.70
+				sq.fade_active = true
+				native_fade_out(650)
 			end
 		elseif sq.phase == "fade_out" then
-			sq.fade = math.min(1.0, sq.timer / sq.dur)
 			if sq.timer >= sq.dur then
 				ncall("CLOCK::SET_CLOCK_TIME", "i32,i32,i32,b->", sq.target_h, sq.target_m, 0, false)
 				local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
@@ -483,35 +597,40 @@ vise.on_tick(function(dt: number)
 				end
 				sq.phase = "rest"
 				sq.timer = 0.0
-				sq.dur = 0.70
-				sq.fade = 1.0
+				sq.dur = 0.75
 			end
 		elseif sq.phase == "rest" then
-			sq.fade = 1.0
 			if sq.timer >= sq.dur then
 				sq.phase = "fade_in"
 				sq.timer = 0.0
-				sq.dur = if sq.breakin_roll then 0.38 else 0.70
+				sq.dur = if sq.breakin_roll then 0.42 else 0.72
 				if sq.mode == "car" and sq.breakin_roll and not sq.breakin_triggered and sq.veh ~= nil then
 					sq.breakin_triggered = true
 					-- Release player safe shield BEFORE live carjacker wakeup!
 					G.end_safe_scene("sleep_seq")
 					spawn_car_thief_event(sq.veh)
 				end
+				native_fade_in(if sq.breakin_roll then 380 else 650)
 			end
 		elseif sq.phase == "fade_in" then
-			sq.fade = math.max(0.0, 1.0 - sq.timer / sq.dur)
 			if sq.timer >= sq.dur then
+				sq.fade_active = false
 				local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
 				if exists(ped) then
 					if sq.mode == "bed" then
 						ncall("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", ped, false)
-						ncall("TASK::CLEAR_PED_TASKS", "h->", ped)
+						if sq.bed_exit_dict ~= nil and ncall("STREAMING::HAS_ANIM_DICT_LOADED", "u32->b", sq.bed_exit_dict) == true then
+							play_scripted_anim(ped :: string, sq.bed_exit_dict, CLIP_EXIT, 1500)
+						else
+							ncall("TASK::CLEAR_PED_TASKS", "h->", ped)
+						end
 					elseif sq.mode == "car" and not sq.breakin_roll and sq.veh ~= nil and exists(sq.veh) then
-						-- Peaceful wake: slide smoothly back to driver's seat
-						ncall("PED::SET_PED_INTO_VEHICLE", "h,h,i32->", ped, sq.veh, -1)
+						-- Peaceful wake: animated slide back to driver's seat (zero instant warp!)
+						ncall("TASK::TASK_SHUFFLE_TO_NEXT_VEHICLE_SEAT", "h,h,i32->", ped, sq.veh, -1)
 					end
 				end
+				if sq.bed_enter_dict ~= nil then ncall("STREAMING::REMOVE_ANIM_DICT", "u32->", sq.bed_enter_dict) end
+				if sq.bed_exit_dict ~= nil then ncall("STREAMING::REMOVE_ANIM_DICT", "u32->", sq.bed_exit_dict) end
 				if cfg.restore_health and not sq.breakin_roll then
 					G.start_bar_refill(nil, true, 1.25)
 				end
@@ -581,39 +700,40 @@ vise.on_tick(function(dt: number)
 			end
 		end
 	elseif near_car ~= nil and exists(near_car) then
+		-- Zero in-vehicle GameUI.prompt (`[Y]` Exit-Vehicle collision!):
+		-- Use dedicated non-colliding `[B]` (KBM) or `LB + D-Pad Right` (Controller) + single native hint!
 		set_near_emitted(false)
+		clear_bed_prompt()
 		local cv = near_car :: string
 		local vx, vy, vz = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", cv, true)
 		if vx and vy and vz then
-			local key = "car:" .. string.format("%.1f_%.1f", vx, vy)
-			if bed_prompt_key ~= key or (bed_prompt ~= nil and not bed_prompt:exists()) then
-				clear_bed_prompt()
-				if ok_gui and type(GameUI) == "table" and type(GameUI.prompt) == "function" then
-					local okp, ph = pcall(GameUI.prompt, {
-						text = "Sleep in Backseat",
-						at = { x = vx, y = vy, z = vz + 1.10 },
-						on_press = function()
-							pcall(vise.events.emit, "vicefix:discovery", {
-								id = "vicefix_car_sleep",
-								kicker = "FIRST DISCOVERY  ·  SURVIVAL",
-								title = "SLEEPING IN YOUR CAR",
-								body = "When alone in any stopped 4-seat car, you can climb into the backseat to sleep and pass time. Stay alert — parking overnight carries a risk of waking up to a thief smashing your window.",
-								footer = "SOLO BACKSEAT REST  ·  BREAK-IN RISK AT NIGHT",
-								slow_mo = false,
-							})
-							open_sleep_menu("Car Backseat", vx, vy, vz, 0.0, cv)
-						end,
-					})
-					if okp and ph ~= nil then
-						bed_prompt = ph
-						bed_prompt_key = key
-					end
+			if car_hint_veh ~= cv then
+				car_hint_veh = cv
+				if ok_gui and type(GameUI) == "table" and type(GameUI.hint) == "function" then
+					pcall(GameUI.hint, "Backseat Rest", "Press [B] or LB + D-Pad Right to sleep in the backseat.", 5)
 				end
 			end
+			local down = (vise.input ~= nil and vise.input.is_key_down ~= nil and vise.input.is_key_down(0x42) == true)
+				or (ncall("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, vise.joaat("INPUT_FRONTEND_LB")) == true
+					and ncall("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, vise.joaat("INPUT_FRONTEND_RIGHT")) == true)
+			if down and not car_key_was_down then
+				pcall(vise.events.emit, "vicefix:discovery", {
+					id = "vicefix_car_sleep",
+					kicker = "FIRST DISCOVERY  ·  SURVIVAL",
+					title = "SLEEPING IN YOUR CAR",
+					body = "When alone in any stopped 4-seat car, press [B] or LB + D-Pad Right to climb into the backseat to sleep and pass time. Stay alert — parking overnight carries a risk of waking up to a thief smashing your window.",
+					footer = "PRESS B OR LB + D-PAD RIGHT  ·  BREAK-IN RISK AT NIGHT",
+					slow_mo = false,
+				})
+				open_sleep_menu("Car Backseat", vx, vy, vz, 0.0, cv)
+			end
+			car_key_was_down = down
 		end
 	else
 		set_near_emitted(false)
 		clear_bed_prompt()
+		car_key_was_down = false
+		car_hint_veh = nil
 	end
 
 	UI.tick(step)
@@ -626,8 +746,8 @@ vise.on_unload(function(reason: string)
 	G.ui_release("sleep_menu")
 	G.ui_release("sleep_seq")
 	if vise.native.available() then
+		pcall(native_fade_in, 150)
 		pcall(close_list)
 	end
-	if _fade_hud ~= nil then pcall(function() _fade_hud:remove() end) end
 	pcall(function() thief_cast:cleanup() end)
 end)

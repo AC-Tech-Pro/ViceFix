@@ -13,7 +13,7 @@ use vicefix_core::installer::{
 };
 use vicefix_core::ports::{discover_ports, inspect_port};
 use vicefix_core::scan_system;
-use vicefix_core::updater::{check_for_update, pack_release, rollback_engine};
+use vicefix_core::updater::{check_for_update, pack_release, refresh_signed_manifest, rollback_engine};
 
 #[derive(Parser)]
 #[command(name = "vicefix-ctl", version, about = "ViceFix Unified Installer, Multi-Port Manager & Release Packer")]
@@ -40,8 +40,8 @@ enum Cmd {
         /// Source repository or extracted ViceFix bundle directory
         #[arg(long)]
         source: PathBuf,
-        /// Optional graphics preset: auto | performance | quality | ultra_rt | keep
-        #[arg(long, default_value = "auto")]
+        /// Optional graphics preset: keep | auto | performance | quality | ultra_rt (default: keep per UI-18)
+        #[arg(long, default_value = "keep")]
         preset: String,
         /// Specific port IDs to attach (omit to attach all discovered ports)
         #[arg(long)]
@@ -84,6 +84,12 @@ enum Cmd {
         #[arg(long, default_value = VICEFIX_VERSION)]
         version: String,
     },
+
+    /// Recompute release-manifest.json (zip_sha256, zip_size, signed binary hashes) & SHA256SUMS.txt after signing
+    RefreshSignedManifest {
+        #[arg(long)]
+        dir: PathBuf,
+    },
 }
 
 fn local_appdata() -> Option<PathBuf> {
@@ -92,11 +98,11 @@ fn local_appdata() -> Option<PathBuf> {
 
 fn parse_preset(s: &str) -> GraphicsPreset {
     match s.to_lowercase().as_str() {
+        "auto" | "auto_recommended" => GraphicsPreset::AutoRecommended,
         "performance" => GraphicsPreset::Performance,
         "quality" => GraphicsPreset::Quality,
         "ultra" | "ultra_rt" => GraphicsPreset::UltraRt,
-        "keep" | "keep_existing" => GraphicsPreset::KeepExisting,
-        _ => GraphicsPreset::AutoRecommended,
+        _ => GraphicsPreset::KeepExisting,
     }
 }
 
@@ -253,6 +259,22 @@ fn main() {
             } else {
                 println!(
                     "Packed ViceFix v{} ({} files)\n  ZIP      : {}\n  SHA-256  : {}\n  Manifest : {}\n  Checksums: {}",
+                    sum.version,
+                    sum.file_count,
+                    sum.zip_path.display(),
+                    sum.zip_sha256,
+                    sum.manifest_path.display(),
+                    sum.checksums_path.display()
+                );
+            }
+        }
+        Cmd::RefreshSignedManifest { dir } => {
+            let sum = refresh_signed_manifest(&dir).expect("Refresh signed manifest failed");
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&sum).unwrap());
+            } else {
+                println!(
+                    "Refreshed signed manifest for ViceFix v{} ({} files)\n  ZIP      : {}\n  SHA-256  : {}\n  Manifest : {}\n  Checksums: {}",
                     sum.version,
                     sum.file_count,
                     sum.zip_path.display(),

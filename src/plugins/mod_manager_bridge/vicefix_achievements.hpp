@@ -5,7 +5,7 @@
 //   * Full catalog of all 55 official Xbox + PS5 achievements/trophies:
 //       - 1 Platinum (`Vice Got a Price!` — auto-unlocks when all 54 others reach 100%)
 //       - 2 Gold + 6 Silver + 46 Bronze (exact 1,000G total across Xbox TitleID 7952987A)
-//     plus 8 ViceFix open-world milestones under the clean `ViceFix` tab (zero `[VICEFIX LOCKED]` tags!).
+//     plus 10 ViceFix open-world milestones under the clean `ViceFix` tab (zero `[VICEFIX LOCKED]` tags!).
 //   * Live watches `<port>\data\7952987A\achievements.json` & `achievements.txt` and merges
 //     unlocked/in-progress progress across all installed local ports (LMB, Vodka, LARP, Epoch3).
 //   * Overrides/suppresses port-specific overlay toasts cleanly (`[achievements] enabled = false`
@@ -263,60 +263,95 @@ struct Manager {
         }
     }
 
-    // Suppress LMB's built-in duplicate achievement overlay toast cleanly without disabling recording!
+    // UI-29: Suppress duplicate built-in achievement overlay popups across LMB, LARP & Vodka ports
+    // cleanly without ever disabling achievement progress recording!
     void apply_port_toast_override(const fs::path& active_runner_root) {
         if (!override_port_toasts || active_runner_root.empty()) return;
         std::error_code ec;
+
+        // 1. lmb.toml ([achievements] enabled = false)
         fs::path toml = active_runner_root / "lmb.toml";
-        if (!fs::is_regular_file(toml, ec)) return;
-        auto lines = vicefix_gfx::read_all_lines(toml);
-        bool in_ach = false;
-        bool has_sec = false;
-        bool has_key = false;
-        bool changed = false;
-        for (auto& ln : lines) {
-            std::string t = vicefix_gfx::trim_sv(ln);
-            if (t.size() >= 3 && t.front() == '[' && t.back() == ']') {
-                in_ach = (vicefix_gfx::lo_str(t) == "[achievements]");
-                if (in_ach) has_sec = true;
-                continue;
+        if (fs::is_regular_file(toml, ec)) {
+            auto lines = vicefix_gfx::read_all_lines(toml);
+            bool in_ach = false, has_sec = false, has_key = false, changed = false;
+            for (auto& ln : lines) {
+                std::string t = vicefix_gfx::trim_sv(ln);
+                if (t.size() >= 3 && t.front() == '[' && t.back() == ']') {
+                    in_ach = (vicefix_gfx::lo_str(t) == "[achievements]");
+                    if (in_ach) has_sec = true;
+                    continue;
+                }
+                if (in_ach && t.find('=') != std::string::npos) {
+                    size_t eq = t.find('=');
+                    std::string k = vicefix_gfx::lo_str(vicefix_gfx::trim_sv(std::string_view(t).substr(0, eq)));
+                    if (k == "enabled") {
+                        has_key = true;
+                        if (vicefix_gfx::lo_str(vicefix_gfx::trim_sv(std::string_view(t).substr(eq + 1))) != "false") {
+                            ln = "enabled = false";
+                            changed = true;
+                        }
+                    }
+                }
             }
-            if (in_ach && t.find('=') != std::string::npos) {
+            if (!has_sec) {
+                if (!lines.empty() && !lines.back().empty()) lines.push_back("");
+                lines.push_back("[achievements]");
+                lines.push_back("enabled = false");
+                changed = true;
+            } else if (!has_key) {
+                for (size_t i = 0; i < lines.size(); ++i) {
+                    if (vicefix_gfx::lo_str(vicefix_gfx::trim_sv(lines[i])) == "[achievements]") {
+                        lines.insert(lines.begin() + static_cast<ptrdiff_t>(i + 1), "enabled = false");
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+            if (changed) {
+                std::ostringstream oss;
+                for (const auto& ln : lines) oss << ln << "\r\n";
+                fs::path tmp = toml; tmp += ".tmp";
+                std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+                if (out) {
+                    std::string s = oss.str();
+                    out.write(s.data(), static_cast<std::streamsize>(s.size()));
+                    out.close();
+                    MoveFileExW(tmp.c_str(), toml.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+                }
+            }
+        }
+
+        // 2. options.ini (LARP / Vodka / Frontier port toast toggle if present)
+        fs::path opt = active_runner_root / "options.ini";
+        if (fs::is_regular_file(opt, ec)) {
+            auto lines = vicefix_gfx::read_all_lines(opt);
+            bool changed = false;
+            for (auto& ln : lines) {
+                std::string t = vicefix_gfx::trim_sv(ln);
+                if (t.empty() || t[0] == ';' || t[0] == '#') continue;
                 size_t eq = t.find('=');
+                if (eq == std::string::npos) continue;
                 std::string k = vicefix_gfx::lo_str(vicefix_gfx::trim_sv(std::string_view(t).substr(0, eq)));
-                if (k == "enabled") {
-                    has_key = true;
-                    if (vicefix_gfx::lo_str(vicefix_gfx::trim_sv(std::string_view(t).substr(eq + 1))) != "false") {
-                        ln = "enabled = false";
+                if (k == "achievements_overlay" || k == "achievement_toasts" || k == "achievement_popups") {
+                    std::string v = vicefix_gfx::lo_str(vicefix_gfx::trim_sv(std::string_view(t).substr(eq + 1)));
+                    if (v != "off" && v != "false" && v != "0") {
+                        ln = k + " = off";
                         changed = true;
                     }
                 }
             }
-        }
-        if (!has_sec) {
-            if (!lines.empty() && !lines.back().empty()) lines.push_back("");
-            lines.push_back("[achievements]");
-            lines.push_back("enabled = false");
-            changed = true;
-        } else if (!has_key) {
-            for (size_t i = 0; i < lines.size(); ++i) {
-                if (vicefix_gfx::lo_str(vicefix_gfx::trim_sv(lines[i])) == "[achievements]") {
-                    lines.insert(lines.begin() + static_cast<ptrdiff_t>(i + 1), "enabled = false");
-                    changed = true;
-                    break;
-                }
+            if (changed) {
+                std::ofstream out(opt, std::ios::binary | std::ios::trunc);
+                for (const auto& ln : lines) out << ln << "\r\n";
             }
         }
-        if (changed) {
-            std::ostringstream oss;
-            for (const auto& ln : lines) oss << ln << "\r\n";
-            fs::path tmp = toml; tmp += ".tmp";
-            std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-            if (out) {
-                std::string s = oss.str();
-                out.write(s.data(), static_cast<std::streamsize>(s.size()));
-                out.close();
-                MoveFileExW(tmp.c_str(), toml.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    }
+
+    void apply_port_toast_override_all(const std::vector<vicefix_gfx::PortInfo>& ports, const fs::path& active_runner_root) {
+        apply_port_toast_override(active_runner_root);
+        for (const auto& p : ports) {
+            if (!p.root_dir.empty() && p.root_dir != active_runner_root) {
+                apply_port_toast_override(p.root_dir);
             }
         }
     }

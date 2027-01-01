@@ -319,8 +319,6 @@ local function apply_player_safety(enable: boolean, lock_ragdoll: boolean)
 	if not (vise and vise.native and vise.native.available and vise.native.available()) then return end
 	local okp, ped = pcall(vise.native.call, "PLAYER::PLAYER_PED_ID", "->h")
 	if not okp or type(ped) ~= "string" or #ped ~= 16 then return end
-	local oki, pid = pcall(vise.native.call, "PLAYER::PLAYER_ID", "->i32")
-	local player_idx = if oki and type(pid) == "number" then pid else 0
 	pcall(vise.native.call, "ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", ped, enable)
 	pcall(vise.native.call, "PLAYER::SET_EVERYONE_IGNORE_PLAYER", "h,b->", ped, enable)
 	pcall(vise.native.call, "PLAYER::SET_POLICE_IGNORE_PLAYER", "h,b->", ped, enable)
@@ -366,6 +364,56 @@ function G.clear_all_safe_scenes()
 		safe_active = false
 		apply_player_safety(false, false)
 	end
+end
+
+-- UI-05: Safe wrapper around GTA VI's native `GameUI.menu` for interactive world menus!
+-- Acquires `G.ui_acquire` + `G.begin_safe_scene`, exits idle cam once ONLY if active,
+-- and guarantees clean release on select, cancel, or open failure.
+function G.open_safe_menu(owner: string, rows: { any }, opts: { [string]: any }?): boolean
+	if not G.ui_acquire(owner, "world_menu") then
+		return false
+	end
+	local ok_gui, GameUI = pcall(function()
+		return require("game_ui")
+	end)
+	if not ok_gui or type(GameUI) ~= "table" or type(GameUI.menu) ~= "function" then
+		G.ui_release(owner)
+		return false
+	end
+	if vise and vise.native and vise.native.available and vise.native.available() then
+		local ok_idle, is_idle = pcall(vise.native.call, "CAMERA::IS_CINEMATIC_IDLE_CAM_RENDERING", "->b")
+		if ok_idle and is_idle == true then
+			pcall(vise.native.call, "CAMERA::_TRIGGER_CINEMATIC_CAM_EXIT", "->")
+		end
+	end
+	local src = opts or {}
+	local stay_open = (src.stay_open == true)
+	local user_sel = src.on_select
+	local user_cancel = src.on_cancel
+	local wrapped: { [string]: any } = {}
+	for k, v in pairs(src) do
+		wrapped[k] = v
+	end
+	wrapped.on_select = function(idx: number, row: any)
+		if not stay_open then
+			G.ui_release(owner)
+		end
+		if type(user_sel) == "function" then
+			user_sel(idx, row)
+		end
+	end
+	wrapped.on_cancel = function()
+		G.ui_release(owner)
+		if type(user_cancel) == "function" then
+			user_cancel()
+		end
+	end
+	local ok_call, ok_open = pcall(GameUI.menu, rows, wrapped)
+	if not ok_call or ok_open ~= true then
+		G.ui_release(owner)
+		return false
+	end
+	return true
 end
 
 -- ---------------------------------------------------------------------------
@@ -570,22 +618,25 @@ function G.layout(sw: number, sh: number, is_showroom: boolean, has_sub_rows: bo
 			max_rows = math.clamp(math.floor((lb - ly) / rh), 5, 11),
 		}
 	end
-	local lx = 32.0 * u
-	local lw = math.min(928.0 * u, math.max(560.0 * u, W * 0.484))
+	-- UI-11: Center non-showroom menus inside GTA VI's 16:9 safe frame on 21:9/32:9 ultrawide!
+	local safe_w = math.min(W, H * (16.0 / 9.0))
+	local safe_x0 = math.floor((W - safe_w) * 0.5)
+	local lx = safe_x0 + 32.0 * u
+	local lw = math.min(928.0 * u, math.max(560.0 * u, safe_w * 0.484))
 	local ly = if has_sub_rows then (184.0 * u) else (138.0 * u)
 	local rh = if has_sub_rows then (66.0 * u) else (62.0 * u)
 	local lb = H - 150.0 * u
-	local dw = math.min(660.0 * u, math.max(280.0 * u, W - lx - lw - 138.0 * u))
-	local dx = W - 70.0 * u - dw
+	local dw = math.min(660.0 * u, math.max(280.0 * u, safe_w - (lx - safe_x0) - lw - 138.0 * u))
+	local dx = safe_x0 + safe_w - 70.0 * u - dw
 	return {
 		sw = W, sh = H, u = u,
-		safe_x0 = 0, safe_w = W,
+		safe_x0 = safe_x0, safe_w = safe_w,
 		panel_x = 0, panel_w = W,
 		list_x = lx, list_y = ly, list_w = lw, list_bot = lb,
 		row_h = rh, hdr_h = 72.0 * u,
 		tab_y = 74.0 * u, tab_h = 34.0 * u,
 		detail_x = dx, detail_w = dw,
-		hints_right = hints_right,
+		hints_right = safe_x0 + safe_w - 38.0 * u,
 		max_rows = math.clamp(math.floor((lb - ly) / rh), 6, 12),
 	}
 end

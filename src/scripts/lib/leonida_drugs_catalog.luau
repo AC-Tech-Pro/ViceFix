@@ -102,7 +102,7 @@ M.DRUGS = {
 		stamina_mult = 0.72, move_mult = 0.80, focus_rate = 0.75, defense_mult = 1.15,
 		immediate_hp = 0, temp_hp_bonus = 35, comedown_hp = -26, drunk_level = 0.22,
 		timecycle = "drug_wobbly", anim_kind = "drink",
-		prop_hash = "0x984F3DE9F93EE2CD", -- vise-validate: model-hash (prop_am_com_drugs_lean_bagged_01a)
+		prop_hash = "0xF81445744FAB7A58", -- vise-validate: model-hash (prop_am_drinkable_lean_cup_01a)
 		bag_hashes = {
 			"0x984F3DE9F93EE2CD", -- vise-validate: model-hash (prop_am_com_drugs_lean_bagged_01a)
 		},
@@ -164,11 +164,35 @@ for _, d in ipairs(M.DRUGS) do
 	end
 end
 
--- Real GTA VI story drug buyers/contacts (adopted dynamically wherever Rockstar spawns them!)
+-- Real GTA VI story drug buyers/contacts + street buyer/dealer/cartel/gang contacts
+-- (adopted dynamically wherever Rockstar spawns them across Leonida!)
 M.STORY_BUYER_MODELS = {
-	["0x62052CE2A2E08B1C"] = { id = "tyrone", name = "Tyrone Russo",    price_mult = 0.95, stock = { "cocaine", "weed", "lean", "molly" } }, -- vise-validate: model-hash
-	["0x5CFAFD8AF4307F63"] = { id = "tyrone", name = "Tyrone",          price_mult = 0.95, stock = { "cocaine", "weed", "lean", "molly" } }, -- vise-validate: model-hash
-	["0xC2BDC94330BA6E27"] = { id = "dook",   name = "Dook",            price_mult = 0.90, stock = { "meth", "cocaine", "acid", "shrooms" } }, -- vise-validate: model-hash
+	["0x62052CE2A2E08B1C"] = { id = "tyrone",      name = "Tyrone Russo",    price_mult = 0.95, stock = { "cocaine", "weed", "lean", "molly" } }, -- vise-validate: model-hash
+	["0x5CFAFD8AF4307F63"] = { id = "tyrone",      name = "Tyrone",          price_mult = 0.95, stock = { "cocaine", "weed", "lean", "molly" } }, -- vise-validate: model-hash
+	["0xC2BDC94330BA6E27"] = { id = "dook",        name = "Dook",            price_mult = 0.90, stock = { "meth", "cocaine", "acid", "shrooms" } }, -- vise-validate: model-hash
+	["0x16EF8D8FBB7F364E"] = { id = "goon_joe",    name = "Street Connect",  price_mult = 1.00, stock = { "cocaine", "weed", "lean", "molly" } }, -- vise-validate: model-hash (cs_dealergoon_joe)
+	["0x9F1EA99D70037EDB"] = { id = "goon_milton", name = "Corner Plug",     price_mult = 1.00, stock = { "cocaine", "meth", "weed", "acid" } },  -- vise-validate: model-hash (cs_dealergoon_milton)
+	["0xF469F100A0C99134"] = { id = "street_city", name = "Street Buyer",    price_mult = 1.05, stock = { "weed", "cocaine", "molly", "lean" } }, -- vise-validate: model-hash (a_m_x_aa_criminalcity_casual_mixed_mid_00)
+	["0xBDA922EA28C10A17"] = { id = "street_cr",   name = "Alley Buyer",     price_mult = 1.04, stock = { "cocaine", "meth", "lean", "molly" } }, -- vise-validate: model-hash (a_m_x_aa_criminalcitycrime_casual_mixed_mid_00)
+	["0xCFEB96B30B150631"] = { id = "street_rur",  name = "Backroad Buyer",  price_mult = 0.96, stock = { "meth", "weed", "shrooms", "acid" } },  -- vise-validate: model-hash (a_m_x_aa_criminalrural_casual_mixed_mid_00)
+	["0xBE87B459DB325423"] = { id = "street_in",   name = "Block Buyer",     price_mult = 1.02, stock = { "weed", "lean", "molly", "cocaine" } }, -- vise-validate: model-hash (a_m_y_aa_criminalinnercity_casual_mixed_low_00)
+	["0xF77E3D519688C722"] = { id = "junkie_m",    name = "Street Buyer",    price_mult = 1.08, stock = { "weed", "meth", "lean" } },             -- vise-validate: model-hash (a_m_x_aa_junkie_mixed_mixed_low_00)
+	["0x3DEF2922A3D1AF6B"] = { id = "junkie_f",    name = "Street Buyer",    price_mult = 1.08, stock = { "weed", "molly", "acid" } },            -- vise-validate: model-hash (a_f_x_aa_junkie_mixed_mixed_low_00)
+	["0x052C28DD4E645BE0"] = { id = "cartel",      name = "Cartel Contact",  price_mult = 0.92, stock = { "cocaine", "meth", "acid", "molly" } }, -- vise-validate: model-hash (g_m_m_coa_cartel_00)
+	["0x7A0C70B1A3894E98"] = { id = "narco",       name = "Drop-Off Broker", price_mult = 0.94, stock = { "cocaine", "weed", "shrooms", "lean" } }, -- vise-validate: model-hash (g_m_m_cmp_narbr_00)
+	["0xAC60C214EDB55AB7"] = { id = "ecstasy_g",   name = "Club Connect",    price_mult = 1.06, stock = { "molly", "acid", "cocaine", "lean" } }, -- vise-validate: model-hash (g_m_m_cmp_ectsy_00)
+	["0x932B9BE7DE2F92F8"] = { id = "shroom_g",    name = "Grower Contact",  price_mult = 0.95, stock = { "shrooms", "weed", "acid" } },          -- vise-validate: model-hash (g_m_m_cmp_cmush_00)
+}
+
+-- Full in-game bag base loot cash value (used to scale `ENTITY::_SET_LOOT_CASH_AMOUNT` proportionally on pinch!)
+M.BAG_BASE_LOOT_VALUE = {
+	cocaine = 1500,
+	weed    = 500,
+	meth    = 1300,
+	lean    = 850,
+	molly   = 1000,
+	shrooms = 750,
+	acid    = 900,
 }
 
 export type DealerSite = {
@@ -191,7 +215,7 @@ M.DEALERS = {
 		name = "T-Bone (Tyrone's Crew)",
 		neighborhood = "Little Cuba / Midtown",
 		model = "0xF469F100A0C99134", -- vise-validate: model-hash (a_m_x_aa_criminalcity_casual_mixed_mid_00)
-		x = -798.40, y = -542.60, z = 3.40, h = 1.85,
+		x = -804.20, y = -541.50, z = 3.40, h = 1.65,
 		price_mult = 0.94, sell_mult = 0.65,
 		stock = { "cocaine", "weed", "lean", "molly" },
 		active_hours = { 10, 4 },
@@ -214,7 +238,7 @@ M.DEALERS = {
 		id = "plug_ocean_beach",
 		name = "Rico (Club Plug)",
 		neighborhood = "Ocean Beach Back-Alley",
-		model = "0x522BD429401B50A5", -- vise-validate: model-hash (a_m_x_aa_fitness_sport_xxl_mid_00)
+		model = "0xA7B3C88937C4FF93", -- vise-validate: model-hash (a_m_y_aa_clubgaycasual_nightlife_mixed_mid_00)
 		x = 1862.50, y = 1528.40, z = 12.10, h = 4.65,
 		price_mult = 1.12, sell_mult = 0.68,
 		stock = { "molly", "cocaine", "weed", "acid", "lean" },

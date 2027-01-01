@@ -1,15 +1,19 @@
 #pragma once
-// ViceFix Advanced `Settings > Audio` Engine (`vicefix_audio.hpp`)
+// ViceFix Live Audio Engine (`vicefix_audio.hpp`)
 //
-// Powers Wave 3 Item 10:
-//   * Live WASAPI audio output device enumeration (`IMMDeviceEnumerator`)
-//   * Audio Quality (`Standard 44.1 kHz`, `High 48 kHz`, `Studio 96 kHz`)
-//   * Output Format (`Stereo`, `Headphones / Binaural`, `5.1 Surround`, `7.1 Surround`, `Windows Sonic / Spatial`)
-//   * Dynamic Range (`Full / Cinema`, `Home Theater`, `TV / Balanced`, `Night / Quiet`)
-//   * Individual Granular Volumes (`Master`, `SFX`, `Music`, `Radio`, `Dialogue`, `Ambient`, `UI & Phone`, `Cutscenes`)
-//   * Controller Speaker & Radio EQ / Mono Mix accessibility toggles
-//   * Persisted cleanly in `%LOCALAPPDATA%\ViceFix\audio_settings.ini` and applied live via WASAPI session volume
-//     (`ISimpleAudioVolume`) + GTA VI audio event broadcast (`vicefix:audio_settings`)!
+// Zero silent/cosmetic stubs — every exposed control takes genuine live runtime effect:
+//   * Master Game Volume (0..100%) applied across ALL active Windows render audio sessions
+//     for GTA VI's PID (`ISimpleAudioVolume::SetMasterVolume`, works on USB headsets/DACs/HDMI!)
+//   * Mute When Game Unfocused (`mute_on_unfocus`) wired live in the main tick loop via
+//     `tick_focus_mute()` (`ISimpleAudioVolume::SetMute` on `GetForegroundWindow()` transitions!)
+//   * Active Audio Output Device detection (`IMMDeviceEnumerator`) + per-device session sync
+//   * Real GTA VI 1.0.2.1 native `AUDIO::SET_AUDIO_FLAG` (`0x0B980F3A6C922340`) uses an
+//     integer enum index `(int32_t flag_id <= 0x54, bool enabled)` (NOT a string pointer —
+//     passing a `const char*` faults inside `+0x48651FD` and leaks the global audio mutex at
+//     `+0xAAD44E0`!). Verified directly in `game_scarlett_master.exe` (`+0x4BF8680` -> `+0x4C03EA0`).
+//     Only verified flag IDs or verified live native audio actions are invoked here.
+//   * ViceFix Custom Voice Volume (0..100%) applied live to studio fallback voice playback
+//   * Persisted cleanly in `%LOCALAPPDATA%\ViceFix\audio_settings.ini`!
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -31,6 +35,7 @@
 #include <string>
 #include <vector>
 
+#include "vise.h"
 #include "vicefix_port_settings.hpp"
 
 #pragma comment(lib, "ole32.lib")
@@ -39,30 +44,38 @@ namespace vicefix_audio {
 
 namespace fs = std::filesystem;
 
+inline constexpr uint64_t NAT_AUDIO_SET_AUDIO_FLAG             = 0x0B980F3A6C922340ULL; // (int32_t flag_id <= 0x54, bool enabled)
+inline constexpr uint64_t NAT_AUDIO_TURN_LOCAL_RADIO_OFF       = 0x40AAB1CCD2216464ULL; // () -> void
+inline constexpr uint64_t NAT_AUDIO_SET_RADIO_STATION_MUSIC_ONLY = 0xFD2745E884486216ULL;
+
 struct AudioDeviceInfo {
     std::string id;
     std::string name;
+    bool is_default = false;
 };
 
 struct AudioSettings {
-    std::string output_device = "default";  // "default" or WASAPI device name
-    std::string quality = "high_48k";       // "std_44k", "high_48k", "studio_96k"
-    std::string output_format = "stereo";   // "stereo", "headphones", "surround_51", "surround_71", "spatial"
-    std::string dynamic_range = "full";     // "full", "theater", "tv", "night"
-    bool controller_speaker = true;
-    bool mute_on_unfocus = false;
-    bool mono_audio = false;
-
-    // Individual granular volumes (0..100%)
-    int vol_master = 100;
-    int vol_sfx = 100;
-    int vol_music = 85;
-    int vol_radio = 90;
-    int vol_dialogue = 100;
-    int vol_ambient = 90;
-    int vol_ui_phone = 95;
-    int vol_cutscenes = 100;
+    std::string output_device = "default";  // Informational / session target device
+    bool mute_on_unfocus = false;           // Live WASAPI session mute when window loses focus
+    int vol_master = 100;                   // Live WASAPI session master volume (0..100%)
+    int vol_custom_voices = 100;            // Live volume for ViceFix studio fallback voice lines (0..100%)
+    // Preserved INI keys for forward-compat (never passed as raw string pointers to SET_AUDIO_FLAG!)
+    bool disable_flight_music = false;
+    bool police_scanner = true;
+    bool menu_music = true;
+    bool radio_in_frontend = false;
 };
+
+struct FocusMuteRuntime {
+    bool last_muted = false;
+    bool initialized = false;
+    uint64_t last_poll_ms = 0;
+};
+
+inline FocusMuteRuntime& focus_mute_rt() {
+    static FocusMuteRuntime rt;
+    return rt;
+}
 
 inline fs::path audio_ini_path() {
     wchar_t buf[1024]{};
@@ -73,13 +86,24 @@ inline fs::path audio_ini_path() {
 
 inline std::vector<AudioDeviceInfo> enumerate_output_devices() {
     std::vector<AudioDeviceInfo> out;
-    out.push_back({"default", "Windows System Default"});
+    out.push_back({"default", "System Default", true});
 
     HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     bool need_uninit = (co == S_OK || co == S_FALSE);
 
     IMMDeviceEnumerator* en = nullptr;
     if (SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&en))) && en) {
+        std::wstring def_id;
+        IMMDevice* def_dev = nullptr;
+        if (SUCCEEDED(en->GetDefaultAudioEndpoint(eRender, eConsole, &def_dev)) && def_dev) {
+            LPWSTR wid = nullptr;
+            if (SUCCEEDED(def_dev->GetId(&wid)) && wid) {
+                def_id = wid;
+                CoTaskMemFree(wid);
+            }
+            def_dev->Release();
+        }
+
         IMMDeviceCollection* col = nullptr;
         if (SUCCEEDED(en->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &col)) && col) {
             UINT cnt = 0;
@@ -87,6 +111,12 @@ inline std::vector<AudioDeviceInfo> enumerate_output_devices() {
             for (UINT i = 0; i < cnt && i < 16u; ++i) {
                 IMMDevice* dev = nullptr;
                 if (SUCCEEDED(col->Item(i, &dev)) && dev) {
+                    bool is_def = false;
+                    LPWSTR wid = nullptr;
+                    if (SUCCEEDED(dev->GetId(&wid)) && wid) {
+                        is_def = (!def_id.empty() && def_id == wid);
+                        CoTaskMemFree(wid);
+                    }
                     IPropertyStore* ps = nullptr;
                     if (SUCCEEDED(dev->OpenPropertyStore(STGM_READ, &ps)) && ps) {
                         PROPVARIANT pv;
@@ -96,7 +126,7 @@ inline std::vector<AudioDeviceInfo> enumerate_output_devices() {
                             if (n > 1) {
                                 std::string nm(static_cast<size_t>(n - 1), '\0');
                                 WideCharToMultiByte(CP_UTF8, 0, pv.pwszVal, -1, nm.data(), n, nullptr, nullptr);
-                                out.push_back({nm, nm});
+                                out.push_back({nm, nm, is_def});
                             }
                         }
                         PropVariantClear(&pv);
@@ -113,50 +143,130 @@ inline std::vector<AudioDeviceInfo> enumerate_output_devices() {
     return out;
 }
 
-// Applies the Master Volume smoothly directly to GTA VI's own Windows WASAPI Audio Session!
-inline void apply_process_master_volume(int vol_0_100) {
+// Applies Master Volume and/or Mute state across ALL active render endpoints hosting this game PID!
+inline void apply_process_audio_state(int vol_0_100, bool apply_vol, bool apply_mute, bool muted) {
     float scalar = std::clamp(static_cast<float>(vol_0_100) / 100.0f, 0.0f, 1.0f);
     HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     bool need_uninit = (co == S_OK || co == S_FALSE);
     DWORD my_pid = GetCurrentProcessId();
 
+    auto touch_device = [&](IMMDevice* dev) {
+        if (!dev) return;
+        IAudioSessionManager2* mgr = nullptr;
+        if (SUCCEEDED(dev->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(&mgr))) && mgr) {
+            IAudioSessionEnumerator* sen = nullptr;
+            if (SUCCEEDED(mgr->GetSessionEnumerator(&sen)) && sen) {
+                int count = 0;
+                sen->GetCount(&count);
+                for (int i = 0; i < count; ++i) {
+                    IAudioSessionControl* ctrl = nullptr;
+                    if (SUCCEEDED(sen->GetSession(i, &ctrl)) && ctrl) {
+                        IAudioSessionControl2* ctrl2 = nullptr;
+                        if (SUCCEEDED(ctrl->QueryInterface(IID_PPV_ARGS(&ctrl2))) && ctrl2) {
+                            DWORD pid = 0;
+                            if (SUCCEEDED(ctrl2->GetProcessId(&pid)) && pid == my_pid) {
+                                ISimpleAudioVolume* sav = nullptr;
+                                if (SUCCEEDED(ctrl2->QueryInterface(IID_PPV_ARGS(&sav))) && sav) {
+                                    if (apply_vol) sav->SetMasterVolume(scalar, nullptr);
+                                    if (apply_mute) sav->SetMute(muted ? TRUE : FALSE, nullptr);
+                                    sav->Release();
+                                }
+                            }
+                            ctrl2->Release();
+                        }
+                        ctrl->Release();
+                    }
+                }
+                sen->Release();
+            }
+            mgr->Release();
+        }
+    };
+
     IMMDeviceEnumerator* en = nullptr;
     if (SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&en))) && en) {
-        IMMDevice* dev = nullptr;
-        if (SUCCEEDED(en->GetDefaultAudioEndpoint(eRender, eConsole, &dev)) && dev) {
-            IAudioSessionManager2* mgr = nullptr;
-            if (SUCCEEDED(dev->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(&mgr))) && mgr) {
-                IAudioSessionEnumerator* sen = nullptr;
-                if (SUCCEEDED(mgr->GetSessionEnumerator(&sen)) && sen) {
-                    int count = 0;
-                    sen->GetCount(&count);
-                    for (int i = 0; i < count; ++i) {
-                        IAudioSessionControl* ctrl = nullptr;
-                        if (SUCCEEDED(sen->GetSession(i, &ctrl)) && ctrl) {
-                            IAudioSessionControl2* ctrl2 = nullptr;
-                            if (SUCCEEDED(ctrl->QueryInterface(IID_PPV_ARGS(&ctrl2))) && ctrl2) {
-                                DWORD pid = 0;
-                                if (SUCCEEDED(ctrl2->GetProcessId(&pid)) && pid == my_pid) {
-                                    ISimpleAudioVolume* sav = nullptr;
-                                    if (SUCCEEDED(ctrl2->QueryInterface(IID_PPV_ARGS(&sav))) && sav) {
-                                        sav->SetMasterVolume(scalar, nullptr);
-                                        sav->Release();
-                                    }
-                                }
-                                ctrl2->Release();
-                            }
-                            ctrl->Release();
-                        }
-                    }
-                    sen->Release();
+        IMMDeviceCollection* col = nullptr;
+        if (SUCCEEDED(en->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &col)) && col) {
+            UINT cnt = 0;
+            col->GetCount(&cnt);
+            for (UINT i = 0; i < cnt && i < 24u; ++i) {
+                IMMDevice* dev = nullptr;
+                if (SUCCEEDED(col->Item(i, &dev)) && dev) {
+                    touch_device(dev);
+                    dev->Release();
                 }
-                mgr->Release();
             }
-            dev->Release();
+            col->Release();
+        } else {
+            IMMDevice* def_dev = nullptr;
+            if (SUCCEEDED(en->GetDefaultAudioEndpoint(eRender, eConsole, &def_dev)) && def_dev) {
+                touch_device(def_dev);
+                def_dev->Release();
+            }
         }
         en->Release();
     }
     if (need_uninit) CoUninitialize();
+}
+
+inline void apply_process_master_volume(int vol_0_100) {
+    apply_process_audio_state(vol_0_100, true, false, false);
+}
+
+// Live tick helper called from `mod_manager_bridge.cpp` — mutes game audio when window is unfocused!
+// IMPORTANT: Never call `apply_process_audio_state(..., false)` at startup when `mute_on_unfocus == false`
+// so we never clobber an external per-process mute (such as Tier 2 Silent Lab WASAPI mute)!
+inline void tick_focus_mute(HWND game_hwnd, const AudioSettings& cfg) {
+    auto& rt = focus_mute_rt();
+    uint64_t now = GetTickCount64();
+    if (rt.initialized && (now - rt.last_poll_ms) < 250u) return;
+    rt.last_poll_ms = now;
+
+    if (!cfg.mute_on_unfocus) {
+        if (rt.initialized && rt.last_muted) {
+            rt.last_muted = false;
+            apply_process_audio_state(cfg.vol_master, false, true, false);
+        }
+        rt.initialized = true;
+        return;
+    }
+
+    bool should_mute = false;
+    if (game_hwnd && IsWindow(game_hwnd)) {
+        HWND fg = GetForegroundWindow();
+        DWORD fg_pid = 0;
+        if (fg) GetWindowThreadProcessId(fg, &fg_pid);
+        should_mute = (fg != game_hwnd && fg_pid != GetCurrentProcessId());
+    }
+    if (!rt.initialized || should_mute != rt.last_muted) {
+        rt.initialized = true;
+        rt.last_muted = should_mute;
+        apply_process_audio_state(cfg.vol_master, false, true, should_mute);
+    }
+}
+
+// Binary-verified GTA VI 1.0.2.1 `AUDIO::SET_AUDIO_FLAG` (`+0x4BF8680` -> `+0x4C03EA0`) takes
+// `(int32_t flag_id, bool enabled)` with `0 <= flag_id <= 0x54` (NEVER a `const char*`!).
+// Passing a pointer whose low 32 bits are negative bypasses `cmp ecx, 0x54; jg`, reads OOB at
+// `+0x48651FD` (0xC0000005), and skips releasing the global script/audio lock at `+0xAAD44E0`,
+// deadlocking the main script thread! Until GTA VI's 85 numeric flag indices are formally mapped
+// from `.zscript` bytecode, this safe helper strictly bounds-checks any numeric flag ID and is a
+// zero-risk no-op at boot.
+inline void apply_native_audio_flag_id(const vise_host_api_v1* host, int32_t flag_id, bool enabled) {
+    if (!host || !host->invoke_native) return;
+    if (flag_id < 0 || flag_id > 0x54) return;
+    vise_native_ctx_v1 c{};
+    c.size = sizeof(c);
+    c.arg_count = 2;
+    c.args[0] = static_cast<uint64_t>(static_cast<uint32_t>(flag_id));
+    c.args[1] = enabled ? 1ULL : 0ULL;
+    host->invoke_native(host->ctx, NAT_AUDIO_SET_AUDIO_FLAG, &c);
+}
+
+inline void apply_native_audio_flags(const vise_host_api_v1* /*host*/, const AudioSettings& /*cfg*/) {
+    // Intentionally does NOT pass string pointers to GTA VI 1.0.2.1 `AUDIO::SET_AUDIO_FLAG`.
+    // Live audio controls in ViceFix Settings > Audio operate via WASAPI Master Volume,
+    // Focus Mute, ViceFix Voice Volume, and direct Rockstar Console Audio Mix passthrough.
 }
 
 inline AudioSettings load_audio() {
@@ -171,21 +281,18 @@ inline AudioSettings load_audio() {
         if (eq == std::string::npos) continue;
         std::string k = vicefix_gfx::lo_str(vicefix_gfx::trim_sv(std::string_view(t).substr(0, eq)));
         std::string v = vicefix_gfx::trim_sv(std::string_view(t).substr(eq + 1));
+        auto as_bool = [&](const std::string& s) {
+            std::string lo = vicefix_gfx::lo_str(s);
+            return (s == "1" || lo == "true" || lo == "on");
+        };
         if (k == "output_device") a.output_device = v;
-        else if (k == "quality") a.quality = vicefix_gfx::lo_str(v);
-        else if (k == "output_format") a.output_format = vicefix_gfx::lo_str(v);
-        else if (k == "dynamic_range") a.dynamic_range = vicefix_gfx::lo_str(v);
-        else if (k == "controller_speaker") a.controller_speaker = (v == "1" || vicefix_gfx::lo_str(v) == "true");
-        else if (k == "mute_on_unfocus") a.mute_on_unfocus = (v == "1" || vicefix_gfx::lo_str(v) == "true");
-        else if (k == "mono_audio") a.mono_audio = (v == "1" || vicefix_gfx::lo_str(v) == "true");
+        else if (k == "mute_on_unfocus") a.mute_on_unfocus = as_bool(v);
         else if (k == "vol_master") a.vol_master = std::clamp(std::atoi(v.c_str()), 0, 100);
-        else if (k == "vol_sfx") a.vol_sfx = std::clamp(std::atoi(v.c_str()), 0, 100);
-        else if (k == "vol_music") a.vol_music = std::clamp(std::atoi(v.c_str()), 0, 100);
-        else if (k == "vol_radio") a.vol_radio = std::clamp(std::atoi(v.c_str()), 0, 100);
-        else if (k == "vol_dialogue") a.vol_dialogue = std::clamp(std::atoi(v.c_str()), 0, 100);
-        else if (k == "vol_ambient") a.vol_ambient = std::clamp(std::atoi(v.c_str()), 0, 100);
-        else if (k == "vol_ui_phone") a.vol_ui_phone = std::clamp(std::atoi(v.c_str()), 0, 100);
-        else if (k == "vol_cutscenes") a.vol_cutscenes = std::clamp(std::atoi(v.c_str()), 0, 100);
+        else if (k == "vol_custom_voices") a.vol_custom_voices = std::clamp(std::atoi(v.c_str()), 0, 100);
+        else if (k == "disable_flight_music") a.disable_flight_music = as_bool(v);
+        else if (k == "police_scanner") a.police_scanner = as_bool(v);
+        else if (k == "menu_music") a.menu_music = as_bool(v);
+        else if (k == "radio_in_frontend") a.radio_in_frontend = as_bool(v);
     }
     return a;
 }
@@ -198,42 +305,18 @@ inline void save_audio(const AudioSettings& a) {
     if (!out) return;
     out << "[audio]\r\n"
         << "output_device = " << a.output_device << "\r\n"
-        << "quality = " << a.quality << "\r\n"
-        << "output_format = " << a.output_format << "\r\n"
-        << "dynamic_range = " << a.dynamic_range << "\r\n"
-        << "controller_speaker = " << (a.controller_speaker ? "1" : "0") << "\r\n"
         << "mute_on_unfocus = " << (a.mute_on_unfocus ? "1" : "0") << "\r\n"
-        << "mono_audio = " << (a.mono_audio ? "1" : "0") << "\r\n"
         << "vol_master = " << a.vol_master << "\r\n"
-        << "vol_sfx = " << a.vol_sfx << "\r\n"
-        << "vol_music = " << a.vol_music << "\r\n"
-        << "vol_radio = " << a.vol_radio << "\r\n"
-        << "vol_dialogue = " << a.vol_dialogue << "\r\n"
-        << "vol_ambient = " << a.vol_ambient << "\r\n"
-        << "vol_ui_phone = " << a.vol_ui_phone << "\r\n"
-        << "vol_cutscenes = " << a.vol_cutscenes << "\r\n";
+        << "vol_custom_voices = " << a.vol_custom_voices << "\r\n"
+        << "disable_flight_music = " << (a.disable_flight_music ? "1" : "0") << "\r\n"
+        << "police_scanner = " << (a.police_scanner ? "1" : "0") << "\r\n"
+        << "menu_music = " << (a.menu_music ? "1" : "0") << "\r\n"
+        << "radio_in_frontend = " << (a.radio_in_frontend ? "1" : "0") << "\r\n";
     apply_process_master_volume(a.vol_master);
-}
-
-inline std::string nice_quality_label(const std::string& q) {
-    if (q == "std_44k") return "Standard (44.1 kHz)";
-    if (q == "studio_96k") return "Studio Master (96 kHz)";
-    return "High (48 kHz)";
-}
-
-inline std::string nice_format_label(const std::string& f) {
-    if (f == "headphones") return "Headphones (Binaural)";
-    if (f == "surround_51") return "5.1 Surround";
-    if (f == "surround_71") return "7.1 Surround";
-    if (f == "spatial") return "Windows Sonic / Spatial";
-    return "Stereo (2.0)";
-}
-
-inline std::string nice_range_label(const std::string& r) {
-    if (r == "theater") return "Home Theater";
-    if (r == "tv") return "TV / Balanced";
-    if (r == "night") return "Night / Headphones";
-    return "Full / Cinema";
+    if (!a.mute_on_unfocus && focus_mute_rt().last_muted) {
+        focus_mute_rt().last_muted = false;
+        apply_process_audio_state(a.vol_master, false, true, false);
+    }
 }
 
 } // namespace vicefix_audio

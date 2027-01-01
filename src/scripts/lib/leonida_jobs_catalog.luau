@@ -84,8 +84,8 @@ Catalog.MODELS = {
 	PED_CIV_2      = "0xCC2CBFF93FF06366", -- vise-validate: model-hash (s_f_x_aa_shopkeeperartisanal_00)
 	PED_CIV_3      = "0x20475260A0FE9FC9", -- vise-validate: model-hash (s_f_x_aa_shopkeeperthrifthip_00)
 	PED_CIV_4      = "0xFFFEE4DEEF28B002", -- vise-validate: model-hash (s_m_x_aa_shopkeeperthrifthip_00)
-	PED_CIV_5      = "0x522BD429401B50A5", -- vise-validate: model-hash (a_m_x_aa_fitness_sport_xxl_mid_00)
-	PED_CIV_6      = "0x0D4889A68A1D79FB", -- vise-validate: model-hash (a_f_x_aa_fitness_sport_xxl_mid_00)
+	PED_CIV_5      = "0x84A9F662ACAE3344", -- vise-validate: model-hash (a_m_x_aa_golfer_sport_mixed_mid_00)
+	PED_CIV_6      = "0x71458D0B04B43BE6", -- vise-validate: model-hash (a_f_x_aa_activewear_sport_mixed_mid_00)
 	PED_SUSPECT_1  = "0xF2F705FE98F8F648", -- vise-validate: model-hash (s_f_x_aa_securityguardwarehouse_00)
 	PED_SUSPECT_2  = "0x51048E72E85EB5C5", -- vise-validate: model-hash (s_m_x_aa_securityguardwarehouse_00)
 
@@ -104,8 +104,27 @@ Catalog.MODELS = {
 	VEH_CIV_SPORT  = "0x973E6181F0D879DD", -- vise-validate: model-hash (tailgater2)
 	VEH_CIV_SUV    = "0xBCAF15C845737BDD", -- vise-validate: model-hash (vivanite)
 
-	-- Props
-	PROP_MED_BAG   = "0xEB335043",         -- prop_am_bag_doctors_01a (joaat32 ref)
+	-- Props (binary-verified GTA VI 1.0.2.1 64-bit Murmur3 hashes!)
+	PROP_MED_BAG   = "0x7D6830EA06FF5275", -- vise-validate: model-hash (prop_am_bag_doctors_01a)
+	PROP_FOOD_BAG  = "0xEBA7557204F2EFBB", -- vise-validate: model-hash (prop_am_food_bag_hotbox_01a)
+	PROP_BRIEFCASE = "0x8CF931304F7CC9B1", -- vise-validate: model-hash (prop_am_bag_player_briefcase_01a)
+	PROP_CLIPBOARD = "0x7EC637B34DC1171B", -- vise-validate: model-hash (prop_am_ped_clipboard_01a)
+	PROP_HANDCUFFS = "0x920224233E69E206", -- vise-validate: model-hash (prop_am_ped_handcuffs_01a)
+}
+
+-- Optional shift uniform wardrobe grants (resolved dynamically per profession slot via live GTA VI item catalog,
+-- with verified wardrobe fallback so each profession wears distinct, pre-registered shift gear restored on clock-out!)
+Catalog.UNIFORM_ITEMS = {
+	taxi            = { id = "vf_job_taxi_cap",    name = "Vice Cab Driver Cap",      section = "caps",    slot_index = 1, template = 0x20F4D4A8 },
+	rydeme          = { id = "vf_job_rydeme_glv",  name = "RydeMe Premier Gloves",    section = "watches", slot_index = 2, template = 0x20F4D4A8 },
+	food_delivery   = { id = "vf_job_food_cap",    name = "Leonida Express Visor",    section = "caps",    slot_index = 3, template = 0x20F4D4A8 },
+	cashier         = { id = "vf_job_cashier_glv", name = "Market Clerk Apron Kit",   section = "shirts",  slot_index = 4, template = 0x20F4D4A8 },
+	doctor          = { id = "vf_job_doctor_glv",  name = "Vice General ER Coat",     section = "shirts",  slot_index = 5, template = 0x20F4D4A8 },
+	ambulance       = { id = "vf_job_ems_glv",     name = "Leonida EMS Responder Kit",section = "shirts",  slot_index = 6, template = 0x20F4D4A8 },
+	police          = { id = "vf_job_vcpd_glv",    name = "VCPD Duty Gear",           section = "hats",    slot_index = 7, template = 0x20F4D4A8 },
+	tow             = { id = "vf_job_tow_glv",     name = "Buddy's Heavy Work Gear",  section = "hats",    slot_index = 8, template = 0x20F4D4A8 },
+	armored_courier = { id = "vf_job_vault_glv",   name = "Vice Vault Guard Gear",    section = "watches", slot_index = 9, template = 0x20F4D4A8 },
+	lifeguard       = { id = "vf_job_coast_glv",   name = "Ocean Rescue Duty Cap",    section = "caps",    slot_index = 10, template = 0x20F4D4A8 },
 }
 
 Catalog.CIV_POOL = {
@@ -299,9 +318,9 @@ Catalog.HUBS = {
 		name = "Vice City Cab Stand", area = "Ocean Beach",
 		npc_name = "Carlos Reyes", npc_role = "Cab Dispatcher",
 		npc_model = Catalog.MODELS.PED_TAXI,
-		x = 1852.40, y = 346.20, z = 4.15, h = 1.55,
+		x = 1849.80, y = 338.20, z = 3.85, h = 3.14,
 		veh_model = Catalog.MODELS.VEH_TAXI,
-		veh_x = 1846.80, veh_y = 342.50, veh_z = 4.05, veh_h = 0.0,
+		veh_x = 1843.20, veh_y = 335.50, veh_z = 3.70, veh_h = 1.57,
 	},
 	{
 		id = "hub_rydeme_ob", job_id = "rydeme",
@@ -333,14 +352,14 @@ Catalog.HUBS = {
 		name = "Ocean Beach Pharmacy & Mart", area = "Ocean Beach",
 		npc_name = "Nadia Cruz", npc_role = "Shift Supervisor",
 		npc_model = Catalog.MODELS.PED_CLERK_F,
-		x = 1802.10, y = 45.20, z = 2.50, h = 1.50,
+		x = 1788.50, y = 55.20, z = 2.55, h = 4.70,
 	},
 	{
 		id = "hub_doctor_hsp", job_id = "doctor",
 		name = "Vice City General Hospital (ER)", area = "Suburbs North",
 		npc_name = "Dr. Elena Vance", npc_role = "Chief of Triage",
 		npc_model = Catalog.MODELS.PED_DOCTOR_F,
-		x = -1078.37, y = 967.21, z = 7.69, h = 0.45,
+		x = -1091.50, y = 935.00, z = 6.08, h = 2.40,
 	},
 	{
 		id = "hub_ems_hsp", job_id = "ambulance",
@@ -391,12 +410,12 @@ Catalog.HUBS = {
 
 -- Real Leonida Street Destinations for Taxi, RydeMe, Food Delivery, EMS, Police, Tow & Armored routes
 Catalog.CITY_POINTS = {
-	{ name = "Y Hotel Ocean Beach",      area = "Ocean Beach",     x = 1898.20,  y = 486.50,   z = 4.10,  h = 0.0 },
+	{ name = "Y Hotel Ocean Beach",      area = "Ocean Beach",     x = 1959.50,  y = 1588.50,  z = 4.60,  h = 0.0 },
 	{ name = "Muscle Beach Boardwalk",   area = "Ocean Beach",     x = 2002.40,  y = 415.00,   z = 4.05,  h = 1.5 },
 	{ name = "South Beach Promenade",    area = "South Beach",     x = 1612.20,  y = 385.00,   z = 4.80,  h = 3.1 },
 	{ name = "Vice Beach North Plaza",   area = "Vice Beach",      x = 1440.50,  y = 1756.00,  z = 13.45, h = 0.0 },
 	{ name = "North Beach Towers",       area = "North Beach",     x = 1465.00,  y = 2642.00,  z = 23.70, h = 2.0 },
-	{ name = "Vice City Casino Valet",   area = "North Midtown",   x = -168.50,  y = 2992.40,  z = 2.65,  h = 1.2 },
+	{ name = "Vice City Casino Valet",   area = "North Midtown",   x = -152.00,  y = 3112.00,  z = 2.85,  h = 1.2 },
 	{ name = "North Canal Crossing",     area = "North Canal",     x = -362.00,  y = 1515.00,  z = 3.40,  h = 0.5 },
 	{ name = "North Midtown Market",     area = "North Midtown",   x = -426.00,  y = 1628.00,  z = 2.98,  h = 2.5 },
 	{ name = "Downtown Financial Plaza", area = "Downtown",        x = -904.00,  y = 108.00,   z = 10.95, h = 1.1 },
@@ -405,6 +424,14 @@ Catalog.CITY_POINTS = {
 	{ name = "Vice City General ER",     area = "Suburbs North",   x = -1095.00, y = 930.00,   z = 6.10,  h = 0.0 },
 	{ name = "Ocean Beach Pharmacy",     area = "Ocean Beach",     x = 1796.00,  y = 48.00,    z = 2.50,  h = 1.5 },
 	{ name = "Vice City Marina Pier",    area = "Ocean Beach",     x = 1912.00,  y = 1588.00,  z = 13.90, h = 4.2 },
+} :: { DropPoint }
+
+-- Restaurant pickup points for Food Delivery (real pickup BEFORE customer transit!)
+Catalog.RESTAURANT_PICKUPS = {
+	{ name = "Ocean Beach Cuban Diner",   area = "Ocean Beach",    x = 1766.50, y = 368.20,  z = 3.85,  h = 1.60 },
+	{ name = "Little Cuba Cafeteria",     area = "Little Cuba",    x = -828.00, y = -552.00, z = 1.97,  h = 0.80 },
+	{ name = "North Midtown Taqueria",    area = "North Midtown",  x = -426.00, y = 1628.00, z = 2.98,  h = 2.50 },
+	{ name = "South Beach Seafood Grill", area = "South Beach",    x = 1612.20, y = 385.00,  z = 4.80,  h = 3.10 },
 } :: { DropPoint }
 
 -- Offshore water waypoints for Lifeguard Swim Rescue & VIP Bay Charter
@@ -425,7 +452,7 @@ Catalog.CHARTER_WAYPOINTS = {
 -- Armored Cash Courier multi-stop vault route
 Catalog.ARMORED_STOPS = {
 	{ name = "Downtown Financial Vault", area = "Downtown",      x = -904.00,  y = 108.00,   z = 10.95, h = 1.0 },
-	{ name = "Vice City Casino Vault",   area = "North Midtown", x = -168.50,  y = 2992.40,  z = 2.65,  h = 1.2 },
+	{ name = "Vice City Casino Vault",   area = "North Midtown", x = -152.00,  y = 3112.00,  z = 2.85,  h = 1.2 },
 	{ name = "Ocean Beach Jewelers",     area = "Ocean Beach",   x = 1852.00,  y = 350.00,   z = 4.15,  h = 0.0 },
 	{ name = "Vice Vault Depot (Drop)",  area = "Downtown Vice", x = -949.20,  y = -1081.00, z = 7.45,  h = 3.14 },
 } :: { DropPoint }

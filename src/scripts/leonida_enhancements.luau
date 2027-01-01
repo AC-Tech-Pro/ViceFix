@@ -202,11 +202,14 @@ end
 type CharState = {
 	strength_5: boolean,
 	resistance_5: boolean,
-	focus_5: boolean,
+	focus_5: boolean,      -- legacy compat (true if adderall_5 or vyvanse_5)
+	adderall_5: boolean,   -- Immediate-release surge: rapid activation & sharper slow-mo peak
+	vyvanse_5: boolean,    -- Extended-release sustained: steadier endurance & smooth continuous regen
+	active_rx: string,     -- "adderall" | "vyvanse" | ""
 }
 local state: { [string]: CharState } = {
-	jason = { strength_5 = false, resistance_5 = false, focus_5 = false },
-	lucia = { strength_5 = false, resistance_5 = false, focus_5 = false },
+	jason = { strength_5 = false, resistance_5 = false, focus_5 = false, adderall_5 = false, vyvanse_5 = false, active_rx = "" },
+	lucia = { strength_5 = false, resistance_5 = false, focus_5 = false, adderall_5 = false, vyvanse_5 = false, active_rx = "" },
 }
 
 do
@@ -214,9 +217,22 @@ do
 	if type(saved) == "table" then
 		for _, who in ipairs({ "jason", "lucia" }) do
 			if type(saved[who]) == "table" then
-				state[who].strength_5 = saved[who].strength_5 == true
-				state[who].resistance_5 = saved[who].resistance_5 == true
-				state[who].focus_5 = saved[who].focus_5 == true
+				local s = saved[who]
+				state[who].strength_5 = s.strength_5 == true
+				state[who].resistance_5 = s.resistance_5 == true
+				state[who].adderall_5 = s.adderall_5 == true
+				state[who].vyvanse_5 = s.vyvanse_5 == true
+				if s.focus_5 == true and not state[who].adderall_5 and not state[who].vyvanse_5 then
+					state[who].adderall_5 = true
+				end
+				state[who].focus_5 = state[who].adderall_5 or state[who].vyvanse_5
+				if type(s.active_rx) == "string" and (s.active_rx == "adderall" or s.active_rx == "vyvanse") then
+					state[who].active_rx = s.active_rx
+				elseif state[who].vyvanse_5 and not state[who].adderall_5 then
+					state[who].active_rx = "vyvanse"
+				elseif state[who].adderall_5 then
+					state[who].active_rx = "adderall"
+				end
 			end
 		end
 	end
@@ -226,52 +242,69 @@ local function save_state()
 	pcall(vise.storage.set, "enhancements_v1", state)
 end
 
--- Read live GTA VI 4/4 natural stat eligibility using real `ATTRIBUTE::GET_ATTRIBUTE_RANK`
-local function read_attr_tier4(ped: string, primary_id: number, fallback_id: number): number
-	local r1 = ncall("ATTRIBUTE::GET_ATTRIBUTE_RANK", "h,i32->i32", ped, primary_id)
-	local r2 = ncall("ATTRIBUTE::GET_ATTRIBUTE_RANK", "h,i32->i32", ped, fallback_id)
-	local best_tier = 0
-	for _, r in ipairs({ r1, r2 }) do
-		if type(r) == "number" then
-			if r >= 75 then
-				best_tier = math.max(best_tier, 4) -- 0..100 table (`0x5004A98C`): 75..100 = Tier 4/4
-			elseif r >= 4 and r <= 12 then
-				best_tier = math.max(best_tier, 4) -- 0..4 / 0..9 rank table: >= 4 = Tier 4/4
-			elseif r >= 50 then
-				best_tier = math.max(best_tier, 3)
-			elseif r >= 25 then
-				best_tier = math.max(best_tier, 2)
-			elseif r > 0 then
-				best_tier = math.max(best_tier, math.min(3, r))
-			end
-		end
+-- Strict live GTA VI 4/4 natural stat eligibility using ONLY the target attribute ID (zero premature fallbacks!)
+local function read_attr_tier4_strict(ped: string, attr_id: number): number
+	local r = ncall("ATTRIBUTE::GET_ATTRIBUTE_RANK", "h,i32->i32", ped, attr_id)
+	if type(r) ~= "number" then return 0 end
+	if r >= 75 then
+		return 4 -- 0..100 table (`0x5004A98C`): 75..100 = Tier 4/4
+	elseif r >= 4 and r <= 12 then
+		return 4 -- 0..4 / 0..9 rank table: >= 4 = Tier 4/4
+	elseif r >= 50 then
+		return 3
+	elseif r >= 25 then
+		return 2
+	elseif r > 0 then
+		return math.min(3, r)
 	end
-	return best_tier
+	return 0
 end
 
 local function is_strength_4(ped: string): boolean
-	return read_attr_tier4(ped, ATTR_STRENGTH, ATTR_STAMINA) >= 4
+	return read_attr_tier4_strict(ped, ATTR_STRENGTH) >= 4
 end
 
 local function is_resistance_4(ped: string): boolean
-	return read_attr_tier4(ped, ATTR_RESISTANCE, ATTR_HEALTH) >= 4
+	return read_attr_tier4_strict(ped, ATTR_RESISTANCE) >= 4
 end
 
 local function is_focus_4(ped: string): boolean
-	return read_attr_tier4(ped, ATTR_FOCUS, ATTR_SPECIAL) >= 4
+	return read_attr_tier4_strict(ped, ATTR_FOCUS) >= 4
 end
 
+-- Verified real GTA VI 1.0.2.1 physique body-state hashes (from `common.rpf/data/pedbodytypes.meta`)
+local BODY_PED_MUSCLEHEAVY = 0x14B16292 -- PED_BODYSHAPE_MUSCLEHEAVY
+local BODY_MUSCLEHEAVY     = 0xBD508988 -- BODYSHAPE_MUSCLEHEAVY
+local BODY_PED_MUSCLE      = 0x8D14F4A3 -- PED_BODYSHAPE_MUSCLE
+local BODY_ATHLETIC        = 0xFA0904EE -- BODYSHAPE_ATHLETIC
+
 -- ---------------------------------------------------------------------------
--- Apply Permanent 5/5 Buffs & Custom 5/5 Jason Anabolic Physique Tier
+-- Apply Permanent 5/5 Buffs & Authentic 5/5 Jason/Lucia Anabolic Physique Tier
 -- ---------------------------------------------------------------------------
 local last_applied_ped = ""
 local last_applied_sig = ""
 local focus_tick_acc = 0.0
+local adderall_surge_t = 0.0 -- Immediate-release peak timer when activating Focus on Adderall
+
+local function apply_special_ability_params(ped: string, p0: number, p1: number, p2: number)
+	-- Binary-verified 1.0.2.1 (`0x045083B0` -> `0x282FB90`): (ped: h, slot: i32, paramsPtr: buf[16] of 3 f32)
+	local b = buffer.create(16)
+	buffer.writef32(b, 0, p0)
+	buffer.writef32(b, 4, p1)
+	buffer.writef32(b, 8, p2)
+	buffer.writef32(b, 12, 0.0)
+	ncall("PLAYER::_SET_PLAYER_SPECIAL_ABILITY_PARAMS", "h,i32,buf->", ped, 0, b)
+end
 
 local function apply_5_of_5_effects(ped: string, who: "jason" | "lucia", force: boolean)
 	if not exists(ped) or not G.is_story_mode() then return end
 	local st = state[who]
-	local sig = who .. ":" .. (if st.strength_5 then "1" else "0") .. (if st.resistance_5 then "1" else "0") .. (if st.focus_5 then "1" else "0")
+	local sig = who .. ":"
+		.. (if st.strength_5 then "1" else "0")
+		.. (if st.resistance_5 then "1" else "0")
+		.. (if st.adderall_5 then "A" else "-")
+		.. (if st.vyvanse_5 then "V" else "-")
+		.. ":" .. st.active_rx
 	if not force and last_applied_ped == ped and last_applied_sig == sig then return end
 	last_applied_ped = ped
 	last_applied_sig = sig
@@ -279,17 +312,22 @@ local function apply_5_of_5_effects(ped: string, who: "jason" | "lucia", force: 
 	if st.strength_5 then
 		ncall("ATTRIBUTE::SET_ATTRIBUTE_BASE_RANK", "h,i32,i32->", ped, ATTR_STRENGTH, 100)
 		ncall("ATTRIBUTE::SET_ATTRIBUTE_BASE_RANK", "h,i32,i32->", ped, ATTR_STAMINA, 10)
-		ncall("PED::_SET_STAMINA_RECHARGE_MULTIPLIER", "h,f32->", ped, 1.55)
-		ncall("PED::_SET_STAMINA_DEPLETION_MULTIPLIER", "h,f32->", ped, 0.68)
-		ncall("PLAYER::_SET_PLAYER_STAMINA_BOOST_ACTIVE", "i32,b->", 0, true)
+		ncall("PED::_SET_STAMINA_RECHARGE_MULTIPLIER", "h,f32->", ped, 1.60)
+		ncall("PED::_SET_STAMINA_DEPLETION_MULTIPLIER", "h,f32->", ped, 0.65)
+		-- Binary-verified 1.0.2.1 (`0x04508430`): (ped: h, active: b, notifyFx: b)
+		ncall("PLAYER::_SET_PLAYER_STAMINA_BOOST_ACTIVE", "h,b,b->", ped, true, false)
 
-		-- Custom 5/5 Jason Physique Tier: peak muscular Rockstar body state + muscle gait
+		-- Authentic 5/5 Rockstar Physique Preset (`common.rpf/data/pedbodytypes.meta`)
 		if who == "jason" then
-			ncall("ENTITY::_SET_ENTITY_BODY_STATE_HASH", "h,u32->", ped, vise.joaat("heavy_muscular"))
-			ncall("ENTITY::_SET_ENTITY_BODY_STATE_HASH", "h,u32->", ped, vise.joaat("ripped_shredded"))
+			ncall("ENTITY::_SET_ENTITY_BODY_STATE_HASH", "h,u32->", ped, BODY_PED_MUSCLEHEAVY)
+			if ncall("PED::_IS_PED_BODY_STATE_PRESET_ACTIVE", "h,u32->b", ped, BODY_PED_MUSCLEHEAVY) ~= true then
+				ncall("ENTITY::_SET_ENTITY_BODY_STATE_HASH", "h,u32->", ped, BODY_MUSCLEHEAVY)
+			end
 		else
-			-- Lucia 5/5 athletic muscular tone
-			ncall("ENTITY::_SET_ENTITY_BODY_STATE_HASH", "h,u32->", ped, vise.joaat("muscular"))
+			ncall("ENTITY::_SET_ENTITY_BODY_STATE_HASH", "h,u32->", ped, BODY_PED_MUSCLE)
+			if ncall("PED::_IS_PED_BODY_STATE_PRESET_ACTIVE", "h,u32->b", ped, BODY_PED_MUSCLE) ~= true then
+				ncall("ENTITY::_SET_ENTITY_BODY_STATE_HASH", "h,u32->", ped, BODY_ATHLETIC)
+			end
 		end
 	end
 
@@ -301,29 +339,45 @@ local function apply_5_of_5_effects(ped: string, who: "jason" | "lucia", force: 
 			ncall("ENTITY::SET_ENTITY_MAX_HEALTH", "h,i32->", ped, 260)
 			ncall("PED::SET_PED_MAX_HEALTH", "h,i32->", ped, 260)
 		end
-		ncall("PED::_SET_MAX_HEALTH_RECHARGE_PERCENT", "h,f32->", ped, 0.78)
-		ncall("PLAYER::_SET_AI_PLAYER_DEFENSE_MODIFIER_AGAINST_AI", "i32,f32->", 0, 1.35)
-		ncall("PLAYER::_SET_PLAYER_STAMINA_BOOST_ACTIVE", "i32,b->", 0, true)
+		ncall("PED::_SET_MAX_HEALTH_RECHARGE_PERCENT", "h,f32->", ped, 0.80)
+		ncall("PLAYER::_SET_AI_PLAYER_DEFENSE_MODIFIER_AGAINST_AI", "i32,f32->", 0, 1.38)
+		ncall("PLAYER::_SET_PLAYER_STAMINA_BOOST_ACTIVE", "h,b,b->", ped, true, false)
 	end
 
-	if st.focus_5 then
+	if st.adderall_5 or st.vyvanse_5 then
 		ncall("ATTRIBUTE::SET_ATTRIBUTE_BASE_RANK", "h,i32,i32->", ped, ATTR_FOCUS, 100)
 		ncall("ATTRIBUTE::SET_ATTRIBUTE_BASE_RANK", "h,i32,i32->", ped, ATTR_SPECIAL, 10)
-		ncall("PLAYER::_SET_PLAYER_SPECIAL_ABILITY_BOOST_ACTIVE", "i32,b->", 0, true)
-		ncall("PLAYER::_SET_PLAYER_SPECIAL_ABILITY_PARAMS", "i32,f32,f32,f32->", 0, 1.45, 0.65, 1.50)
+		-- Binary-verified 1.0.2.1 (`0x045082A0`): (ped: h, active: b, notifyFx: b)
+		ncall("PLAYER::_SET_PLAYER_SPECIAL_ABILITY_BOOST_ACTIVE", "h,b,b->", ped, true, false)
+		local rx = st.active_rx
+		if rx == "" then rx = if st.adderall_5 then "adderall" else "vyvanse" end
+		if rx == "adderall" then
+			-- Adderall (Immediate-Release): higher intensity surge & sharper peak
+			apply_special_ability_params(ped, 1.65, 0.58, 1.70)
+		else
+			-- Vyvanse (Extended-Release): smoother long-duration endurance & steady stability
+			apply_special_ability_params(ped, 1.35, 0.45, 1.30)
+		end
 	end
 end
 
 -- ---------------------------------------------------------------------------
 -- Full In-World Cinematic Engine (Gym Anabolics + Pharmacy Adderall!)
 -- ---------------------------------------------------------------------------
+type PendingCinProp = {
+	req_id: number,
+	model: string,
+	age: number,
+}
+
 type EnhanceCin = {
-	kind: string, -- "anabolics_str" | "anabolics_res" | "adderall"
+	kind: string, -- "anabolics_str" | "anabolics_res" | "adderall" | "vyvanse"
 	who: "jason" | "lucia",
 	npc: string?,
 	npc_name: string,
 	cam: number?,
 	props: { string },
+	pending_props: { PendingCinProp },
 	anim_dict: number?,
 	phase: string, -- "setup" | "handoff" | "take" | "surge"
 	timer: number,
@@ -347,14 +401,35 @@ local function play_scripted_anim(ent: string, dict_hash: number, clip_hash: num
 	ncall("TASK::PLAY_ENTITY_SCRIPTED_ANIM", "h,sbuf->", ent, params)
 end
 
-local function spawn_cin_prop(model_hash: string, x: number, y: number, z: number): string?
+-- Safe tracked async prop spawner (`VISE::_CREATE_OBJECT_TRACKED`, never broken 5-arg `CREATE_OBJECT_NO_OFFSET`!)
+local function queue_cin_prop(pending: { PendingCinProp }, model_hash: string, x: number, y: number, z: number)
 	ncall("STREAMING::REQUEST_MODEL", "u64->", model_hash)
-	local obj = ncall("OBJECT::CREATE_OBJECT_NO_OFFSET", "u64,v3,b,b,b->h", model_hash, x, y, z, false, false, false)
-	if exists(obj) then
-		ncall("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", obj, true, true)
-		return obj :: string
+	local req = ncall("VISE::_CREATE_OBJECT_TRACKED", "u64,v3,b->u32", model_hash, x, y, z, false)
+	if type(req) == "number" and req > 0 then
+		table.insert(pending, { req_id = req, model = model_hash, age = 0.0 })
+	else
+		ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", model_hash)
 	end
-	return nil
+end
+
+local function poll_cin_props(c: EnhanceCin, dt: number)
+	for i = #c.pending_props, 1, -1 do
+		local job = c.pending_props[i]
+		job.age += dt
+		local ok, st_code, handle = pcall(vise.native.call, "VISE::_CREATE_RESULT", "u32->i32,h", job.req_id)
+		if ok and st_code == 2 and exists(handle) then
+			local os = handle :: string
+			ncall("VISE::_CREATE_RELEASE", "u32->b", job.req_id)
+			ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", job.model)
+			ncall("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", os, true, true)
+			table.insert(c.props, os)
+			table.remove(c.pending_props, i)
+		elseif (ok and (st_code == 0 or st_code == 3)) or job.age > 3.5 then
+			ncall("VISE::_CREATE_RELEASE", "u32->b", job.req_id)
+			ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", job.model)
+			table.remove(c.pending_props, i)
+		end
+	end
 end
 
 local function finish_cinematic()
@@ -364,6 +439,10 @@ local function finish_cinematic()
 	if c.cam ~= nil then
 		ncall("CAMERA::RENDER_SCRIPT_CAMS", "b,b,i32,b,b,i32->", false, true, 550, true, false, 0)
 		ncall("CAMERA::DESTROY_CAM", "i32,b->", c.cam, false)
+	end
+	for _, job in ipairs(c.pending_props) do
+		ncall("VISE::_CREATE_RELEASE", "u32->b", job.req_id)
+		ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", job.model)
 	end
 	for _, pr in ipairs(c.props) do
 		if exists(pr) then
@@ -381,7 +460,8 @@ local function finish_cinematic()
 		apply_5_of_5_effects(ped, c.who, true)
 		G.start_bar_refill(nil, true, 1.35)
 		if c.kind == "adderall" or c.kind == "vyvanse" then
-			ncall("PLAYER::_SET_PLAYER_SPECIAL_ABILITY_METER", "i32,f32->", 0, 100.0)
+			-- Binary-verified 1.0.2.1 (`0x04508320`): (ped: h, slot: i32 = 0, fraction: f32 = 1.0)
+			ncall("PLAYER::_SET_PLAYER_SPECIAL_ABILITY_METER", "h,i32,f32->", ped, 0, 1.0)
 		end
 	end
 	G.end_safe_scene("enhance_cin")
@@ -414,13 +494,19 @@ local function start_enhancement_cinematic(kind: string, npc: string?, npc_name:
 		return
 	end
 
-	-- Persist 5/5 upgrade permanently for active protagonist!
+	-- Persist 5/5 upgrade permanently for active protagonist (Adderall & Vyvanse tracked independently!)
 	if kind == "anabolics_str" then
 		st.strength_5 = true
 	elseif kind == "anabolics_res" then
 		st.resistance_5 = true
-	else
+	elseif kind == "vyvanse" then
+		st.vyvanse_5 = true
 		st.focus_5 = true
+		st.active_rx = "vyvanse"
+	else
+		st.adderall_5 = true
+		st.focus_5 = true
+		st.active_rx = "adderall"
 	end
 	save_state()
 
@@ -462,25 +548,22 @@ local function start_enhancement_cinematic(kind: string, npc: string?, npc_name:
 	ncall("STREAMING::REQUEST_ANIM_DICT", "u32->", dict)
 
 	local props: { string } = {}
+	local pending_props: { PendingCinProp } = {}
 	if is_focus_rx then
-		local b = spawn_cin_prop(PROP_MED_BOTTLE, mx, my, pz + 0.95)
-		if b ~= nil then table.insert(props, b) end
+		queue_cin_prop(pending_props, PROP_MED_BOTTLE, mx, my, pz + 0.95)
 		Talk.speak(npc, npc_name, "local_realty", "buy",
 			if kind == "vyvanse"
 				then (if who == "lucia"
-					then "Here's your Vyvanse — smooth extended-release focus past 4/4. Keep it quiet and drink water."
-					else "Pharmaceutical Vyvanse, straight from the locked cabinet. Takes your clarity cleanly past natural limits.")
+					then "Here's your Vyvanse — smooth extended-release focus past 4/4 with steady meter recharge and zero crash."
+					else "Pharmaceutical Vyvanse, straight from the locked cabinet. Long, steady clarity with continuous focus regen.")
 				else (if who == "lucia"
-					then "Here — pharmaceutical-grade Adderall tabs. Keep it under your hat and stay hydrated."
-					else "Top-shelf prescription Adderall. One bottle takes your clarity past anything natural."),
-			4200)
+					then "Here — immediate-release Adderall tabs. Hits hard with a sharp slow-mo focus peak when you need instant precision."
+					else "Prescription Adderall — rapid-onset surge and sharper focus peak. Keep hydrated when it wears off."),
+			4400)
 	else
-		local bag = spawn_cin_prop(PROP_STEROID_BAG, mx, my, pz + 0.95)
-		if bag ~= nil then table.insert(props, bag) end
-		local vial = spawn_cin_prop(PROP_STEROID_VIAL, mx + 0.12, my, pz + 0.96)
-		if vial ~= nil then table.insert(props, vial) end
-		local syr = spawn_cin_prop(PROP_SYRINGE, mx - 0.12, my, pz + 0.96)
-		if syr ~= nil then table.insert(props, syr) end
+		queue_cin_prop(pending_props, PROP_STEROID_BAG, mx, my, pz + 0.95)
+		queue_cin_prop(pending_props, PROP_STEROID_VIAL, mx + 0.12, my, pz + 0.96)
+		queue_cin_prop(pending_props, PROP_SYRINGE, mx - 0.12, my, pz + 0.96)
 		local line = if kind == "anabolics_res"
 			then (if who == "lucia"
 				then "Bull Gator recovery cycle. You've already maxed your natural grit — this pushes your resistance past the 4/4 ceiling."
@@ -499,6 +582,7 @@ local function start_enhancement_cinematic(kind: string, npc: string?, npc_name:
 		npc_name = npc_name,
 		cam = if type(cam) == "number" then cam else nil,
 		props = props,
+		pending_props = pending_props,
 		anim_dict = dict,
 		phase = "handoff",
 		timer = 0.0,
@@ -614,15 +698,22 @@ local function register_pharmacy_focus(fid: string, shop_name: string, clerk_ped
 				{
 					label = "Ask About Medicine",
 					on_press = function()
-						if st.focus_5 then
+						if st.adderall_5 and st.vyvanse_5 then
+							local cur = if st.active_rx == "vyvanse" then "Vyvanse (Extended Release)" else "Adderall (Immediate Surge)"
 							Talk.speak(clerk_ped, "Pharmacist", "local_realty", "greet",
-								"Your 5/5 focus prescription is already active — mind sharp as glass.", 3600)
+								"Both prescriptions are on your file — currently running " .. cur .. ". You can switch formulations anytime here.", 4200)
+						elseif st.adderall_5 then
+							Talk.speak(clerk_ped, "Pharmacist", "local_realty", "greet",
+								"Your Adderall surge script is active. If you'd prefer smoother all-day focus regen without comedown, I also stock Vyvanse.", 4300)
+						elseif st.vyvanse_5 then
+							Talk.speak(clerk_ped, "Pharmacist", "local_realty", "greet",
+								"Your extended-release Vyvanse is active. If you ever want a sharper instant slow-mo peak, you can also pick up Adderall.", 4300)
 						elseif foc4 then
 							Talk.speak(clerk_ped, "Pharmacist", "local_realty", "greet",
 								if who == "lucia"
-									then "Since your natural focus is already at 4/4, I keep pharmaceutical Adderall and Vyvanse behind the counter for $2,800."
-									else "You've maxed out natural focus at 4/4. I've got real Adderall or Vyvanse behind the counter if you want level 5.",
-								4500)
+									then "Since your natural focus is at 4/4, I keep Adderall (rapid surge peak) and Vyvanse (smooth extended-release) behind the counter for $2,800."
+									else "You've maxed natural focus at 4/4. Adderall hits fast with a sharper peak; Vyvanse runs smoother and longer. $2,800 behind the counter.",
+								4800)
 						else
 							Talk.speak(clerk_ped, "Pharmacist", "local_realty", "greet",
 								"Over-the-counter painkillers are on the rack. Prescription Adderall and Vyvanse only work safely once your natural Focus hits 4/4.", 4400)
@@ -631,9 +722,9 @@ local function register_pharmacy_focus(fid: string, shop_name: string, clerk_ped
 				},
 			}
 
-			if not st.focus_5 then
+			if not st.adderall_5 then
 				table.insert(acts, {
-					label = if foc4 then string.format("Buy Adderall ($%d)", PRICE_ADDERALL) else "Buy Adderall (Needs 4/4 Focus)",
+					label = if foc4 then string.format("Buy Adderall — Surge ($%d)", PRICE_ADDERALL) else "Adderall (Needs 4/4 Focus)",
 					enabled = foc4,
 					on_press = function()
 						if not foc4 then
@@ -643,8 +734,10 @@ local function register_pharmacy_focus(fid: string, shop_name: string, clerk_ped
 						start_enhancement_cinematic("adderall", clerk_ped, "Pharmacist")
 					end,
 				})
+			end
+			if not st.vyvanse_5 then
 				table.insert(acts, {
-					label = if foc4 then string.format("Buy Vyvanse ($%d)", PRICE_VYVANSE) else "Buy Vyvanse (Needs 4/4 Focus)",
+					label = if foc4 then string.format("Buy Vyvanse — Extended ($%d)", PRICE_VYVANSE) else "Vyvanse (Needs 4/4 Focus)",
 					enabled = foc4,
 					on_press = function()
 						if not foc4 then
@@ -652,6 +745,27 @@ local function register_pharmacy_focus(fid: string, shop_name: string, clerk_ped
 							return
 						end
 						start_enhancement_cinematic("vyvanse", clerk_ped, "Pharmacist")
+					end,
+				})
+			end
+			if st.adderall_5 and st.vyvanse_5 then
+				local next_rx = if st.active_rx == "vyvanse" then "adderall" else "vyvanse"
+				local lbl = if next_rx == "vyvanse" then "Switch to Vyvanse (Extended Release)" else "Switch to Adderall (Rapid Surge)"
+				table.insert(acts, {
+					label = lbl,
+					on_press = function()
+						st.active_rx = next_rx
+						save_state()
+						if exists(pl) then
+							apply_5_of_5_effects(pl :: string, who, true)
+							ncall("PLAYER::_SET_PLAYER_SPECIAL_ABILITY_METER", "h,i32,f32->", pl, 0, 1.0)
+						end
+						play_snd("select")
+						Talk.speak(clerk_ped, "Pharmacist", "local_realty", "buy",
+							if next_rx == "vyvanse"
+								then "Switched your active prescription to Vyvanse — smooth extended focus duration and continuous meter recovery."
+								else "Switched your active prescription to Adderall — rapid-onset surge and sharper focus peak.",
+							4000)
 					end,
 				})
 			end
@@ -718,9 +832,11 @@ local function scan_dynamic_medicine_shop(px: number, py: number, pz: number)
 	end
 end
 
--- ---------------------------------------------------------------------------
--- Main Tick Loop
--- ---------------------------------------------------------------------------
+local gym_wait_t: { [string]: number } = {}
+local GYM_PATROL: { Talk.PatrolOffset } = {
+	{ fwd = 2.0, right = 1.1, dh = 0.6, scen = Talk.SCENARIOS.CLIPBOARD },
+	{ fwd = 1.6, right = -1.2, dh = -0.5, scen = Talk.SCENARIOS.ARMS_CROSSED },
+}
 local scan_t = 0.0
 local tether_t = 0.0
 
@@ -749,24 +865,49 @@ vise.on_tick(function(dt: number)
 	local who = current_protagonist()
 	apply_5_of_5_effects(ped :: string, who, false)
 
-	-- Focus 5/5 passive: slower drain + faster natural recharge when active/idle
-	if state[who].focus_5 then
+	-- Focus 5/5 passive: distinct real-world profiles for Adderall (rapid surge peak) vs Vyvanse (extended steady regen)!
+	-- Binary-verified 1.0.2.1 sigs:
+	--   PLAYER::IS_SPECIAL_ABILITY_ACTIVE("h,i32->b", ped, 0)
+	--   PLAYER::_CHANGE_PED_SPECIAL_ABILITY_METER("h,i32,f32,b,b->", ped, 0, delta_frac, false, false)
+	local st_now = state[who]
+	if st_now.adderall_5 or st_now.vyvanse_5 then
 		focus_tick_acc += step
 		if focus_tick_acc >= 0.45 then
+			local dt_f = focus_tick_acc
 			focus_tick_acc = 0.0
-			if ncall("PLAYER::IS_SPECIAL_ABILITY_ACTIVE", "i32->b", 0) == true then
-				ncall("PLAYER::_CHANGE_PED_SPECIAL_ABILITY_METER", "h,f32->", ped, 1.35)
+			local rx = st_now.active_rx
+			if rx == "" then rx = if st_now.adderall_5 then "adderall" else "vyvanse" end
+			local is_act = (ncall("PLAYER::IS_SPECIAL_ABILITY_ACTIVE", "h,i32->b", ped, 0) == true)
+			if rx == "adderall" then
+				if is_act then
+					adderall_surge_t += dt_f
+					-- Sharp rapid-onset surge during the first 6.5s peak, tapering off afterward
+					local surge_delta = if adderall_surge_t <= 6.5 then 0.036 else 0.012
+					ncall("PLAYER::_CHANGE_PED_SPECIAL_ABILITY_METER", "h,i32,f32,b,b->", ped, 0, surge_delta, false, false)
+				else
+					adderall_surge_t = math.max(0.0, adderall_surge_t - dt_f * 0.7)
+					-- Lighter idle recovery (immediate-release comedown contrast vs Vyvanse)
+					ncall("PLAYER::_CHANGE_PED_SPECIAL_ABILITY_METER", "h,i32,f32,b,b->", ped, 0, 0.010, false, false)
+				end
 			else
-				ncall("PLAYER::_CHANGE_PED_SPECIAL_ABILITY_METER", "h,f32->", ped, 0.85)
+				adderall_surge_t = 0.0
+				if is_act then
+					-- Vyvanse (Extended Release): smooth long-duration sustained endurance
+					ncall("PLAYER::_CHANGE_PED_SPECIAL_ABILITY_METER", "h,i32,f32,b,b->", ped, 0, 0.026, false, false)
+				else
+					-- Strong steady continuous meter recovery with zero crash
+					ncall("PLAYER::_CHANGE_PED_SPECIAL_ABILITY_METER", "h,i32,f32,b,b->", ped, 0, 0.024, false, false)
+				end
 			end
 		end
 	end
 
-	-- Advance active Anabolics / Adderall cinematic
+	-- Advance active Anabolics / Adderall / Vyvanse cinematic
 	if active_cin ~= nil then
 		local c = active_cin
 		G.ui_heartbeat("enhance_cin")
 		G.tick_safe_scene()
+		poll_cin_props(c, step)
 		c.timer += step
 
 		if c.phase == "handoff" and c.timer >= 1.25 then
@@ -832,24 +973,35 @@ vise.on_tick(function(dt: number)
 				})
 			end
 			if d < 58.0 and not gym_spawned[gym.id] then
-				local gz = local_ground_z(gym.x, gym.y, gym.z) or gym.z
-				gym_spawned[gym.id] = true
-				npc_cast:spawn_async({
-					model = gym.model, x = gym.x, y = gym.y, z = gz,
-					heading = gym.h, snap_ground = false, invincible = true,
-					block_non_temp_events = true, mission_entity = true, behavior = "none", tag = gym.id,
-				}, function(np, _err)
-					if np ~= nil and exists(np) then
-						gym_handles[gym.id] = np
-						Talk.setup_living_npc(np, Talk.SCENARIOS.ARMS_CROSSED, gym.h)
-						register_gym_focus(gym, np)
-					else
-						gym_spawned[gym.id] = false
+				-- Adopt existing ambient gym coach/trainer first (waiting 1.6s for interior/lot stream to avoid clones!)
+				local existing_coach = Talk.find_existing_venue_npc(gym.id, gym.x, gym.y, gym.z, 6.5)
+				if existing_coach ~= nil then
+					gym_spawned[gym.id] = true
+					gym_handles[gym.id] = existing_coach
+					register_gym_focus(gym, existing_coach)
+				else
+					gym_wait_t[gym.id] = (gym_wait_t[gym.id] or 0.0) + 0.65
+					if gym_wait_t[gym.id] >= 1.8 then
+						local gz = local_ground_z(gym.x, gym.y, gym.z) or gym.z
+						gym_spawned[gym.id] = true
+						npc_cast:spawn_async({
+							model = gym.model, x = gym.x, y = gym.y, z = gz,
+							heading = gym.h, snap_ground = false, invincible = true,
+							block_non_temp_events = true, mission_entity = true, behavior = "none", tag = gym.id,
+						}, function(np, _err)
+							if np ~= nil and exists(np) then
+								gym_handles[gym.id] = np
+								Talk.setup_living_npc(np, Talk.SCENARIOS.ARMS_CROSSED, gym.h)
+								register_gym_focus(gym, np)
+							else
+								gym_spawned[gym.id] = false
+							end
+						end)
 					end
-				end)
+				end
 			elseif d < 55.0 and do_tether and gym_handles[gym.id] ~= nil and exists(gym_handles[gym.id]) then
 				local gz = local_ground_z(gym.x, gym.y, gym.z) or gym.z
-				Talk.maintain_living_npc(gym_handles[gym.id], gym.x, gym.y, gz, gym.h, Talk.SCENARIOS.ARMS_CROSSED)
+				Talk.maintain_living_npc(gym_handles[gym.id], gym.x, gym.y, gz, gym.h, Talk.SCENARIOS.ARMS_CROSSED, GYM_PATROL)
 				if not gym_focused[gym.id] then register_gym_focus(gym, gym_handles[gym.id]) end
 			end
 		end

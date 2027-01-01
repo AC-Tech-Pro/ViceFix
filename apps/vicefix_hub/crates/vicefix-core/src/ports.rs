@@ -1,12 +1,23 @@
 use std::collections::HashSet;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use walkdir::WalkDir;
 
+use crate::error::{Result, ViceFixError};
 use crate::game::sha256_file;
 
 pub const TITLE_ID_DIR: &str = "7952987A";
+
+/// Helper / non-port executables that must NEVER be detected as a GTA VI port launcher.
+pub const PHANTOM_HELPER_EXES: &[&str] = &[
+    "rgvi-phone-host.exe",
+    "vicefix_phone_host.exe",
+    "vicefixhub.exe",
+    "vicefix-ctl.exe",
+    "crashpad_handler.exe",
+];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "status", rename_all = "snake_case")]
@@ -71,6 +82,13 @@ pub struct DiscoveredPort {
     pub health: AttachmentHealth,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaunchCommand {
+    pub exe: PathBuf,
+    pub args: Vec<String>,
+    pub cwd: PathBuf,
+}
+
 fn known_port_label(folder: &str) -> String {
     match folder.to_lowercase().as_str() {
         "larp-more-better" => "LMB (LARP More Better)".into(),
@@ -82,17 +100,27 @@ fn known_port_label(folder: &str) -> String {
     }
 }
 
+pub fn is_phantom_helper_exe(name: &str) -> bool {
+    let lo = name.to_lowercase();
+    PHANTOM_HELPER_EXES.iter().any(|&p| p == lo)
+}
+
 fn detect_runner_exe(root: &Path, bin_dir: &Path) -> Option<PathBuf> {
+    // Prefer real GUI launchers (`larp-launcher.exe`, `vodka.exe`, `victory.exe`) before CLI `larp.exe`!
     let preferred = [
+        "larp-launcher.exe",
         "larp-more-better.exe",
-        "larp-znver5.exe",
-        "larp.exe",
         "vodka.exe",
         "victory.exe",
         "launcher.exe",
+        "larp-znver5.exe",
+        "larp.exe",
     ];
-    for dir in [root, bin_dir] {
-        for name in preferred {
+    for name in preferred {
+        if is_phantom_helper_exe(name) {
+            continue;
+        }
+        for dir in [root, bin_dir] {
             let p = dir.join(name);
             if p.is_file() {
                 return Some(p);
@@ -100,6 +128,94 @@ fn detect_runner_exe(root: &Path, bin_dir: &Path) -> Option<PathBuf> {
         }
     }
     None
+}
+
+fn read_game_dir_from_port(port: &DiscoveredPort) -> Option<PathBuf> {
+    if let Some(ref toml_p) = port.lmb_toml {
+        if let Ok(txt) = fs::read_to_string(toml_p) {
+            for line in txt.lines() {
+                let t = line.trim();
+                if let Some(rest) = t.strip_prefix("game_dir") {
+                    if let Some((_, rhs)) = rest.split_once('=') {
+                        let raw = rhs.trim().trim_matches('"').replace("\\\\", "\\");
+                        if !raw.is_empty() {
+                            return Some(PathBuf::from(raw));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let gd_txt = port.root_dir.join("game-dir.txt");
+    if let Ok(txt) = fs::read_to_string(&gd_txt) {
+        if let Some(first) = txt.lines().next() {
+            let trimmed = first.trim();
+            if !trimmed.is_empty() {
+                return Some(PathBuf::from(trimmed));
+            }
+        }
+    }
+    None
+}
+
+/// Builds the exact executable, CLI arguments, and working directory to launch a discovered port.
+/// - Prefers GUI launchers (`larp-launcher.exe`, `vodka.exe`, `victory.exe`) with zero CLI args.
+/// - When launching CLI `larp.exe` / `larp-znver5.exe` directly, passes
+///   `run --execute --config <lmb.toml> <game_scarlett_master.exe>` so it boots GTA VI instead of exiting with usage help!
+pub fn build_launch_command(
+    port: &DiscoveredPort,
+    verified_game_exe: Option<&Path>,
+) -> Result<LaunchCommand> {
+    let exe = port
+        .runner_exe
+        .as_ref()
+        .ok_or_else(|| {
+            ViceFixError::Port(format!(
+                "No launcher executable found in {}",
+                port.root_dir.display()
+            ))
+        })?
+        .clone();
+    let fname = exe
+        .file_name()
+        .map(|s| s.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let cwd = exe
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| port.root_dir.clone());
+
+    if fname == "larp.exe" || fname == "larp-znver5.exe" {
+        let mut args = vec!["run".to_string(), "--execute".to_string()];
+        if let Some(ref toml_p) = port.lmb_toml {
+            args.push("--config".to_string());
+            args.push(toml_p.to_string_lossy().to_string());
+        }
+        let game_exe_path = verified_game_exe.map(Path::to_path_buf).or_else(|| {
+            read_game_dir_from_port(port).map(|gd| {
+                let direct = gd.join("game_scarlett_master.exe");
+                if direct.is_file() {
+                    direct
+                } else {
+                    gd.join("Game").join("game_scarlett_master.exe")
+                }
+            })
+        });
+        let gexe = game_exe_path.ok_or_else(|| {
+            ViceFixError::Port(
+                "Direct larp.exe launch requires a configured GTA VI Game\\ folder (select Game\\ in ViceFix Hub)."
+                    .into(),
+            )
+        })?;
+        args.push(gexe.to_string_lossy().to_string());
+        Ok(LaunchCommand { exe, args, cwd })
+    } else {
+        Ok(LaunchCommand {
+            exe,
+            args: Vec::new(),
+            cwd,
+        })
+    }
 }
 
 fn read_vise_version(bin_dir: &Path) -> (bool, Option<String>) {
@@ -196,6 +312,8 @@ pub fn inspect_port_health(bin_dir: &Path) -> AttachmentHealth {
 }
 
 /// Inspects a single port directory (accepting either `<port_root>` or `<port_root>\bin`).
+/// Requires real port markers (runner exe, VISE core, `lmb.toml`, `settings.ini`, `saves/`, or ViceFix receipt)
+/// so arbitrary folders or cache-only directories with an empty `bin/` are rejected cleanly!
 pub fn inspect_port(dir: &Path) -> Option<DiscoveredPort> {
     if !dir.is_dir() {
         return None;
@@ -231,9 +349,16 @@ pub fn inspect_port(dir: &Path) -> Option<DiscoveredPort> {
             .join("rgvi-phone")
             .join("rgvi-phone.asi")
             .is_file();
+    let has_receipt = bin_dir.join(".vicefix-attached.json").is_file();
 
-    // Must look like a plausible port folder (has bin/ or runner exe or data/ or lmb.toml or VISE)
-    if runner_exe.is_none() && !has_vise && !data_dir.is_dir() && lmb_toml.is_none() && !root_dir.join("bin").is_dir() {
+    // Require genuine port markers — an empty `bin/` or phantom helper exes alone do NOT qualify!
+    let has_real_marker = runner_exe.is_some()
+        || has_vise
+        || lmb_toml.is_some()
+        || settings_ini.is_file()
+        || saves_dir.is_dir()
+        || has_receipt;
+    if !has_real_marker {
         return None;
     }
 

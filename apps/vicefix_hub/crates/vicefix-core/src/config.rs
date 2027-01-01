@@ -11,11 +11,11 @@ use crate::modules::default_enabled_ids;
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum GraphicsPreset {
+    KeepExisting,
     AutoRecommended,
     Performance,
     Quality,
     UltraRt,
-    KeepExisting,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -76,7 +76,8 @@ impl Default for UserProfile {
             custom_port_dirs: Vec::new(),
             selected_port_ids: Vec::new(),
             enabled_modules: default_enabled_ids(),
-            graphics_preset: GraphicsPreset::AutoRecommended,
+            // UI-18: First install MUST mirror the active port's current settings rather than overwriting settings.ini!
+            graphics_preset: GraphicsPreset::KeepExisting,
             enable_dlss5_if_verified: true,
             auto_sync_saves: true,
             language: "auto".into(),
@@ -102,7 +103,21 @@ pub fn save_profile(user_dir: &Path, profile: &UserProfile) -> Result<()> {
     Ok(())
 }
 
-/// Computes port `settings.ini` overrides for the selected GraphicsPreset + HardwareProfile.
+/// Mirrors the active port's existing `settings.ini` into `%LOCALAPPDATA%\ViceFix\graphics_baseline.ini`
+/// strictly read-only on first install (`UI-18`), without altering the port's `settings.ini`.
+pub fn mirror_port_settings_baseline(hub_root: &Path, port_settings_ini: &Path) -> Result<bool> {
+    let baseline = hub_root.join("graphics_baseline.ini");
+    if baseline.is_file() || !port_settings_ini.is_file() {
+        return Ok(false);
+    }
+    fs::create_dir_all(hub_root).map_err(|e| io_err(hub_root, e))?;
+    fs::copy(port_settings_ini, &baseline).map_err(|e| io_err(&baseline, e))?;
+    Ok(true)
+}
+
+/// Computes REAL verified GTA VI LMB/Vodka `settings.ini` overrides for an explicitly chosen
+/// `GraphicsPreset` + `HardwareProfile`.
+/// Returns an empty map for `GraphicsPreset::KeepExisting` (`UI-18` default).
 pub fn compute_settings_ini_overrides(
     preset: &GraphicsPreset,
     hw: &HardwareProfile,
@@ -126,31 +141,33 @@ pub fn compute_settings_ini_overrides(
         "fsr"
     };
 
+    // Real verified LMB/Vodka [picture] keys
+    map.insert(("picture", "display_mode"), "borderless".into());
     map.insert(("picture", "upscaler"), upscaler.into());
-    map.insert(("picture", "borderless"), "on".into());
     map.insert(("picture", "hud_placement"), "screen edges".into());
 
+    // Real verified LMB/Vodka [picture] upscaler_mode + [untested] shadow/reflection/GI keys
     match effective {
         GraphicsPreset::Performance => {
-            map.insert(("picture", "upscaler_quality"), "performance".into());
-            map.insert(("picture", "shadow_quality"), "medium".into());
-            map.insert(("picture", "reflection_quality"), "medium".into());
-            map.insert(("picture", "rt_gi"), "low".into());
-            map.insert(("picture", "rt_reflections"), "off".into());
+            map.insert(("picture", "upscaler_mode"), "performance".into());
+            map.insert(("untested", "directional_shadow_quality"), "medium".into());
+            map.insert(("untested", "local_shadow_quality"), "medium".into());
+            map.insert(("untested", "reflection_quality"), "medium".into());
+            map.insert(("untested", "global_illumination_quality"), "low".into());
         }
         GraphicsPreset::Quality => {
-            map.insert(("picture", "upscaler_quality"), "balanced".into());
-            map.insert(("picture", "shadow_quality"), "high".into());
-            map.insert(("picture", "reflection_quality"), "high".into());
-            map.insert(("picture", "rt_gi"), "medium".into());
-            map.insert(("picture", "rt_reflections"), "medium".into());
+            map.insert(("picture", "upscaler_mode"), "balanced".into());
+            map.insert(("untested", "directional_shadow_quality"), "high".into());
+            map.insert(("untested", "local_shadow_quality"), "high".into());
+            map.insert(("untested", "reflection_quality"), "high".into());
+            map.insert(("untested", "global_illumination_quality"), "medium".into());
         }
         GraphicsPreset::UltraRt => {
-            map.insert(("picture", "upscaler_quality"), "quality".into());
-            map.insert(("picture", "shadow_quality"), "ultra".into());
-            map.insert(("picture", "reflection_quality"), "ultra".into());
-            map.insert(("picture", "rt_gi"), "high".into());
-            map.insert(("picture", "rt_reflections"), "high".into());
+            map.insert(("picture", "upscaler_mode"), "quality".into());
+            map.insert(("untested", "directional_shadow_quality"), "ultra".into());
+            map.insert(("untested", "local_shadow_quality"), "ultra".into());
+            map.insert(("untested", "reflection_quality"), "ultra".into());
+            map.insert(("untested", "global_illumination_quality"), "high".into());
         }
         _ => {}
     }

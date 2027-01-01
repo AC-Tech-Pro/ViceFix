@@ -3,19 +3,20 @@
 -- Tolerance, Full Addiction & 1-Week Abstinence Withdrawal (`scripts/leonida_drugs.luau`)
 --
 -- List 5 Drug System — 100% Native World Immersion (Zero Invented Overlays!):
---   * Buy & resell with real story buyers (live-adopted Tyrone Russo & Dook) + 3 regional plugs
---     with distinct inventory and prices (resale always pays strictly less than buy price).
+--   * Buy & resell with real story buyers (live-adopted Tyrone Russo, Dook, cartel & street buyers)
+--     + 3 regional plugs honoring real `active_hours` schedules (resale ALWAYS strictly below buy price!).
 --   * Focus ANY real in-world GTA VI drug bag (`prop_am_com_drugs_*`) with LT/RMB to pinch small
---     doses into your Personal Stash (playing Rockstar's `drugs@to_pocket` animation and reducing
---     that bag's remaining fill & payout proportionally!).
---   * Sell carried "Personal Stash" doses at any drug buyer/drop-off to remove them from your stash
---     and get paid proportionally.
---   * Fully animated in-world usage (`cocaine_bump`, `smoke@cigarette`, `take@pills`, `drink`)
---     with real Rockstar drug props and timecycle feedback + clean cinematic fallback.
---   * Rapid-use tolerance (diminishing buff + harsher health penalty against spamming).
---   * Daily-resetting addiction meter (when not fully addicted); reaching 100 triggers per-character
---     Addiction (Jason or Lucia independently!) requiring 1 full in-game week (168h) clean to clear,
---     with Abstinence Withdrawal penalties (slower energy recovery + 10% lower max health).
+--     doses into your Personal Stash (playing Rockstar's `drugs@to_pocket` animation AND scaling
+--     the bag's real in-game loot payout via `ENTITY::_GET_LEFTOVER_LOOT_CASH_AMOUNT` /
+--     `ENTITY::_SET_LOOT_CASH_AMOUNT` proportionally — zero infinite-payout exploit!).
+--   * Registers usable Personal Stash doses in VISE's native wheel item catalog (`vise.item.register_wheel_item`
+--     + `VISE::_GIVE_ITEM_TO_PED`) alongside rock-solid 2-arg `GameUI.menu` Stash access (`[K]` / `LB+Down`).
+--   * Fully animated in-world usage (`cocaine_bump`, `smoke@cigarette`, `take@pills`, AND genuine
+--     `ambient@iteminteraction@drink@coffeetogocup@...` + `prop_am_drinkable_lean_cup_01a` for Lean!)
+--     with async tracked hand-attached props (`PED::GET_PED_BONE_INDEX(ped, 57005)`).
+--   * Verified 1.0.2.1 native signatures (`SET_ENTITY_HEALTH` 5-arg, `GET_PLAYER_WANTED_LEVEL` handle,
+--     `PLAYER::_CHANGE_PED_SPECIAL_ABILITY_METER` 5-arg), monotonic year-aware clock (no 48h sleep freeze!),
+--     and full restoration of base max HP & `1.0x` stamina recovery upon 1-week clean recovery!
 
 local UI = require("ui_kit")
 local World = require("world_helpers")
@@ -36,8 +37,9 @@ local BUCKME = 0x545AA73A
 local LUCIA_HASH = "0x0D55AC9A19F4487A" -- vise-validate: model-hash
 local CAMERA_TYPE = vise.joaat("DEFAULT_SCRIPTED_CAMERA")
 local ROT_ZYX = 2
+local BONE_R_HAND = 57005
 
--- Verified GTA VI 1.0.2.1 drug animations
+-- Verified GTA VI 1.0.2.1 drug animations (including dedicated double-cup drinking anim for Lean!)
 local DICT_COKE_BUMP    = vise.joaat("scripted@non_interactive_events@drugs@cocaine_bump")
 local DICT_POCKET_M     = vise.joaat("gameplay@sports@fishing@shore@unhook@item@drugs@to_pocket")
 local DICT_POCKET_F     = vise.joaat("gameplay@sports@fishing@shore_female@unhook@item@drugs@to_pocket")
@@ -45,13 +47,19 @@ local DICT_PILLS_M      = vise.joaat("ambient@iteminteraction@take@pills@male@sl
 local DICT_PILLS_F      = vise.joaat("ambient@iteminteraction@scenarios@lean@rail@front@take@pills@righthand@storyped@female")
 local DICT_SMOKE_M      = vise.joaat("ambient@iteminteraction@scenarios@lean@rail@front@smoke@cigarette@righthand@storyped@male")
 local DICT_SMOKE_F      = vise.joaat("ambient@iteminteraction@scenarios@lean@rail@front@smoke@cigarette@righthand@storyped@female")
+local DICT_DRINK_M      = vise.joaat("ambient@iteminteraction@drink@coffeetogocup@righthand@male@storyped@mid")
+local DICT_DRINK_F      = vise.joaat("ambient@iteminteraction@drink@coffeetogocup@righthand@female@storyped@mid")
 local CLIP_BASE         = vise.joaat("base")
 local CLIP_TAKE_PILLS   = vise.joaat("take_pills")
+local SCEN_DRINK_CUP    = 0x68AA60CB -- verified 1.0.2.1 drink scenario fallback
 
--- Personal Stash Quick-Access Control (`INPUT_QUICK_USE_ITEM` = 0xC1989F95 or `K` / D-Pad Down+LB? Uses native `GameUI.menu`!)
-local INP_STASH_KEY     = 0x4B -- 'K' on KBM (never conflicts with GTA VI movement/combat/phone/pause)
+-- Verified street loiter scenario (uses `Talk.SCENARIOS.LEAN_PHONE` if present, else verified `ARMS_CROSSED`!)
+local SCEN_PLUG_IDLE: number = (Talk.SCENARIOS and (Talk.SCENARIOS :: any).LEAN_PHONE) or Talk.SCENARIOS.ARMS_CROSSED
+
+-- Personal Stash Quick-Access (`[K]` via `vise.input.is_key_down`, or `LB + D-Pad Down`)
+local INP_STASH_KEY     = 0x4B -- 'K' on KBM
 local INP_PAD_LB        = vise.joaat("INPUT_FRONTEND_LB")
-local INP_PAD_DPAD_DOWN = 0x05CA7C52 -- INPUT_FRONTEND_DOWN
+local INP_PAD_DPAD_DOWN = 0x05CA7C52 -- INPUT_FRONTEND_DOWN (Jobs fixed to true INPUT_FRONTEND_UP — zero collision!)
 
 local function ncall(name: string, sig: string, ...: any): any
 	local ok, r = pcall(vise.native.call, name, sig, ...)
@@ -126,16 +134,181 @@ local function play_snd(name: string)
 	if UI.hooks and UI.hooks.sound then pcall(UI.hooks.sound, name) end
 end
 
-local function get_clock_abs_hours(): number
-	local dom = ncall("CLOCK::GET_CLOCK_DAY_OF_MONTH", "->i32") or 1
-	local hr = ncall("CLOCK::GET_CLOCK_HOURS", "->i32") or 12
-	local mn = ncall("CLOCK::GET_CLOCK_MINUTES", "->i32") or 0
-	return (dom * 24) + hr + (mn / 60.0)
+local function delete_ent_safe(h: string?)
+	if h == nil or not exists(h) then return end
+	ncall("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", h, true, true)
+	ncall("ENTITY::SET_ENTITY_VISIBLE", "h,b->", h, false)
+	ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", h, 0.0, 0.0, -380.0, false, false, false, 0.0)
+	ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", h)
 end
 
--- ---------------------------------------------------------------------------
+-- Monotonic year-aware absolute hours & day index (ZERO 48h sleep freeze or year-wrap bug!)
+local function get_clock_abs_day(): number
+	local yr = ncall("CLOCK::GET_CLOCK_YEAR", "->i32") or 2026
+	local mo = ncall("CLOCK::GET_CLOCK_MONTH", "->i32") or 1
+	local dom = ncall("CLOCK::GET_CLOCK_DAY_OF_MONTH", "->i32") or 1
+	return (yr * 372) + (mo * 31) + dom
+end
+
+local function get_clock_abs_hours(): number
+	local day = get_clock_abs_day()
+	local hr = ncall("CLOCK::GET_CLOCK_HOURS", "->i32") or 12
+	local mn = ncall("CLOCK::GET_CLOCK_MINUTES", "->i32") or 0
+	return (day * 24.0) + hr + (mn / 60.0)
+end
+
+local function is_dealer_active_now(dl: Cat.DealerSite): boolean
+	local hr = ncall("CLOCK::GET_CLOCK_HOURS", "->i32") or 12
+	local s = dl.active_hours[1]
+	local e = dl.active_hours[2]
+	if s <= e then
+		return hr >= s and hr < e
+	else
+		return hr >= s or hr < e
+	end
+end
+
+-- ============================================================================
+-- Native VISE Wheel Item Integration (`vise.item.register_wheel_item` + active-use hook + inventory removal!)
+-- ============================================================================
+local UNARMED_HASH = vise.joaat("WEAPON_UNARMED")
+local WHEEL_TEMPLATE_CANDIDATES = {
+	vise.joaat("weaponspec_consumable_cigarette_default"),
+	vise.joaat("weaponspec_item_cigarette_default"),
+	vise.joaat("weaponspec_consumable_cigar_default"),
+	vise.joaat("weaponspec_consumable_pills_default"),
+	vise.joaat("weaponspec_tool_flashlight_default"),
+}
+local wheel_items_registered = false
+local wheel_item_hashes: { [string]: number } = {}
+local wheel_hash_to_drug: { [number]: string } = {}
+local wheel_reconciled_who: string? = nil
+local wheel_reconciled_ped: string? = nil
+
+local function try_register_wheel_doses()
+	if wheel_items_registered then return end
+	local item_api = (vise :: any).item
+	if type(item_api) ~= "table" or type(item_api.is_available) ~= "function" or type(item_api.register_wheel_item) ~= "function" then
+		return
+	end
+	local ok_av, avail = pcall(item_api.is_available)
+	if not (ok_av and avail == true) then return end
+	wheel_items_registered = true
+	for _, d in ipairs(Cat.DRUGS) do
+		local id_name = "ITEM_VF_DOSE_" .. string.upper(d.id)
+		local ih = vise.joaat(id_name)
+		local ok_r = false
+		if type(item_api.is_registered) == "function" then
+			local ok_chk, already = pcall(item_api.is_registered, id_name)
+			if ok_chk and already == true then ok_r = true end
+		end
+		if not ok_r then
+			-- Prefer genuine consumable/non-camera wheel template if present in live 1.0.2.1 wheel catalog
+			for _, tmpl in ipairs(WHEEL_TEMPLATE_CANDIDATES) do
+				local call_ok, reg_ok = pcall(item_api.register_wheel_item, {
+					item_id = ih,
+					name = d.street_name,
+					template_id = tmpl,
+				})
+				if call_ok and reg_ok == true then
+					ok_r = true
+					break
+				end
+			end
+		end
+		if not ok_r then
+			local call_ok, reg_ok = pcall(item_api.register_wheel_item, { item_id = ih, name = d.street_name })
+			ok_r = (call_ok and reg_ok == true)
+		end
+		if ok_r then
+			wheel_item_hashes[d.id] = ih
+			wheel_hash_to_drug[ih] = d.id
+		end
+	end
+end
+
+local function remove_wheel_item(ped: string, drug_id: string)
+	local ih = wheel_item_hashes[drug_id]
+	if ih == nil or not exists(ped) then return end
+	local inv_id = ncall("INVENTORY::_INVENTORY_GET_INVENTORY_ID_FROM_PED", "h->i32", ped)
+	if type(inv_id) ~= "number" or inv_id == 0 or inv_id == -1 then return end
+	local root_guid = buffer.create(32)
+	local item_guid = buffer.create(32)
+	ncall("INVENTORY::_INVENTORY_GET_CHARACTER_ROOT_GUID", "i32,buf->", inv_id, root_guid)
+	local found = ncall("INVENTORY::INVENTORY_GET_GUID_FROM_ITEMID", "i32,buf,u32,u32,buf->b", inv_id, root_guid, ih, 0, item_guid)
+	if found == true then
+		ncall("INVENTORY::_REMOVE_INVENTORY_ITEM_BY_GUID", "i32,buf->b", inv_id, item_guid)
+	end
+end
+
+local function sync_wheel_dose(ped: string, drug_id: string, delta: number, new_total: number?)
+	try_register_wheel_doses()
+	local ih = wheel_item_hashes[drug_id]
+	if ih == nil or not exists(ped) then return end
+	if delta > 0 then
+		ncall("VISE::_GIVE_ITEM_TO_PED", "h,u32,i32->i32", ped, ih, delta)
+	elseif delta < 0 then
+		-- Remove stale wheel entry cleanly whenever consumed or sold; re-add exact remaining doses if > 0!
+		remove_wheel_item(ped, drug_id)
+		local rem = new_total or 0
+		if rem > 0 then
+			ncall("VISE::_GIVE_ITEM_TO_PED", "h,u32,i32->i32", ped, ih, rem)
+		end
+	end
+end
+
+-- ============================================================================
+-- Non-Blocking Async VISE Tracked Object Spawn Queue (Hand-Attached Drug Props!)
+-- ============================================================================
+type PropSpawnJob = {
+	model: string,
+	x: number, y: number, z: number,
+	t: number,
+	req: number?,
+	on_ready: (string) -> (),
+}
+local prop_queue: { PropSpawnJob } = {}
+
+local function spawn_prop_async(model: string, x: number, y: number, z: number, on_ready: (string) -> ())
+	ncall("STREAMING::REQUEST_MODEL", "u64,b->", model, false)
+	table.insert(prop_queue, { model = model, x = x, y = y, z = z, t = 0.0, req = nil, on_ready = on_ready })
+end
+
+local function tick_prop_queue(dt: number)
+	local i = 1
+	while i <= #prop_queue do
+		local j = prop_queue[i]
+		j.t += dt
+		local done = false
+		if j.req == nil then
+			if ncall("STREAMING::HAS_MODEL_LOADED", "u64->b", j.model) == true then
+				local r = ncall("VISE::_CREATE_OBJECT_TRACKED", "u64,v3,b->u32", j.model, j.x, j.y, j.z, false)
+				ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", j.model)
+				if type(r) == "number" and r ~= 0 then j.req = r else done = true end
+			elseif j.t >= 4.0 then
+				ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", j.model)
+				done = true
+			end
+		else
+			local ok_r, res_code, ent = pcall(vise.native.call, "VISE::_CREATE_RESULT", "u32->i32,h", j.req)
+			if ok_r and res_code == 2 and exists(ent) then
+				ncall("VISE::_CREATE_RELEASE", "u32->b", j.req)
+				ncall("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", ent, true, true)
+				ncall("ENTITY::SET_ENTITY_COLLISION", "h,b,b,b->", ent, false, false, false)
+				pcall(j.on_ready, ent :: string)
+				done = true
+			elseif (ok_r and (res_code == 0 or res_code == 3)) or j.t >= 5.0 then
+				ncall("VISE::_CREATE_RELEASE", "u32->b", j.req)
+				done = true
+			end
+		end
+		if done then table.remove(prop_queue, i) else i += 1 end
+	end
+end
+
+-- ============================================================================
 -- Per-Protagonist Persistent State (Jason & Lucia tracked independently!)
--- ---------------------------------------------------------------------------
+-- ============================================================================
 type CharDrugState = {
 	stash: { [string]: number }, -- drug_id -> small usable doses
 	addiction: number,           -- 0..100
@@ -146,6 +319,7 @@ type CharDrugState = {
 	last_clock_h: number,
 	last_day: number,
 	base_max_hp: number,
+	withdrawal_applied: boolean, -- tracks debuff cleanup on recovery!
 }
 
 local function default_char_state(): CharDrugState
@@ -159,6 +333,7 @@ local function default_char_state(): CharDrugState
 		last_clock_h = -1.0,
 		last_day = -1,
 		base_max_hp = 200,
+		withdrawal_applied = false,
 	}
 end
 
@@ -179,8 +354,13 @@ do
 				dst.addicted = s.addicted == true
 				dst.clean_hours = tonumber(s.clean_hours) or 0.0
 				dst.binge_count = tonumber(s.binge_count) or 0
-				dst.last_day = tonumber(s.last_day) or -1
-				dst.base_max_hp = tonumber(s.base_max_hp) or 200
+				local ld = tonumber(s.last_day) or -1
+				-- Migrate legacy day-of-month (1..31) cleanly so monotonic clock starts fresh
+				dst.last_day = if ld > 0 and ld < 10000 then -1 else ld
+				local lch = tonumber(s.last_clock_h) or -1.0
+				dst.last_clock_h = if lch > 0 and lch < 100000 then -1.0 else lch
+				dst.base_max_hp = math.max(200, tonumber(s.base_max_hp) or 200)
+				dst.withdrawal_applied = (s.withdrawal_applied == true) or dst.addicted
 			end
 		end
 	end
@@ -191,22 +371,41 @@ local function save_state()
 end
 
 local function total_stash_count(who: string): number
+	local cs = state[who]
+	if cs == nil then return 0 end
 	local n = 0
-	for _, c in pairs(state[who].stash) do
+	for _, c in pairs(cs.stash) do
 		if type(c) == "number" and c > 0 then n += math.floor(c) end
 	end
 	return n
 end
 
--- ---------------------------------------------------------------------------
--- Active Drug High & Consumption Cinematic State
--- ---------------------------------------------------------------------------
+local function reconcile_wheel_with_stash(ped: string, who: "jason" | "lucia")
+	try_register_wheel_doses()
+	if not wheel_items_registered or not exists(ped) then return end
+	local cs = state[who]
+	if cs == nil or type(cs.stash) ~= "table" then return end
+	for _, d in ipairs(Cat.DRUGS) do
+		local q = cs.stash[d.id] or 0
+		remove_wheel_item(ped, d.id)
+		if q > 0 then
+			local ih = wheel_item_hashes[d.id]
+			if ih ~= nil then ncall("VISE::_GIVE_ITEM_TO_PED", "h,u32,i32->i32", ped, ih, q) end
+		end
+	end
+	wheel_reconciled_who = who
+	wheel_reconciled_ped = ped
+end
+
+-- ============================================================================
+-- Active Drug High & Animated Hand-Prop Consumption State
+-- ============================================================================
 type ActiveHigh = {
 	who: "jason" | "lucia",
 	drug: Cat.DrugDef,
 	remaining_s: number,
 	eff_scale: number,  -- Diminishing return factor (1.0 -> 0.72 -> 0.45 -> 0.25)
-	toll_scale: number, -- Escalating penalty factor (1.0 -> 1.45 -> 2.0 -> 2.6)
+	toll_scale: number, -- Escalating penalty factor (1.0 -> 1.45 -> 2.0 -> 2.65)
 	temp_hp_applied: number,
 }
 local active_high: ActiveHigh? = nil
@@ -214,6 +413,7 @@ local active_high: ActiveHigh? = nil
 type UseCin = {
 	who: "jason" | "lucia",
 	drug: Cat.DrugDef,
+	gen: number,
 	timer: number,
 	phase: string, -- "anim" | "kick"
 	cam: number?,
@@ -221,6 +421,7 @@ type UseCin = {
 	dict: number?,
 }
 local active_use: UseCin? = nil
+local use_seq = 0
 
 local function play_scripted_anim(ent: string, dict_hash: number, clip_hash: number, dur_ms: number)
 	if not exists(ent) then return end
@@ -238,12 +439,13 @@ local function play_scripted_anim(ent: string, dict_hash: number, clip_hash: num
 	ncall("TASK::PLAY_ENTITY_SCRIPTED_ANIM", "h,sbuf->", ent, params)
 end
 
+-- Verified 5-arg GTA VI 1.0.2.1 `ENTITY::SET_ENTITY_HEALTH` (`"h,i32,h,b,b->"`)!
 local function apply_health_delta(ped: string, delta: number, min_floor: number)
 	if not exists(ped) or delta == 0 then return end
 	local hp = ncall("ENTITY::GET_ENTITY_HEALTH", "h->i32", ped) or 150
 	local mx = ncall("ENTITY::GET_ENTITY_MAX_HEALTH", "h->i32", ped) or 200
 	local nhp = math.clamp(math.floor(hp + delta + 0.5), min_floor, mx)
-	ncall("ENTITY::SET_ENTITY_HEALTH", "h,i32,h,i32->", ped, nhp, NO_ENTITY, 0)
+	ncall("ENTITY::SET_ENTITY_HEALTH", "h,i32,h,b,b->", ped, nhp, NO_ENTITY, false, false)
 end
 
 local function clear_active_high(apply_comedown: boolean)
@@ -276,9 +478,8 @@ local function finish_use_cin()
 		ncall("CAMERA::DESTROY_CAM", "i32,b->", u.cam, false)
 	end
 	if u.prop ~= nil and exists(u.prop) then
-		ncall("ENTITY::SET_ENTITY_VISIBLE", "h,b->", u.prop, false)
-		ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", u.prop, 0.0, 0.0, -350.0, false, false, false, 0)
-		ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", u.prop)
+		ncall("ENTITY::DETACH_ENTITY", "h,b,b->", u.prop, false, false)
+		delete_ent_safe(u.prop)
 	end
 	if u.dict ~= nil then ncall("STREAMING::REMOVE_ANIM_DICT", "u32->", u.dict) end
 	G.end_safe_scene("drug_use")
@@ -298,31 +499,29 @@ local function consume_stash_dose(drug_id: string)
 		return
 	end
 
-	cs.stash[drug_id] = qty - 1
-	if cs.stash[drug_id] <= 0 then cs.stash[drug_id] = nil end
+	local new_qty = qty - 1
+	if new_qty <= 0 then cs.stash[drug_id] = nil else cs.stash[drug_id] = new_qty end
+	sync_wheel_dose(ped :: string, drug_id, -1, math.max(0, new_qty))
 
-	-- Rapid-use diminishing returns + escalating health penalty (prevents abuse/spam!)
 	local bc = cs.binge_count
 	local eff_scale = if bc <= 0 then 1.0 elseif bc == 1 then 0.72 elseif bc == 2 then 0.45 else 0.25
 	local toll_scale = if bc <= 0 then 1.0 elseif bc == 1 then 1.45 elseif bc == 2 then 2.0 else 2.65
 	cs.binge_count = math.min(6, bc + 1)
-	cs.binge_decay_t = 240.0 -- 4 real-time minutes before binge stack starts decaying
+	cs.binge_decay_t = 240.0
 
-	-- Addiction progression (daily reset when < 100; hitting 100 triggers 1-week addiction!)
 	local add_delta = drug.addiction_gain * (1.0 + bc * 0.25)
 	cs.addiction = math.min(100.0, cs.addiction + add_delta)
 	if cs.addicted then
-		cs.clean_hours = 0.0 -- Relapse resets 7-day clean recovery!
+		cs.clean_hours = 0.0
 		notice("Relapse", "Using again eased the shakes briefly, but reset your 7-day clean recovery.")
 	elseif cs.addiction >= 100.0 then
 		cs.addicted = true
 		cs.clean_hours = 0.0
 		local cname = if who == "lucia" then "Lucia" else "Jason"
-		notice("DEPENDENCY DEVELOPED", cname .. " is now addicted. Stay clean for 1 full in-game week to recover — abstinence reduces max health by 10% and slows energy recovery.")
+		notice("DEPENDENCY DEVELOPED", cname .. " is now addicted. Stay clean for 1 full in-game week (168h) to recover — abstinence reduces max health by 10% and slows stamina recovery.")
 	end
 	save_state()
 
-	-- Trigger authentic Rockstar in-world animation + prop + cinematic fallback framing
 	local px, py, pz = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, true)
 	local ph = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", ped) or 0.0
 	local dict: number? = nil
@@ -330,28 +529,23 @@ local function consume_stash_dose(drug_id: string)
 		dict = DICT_COKE_BUMP
 	elseif drug.anim_kind == "smoke" then
 		dict = if who == "lucia" then DICT_SMOKE_F else DICT_SMOKE_M
+	elseif drug.anim_kind == "drink" then
+		-- Dedicated Lean double-cup drinking animation!
+		dict = if who == "lucia" then DICT_DRINK_F else DICT_DRINK_M
 	else
 		dict = if who == "lucia" then DICT_PILLS_F else DICT_PILLS_M
 	end
 	if dict ~= nil then ncall("STREAMING::REQUEST_ANIM_DICT", "u32->", dict) end
 
-	local prop: string? = nil
-	if px and py and pz then
-		ncall("STREAMING::REQUEST_MODEL", "u64->", drug.prop_hash)
-		local o = ncall("OBJECT::CREATE_OBJECT_NO_OFFSET", "u64,v3,b,b,b->h", drug.prop_hash, px, py, pz + 1.02, false, false, false)
-		if exists(o) then
-			prop = o :: string
-			ncall("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", o, true, true)
-		end
-	end
+	use_seq += 1
+	local my_gen = use_seq
 
-	-- Close-up cinematic camera framing so usage always looks intentional & clear
+	-- Close-up cinematic camera framing (strictly radians!)
 	local cam: number? = nil
 	if px and py and pz and ncall("PED::IS_PED_IN_ANY_VEHICLE", "h,b->b", ped, false) ~= true then
 		if G.ui_acquire("drug_use", "cinematic") then
 			G.begin_safe_scene("drug_use", "scene")
-			local rad = ph
-			local fx, fy = -math.sin(rad), math.cos(rad)
+			local fx, fy = -math.sin(ph), math.cos(ph)
 			local cx = px + fx * 1.65 - fy * 0.55
 			local cy = py + fy * 1.65 + fx * 0.55
 			local cz = pz + 1.52
@@ -368,7 +562,7 @@ local function consume_stash_dose(drug_id: string)
 		end
 	end
 
-	-- Activate drug effect immediately (scaled by tolerance!)
+	-- Activate drug effect immediately (with working 5-arg SET_ENTITY_HEALTH!)
 	if active_high ~= nil then clear_active_high(false) end
 	local imm_hp = math.floor(drug.immediate_hp * (if drug.immediate_hp < 0 then toll_scale else eff_scale))
 	local temp_bonus = math.floor(drug.temp_hp_bonus * eff_scale)
@@ -393,80 +587,122 @@ local function consume_stash_dose(drug_id: string)
 	active_use = {
 		who = who,
 		drug = drug,
+		gen = my_gen,
 		timer = 0.0,
 		phase = "anim",
 		cam = cam,
-		prop = prop,
+		prop = nil,
 		dict = dict,
 	}
+
+	-- Async tracked drug prop attached cleanly to the protagonist's right hand (`SKEL_R_Hand = 57005`)!
+	if px and py and pz then
+		spawn_prop_async(drug.prop_hash, px, py, pz + 1.0, function(o: string)
+			if active_use == nil or active_use.gen ~= my_gen or not exists(ped) then delete_ent_safe(o); return end
+			active_use.prop = o
+			local bone = ncall("PED::GET_PED_BONE_INDEX", "h,i32->i32", ped, BONE_R_HAND)
+			if type(bone) ~= "number" or bone < 0 then bone = 0 end
+			local ox, oy, oz = 0.08, 0.02, -0.02
+			if drug.anim_kind == "drink" then ox, oy, oz = 0.10, 0.03, -0.03 end
+			ncall("ENTITY::ATTACH_ENTITY_TO_ENTITY", "h,h,i32,v3,v3,b,b,b,b,i32->",
+				o, ped, bone, ox, oy, oz, 0.0, 0.0, 0.0, false, false, false, false, 2)
+		end)
+	end
+
 	play_snd("select")
 	local tol_tag = if bc >= 2 then " (High Tolerance — reduced effect, harsher toll)" elseif bc == 1 then " (Tolerance building)" else ""
 	notice(drug.street_name, drug.desc .. tol_tag)
 end
 
--- ---------------------------------------------------------------------------
--- Native `GameUI.menu` Interfaces (Personal Stash + Dealer Buy/Sell)
--- ---------------------------------------------------------------------------
+-- ============================================================================
+-- Safe Native 2-Arg `GameUI.menu` Interfaces (<= 12 rows, ZERO UI Deadlocks!)
+-- ============================================================================
 local active_menu_kind: string? = nil -- "stash" | "dealer"
-local active_dealer_ctx: { name: string, ped: string?, price_mult: number, sell_mult: number, stock: { string } }? = nil
-local menu_entries: { { kind: string, drug_id: string, price: number } } = {}
+
+local function open_menu_safe(owner: string, kind: string, rows: { any }, on_select: (number) -> ()): boolean
+	if not (ok_gui and type(GameUI) == "table" and type(GameUI.menu) == "function") then return false end
+	if G.is_other_ui_active(owner) or #rows == 0 then return false end
+	if #rows > 12 then
+		local t: { any } = {}
+		for i = 1, 12 do t[i] = rows[i] end
+		rows = t
+	end
+	if ncall("CAMERA::IS_CINEMATIC_IDLE_CAM_RENDERING", "->b") == true then
+		ncall("CAMERA::_TRIGGER_CINEMATIC_CAM_EXIT", "->")
+	end
+	if not G.ui_acquire(owner, "menu") then return false end
+	active_menu_kind = kind
+	local ok_call, ok_open = pcall(GameUI.menu, rows, {
+		highlight = 1,
+		stay_open = false,
+		on_select = function(idx: number)
+			active_menu_kind = nil
+			G.ui_release(owner)
+			on_select(idx)
+		end,
+		on_cancel = function()
+			active_menu_kind = nil
+			G.ui_release(owner)
+			play_snd("back")
+		end,
+	})
+	if not (ok_call and ok_open == true) then
+		active_menu_kind = nil
+		G.ui_release(owner)
+		return false
+	end
+	play_snd("select")
+	return true
+end
 
 local function open_personal_stash_menu()
-	if not (ok_gui and type(GameUI) == "table" and type(GameUI.menu) == "function") then return end
-	if G.is_other_ui_active("drug_stash") then return end
 	local who = current_protagonist()
 	local cs = state[who]
 	local cname = if who == "lucia" then "Lucia" else "Jason"
 
-	local choices: { string } = {}
-	menu_entries = {}
+	local status_str = if cs.addicted
+		then string.format("%s · ADDICTED (Clean %.0f/168h — Withdrawal)", cname, cs.clean_hours)
+		else string.format("%s · Tol %d · Dep %.0f%% (Resets Daily)", cname, cs.binge_count, cs.addiction)
+
+	local choices: { any } = {
+		{ text = status_str, enabled = false },
+	}
+	local entries: { { kind: string, drug_id: string } } = {
+		{ kind = "noop", drug_id = "" },
+	}
 	for _, d in ipairs(Cat.DRUGS) do
 		local q = cs.stash[d.id] or 0
 		if q > 0 then
-			table.insert(choices, string.format("%s  (%d doses)  — Use Now", d.street_name, q))
-			table.insert(menu_entries, { kind = "use", drug_id = d.id, price = 0 })
+			table.insert(choices, string.format("Use %s  (%d doses)", d.street_name, q))
+			table.insert(entries, { kind = "use", drug_id = d.id })
 		end
 	end
-	if #choices == 0 then
-		table.insert(choices, "Stash Empty — Buy from Tyrone/Dook/Plugs or LT-Focus any drug bag")
-		table.insert(menu_entries, { kind = "noop", drug_id = "", price = 0 })
+	if #entries == 1 then
+		table.insert(choices, "Stash Empty — Buy from Plugs or LT-Focus any Drug Bag")
+		table.insert(entries, { kind = "noop", drug_id = "" })
 	end
 
-	local status_str = if cs.addicted
-		then string.format("%s  ·  ADDICTED (Clean %.0f / 168h — Withdrawal Active)", cname, cs.clean_hours)
-		else string.format("%s  ·  Tolerance %d  ·  Dependency %.0f%% (Resets Daily)", cname, cs.binge_count, cs.addiction)
-
-	if not G.ui_acquire("drug_stash", "menu") then return end
-	active_menu_kind = "stash"
-	local ok_m = pcall(GameUI.menu, "PERSONAL STASH  —  " .. status_str, choices, function(idx: number?)
-		active_menu_kind = nil
-		G.ui_release("drug_stash")
-		if type(idx) == "number" and idx >= 1 and idx <= #menu_entries then
-			local ent = menu_entries[idx]
-			if ent.kind == "use" then
-				consume_stash_dose(ent.drug_id)
-			end
+	open_menu_safe("drug_stash", "stash", choices, function(idx: number)
+		local ent = entries[idx]
+		if ent ~= nil and ent.kind == "use" then
+			consume_stash_dose(ent.drug_id)
 		end
 	end)
-	if not ok_m then
-		active_menu_kind = nil
-		G.ui_release("drug_stash")
-	end
 end
 
 local function open_dealer_menu(mode: "buy" | "sell", dname: string, dped: string?, price_mult: number, sell_mult: number, stock: { string })
-	if not (ok_gui and type(GameUI) == "table" and type(GameUI.menu) == "function") then return end
-	if G.is_other_ui_active("drug_dealer") then return end
-	-- Respect Rockstar's wanted/combat lock (just like `con_deal.zldbmt`!)
-	if (ncall("PLAYER::GET_PLAYER_WANTED_LEVEL", "i32->i32", 0) or 0) > 0 then
+	local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
+	if not exists(ped) then return end
+	-- Verified 1.0.2.1 `"h->i32"` signature passing player ped handle!
+	if (ncall("PLAYER::GET_PLAYER_WANTED_LEVEL", "h->i32", ped) or 0) > 0 then
 		Talk.speak(dped, dname, "street_auto", "bye", "You can't do business with cops on your tail. Shake the heat first.", 3800)
 		return
 	end
 
 	local who = current_protagonist()
 	local cs = state[who]
-	local choices: { string } = {}
-	menu_entries = {}
+	local choices: { any } = {}
+	local entries: { { kind: string, drug_id: string, price: number } } = {}
 
 	if mode == "buy" then
 		for _, did in ipairs(stock) do
@@ -474,8 +710,8 @@ local function open_dealer_menu(mode: "buy" | "sell", dname: string, dped: strin
 			if d ~= nil then
 				local p = Cat.buy_price(d, price_mult)
 				local cur = cs.stash[did] or 0
-				table.insert(choices, string.format("%s  —  $%d  (Carrying %d/%d)", d.street_name, p, cur, d.max_carry))
-				table.insert(menu_entries, { kind = "buy", drug_id = did, price = p })
+				table.insert(choices, string.format("Buy %s — $%d  (%d/%d)", d.street_name, p, cur, d.max_carry))
+				table.insert(entries, { kind = "buy", drug_id = did, price = p })
 			end
 		end
 	else
@@ -485,85 +721,82 @@ local function open_dealer_menu(mode: "buy" | "sell", dname: string, dped: strin
 			if q > 0 then
 				local sp = Cat.sell_price(d, sell_mult)
 				grand += sp * q
-				table.insert(choices, string.format("Sell %s (%d doses)  —  +$%d", d.street_name, q, sp * q))
-				table.insert(menu_entries, { kind = "sell_one", drug_id = d.id, price = sp * q })
+				table.insert(choices, string.format("Sell %s (%d) — +$%d", d.street_name, q, sp * q))
+				table.insert(entries, { kind = "sell_one", drug_id = d.id, price = sp * q })
 			end
 		end
 		if #choices > 1 then
-			table.insert(choices, 1, string.format("Sell Entire Personal Stash  —  +$%d", grand))
-			table.insert(menu_entries, 1, { kind = "sell_all", drug_id = "*", price = grand })
+			table.insert(choices, 1, string.format("Sell Entire Personal Stash — +$%d", grand))
+			table.insert(entries, 1, { kind = "sell_all", drug_id = "*", price = grand })
 		elseif #choices == 0 then
 			table.insert(choices, "No Personal Stash Doses Carried")
-			table.insert(menu_entries, { kind = "noop", drug_id = "", price = 0 })
+			table.insert(entries, { kind = "noop", drug_id = "", price = 0 })
 		end
 	end
 
-	if not G.ui_acquire("drug_dealer", "menu") then return end
-	active_menu_kind = "dealer"
-	active_dealer_ctx = { name = dname, ped = dped, price_mult = price_mult, sell_mult = sell_mult, stock = stock }
-	local title = if mode == "buy" then (dname .. "  —  BUY PERSONAL DOSES") else (dname .. "  —  SELL PERSONAL STASH")
-	local ok_m = pcall(GameUI.menu, title, choices, function(idx: number?)
-		active_menu_kind = nil
-		local ctx = active_dealer_ctx
-		active_dealer_ctx = nil
-		G.ui_release("drug_dealer")
-		if type(idx) ~= "number" or idx < 1 or idx > #menu_entries or ctx == nil then return end
-		local ent = menu_entries[idx]
+	open_menu_safe("drug_dealer", "dealer", choices, function(idx: number)
+		local ent = entries[idx]
+		if ent == nil then return end
 		local w = current_protagonist()
 		local st = state[w]
+		if st == nil then return end
+		local cur_ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
 		if ent.kind == "buy" then
 			local d = Cat.BY_ID[ent.drug_id]
 			if d == nil then return end
 			local cur = st.stash[d.id] or 0
 			if cur >= d.max_carry then
-				Talk.speak(ctx.ped, ctx.name, "street_auto", "bye", "Your pockets are already full of " .. d.name .. ".", 3200)
+				Talk.speak(dped, dname, "street_auto", "bye", "Your pockets are already full of " .. d.name .. ".", 3200)
 				return
 			end
 			if not charge_player(ent.price) then
-				Talk.speak(ctx.ped, ctx.name, "street_auto", "bye", "Need $" .. tostring(ent.price) .. " cash or BuckMe for that.", 3200)
+				Talk.speak(dped, dname, "street_auto", "bye", "Need $" .. tostring(ent.price) .. " cash or BuckMe for that.", 3200)
 				play_snd("back")
 				return
 			end
 			st.stash[d.id] = cur + 1
 			save_state()
+			if exists(cur_ped) then sync_wheel_dose(cur_ped :: string, d.id, 1, cur + 1) end
 			play_snd("select")
-			Talk.speak(ctx.ped, ctx.name, "street_auto", "buy", "There you go — " .. d.street_name .. ". Don't overdo it back-to-back.", 3500)
-			notice("Added to Personal Stash", d.street_name .. " (" .. tostring(st.stash[d.id]) .. "/" .. tostring(d.max_carry) .. ") — Press [K] or LB+Down anytime to use.")
+			Talk.speak(dped, dname, "street_auto", "buy", "There you go — " .. d.street_name .. ". Don't overdo it back-to-back.", 3500)
+			notice("Added to Personal Stash", d.street_name .. " (" .. tostring(st.stash[d.id]) .. "/" .. tostring(d.max_carry) .. ") — Use from Weapon Wheel or [K] / LB+Down.")
 		elseif ent.kind == "sell_one" then
 			local q = st.stash[ent.drug_id] or 0
 			if q > 0 then
 				st.stash[ent.drug_id] = nil
 				save_state()
+				if exists(cur_ped) then sync_wheel_dose(cur_ped :: string, ent.drug_id, -q, 0) end
 				pay_player(ent.price)
 				play_snd("select")
-				Talk.speak(ctx.ped, ctx.name, "street_auto", "buy", "I'll take it off your hands — street buyback rate, $" .. tostring(ent.price) .. " cash.", 3600)
+				Talk.speak(dped, dname, "street_auto", "buy", "I'll take it off your hands — street buyback rate, $" .. tostring(ent.price) .. " cash.", 3600)
 			end
 		elseif ent.kind == "sell_all" then
 			local sold_any = false
 			for k, v in pairs(st.stash) do
-				if type(v) == "number" and v > 0 then st.stash[k] = nil; sold_any = true end
+				if type(v) == "number" and v > 0 then
+					st.stash[k] = nil
+					if exists(cur_ped) then sync_wheel_dose(cur_ped :: string, k, -v, 0) end
+					sold_any = true
+				end
 			end
 			if sold_any then
 				save_state()
 				pay_player(ent.price)
 				play_snd("select")
-				Talk.speak(ctx.ped, ctx.name, "street_auto", "buy", "Cleaned out your whole pocket stash — $" .. tostring(ent.price) .. " cash.", 3600)
+				Talk.speak(dped, dname, "street_auto", "buy", "Cleaned out your whole pocket stash — $" .. tostring(ent.price) .. " cash.", 3600)
 			end
 		end
 	end)
-	if not ok_m then
-		active_menu_kind = nil
-		active_dealer_ctx = nil
-		G.ui_release("drug_dealer")
-	end
 end
 
--- ---------------------------------------------------------------------------
--- Live In-World Drug Bag Scanning (`LT`/`RMB` Focus -> Pinch to Personal Stash!)
--- ---------------------------------------------------------------------------
-local bag_remaining: { [string]: number } = {} -- entity handle -> doses remaining (starts at 5 = 100%)
+-- ============================================================================
+-- Live In-World Drug Bag Scanning (`LT`/`RMB` Focus -> Pinch + Scale Real Loot!)
+-- ============================================================================
+local bag_remaining: { [string]: number } = {}    -- entity handle -> doses remaining (5..0)
+local bag_initial_loot: { [string]: number } = {} -- entity handle -> original engine loot cash value
 local active_bag_focus_id: string? = nil
 local active_bag_handle: string? = nil
+local pinch_anim_pending: { dict: number, t: number }? = nil
 
 local function pinch_world_drug_bag(bag_ent: string, drug: Cat.DrugDef)
 	if not exists(bag_ent) then return end
@@ -577,28 +810,42 @@ local function pinch_world_drug_bag(bag_ent: string, drug: Cat.DrugDef)
 		return
 	end
 
+	-- Snapshot real engine loot cash value on first pinch (or grounded catalog base value)
+	if bag_initial_loot[bag_ent] == nil then
+		local eng_val = ncall("ENTITY::_GET_LEFTOVER_LOOT_CASH_AMOUNT", "h->i32", bag_ent)
+		if type(eng_val) == "number" and eng_val > 0 then
+			bag_initial_loot[bag_ent] = eng_val
+		else
+			bag_initial_loot[bag_ent] = Cat.BAG_BASE_LOOT_VALUE[drug.id] or 1000
+		end
+	end
+
 	local rem = bag_remaining[bag_ent] or 5
 	if rem <= 0 then return end
 	rem -= 1
 	bag_remaining[bag_ent] = rem
 	cs.stash[drug.id] = cur + 1
 	save_state()
+	sync_wheel_dose(ped :: string, drug.id, 1, cur + 1)
 
-	-- Play Rockstar's genuine `drugs@to_pocket` animation!
+	-- FIX EXPLOIT (`L5-24`): Scale the bag's REAL in-game engine loot payout proportionally via `ENTITY::_SET_LOOT_CASH_AMOUNT`!
+	local scaled_loot = math.max(0, math.floor(bag_initial_loot[bag_ent] * (rem / 5.0) + 0.5))
+	ncall("ENTITY::_SET_LOOT_CASH_AMOUNT", "h,i32->", bag_ent, scaled_loot)
+
 	local dict = if who == "lucia" then DICT_POCKET_F else DICT_POCKET_M
 	ncall("STREAMING::REQUEST_ANIM_DICT", "u32->", dict)
 	if ncall("STREAMING::HAS_ANIM_DICT_LOADED", "u32->b", dict) == true then
 		play_scripted_anim(ped :: string, dict, CLIP_BASE, 1400)
+	else
+		pinch_anim_pending = { dict = dict, t = 0.0 }
 	end
 	play_snd("select")
 
 	local pct = math.floor((rem / 5.0) * 100)
 	if rem <= 0 then
-		-- Bag completely emptied into Personal Stash!
-		ncall("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", bag_ent, true, true)
-		ncall("ENTITY::SET_ENTITY_VISIBLE", "h,b->", bag_ent, false)
-		ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", bag_ent, 0.0, 0.0, -380.0, false, false, false, 0)
-		ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", bag_ent)
+		delete_ent_safe(bag_ent)
+		bag_remaining[bag_ent] = nil
+		bag_initial_loot[bag_ent] = nil
 		if active_bag_focus_id ~= nil then
 			Focus.unregister(active_bag_focus_id)
 			active_bag_focus_id = nil
@@ -607,7 +854,7 @@ local function pinch_world_drug_bag(bag_ent: string, drug: Cat.DrugDef)
 		notice("Bag Emptied into Stash", "Pocketed the last dose of " .. drug.street_name .. " — bag is now empty.")
 	else
 		notice("Pinched Personal Dose",
-			string.format("+1 %s in Personal Stash · Bag now %d%% full (resale payout reduced proportionally).", drug.street_name, pct))
+			string.format("+1 %s in Personal Stash · Bag now %d%% full (loot value reduced to $%d).", drug.street_name, pct, scaled_loot))
 	end
 end
 
@@ -617,15 +864,17 @@ local function scan_world_drug_bags(px: number, py: number, pz: number)
 	local best_d = 3.2
 
 	for bh, drug in pairs(Cat.BAG_HASH_TO_DRUG) do
-		local obj = ncall("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "v3,f32,u64,u64,b->h", px, py, pz, 3.2, bh, 0, false)
-		if exists(obj) then
-			local ox, oy, oz = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", obj, true)
-			if ox and oy and oz then
-				local d = dist3(px, py, pz, ox, oy, oz)
-				if d < best_d then
-					best_d = d
-					best_ent = obj :: string
-					best_drug = drug
+		for _, is_m in ipairs({ false, true }) do
+			local obj = ncall("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "v3,f32,u64,u64,b->h", px, py, pz, 3.2, bh, 0, is_m)
+			if exists(obj) then
+				local ox, oy, oz = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", obj, true)
+				if ox and oy and oz then
+					local d = dist3(px, py, pz, ox, oy, oz)
+					if d < best_d then
+						best_d = d
+						best_ent = obj :: string
+						best_drug = drug
+					end
 				end
 			end
 		end
@@ -633,6 +882,9 @@ local function scan_world_drug_bags(px: number, py: number, pz: number)
 
 	if best_ent ~= nil and best_drug ~= nil then
 		if active_bag_handle ~= best_ent then
+			-- Pre-stream pocket animation dict the instant a drug bag enters Focus so the very first pinch animates!
+			ncall("STREAMING::REQUEST_ANIM_DICT", "u32->", DICT_POCKET_M)
+			ncall("STREAMING::REQUEST_ANIM_DICT", "u32->", DICT_POCKET_F)
 			if active_bag_focus_id ~= nil then Focus.unregister(active_bag_focus_id) end
 			active_bag_focus_id = "drug_world_bag"
 			active_bag_handle = best_ent
@@ -641,6 +893,7 @@ local function scan_world_drug_bags(px: number, py: number, pz: number)
 			Focus.register({
 				id = "drug_world_bag",
 				entity = bag_ref,
+				is_object = true,
 				name = drug_ref.name .. " Bag",
 				role = "Narcotics Package",
 				max_dist = 3.5,
@@ -675,9 +928,9 @@ local function scan_world_drug_bags(px: number, py: number, pz: number)
 	end
 end
 
--- ---------------------------------------------------------------------------
--- Living Street Plugs & Live-Adopted Story Buyers (Tyrone / Dook!)
--- ---------------------------------------------------------------------------
+-- ============================================================================
+-- Living Street Plugs (`active_hours` enforced!) & Expanded Street Buyer Adoption
+-- ============================================================================
 local npc_cast = NpcDirector.Director.new({ auto_cleanup_on_unload = true, default_cleanup_mode = "delete" })
 local plug_spawned: { [string]: boolean } = {}
 local plug_handles: { [string]: string } = {}
@@ -726,11 +979,10 @@ local function scan_story_drug_buyers(px: number, py: number, pz: number)
 	local pl = ncall("PLAYER::PLAYER_PED_ID", "->h")
 	local found_ped: string? = nil
 	local found_info: any = nil
-	local best_d = 9.0
+	local best_d = 12.0
 
 	for _, p in ipairs(World.get_all_peds()) do
 		if exists(p) and p ~= pl and ncall("ENTITY::IS_ENTITY_DEAD", "h,b->b", p, false) ~= true then
-			-- Skip our own spawned plug peds
 			local is_ours = false
 			for _, h in pairs(plug_handles) do if h == p then is_ours = true; break end end
 			if not is_ours then
@@ -764,13 +1016,12 @@ local function scan_story_drug_buyers(px: number, py: number, pz: number)
 	end
 end
 
--- ---------------------------------------------------------------------------
--- Addiction Clock & Abstinence Withdrawal Simulation
--- ---------------------------------------------------------------------------
+-- ============================================================================
+-- Monotonic-Hour Addiction Clock & Leak-Free Withdrawal Recovery (`L5-26`)
+-- ============================================================================
 local function tick_addiction_and_withdrawal(ped: string, who: "jason" | "lucia", step: number)
 	local cs = state[who]
 
-	-- Binge stack decays slowly in real time
 	if cs.binge_count > 0 then
 		cs.binge_decay_t -= step
 		if cs.binge_decay_t <= 0 then
@@ -780,18 +1031,17 @@ local function tick_addiction_and_withdrawal(ped: string, who: "jason" | "lucia"
 		end
 	end
 
-	local dom = ncall("CLOCK::GET_CLOCK_DAY_OF_MONTH", "->i32") or 1
+	local abs_day = get_clock_abs_day()
 	local abs_h = get_clock_abs_hours()
-	if cs.last_day < 0 then
-		cs.last_day = dom
+	if cs.last_day < 0 or cs.last_clock_h < 0 then
+		cs.last_day = abs_day
 		cs.last_clock_h = abs_h
 	else
 		local dh = abs_h - cs.last_clock_h
-		if dh < 0 then dh += 720.0 end -- month wrap
-		if dh > 0.02 and dh < 48.0 then
+		-- Handle monotonic advancement with NO 48h sleep-freeze cap!
+		if dh > 0.02 then
 			cs.last_clock_h = abs_h
 			if cs.addicted then
-				-- Recovering from addiction: 1 full in-game week (168h) clean clears dependency!
 				cs.clean_hours = math.min(168.0, cs.clean_hours + dh)
 				cs.addiction = math.max(0.0, 100.0 * (1.0 - (cs.clean_hours / 168.0)))
 				if cs.clean_hours >= 168.0 then
@@ -799,28 +1049,43 @@ local function tick_addiction_and_withdrawal(ped: string, who: "jason" | "lucia"
 					cs.addiction = 0.0
 					cs.clean_hours = 0.0
 					local cname = if who == "lucia" then "Lucia" else "Jason"
-					notice("CLEAN RECOVERY COMPLETE", cname .. " made it a full week clean — addiction and abstinence withdrawal are gone.")
+					notice("CLEAN RECOVERY COMPLETE", cname .. " made it a full week clean — max health and stamina recovery are back to 100%!")
 				end
 				save_state()
-			elseif dom ~= cs.last_day then
-				-- Daily reset when NOT fully addicted!
-				cs.last_day = dom
+			elseif abs_day ~= cs.last_day then
+				cs.last_day = abs_day
 				if cs.addiction > 0 then
 					cs.addiction = 0.0
 					save_state()
 				end
 			end
+		elseif dh < -1.0 then
+			-- Save-reload or backwards clock jump: resync cleanly instead of stalling!
+			cs.last_clock_h = abs_h
+			cs.last_day = abs_day
 		end
 	end
 
-	-- Apply Abstinence Withdrawal penalty while addicted & NOT currently high:
-	--   * Energy/stamina recovers much slower (`0.55x`)
-	--   * Total max health reduced by 10%!
 	local is_high_now = (active_high ~= nil and active_high.who == who)
 	local cur_max = ncall("ENTITY::GET_ENTITY_MAX_HEALTH", "h->i32", ped) or 200
 	if not cs.addicted then
-		if cur_max >= 200 then cs.base_max_hp = cur_max end
+		-- FIX PERMANENT DEBUFF LEAK: restore full `base_max_hp` & `1.0x` stamina recovery upon recovery!
+		if cs.withdrawal_applied or cur_max < cs.base_max_hp then
+			local want_max = math.max(200, cs.base_max_hp)
+			if cur_max < want_max then
+				ncall("ENTITY::SET_ENTITY_MAX_HEALTH", "h,i32->", ped, want_max)
+				ncall("PED::SET_PED_MAX_HEALTH", "h,i32->", ped, want_max)
+			end
+			if not is_high_now then
+				ncall("PED::_SET_STAMINA_RECHARGE_MULTIPLIER", "h,f32->", ped, 1.0)
+			end
+			cs.withdrawal_applied = false
+			save_state()
+		elseif cur_max >= 200 then
+			cs.base_max_hp = cur_max
+		end
 	else
+		cs.withdrawal_applied = true
 		local target_max = if is_high_now then cs.base_max_hp else math.max(150, math.floor(cs.base_max_hp * 0.90 + 0.5))
 		if math.abs(cur_max - target_max) >= 2 then
 			ncall("ENTITY::SET_ENTITY_MAX_HEALTH", "h,i32->", ped, target_max)
@@ -832,9 +1097,9 @@ local function tick_addiction_and_withdrawal(ped: string, who: "jason" | "lucia"
 	end
 end
 
--- ---------------------------------------------------------------------------
+-- ============================================================================
 -- Main Tick Loop
--- ---------------------------------------------------------------------------
+-- ============================================================================
 local scan_t = 0.0
 local high_fx_t = 0.0
 local prev_k_down = false
@@ -844,15 +1109,55 @@ vise.on_tick(function(dt: number)
 	local step = if dt > 0 and dt < 0.5 then dt else 1 / 60
 	if not vise.native.available() then return end
 
+	if ok_gui and type(GameUI) == "table" and type(GameUI.update) == "function" then
+		pcall(GameUI.update)
+	end
+	tick_prop_queue(step)
 	Talk.tick(step)
 	npc_cast:tick(step)
+	Focus.tick(step, (active_use ~= nil) or (active_menu_kind ~= nil))
+
 	if not G.is_story_mode() then return end
 
 	local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
 	if not exists(ped) then return end
 	local who = current_protagonist()
+	try_register_wheel_doses()
+	if wheel_items_registered and (wheel_reconciled_who ~= who or wheel_reconciled_ped ~= ped) then
+		reconcile_wheel_with_stash(ped :: string, who)
+	end
 
-	-- Advance consumption animation/cinematic
+	-- Complete deferred first-pinch pocket animation once anim dict finishes streaming
+	if pinch_anim_pending ~= nil then
+		pinch_anim_pending.t += step
+		if ncall("STREAMING::HAS_ANIM_DICT_LOADED", "u32->b", pinch_anim_pending.dict) == true then
+			play_scripted_anim(ped :: string, pinch_anim_pending.dict, CLIP_BASE, 1400)
+			pinch_anim_pending = nil
+		elseif pinch_anim_pending.t > 1.8 then
+			pinch_anim_pending = nil
+		end
+	end
+
+	-- Native Weapon/Item Wheel Active-Use Hook (`L5-23`): selecting any registered ViceFix substance consumes it!
+	if active_use == nil and wheel_items_registered then
+		local sel = ncall("WEAPON::GET_SELECTED_PED_WEAPON", "h->u32", ped)
+		if type(sel) == "number" then
+			local picked_drug = wheel_hash_to_drug[sel]
+			if picked_drug ~= nil then
+				-- Immediately holster back to unarmed (verified 7-arg 1.0.2.1 SET_CURRENT_PED_WEAPON) so tool camera never opens!
+				ncall("WEAPON::SET_CURRENT_PED_WEAPON", "h,u32,b,i32,b,b,i32->", ped, UNARMED_HASH, true, 0, false, false, 0)
+				local cur_st = state[who]
+				if cur_st ~= nil and (cur_st.stash[picked_drug] or 0) > 0 then
+					consume_stash_dose(picked_drug)
+					return
+				else
+					remove_wheel_item(ped :: string, picked_drug)
+				end
+			end
+		end
+	end
+
+	-- Advance consumption animation/cinematic (supports snort, smoke, pill, AND Lean cup drink!)
 	if active_use ~= nil then
 		local u = active_use
 		G.ui_heartbeat("drug_use")
@@ -863,6 +1168,9 @@ vise.on_tick(function(dt: number)
 			if u.dict ~= nil and ncall("STREAMING::HAS_ANIM_DICT_LOADED", "u32->b", u.dict) == true then
 				local clip = if u.drug.anim_kind == "pill" then CLIP_TAKE_PILLS else CLIP_BASE
 				play_scripted_anim(ped :: string, u.dict, clip, 2100)
+			elseif u.drug.anim_kind == "drink" then
+				local hdg = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", ped) or 0.0
+				ncall("TASK::TASK_START_SCENARIO_IN_PLACE_HASH", "h,u32,i32,b,u32,f32,b->", ped, SCEN_DRINK_CUP, 2100, true, 0, hdg, false)
 			end
 		elseif u.timer >= 2.65 then
 			finish_use_cin()
@@ -870,7 +1178,7 @@ vise.on_tick(function(dt: number)
 		return
 	end
 
-	-- Tick active high effects
+	-- Tick active high effects (with verified 5-arg `_CHANGE_PED_SPECIAL_ABILITY_METER`!)
 	if active_high ~= nil then
 		local ah = active_high
 		ah.remaining_s -= step
@@ -884,7 +1192,7 @@ vise.on_tick(function(dt: number)
 			ncall("PED::SET_PED_MOVE_RATE_OVERRIDE", "h,f32->", ped, m_mult)
 			ncall("PLAYER::_SET_AI_PLAYER_DEFENSE_MODIFIER_AGAINST_AI", "i32,f32->", 0, d_mult)
 			if ah.drug.focus_rate ~= 0 then
-				ncall("PLAYER::_CHANGE_PED_SPECIAL_ABILITY_METER", "h,f32->", ped, ah.drug.focus_rate * 0.45 * ah.eff_scale)
+				ncall("PLAYER::_CHANGE_PED_SPECIAL_ABILITY_METER", "h,i32,f32,i32,i32->", ped, 0, ah.drug.focus_rate * 0.45 * ah.eff_scale, 0, 0)
 			end
 		end
 		if ah.remaining_s <= 0 or ah.who ~= who then
@@ -894,9 +1202,9 @@ vise.on_tick(function(dt: number)
 
 	tick_addiction_and_withdrawal(ped :: string, who, step)
 
-	-- Quick-open Personal Stash native menu (`K` on KBM or `LB + D-Pad Down` on controller)
+	-- Quick-open Personal Stash native menu (`[K]` via `vise.input.is_key_down`, or `LB + D-Pad Down`)
 	if not G.is_other_ui_active("drug_stash") and active_menu_kind == nil then
-		local k_down = UI.key_down and UI.key_down(INP_STASH_KEY) or false
+		local k_down = vise.input ~= nil and vise.input.is_key_down ~= nil and vise.input.is_key_down(INP_STASH_KEY) == true
 		local pad_combo = ncall("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, INP_PAD_LB) == true
 			and ncall("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, INP_PAD_DPAD_DOWN) == true
 		if (k_down and not prev_k_down) or (pad_combo and not prev_pad_stash) then
@@ -918,13 +1226,21 @@ vise.on_tick(function(dt: number)
 		-- 1. Live scan real world drug bags (`prop_am_com_drugs_*`) for LT-Focus pinching!
 		scan_world_drug_bags(px, py, pz)
 
-		-- 2. Adopt real Rockstar story buyers (`cs_tyrone_russo`, `cs_dook`) wherever present!
+		-- 2. Adopt real Rockstar story buyers & street/cartel buyers wherever present!
 		scan_story_drug_buyers(px, py, pz)
 
-		-- 3. Stream living regional street plugs with realistic active schedules
+		-- 3. Stream living regional street plugs strictly honoring `active_hours` schedules!
 		for _, dl in ipairs(Cat.DEALERS) do
 			local d = dist3(px, py, pz, dl.x, dl.y, dl.z)
-			if d < 58.0 and not plug_spawned[dl.id] then
+			local on_shift = is_dealer_active_now(dl)
+			if not on_shift then
+				if plug_handles[dl.id] ~= nil then
+					Focus.unregister("drug_" .. dl.id)
+					delete_ent_safe(plug_handles[dl.id])
+					plug_handles[dl.id] = nil
+					plug_spawned[dl.id] = false
+				end
+			elseif d < 58.0 and not plug_spawned[dl.id] then
 				local gz = local_ground_z(dl.x, dl.y, dl.z) or dl.z
 				plug_spawned[dl.id] = true
 				npc_cast:spawn_async({
@@ -934,7 +1250,7 @@ vise.on_tick(function(dt: number)
 				}, function(np, _err)
 					if np ~= nil and exists(np) then
 						plug_handles[dl.id] = np
-						Talk.setup_living_npc(np, Talk.SCENARIOS.LEAN_PHONE, dl.h)
+						Talk.setup_living_npc(np, SCEN_PLUG_IDLE, dl.h)
 						register_dealer_focus("drug_" .. dl.id, dl.name, dl.neighborhood, np,
 							dl.price_mult, dl.sell_mult, dl.stock, dl.greet_jason, dl.greet_lucia)
 					else
@@ -943,7 +1259,7 @@ vise.on_tick(function(dt: number)
 				end)
 			elseif d < 55.0 and plug_handles[dl.id] ~= nil and exists(plug_handles[dl.id]) then
 				local gz = local_ground_z(dl.x, dl.y, dl.z) or dl.z
-				Talk.maintain_living_npc(plug_handles[dl.id], dl.x, dl.y, gz, dl.h, Talk.SCENARIOS.LEAN_PHONE)
+				Talk.maintain_living_npc(plug_handles[dl.id], dl.x, dl.y, gz, dl.h, SCEN_PLUG_IDLE)
 			end
 		end
 	end
@@ -951,7 +1267,11 @@ end)
 
 vise.on_unload(function(reason: string)
 	if reason == "shutdown" then return end
+	if active_menu_kind == "stash" then G.ui_release("drug_stash")
+	elseif active_menu_kind == "dealer" then G.ui_release("drug_dealer") end
+	active_menu_kind = nil
 	pcall(finish_use_cin)
 	pcall(function() clear_active_high(false) end)
+	pcall(Focus.clear_all)
 	pcall(function() npc_cast:cleanup() end)
 end)

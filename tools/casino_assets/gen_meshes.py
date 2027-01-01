@@ -189,10 +189,11 @@ def generate_all_meshes(out_dir: str) -> dict:
     ob.box(39.50, -12.00, -0.18, 53.50, 11.00, 0.0, u_tile=4.0, v_tile=4.0, skip_faces=("bottom",))
     save_vis("vf_cas_arch_floor_vip", ob, "vf_cas_tex_carpet_vip", 220.0)
 
-    # 4. Floor: Cashier Cage (u=2.2..11.5, Y=+3.5..+11.0) + South Back-of-House Security/Office/Vault (u=2.2..53.5, Y=-19.5..-12.0)
+    # 4. Floor: Cashier Cage (u=2.2..11.5, Y=+3.5..+11.0) + South Back-of-House Security Ops & Manager Office (u=2.2..26.6, Y=-19.5..-12.0)
+    #    (Honors EX-12: unintegrated Vault Chamber cleanly removed; Back-of-House seals solidly at u=26.50!)
     ob = ObjBuilder()
     ob.box(2.20, 3.50, -0.18, 11.50, 11.00, 0.0, u_tile=4.0, v_tile=4.0, skip_faces=("bottom",))
-    ob.box(2.20, -19.50, -0.18, 53.50, -11.50, 0.0, u_tile=4.0, v_tile=4.0, skip_faces=("bottom",))
+    ob.box(2.20, -19.50, -0.18, 26.60, -11.50, 0.0, u_tile=4.0, v_tile=4.0, skip_faces=("bottom",))
     save_vis("vf_cas_arch_floor_vault", ob, "vf_cas_tex_vault_steel", 220.0)
 
     # 5. Main Luxury Perimeter & Interior Partition Walls + Grand Columns (Fluted Walnut + Cream Plaster + Brass)
@@ -226,6 +227,9 @@ def generate_all_meshes(out_dir: str) -> dict:
     # Grand Entry Foyer Columns
     for col_y in (-7.2, 3.0):
         ob.box(6.2 - 0.35, col_y - 0.35, 0.0, 6.2 + 0.35, col_y + 0.35, H, u_tile=2.0, v_tile=H)
+    # Full-span solid East architectural backing wall (u=53.68..54.02, Y=-12.15..+11.20) inside `vf_cas_arch_walls_main`:
+    # guarantees zero exterior night-sky/horizon bleed when viewing East from the Entry Foyer MLO room (`u=0..11`)!
+    ob.box(53.68, -12.15, 0.0, 54.02, 11.20, H, u_tile=4.5, v_tile=H)
     save_vis("vf_cas_arch_walls_main", ob, "vf_cas_tex_wall_luxury", 220.0)
 
     # 6. VIP Sovereign Billionaires' Salon Walls & Grand Gold Archway (u=39.50..53.50, Y=-12.0..+11.0)
@@ -244,7 +248,8 @@ def generate_all_meshes(out_dir: str) -> dict:
             ob.box(px - 0.42, py - 0.42, 0.0, px + 0.42, py + 0.42, H, u_tile=2.0, v_tile=H)
     save_vis("vf_cas_arch_walls_vip", ob, "vf_cas_tex_wall_vip", 220.0)
 
-    # 7. Armored Cashier Cage + Back-of-House Security Ops + Manager Office + Armored Vault Walls
+    # 7. Armored Cashier Cage + Back-of-House Security Ops (Room 6A) + Manager Executive Office (Room 6B)
+    #    (Honors EX-12: Room 6B seals solidly at u=26.50 with zero unintegrated Vault Chamber!)
     ob = ObjBuilder()
     # Cashier Cage Front Counter Wall (Y=+3.50, u=2.3..11.5): solid counter bottom (0..1.15m), open service window (1.15..2.35m), header (2.35..H)
     # Plus side staff door at u=9.2..10.8!
@@ -253,23 +258,19 @@ def generate_all_meshes(out_dir: str) -> dict:
     # Vertical steel security bars across Cashier Window (u=3.0..8.8, z=1.12..2.55)
     for bu in (3.2, 4.2, 5.2, 6.2, 7.2, 8.2):
         ob.box(bu - 0.04, 3.48, 1.12, bu + 0.04, 3.56, 2.55, u_tile=1.0, v_tile=2.0)
-    # South Perimeter Armored Wall (Y=-19.50, u=2.2..53.5)
-    ob.box(2.20, -19.70, 0.0, 53.50, -19.35, H, u_tile=4.5, v_tile=H)
-    # East Vault Back Wall (u=53.50, Y=-19.50..-11.85)
-    ob.box(53.30, -19.50, 0.0, 53.70, -11.85, H, u_tile=4.0, v_tile=H)
+    # South Perimeter Armored Wall (Y=-19.50, u=2.2..26.6)
+    ob.box(2.20, -19.70, 0.0, 26.65, -19.35, H_LOW, u_tile=4.5, v_tile=H_LOW)
     # Internal Partition 1: Security Ops Room (u=2.3..15.0) <-> Manager's Office (u=15.0..26.5) with doorway at Y=-14.8..-13.0
     _wall_with_opening(ob, "y", 15.00, 0.30, -19.50, -11.85, H_LOW, [(-14.8, -13.0, 2.55)], u_tile=4.0)
-    # Internal Partition 2: Manager's Office (u=15.0..26.5) <-> Vault Antechamber (u=26.5..36.0) with doorway at Y=-14.8..-13.0
-    _wall_with_opening(ob, "y", 26.50, 0.34, -19.50, -11.85, H_LOW, [(-14.8, -13.0, 2.55)], u_tile=4.0)
-    # ARMORED VAULT CHAMBER WALL (u=36.00, Y=-19.50..-11.85): 0.60m thick reinforced steel wall with exact Vault Door frame (Y=-16.8..-14.4, h=2.75)!
-    _wall_with_opening(ob, "y", 36.00, 0.60, -19.50, -11.85, H, [(-16.8, -14.4, 2.75)], u_tile=4.0)
+    # Solid Armored East Back Wall of Manager's Executive Office (u=26.50, Y=-19.50..-11.85) — ZERO doorway!
+    ob.box(26.32, -19.55, 0.0, 26.68, -11.85, H_LOW, u_tile=4.0, v_tile=H_LOW)
     save_vis("vf_cas_arch_walls_vault", ob, "vf_cas_tex_vault_steel", 220.0)
 
-    # 8. Light-Tight Gilded Coffered Ceiling spanning the ENTIRE 54.4m x 31.8m Enclosed Casino (overlaps walls by 8cm, ALL 6 solid faces!)
+    # 8. Light-Tight Gilded Coffered Ceiling spanning the ENTIRE Enclosed Casino (overlaps walls by 8cm, ALL 6 solid faces!)
     ob = ObjBuilder()
-    ob.box(0.00, -19.90, H - 0.08, 54.00, 11.50, H + 0.55, u_tile=5.5, v_tile=5.5)
-    # Lower solid ceiling over Back-of-House wing (z = H_LOW - 0.06 .. H_LOW + 0.35)
-    ob.box(2.00, -19.70, H_LOW - 0.06, 36.20, -11.70, H_LOW + 0.35, u_tile=4.5, v_tile=4.5)
+    ob.box(0.00, -12.15, H - 0.08, 54.00, 11.50, H + 0.55, u_tile=5.5, v_tile=5.5)
+    # Lower solid ceiling over Back-of-House wing (Room 6A Security Ops + Room 6B Manager Office, u=2.00..26.80)
+    ob.box(2.00, -19.75, H_LOW - 0.06, 26.80, -11.70, H_LOW + 0.35, u_tile=4.5, v_tile=4.5)
     save_vis("vf_cas_arch_ceiling", ob, "vf_cas_tex_ceiling_gold", 220.0)
 
     # 9. Luxury Built-In Casino Cocktail Bar Counter & Backlit Bottle Shelving (u=13.5..24.5, Y=+6.2..+10.5)
@@ -298,56 +299,53 @@ def generate_all_meshes(out_dir: str) -> dict:
         hz = max(0.08, 0.5 * (hi[2] - lo[2]))
         collisions[cname] = ((cx, cy, cz), (hx, hy, hz))
 
-    # 5 Compact Floor Slabs covering the entire 53.4m x 30.8m enclosed footprint cleanly at z=0.00!
+    # 5 Compact Floor Slabs covering the entire enclosed footprint cleanly at z=0.00!
     add_col_box("vf_cas_col_floor_foyer",  (0.30,  -11.60, -0.35), (11.60,  11.10, 0.00))
     add_col_box("vf_cas_col_floor_main1",  (11.40, -12.00, -0.35), (25.60,  11.10, 0.00))
     add_col_box("vf_cas_col_floor_main2",  (25.40, -12.00, -0.35), (39.60,  11.10, 0.00))
     add_col_box("vf_cas_col_floor_vip",    (39.40, -12.00, -0.35), (53.70,  11.10, 0.00))
-    add_col_box("vf_cas_col_floor_boh1",   (2.10,  -19.60, -0.35), (27.80, -11.50, 0.00))
-    add_col_box("vf_cas_col_floor_boh2",   (27.60, -19.60, -0.35), (53.70, -11.50, 0.00))
-    # Perimeter & Interior Partition Walls (compact <= 28m segments, ZERO doorway blocks!)
+    add_col_box("vf_cas_col_floor_boh1",   (2.10,  -19.60, -0.35), (26.75, -11.50, 0.00))
+    # Perimeter & Interior Partition Walls (compact <= 28m segments, ZERO doorway blocks, ZERO walk-throughs!)
     add_col_box("vf_cas_col_wall_n1",      (2.10,   10.80,  0.00), (28.00,  11.30, H))
     add_col_box("vf_cas_col_wall_n2",      (27.80,  10.80,  0.00), (53.70,  11.30, H))
-    add_col_box("vf_cas_col_wall_s1",      (2.10,  -19.80,  0.00), (28.00, -19.30, H))
-    add_col_box("vf_cas_col_wall_s2",      (27.80, -19.80,  0.00), (53.70, -19.30, H))
-    add_col_box("vf_cas_col_wall_e",       (53.25, -19.60,  0.00), (53.80,  11.20, H))
+    add_col_box("vf_cas_col_wall_s1",      (2.10,  -19.80,  0.00), (26.75, -19.30, H_LOW))
+    add_col_box("vf_cas_col_wall_e",       (53.25, -12.15,  0.00), (53.80,  11.20, H))
     # West wall segments leaving BOTH doorways (Portal 1: Y=-4.98..-3.08, Portal 2: Y=-2.10..+2.65) wide open!
     add_col_box("vf_cas_col_wall_w_s",     (0.35,  -11.60,  0.00), (0.75,   -5.05, H))
+    add_col_box("vf_cas_col_wall_w_ret",   (0.42,   -2.80,  0.00), (2.38,   -2.40, H))
+    add_col_box("vf_cas_col_wall_w_nw",    (-0.30,   2.58,  0.00), (2.38,    2.92, H))
     add_col_box("vf_cas_col_wall_w_n",     (2.05,    2.75,  0.00), (2.45,   11.20, H))
     add_col_box("vf_cas_col_wall_w_boh",   (2.05,  -19.60,  0.00), (2.45,  -11.40, H))
+    # Entry Foyer <-> Main Gaming Hall divider (u=11.50) leaving BOTH grand portals (Y=-7.0..+2.8, Y=+5.0..+8.5) open!
+    add_col_box("vf_cas_col_foyer_s",      (11.25, -11.90,  0.00), (11.75,  -7.05, H))
+    add_col_box("vf_cas_col_foyer_m",      (11.25,   2.85,  0.00), (11.75,   4.95, H))
+    add_col_box("vf_cas_col_foyer_n",      (11.25,   8.55,  0.00), (11.75,  11.10, H))
     # VIP Salon divider leaving grand archway (Y=-5.5..+0.5) wide open!
     add_col_box("vf_cas_col_vip_n",        (39.25,   0.60,  0.00), (39.75,  11.10, H))
     add_col_box("vf_cas_col_vip_s",        (39.25, -12.00,  0.00), (39.75,  -5.60, H))
     # Back-of-House south divider leaving staff doors (u=6..8, u=20..22) wide open!
     add_col_box("vf_cas_col_boh_w",        (2.20,  -12.05,  0.00), (5.90,  -11.65, H))
     add_col_box("vf_cas_col_boh_m",        (8.10,  -12.05,  0.00), (19.90, -11.65, H))
-    add_col_box("vf_cas_col_boh_e",        (22.10, -12.05,  0.00), (53.50, -11.65, H))
-    # Armored Vault bulkhead leaving Vault Door frame (Y=-16.8..-14.4) open for hinged vf_cas_vault_door!
-    add_col_box("vf_cas_col_vault_n",      (35.65, -14.30,  0.00), (36.35, -11.80, H))
-    add_col_box("vf_cas_col_vault_s",      (35.65, -19.60,  0.00), (36.35, -16.90, H))
-    # Cashier Cage counter & Bar counter solid barriers
+    add_col_box("vf_cas_col_boh_e",        (22.10, -12.05,  0.00), (53.60, -11.65, H))
+    # Back-of-House internal partition 1 (Security Ops <-> Manager Office at u=15.00, doorway Y=-14.8..-13.0)
+    add_col_box("vf_cas_col_boh_p1_s",     (14.80, -19.55,  0.00), (15.20, -14.85, H_LOW))
+    add_col_box("vf_cas_col_boh_p1_n",     (14.80, -12.95,  0.00), (15.20, -11.80, H_LOW))
+    # Solid Armored East Back Wall of Manager's Office (u=26.50, seals Room 6B cleanly per EX-12!)
+    add_col_box("vf_cas_col_boh_east",     (26.25, -19.60,  0.00), (26.75, -11.80, H_LOW))
+    # Cashier Cage counter, Main Bar counter + side returns + back-bar credenza, & VIP Mini-Bar solid barriers!
     add_col_box("vf_cas_col_cage",         (2.30,    3.32,  0.00), (9.20,    3.72, 2.55))
     add_col_box("vf_cas_col_bar",          (13.90,   6.15,  0.00), (24.10,   7.05, 1.14))
-    # Reusable centered table & slot machine collision boxes (placed at each table's pos/heading!)
-    add_col_box("vf_cas_col_tbl_poker",    (-1.25,  -0.68,  0.00), (1.25,    0.68, 0.80))
-    add_col_box("vf_cas_col_tbl_game",     (-1.10,  -0.60,  0.00), (1.10,    0.60, 0.80))
-    add_col_box("vf_cas_col_slot",         (-0.40,  -0.35,  0.00), (0.40,    0.35, 1.85))
-
-    # 10b. Bespoke Hinged 3D Armored Steel Bank Vault Door (`vf_cas_vault_door`)!
-    # Hinge sits cleanly at (0, 0, 0); door extends along +Y (0.0..2.40m), height 0.0..2.74m, thickness X=-0.22..+0.22m!
-    # Rotating SET_ENTITY_HEADING swings the massive steel door & locking wheel 105 deg around its real hinge!
-    ob = ObjBuilder()
-    ob.box(-0.20, 0.0, 0.0, 0.20, 2.40, 2.74, u_tile=2.0, v_tile=2.4)
-    # Heavy outer steel hinge barrels along Y=0.05
-    for hz in (0.45, 1.37, 2.28):
-        ob.cylinder(-0.22, 0.06, hz - 0.16, hz + 0.16, 0.09, 0.09, segs=12)
-    # Heavy front steel locking wheel hub & 6 spokes on West (-X) face at Y=1.20, Z=1.35!
-    ob.box(-0.34, 0.82, 0.98, -0.20, 1.58, 1.72, u_tile=1.0, v_tile=1.0)
-    ob.box(-0.42, 1.12, 1.27, -0.20, 1.28, 1.43, u_tile=0.5, v_tile=0.5)
-    # 4 heavy steel locking bolts protruding cleanly along Y=2.40 edge
-    for bz in (0.55, 1.10, 1.65, 2.20):
-        ob.box(-0.08, 2.38, bz - 0.05, 0.08, 2.52, bz + 0.05, u_tile=0.5, v_tile=0.5)
-    save_vis("vf_cas_vault_door", ob, "vf_cas_tex_vault_steel", 160.0)
+    add_col_box("vf_cas_col_bar_ret_w",    (13.95,   6.95,  0.00), (14.70,   9.25, 1.08))
+    add_col_box("vf_cas_col_bar_ret_e",    (23.30,   6.95,  0.00), (24.05,   9.25, 1.08))
+    add_col_box("vf_cas_col_bar_back",     (14.15,   9.80,  0.00), (23.85,  10.82, 2.85))
+    add_col_box("vf_cas_col_vip_bar",      (41.45,   7.85,  0.00), (47.55,   8.65, 1.14))
+    # Reusable centered column, table & slot machine collision boxes (placed at each prop's pos/heading!)
+    add_col_box("vf_cas_col_pillar",       (-0.44,  -0.44,  0.00), (0.44,    0.44, H))
+    add_col_box("vf_cas_col_tbl_poker",    (-1.30,  -0.72,  0.00), (1.30,    0.72, 0.84))
+    add_col_box("vf_cas_col_tbl_poker_vip",(-1.55,  -0.88,  0.00), (1.55,    0.88, 0.84))
+    add_col_box("vf_cas_col_tbl_game",     (-1.10,  -0.60,  0.00), (1.10,    0.60, 0.84))
+    add_col_box("vf_cas_col_slot",         (-0.40,  -0.35,  0.00), (0.40,    0.35, 1.92))
+    add_col_box("vf_cas_col_slot_5reel",   (-0.48,  -0.35,  0.00), (0.48,    0.35, 1.92))
 
     # =========================================================================
     # B. BESPOKE 3D CASINO GAMING TABLES & MOVING 3D INTERACTIVE PROPS
@@ -403,21 +401,60 @@ def generate_all_meshes(out_dir: str) -> dict:
                 top_uv=(0.55, 0.46, 0.95, 0.495), side_uv=(0.55, 0.46, 0.95, 0.495))
     save_vis("vf_cas_tbl_roulette", ob, "vf_cas_tex_felt_tables", 140.0)
 
-    # 15. Separate Physical Spinning 3D Roulette Wheel Rotor (spins smoothly via SET_ENTITY_HEADING!)
+    # 14b. 3D American Roulette Table (split 0 & 00 felt from vf_cas_tex_roulette_us Q2!)
+    ob = ObjBuilder()
+    ob.box(-1.05, -0.40, 0.0, 1.05, 0.40, 0.07, uv_rect=(0.55, 0.46, 0.95, 0.495))
+    for px in (-0.80, 0.80):
+        ob.cylinder(px, 0.0, 0.07, 0.72, 0.14, 0.24, segs=14, side_uv=(0.55, 0.46, 0.95, 0.495))
+    ob.box(-1.32, -0.62, 0.72, 1.32, 0.62, 0.82, uv_rect=(0.52, 0.46, 0.98, 0.498))
+    ob.box(-0.35, -0.52, 0.818, 1.22, 0.52, 0.826, uv_rect=(0.51, 0.01, 0.99, 0.45), skip_faces=("bottom",))
+    ob.cylinder(-0.84, 0.0, 0.81, 0.93, 0.42, 0.42, segs=28,
+                top_uv=(0.55, 0.46, 0.95, 0.495), side_uv=(0.55, 0.46, 0.95, 0.495))
+    save_vis("vf_cas_tbl_roulette_us", ob, "vf_cas_tex_roulette_us", 140.0)
+
+    # 15. Separate Physical Spinning 3D European Roulette Wheel Rotor (37 pockets!)
     ob = ObjBuilder()
     ob.cylinder(0.0, 0.0, 0.0, 0.055, 0.36, 0.36, segs=37,
                 top_uv=(0.02, 0.02, 0.48, 0.48), side_uv=(0.02, 0.02, 0.48, 0.05))
-    # Raised brass turret finial in center
     ob.cylinder(0.0, 0.0, 0.055, 0.14, 0.05, 0.05, segs=12,
                 top_uv=(0.23, 0.23, 0.27, 0.27), side_uv=(0.22, 0.22, 0.28, 0.28))
     save_vis("vf_cas_roulette_rotor", ob, "vf_cas_tex_wheel_slot_chips", 120.0)
 
-    # 16. Separate Physical Orbiting 3D Ivory Roulette Ball
+    # 15b. Separate Physical Spinning 3D American Roulette Wheel Rotor (38 pockets: 0 & 00!)
+    ob = ObjBuilder()
+    ob.cylinder(0.0, 0.0, 0.0, 0.055, 0.36, 0.36, segs=38,
+                top_uv=(0.02, 0.02, 0.48, 0.48), side_uv=(0.02, 0.02, 0.48, 0.05))
+    ob.cylinder(0.0, 0.0, 0.055, 0.14, 0.05, 0.05, segs=12,
+                top_uv=(0.23, 0.23, 0.27, 0.27), side_uv=(0.22, 0.22, 0.28, 0.28))
+    save_vis("vf_cas_roulette_rotor_us", ob, "vf_cas_tex_roulette_us", 120.0)
+
+    # 16. Separate Physical Orbiting 3D Ivory Roulette Ball (uses pearl ivory swatch x=848..1024, y=860..1024)
     ob = ObjBuilder()
     r_b = 0.014
     ob.cylinder(0.0, 0.0, -r_b, r_b, r_b, r_b, segs=10,
-                top_uv=(0.55, 0.86, 0.95, 0.98), side_uv=(0.55, 0.86, 0.95, 0.98))
+                top_uv=(0.84, 0.86, 0.98, 0.98), side_uv=(0.84, 0.86, 0.98, 0.98))
     save_vis("vf_cas_roulette_ball", ob, "vf_cas_tex_wheel_slot_chips", 80.0)
+
+    # 16b. Physical 3D Craps ON/OFF Point Puck (Top +Z = White ON, Bottom -Z = Black OFF — flip pitch pi!)
+    ob = ObjBuilder()
+    pr, ph = 0.046, 0.016
+    on_uv = (520 / 1024.0, 866 / 1024.0, 672 / 1024.0, 1018 / 1024.0)
+    off_uv = (688 / 1024.0, 866 / 1024.0, 840 / 1024.0, 1018 / 1024.0)
+    ob.cylinder(0.0, 0.0, -ph * 0.5, ph * 0.5, pr, pr, segs=20,
+                top_uv=on_uv, side_uv=(0.85, 0.87, 0.97, 0.97), cap_top=True, cap_bot=False)
+    # Bottom face (-Z) mapped to OFF black disc
+    tuc = 0.5 * (off_uv[0] + off_uv[2]); tvc = 0.5 * (off_uv[1] + off_uv[3])
+    tur = 0.5 * (off_uv[2] - off_uv[0]); tvr = 0.5 * (off_uv[3] - off_uv[1])
+    for i in range(20):
+        a0 = 2.0 * math.pi * i / 20
+        a1 = 2.0 * math.pi * (i + 1) / 20
+        c0, s0 = math.cos(a0), math.sin(a0)
+        c1, s1 = math.cos(a1), math.sin(a1)
+        ob.tris.append((
+            (0.0, 0.0, -ph * 0.5), (pr * c1, pr * s1, -ph * 0.5), (pr * c0, pr * s0, -ph * 0.5), (0, 0, -1),
+            (tuc, tvc), (tuc + c1 * tur, tvc - s1 * tvr), (tuc + c0 * tur, tvc - s0 * tvr)
+        ))
+    save_vis("vf_cas_craps_puck", ob, "vf_cas_tex_wheel_slot_chips", 80.0)
 
     # 17. 3D Walled Craps Table (uses Q3 of vf_cas_tex_felt_tables)
     ob = ObjBuilder()
@@ -488,11 +525,41 @@ def generate_all_meshes(out_dir: str) -> dict:
                 top_uv=(0.02, 0.52, 0.10, 0.60), side_uv=(0.02, 0.52, 0.10, 0.60))
     save_vis("vf_cas_slot_cab", ob, "vf_cas_tex_wheel_slot_chips", 140.0)
 
+    # 20b. 3D Wider 5-Reel `Leonida Gold Megaways` Slot Machine Cabinet (fits 5 physical spinning reel drums!)
+    ob = ObjBuilder()
+    # Uses Q3 of vf_cas_tex_roulette_us (x=0..0.50, y=0.50..1.00)
+    ob.box(-0.46, -0.32, 0.0, 0.46, 0.32, 0.82, uv_rect=(0.02, 0.84, 0.48, 0.99))
+    ob.box(-0.47, -0.44, 0.82, 0.47, 0.32, 0.94, uv_rect=(0.02, 0.66, 0.48, 0.83))
+    ob.box(-0.46, 0.05, 0.94, 0.46, 0.32, 1.42, uv_rect=(0.02, 0.66, 0.48, 0.83))
+    # Wide open reel bay (X=-0.39..+0.39) cleanly housing 5 drums at -0.30,-0.15,0,+0.15,+0.30!
+    ob.box(-0.46, -0.26, 0.94, -0.39, 0.05, 1.42, uv_rect=(0.02, 0.66, 0.48, 0.83))
+    ob.box(0.39, -0.26, 0.94, 0.46, 0.05, 1.42, uv_rect=(0.02, 0.66, 0.48, 0.83))
+    ob.box(-0.47, -0.30, 1.42, 0.47, 0.32, 1.66, uv_rect=(0.02, 0.66, 0.48, 0.83))
+    ob.box(-0.48, -0.28, 1.66, 0.48, 0.30, 1.94, uv_rect=(0.02, 0.51, 0.48, 0.65))
+    ob.box(0.46, -0.04, 0.92, 0.52, 0.04, 1.28, uv_rect=(0.04, 0.52, 0.12, 0.58))
+    ob.cylinder(0.49, 0.0, 1.26, 1.34, 0.045, 0.045, segs=10,
+                top_uv=(0.04, 0.52, 0.12, 0.58), side_uv=(0.04, 0.52, 0.12, 0.58))
+    save_vis("vf_cas_slot_cab_5reel", ob, "vf_cas_tex_roulette_us", 140.0)
+
+    # 20c. 3D `Billionaire Diamond Vault` High-Limit VIP Slot Cabinet (Q4 of vf_cas_tex_roulette_us!)
+    ob = ObjBuilder()
+    ob.box(-0.36, -0.32, 0.0, 0.36, 0.32, 0.82, uv_rect=(0.52, 0.84, 0.98, 0.99))
+    ob.box(-0.37, -0.44, 0.82, 0.37, 0.32, 0.94, uv_rect=(0.52, 0.66, 0.98, 0.83))
+    ob.box(-0.36, 0.05, 0.94, 0.36, 0.32, 1.42, uv_rect=(0.52, 0.66, 0.98, 0.83))
+    ob.box(-0.36, -0.26, 0.94, -0.28, 0.05, 1.42, uv_rect=(0.52, 0.66, 0.98, 0.83))
+    ob.box(0.28, -0.26, 0.94, 0.36, 0.05, 1.42, uv_rect=(0.52, 0.66, 0.98, 0.83))
+    ob.box(-0.37, -0.30, 1.42, 0.37, 0.32, 1.66, uv_rect=(0.52, 0.66, 0.98, 0.83))
+    ob.box(-0.38, -0.28, 1.66, 0.38, 0.30, 1.94, uv_rect=(0.52, 0.51, 0.98, 0.65))
+    ob.box(0.36, -0.04, 0.92, 0.42, 0.04, 1.28, uv_rect=(0.54, 0.52, 0.62, 0.58))
+    ob.cylinder(0.39, 0.0, 1.26, 1.34, 0.045, 0.045, segs=10,
+                top_uv=(0.54, 0.52, 0.62, 0.58), side_uv=(0.54, 0.52, 0.62, 0.58))
+    save_vis("vf_cas_slot_cab_vip", ob, "vf_cas_tex_roulette_us", 140.0)
+
     # 21. Separate Physical Rotating 3D Slot Reel Drum (spins around local X axis via SET_ENTITY_ROTATION!)
-    # Compact horizontal cylinder aligned along X (width 0.14m, radius 0.115m) nesting flush inside slot reel bay!
+    # Compact horizontal cylinder aligned along X (width 0.128m, radius 0.115m) nesting flush in both 3-reel & 5-reel bays!
     ob = ObjBuilder()
     r_rl = 0.115
-    hw = 0.068
+    hw = 0.064
     segs = 16
     u0_r, u1_r = 776 / 1024.0, 1016 / 1024.0
     for i in range(segs):

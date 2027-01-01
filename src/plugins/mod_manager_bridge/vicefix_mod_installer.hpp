@@ -75,6 +75,7 @@ struct DynamicIniKey {
     std::string def_value;
     bool is_bool = false;
     bool is_list = false;
+    bool is_json = false;
     bool spaces_around_eq = true;
     std::vector<std::string> raw_vals;
     std::vector<std::string> disp_vals;
@@ -511,6 +512,135 @@ public:
         save_custom_sources_locked();
         out_msg = "Added trusted source: " + host;
         return true;
+    }
+
+    // UI-32: Real WinHTTP JSON catalog fetch for custom & built-in TrustedSource::feed_url entries!
+    bool fetch_remote_catalogs_async(std::string& out_msg) {
+        std::vector<TrustedSource> feeds;
+        std::vector<std::string> hosts;
+        {
+            std::lock_guard<std::mutex> lk(mtx);
+            if (job.busy) {
+                out_msg = "Another download or catalog sync is already in progress.";
+                return false;
+            }
+            for (const auto& ts : trusted_sources) {
+                if (!ts.feed_url.empty()) feeds.push_back(ts);
+            }
+            if (feeds.empty()) {
+                out_msg = "Local approved catalog refreshed (no custom JSON feeds configured).";
+                return true;
+            }
+            hosts = allowlisted_hosts;
+            job = {true, "catalog-sync", "Fetching " + std::to_string(feeds.size()) + " remote mod catalog(s)...", false};
+        }
+
+        if (worker.joinable()) worker.join();
+        worker = std::thread([this, feeds, hosts]() {
+            int added = 0;
+            int failed = 0;
+            std::string last_err;
+            for (const auto& ts : feeds) {
+                std::vector<uint8_t> bytes;
+                std::string err;
+                if (!download_https_allowlisted(ts.feed_url, hosts, bytes, err)) {
+                    ++failed;
+                    last_err = ts.name + ": " + err;
+                    continue;
+                }
+                std::string txt(bytes.begin(), bytes.end());
+                gta6ui::JVal root;
+                gta6ui::JParser parser(txt);
+                if (!parser.parse(root) || root.kind != gta6ui::JVal::JOBJ) {
+                    ++failed;
+                    last_err = ts.name + ": invalid JSON catalog";
+                    continue;
+                }
+                const auto* ms = root.get("mods");
+                if (!ms || ms->kind != gta6ui::JVal::JARR) continue;
+                std::lock_guard<std::mutex> lk(mtx);
+                for (const auto& m : ms->arr) {
+                    if (m.kind != gta6ui::JVal::JOBJ) continue;
+                    CatalogMod cm;
+                    if (const auto* v = m.get("id")) cm.id = v->as_str();
+                    if (const auto* v = m.get("name")) cm.name = v->as_str();
+                    if (const auto* v = m.get("author")) cm.author = v->as_str();
+                    cm.source = ts.id;
+                    if (const auto* v = m.get("version")) cm.version = v->as_str();
+                    if (const auto* v = m.get("category")) cm.category = v->as_str();
+                    if (const auto* v = m.get("description")) cm.description = v->as_str();
+                    if (const auto* v = m.get("url")) cm.url = v->as_str();
+                    if (const auto* v = m.get("sha256")) cm.sha256 = to_lo(v->as_str());
+                    if (const auto* v = m.get("config_ini")) cm.config_ini = v->as_str();
+                    if (const auto* tg = m.get("tags"); tg && tg->kind == gta6ui::JVal::JARR) {
+                        for (const auto& d : tg->arr) if (d.kind == gta6ui::JVal::JSTR && !d.str.empty()) cm.tags.push_back(d.str);
+                    }
+                    if (const auto* df = m.get("detect_files"); df && df->kind == gta6ui::JVal::JARR) {
+                        for (const auto& d : df->arr) if (d.kind == gta6ui::JVal::JSTR && !d.str.empty()) cm.detect_files.push_back(d.str);
+                    }
+                    if (cm.id.empty() || cm.url.empty() || cm.sha256.size() != 64u) continue;
+                    bool dup = false;
+                    for (auto& ex : catalog) {
+                        if (ex.id == cm.id) { ex = cm; dup = true; break; }
+                    }
+                    if (!dup) {
+                        catalog.push_back(std::move(cm));
+                        ++added;
+                    }
+                }
+            }
+            std::lock_guard<std::mutex> lk(mtx);
+            job.busy = false;
+            job.last_ok = (failed == 0 || added > 0);
+            if (added > 0) {
+                job.message = "Synced remote feeds: +" + std::to_string(added) + " mod(s) added.";
+            } else if (failed > 0) {
+                job.message = "Remote feed sync partial/failed (" + last_err + ").";
+            } else {
+                job.message = "Remote feeds synced (catalog already up to date).";
+            }
+        });
+        out_msg = "Syncing remote trusted mod catalogs...";
+        return true;
+    }
+
+    static bool save_dynamic_json_key(const fs::path& file_path, const std::string& key, const std::string& new_val) {
+        std::ifstream in(file_path, std::ios::binary);
+        if (!in) return false;
+        std::ostringstream ss; ss << in.rdbuf();
+        std::string txt = ss.str();
+        in.close();
+
+        std::string needle = "\"" + key + "\"";
+        size_t pos = txt.find(needle);
+        if (pos == std::string::npos) return false;
+        size_t colon = txt.find(':', pos + needle.size());
+        if (colon == std::string::npos) return false;
+        size_t vstart = colon + 1;
+        while (vstart < txt.size() && std::isspace(static_cast<unsigned char>(txt[vstart]))) ++vstart;
+        if (vstart >= txt.size()) return false;
+
+        size_t vend = vstart;
+        bool was_quoted = (txt[vstart] == '"');
+        if (was_quoted) {
+            ++vend;
+            while (vend < txt.size() && txt[vend] != '"') {
+                if (txt[vend] == '\\' && vend + 1 < txt.size()) vend += 2;
+                else ++vend;
+            }
+            if (vend < txt.size()) ++vend;
+        } else {
+            while (vend < txt.size() && txt[vend] != ',' && txt[vend] != '}' && txt[vend] != '\r' && txt[vend] != '\n') ++vend;
+            while (vend > vstart && std::isspace(static_cast<unsigned char>(txt[vend - 1]))) --vend;
+        }
+
+        std::string repl = was_quoted ? ("\"" + new_val + "\"") : new_val;
+        txt.replace(vstart, vend - vstart, repl);
+
+        std::ofstream out(file_path, std::ios::binary | std::ios::trunc);
+        if (!out) return false;
+        out << txt;
+        return out.good();
     }
 
     bool remove_trusted_source(const std::string& host_or_id, std::string& out_msg) {
@@ -1040,8 +1170,8 @@ public:
                     dk.def_value = "2";
                 } else if (fn_lo == "nativequit.ini" && klo == "language") {
                     dk.is_list = true;
-                    dk.raw_vals  = {"auto", "en", "pt", "es", "fr", "de", "it", "ja", "ko", "zh"};
-                    dk.disp_vals = {"Auto (Game)", "English", "Portuguese", "Spanish", "French", "German", "Italian", "Japanese", "Korean", "Chinese"};
+                    dk.raw_vals  = {"auto", "en", "pt", "es", "fr", "de", "it", "pl", "ru", "ko", "ja", "zh", "tr"};
+                    dk.disp_vals = {"Auto (Game)", "English", "Português", "Español", "Français", "Deutsch", "Italiano", "Polski", "Русский", "한국어", "日本語", "中文", "Türkçe"};
                     dk.def_value = "auto";
                 } else if (fn_lo == "real-garages-vi.ini" && klo == "price_multiplier") {
                     dk.is_list = true;
@@ -1090,6 +1220,87 @@ public:
                     } else {
                         continue; // skip opaque free-text path/URL keys
                     }
+                }
+                grp.keys.push_back(std::move(dk));
+            }
+            if (!grp.keys.empty()) groups.push_back(std::move(grp));
+        }
+
+        // UI-31: Also scan plugins/*.json and scripts/*.json mod config files dynamically!
+        static const std::set<std::string> kSkipJson = {
+            "approved_sources.json", "installed_mods.json", "trusted_sources.json",
+            "vicefix_achievements.json", "achievements.json", "history.json",
+            "lab_mode.json", "package.json", "manifest.json", "pending_manifest.json"
+        };
+        std::vector<fs::path> json_files;
+        for (const auto& dir : {plugins_dir, scripts_dir}) {
+            if (dir.empty() || !fs::is_directory(dir, ec)) continue;
+            for (const auto& e : fs::directory_iterator(dir, ec)) {
+                if (!e.is_regular_file(ec)) continue;
+                if (to_lo(e.path().extension().string()) != ".json") continue;
+                std::string fn_lo = to_lo(e.path().filename().string());
+                if (kSkipJson.count(fn_lo) || fn_lo.rfind("vicefix_", 0) == 0) continue;
+                json_files.push_back(e.path());
+            }
+        }
+        std::sort(json_files.begin(), json_files.end(), [](const fs::path& a, const fs::path& b) {
+            return to_lo(a.filename().string()) < to_lo(b.filename().string());
+        });
+        for (const auto& jp : json_files) {
+            std::ifstream in(jp, std::ios::binary);
+            if (!in) continue;
+            std::ostringstream ss; ss << in.rdbuf();
+            std::string txt = ss.str();
+            if (txt.size() > 65536u) continue;
+            gta6ui::JVal root;
+            gta6ui::JParser parser(txt);
+            if (!parser.parse(root) || root.kind != gta6ui::JVal::JOBJ) continue;
+
+            DynamicIniGroup grp;
+            grp.file_name = jp.filename().string();
+            grp.section_title = to_up(jp.stem().string()) + " (JSON CONFIG)";
+            for (const auto& kv : root.obj) {
+                const std::string& k = kv.first;
+                const auto& val = kv.second;
+                if (k.empty() || k == "schema" || k == "version" || k == "$schema") continue;
+                DynamicIniKey dk;
+                dk.file_name = grp.file_name;
+                dk.file_path = jp;
+                dk.key = k;
+                dk.label = nice_key_title(k);
+                dk.help = "Mod configuration option '" + k + "' (" + grp.file_name + ").";
+                dk.is_json = true;
+                if (val.kind == gta6ui::JVal::JBOOL) {
+                    dk.is_bool = true;
+                    dk.value = val.b ? "true" : "false";
+                    dk.def_value = dk.value;
+                } else if (val.kind == gta6ui::JVal::JNUM) {
+                    dk.is_list = true;
+                    char nb[48];
+                    bool is_int = (std::fabs(val.num - std::round(val.num)) < 1e-6);
+                    if (is_int) std::snprintf(nb, sizeof(nb), "%lld", static_cast<long long>(std::llround(val.num)));
+                    else std::snprintf(nb, sizeof(nb), "%.2f", val.num);
+                    dk.value = nb;
+                    dk.def_value = nb;
+                    if (is_int) {
+                        int iv = static_cast<int>(std::llround(val.num));
+                        int step = (std::abs(iv) >= 100) ? 25 : ((std::abs(iv) >= 20) ? 5 : 1);
+                        int lo_v = std::max(0, iv - step * 3);
+                        for (int i = 0; i < 8; ++i) {
+                            std::string s = std::to_string(lo_v + i * step);
+                            dk.raw_vals.push_back(s);
+                            dk.disp_vals.push_back(s);
+                        }
+                    } else {
+                        dk.raw_vals = {"0.25", "0.50", "0.75", "1.00", "1.25", "1.50", "2.00", "3.00"};
+                        dk.disp_vals = dk.raw_vals;
+                    }
+                    if (std::find(dk.raw_vals.begin(), dk.raw_vals.end(), dk.value) == dk.raw_vals.end()) {
+                        dk.raw_vals.insert(dk.raw_vals.begin(), dk.value);
+                        dk.disp_vals.insert(dk.disp_vals.begin(), dk.value);
+                    }
+                } else {
+                    continue;
                 }
                 grp.keys.push_back(std::move(dk));
             }

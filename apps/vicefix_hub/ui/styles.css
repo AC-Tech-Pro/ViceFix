@@ -57,11 +57,9 @@ html, body {
   gap: 12px;
 }
 .brand-mark {
-  width: 36px; height: 36px; border-radius: 10px;
-  background: linear-gradient(145deg, var(--sun), var(--orange) 55%, var(--pink));
+  width: 38px; height: 38px; border-radius: 10px;
   display: grid; place-items: center;
-  font-weight: 900; font-size: 19px; color: #121024;
-  box-shadow: 0 4px 16px rgba(244, 123, 32, 0.35);
+  filter: drop-shadow(0 4px 12px rgba(244, 123, 32, 0.28));
 }
 .brand-name { font-size: 17px; font-weight: 800; letter-spacing: 0.01em; }
 .brand-sub { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.12em; }

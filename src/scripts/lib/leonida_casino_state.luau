@@ -2,10 +2,13 @@
 -- Vice City Casino — Authoritative Economy, VIP Progression & Heist State
 -- (`scripts/lib/leonida_casino_state.luau`)
 --
--- SixM Portability Contract:
---   * Encapsulates every chip transaction, progressive jackpot update, VIP tier calculation,
---     and heist cooldown/security state behind clean atomic methods so migrating to an
---     authoritative SixM server replaces only the persistence adapter.
+-- SixM Portability & Cross-VM Isolation Contract (`[P0-1]`):
+--   * Strictly separates Economy/Gaming storage (`vicefix_casino_v1`, owned exclusively by
+--     `leonida_casino.luau`) from Heist/Security storage (`vicefix_casino_heist_v1`, owned
+--     exclusively by `leonida_casino_heist.luau`) so two isolated Luau VMs can NEVER
+--     clobber each other's persisted chips, VIP passes, rival bankrolls, or heist stats!
+--   * Session-local alarm/camera/cooldown timers remain purely in memory (per-session)
+--     so cutting the Fuse Box never mutates or wipes persisted player bankrolls on disk.
 
 local CasinoState = {}
 
@@ -18,24 +21,65 @@ export type CasinoSave = {
 	pool_matches_won: number,
 	jackpot_pool: number,
 	vip_tier: string, -- "guest" | "gold" | "platinum" | "sovereign"
+	vip_pass: boolean,
 	heists_completed: number,
 	heist_loot_total: number,
 	alarm_disabled_until: number,
 	cameras_disabled_until: number,
 	cage_cooldown_until: number,
 	safe_cooldown_until: number,
-	vault_cooldown_until: number,
 	atm_cooldown_until: number,
-	truck_cooldown_until: number,
 	rival_bankrolls: { [string]: number },
 }
 
-local STORAGE_KEY = "vicefix_casino_v1"
-local state_cache: CasinoSave? = nil
+type EconSave = {
+	chips: number,
+	total_won: number,
+	total_wagered: number,
+	hands_played: number,
+	poker_hands_won: number,
+	pool_matches_won: number,
+	jackpot_pool: number,
+	vip_tier: string,
+	vip_pass: boolean,
+	rival_bankrolls: { [string]: number },
+}
+
+type HeistSave = {
+	heists_completed: number,
+	heist_loot_total: number,
+}
+
+local ECON_STORAGE_KEY  = "vicefix_casino_v1"
+local HEIST_STORAGE_KEY = "vicefix_casino_heist_v1"
+
+local econ_cache: EconSave? = nil
+local heist_cache: HeistSave? = nil
 local sim_clock = 0.0
 
-local function default_save(): CasinoSave
-	return {
+-- Runtime-only per-session heist security timers (never persisted into economy blob!)
+local rt_alarm_disabled_until = 0.0
+local rt_cameras_disabled_until = 0.0
+local rt_cage_cooldown_until = 0.0
+local rt_safe_cooldown_until = 0.0
+local rt_atm_cooldown_until = 0.0
+
+local function compute_vip_tier(e: EconSave): string
+	if e.chips >= 10000000 or e.total_wagered >= 25000000 then
+		return "sovereign"
+	elseif e.chips >= 500000 or e.total_wagered >= 1500000 then
+		return "platinum"
+	elseif e.chips >= 50000 or e.total_wagered >= 150000 or e.vip_pass then
+		return "gold"
+	end
+	return "guest"
+end
+
+local function load_econ(force_refresh: boolean?): EconSave
+	if econ_cache ~= nil and force_refresh ~= true then
+		return econ_cache
+	end
+	local def: EconSave = {
 		chips = 5000,
 		total_won = 0,
 		total_wagered = 0,
@@ -44,47 +88,11 @@ local function default_save(): CasinoSave
 		pool_matches_won = 0,
 		jackpot_pool = 1250000,
 		vip_tier = "guest",
-		heists_completed = 0,
-		heist_loot_total = 0,
-		alarm_disabled_until = 0,
-		cameras_disabled_until = 0,
-		cage_cooldown_until = 0,
-		safe_cooldown_until = 0,
-		vault_cooldown_until = 0,
-		atm_cooldown_until = 0,
-		truck_cooldown_until = 0,
+		vip_pass = false,
 		rival_bankrolls = {},
 	}
-end
-
-local function compute_vip_tier(st: CasinoSave): string
-	if st.chips >= 10000000 or st.total_wagered >= 25000000 then
-		return "sovereign"
-	elseif st.chips >= 500000 or st.total_wagered >= 1500000 then
-		return "platinum"
-	elseif st.chips >= 50000 or st.total_wagered >= 150000 then
-		return "gold"
-	end
-	return "guest"
-end
-
-function CasinoState.tick_clock(dt: number)
-	if dt > 0 and dt < 1.0 then
-		sim_clock += dt
-	end
-end
-
-function CasinoState.now(): number
-	return sim_clock
-end
-
-function CasinoState.load(): CasinoSave
-	if state_cache ~= nil then
-		return state_cache
-	end
-	local def = default_save()
 	local ok, raw = pcall(function()
-		return vise.storage.get(STORAGE_KEY)
+		return vise.storage.get(ECON_STORAGE_KEY)
 	end)
 	if ok and type(raw) == "table" then
 		local r = raw :: { [string]: any }
@@ -95,111 +103,198 @@ function CasinoState.load(): CasinoSave
 		if type(r.poker_hands_won) == "number" then def.poker_hands_won = math.floor(r.poker_hands_won) end
 		if type(r.pool_matches_won) == "number" then def.pool_matches_won = math.floor(r.pool_matches_won) end
 		if type(r.jackpot_pool) == "number" and r.jackpot_pool >= 1250000 then def.jackpot_pool = math.floor(r.jackpot_pool) end
-		if type(r.heists_completed) == "number" then def.heists_completed = math.floor(r.heists_completed) end
-		if type(r.heist_loot_total) == "number" then def.heist_loot_total = math.floor(r.heist_loot_total) end
+		if type(r.vip_pass) == "boolean" then def.vip_pass = r.vip_pass end
 		if type(r.rival_bankrolls) == "table" then def.rival_bankrolls = r.rival_bankrolls end
 	end
 	def.vip_tier = compute_vip_tier(def)
-	state_cache = def
+	econ_cache = def
 	return def
 end
 
-function CasinoState.save()
-	local st = CasinoState.load()
-	st.vip_tier = compute_vip_tier(st)
-	pcall(vise.storage.set, STORAGE_KEY, st)
+local function save_econ(e: EconSave)
+	e.vip_tier = compute_vip_tier(e)
+	econ_cache = e
+	pcall(vise.storage.set, ECON_STORAGE_KEY, e)
 end
 
--- Atomic chip adjustment (returns new balance)
+local function load_heist(force_refresh: boolean?): HeistSave
+	if heist_cache ~= nil and force_refresh ~= true then
+		return heist_cache
+	end
+	local def: HeistSave = {
+		heists_completed = 0,
+		heist_loot_total = 0,
+	}
+	local ok, raw = pcall(function()
+		return vise.storage.get(HEIST_STORAGE_KEY)
+	end)
+	if ok and type(raw) == "table" then
+		local r = raw :: { [string]: any }
+		if type(r.heists_completed) == "number" then def.heists_completed = math.floor(r.heists_completed) end
+		if type(r.heist_loot_total) == "number" then def.heist_loot_total = math.floor(r.heist_loot_total) end
+	else
+		-- One-time read-only migration from legacy unified `vicefix_casino_v1` key (if present)
+		local ok_leg, leg = pcall(function()
+			return vise.storage.get(ECON_STORAGE_KEY)
+		end)
+		if ok_leg and type(leg) == "table" then
+			local lr = leg :: { [string]: any }
+			if type(lr.heists_completed) == "number" then def.heists_completed = math.floor(lr.heists_completed) end
+			if type(lr.heist_loot_total) == "number" then def.heist_loot_total = math.floor(lr.heist_loot_total) end
+		end
+	end
+	heist_cache = def
+	return def
+end
+
+local function save_heist(h: HeistSave)
+	heist_cache = h
+	pcall(vise.storage.set, HEIST_STORAGE_KEY, h)
+end
+
+function CasinoState.tick_clock(dt: number)
+	if dt > 0 and dt < 2.0 then
+		sim_clock += dt
+	end
+end
+
+function CasinoState.now(): number
+	return sim_clock
+end
+
+function CasinoState.load(): CasinoSave
+	local e = load_econ(false)
+	local h = load_heist(false)
+	return {
+		chips = e.chips,
+		total_won = e.total_won,
+		total_wagered = e.total_wagered,
+		hands_played = e.hands_played,
+		poker_hands_won = e.poker_hands_won,
+		pool_matches_won = e.pool_matches_won,
+		jackpot_pool = e.jackpot_pool,
+		vip_tier = e.vip_tier,
+		vip_pass = e.vip_pass,
+		heists_completed = h.heists_completed,
+		heist_loot_total = h.heist_loot_total,
+		alarm_disabled_until = rt_alarm_disabled_until,
+		cameras_disabled_until = rt_cameras_disabled_until,
+		cage_cooldown_until = rt_cage_cooldown_until,
+		safe_cooldown_until = rt_safe_cooldown_until,
+		atm_cooldown_until = rt_atm_cooldown_until,
+		rival_bankrolls = e.rival_bankrolls,
+	}
+end
+
+function CasinoState.save()
+	save_econ(load_econ(false))
+end
+
+-- Atomic chip adjustment (re-reads fresh econ blob first; NEVER overwrites heist storage!)
 function CasinoState.add_chips(delta: number, wagered: number?): number
-	local st = CasinoState.load()
+	local e = load_econ(true)
 	local d = math.floor(delta)
-	st.chips = math.max(0, st.chips + d)
+	e.chips = math.max(0, e.chips + d)
 	if d > 0 then
-		st.total_won += d
+		e.total_won += d
 	end
 	if type(wagered) == "number" and wagered > 0 then
 		local w = math.floor(wagered)
-		st.total_wagered += w
-		st.hands_played += 1
-		-- Progressive Vice Jackpot grows by 2% of every wager across the floor!
-		st.jackpot_pool = math.min(50000000, st.jackpot_pool + math.max(10, math.floor(w * 0.02)))
+		e.total_wagered += w
+		e.hands_played += 1
+		e.jackpot_pool = math.min(50000000, e.jackpot_pool + math.max(10, math.floor(w * 0.02)))
 	end
-	CasinoState.save()
-	return st.chips
+	save_econ(e)
+	return e.chips
+end
+
+function CasinoState.set_jackpot(v: number)
+	if type(v) ~= "number" or v ~= v then return end
+	local e = load_econ(true)
+	e.jackpot_pool = math.clamp(math.floor(v), 1250000, 50000000)
+	save_econ(e)
 end
 
 function CasinoState.claim_jackpot(): number
-	local st = CasinoState.load()
-	local payout = st.jackpot_pool
-	st.chips += payout
-	st.total_won += payout
-	st.jackpot_pool = 1250000
-	CasinoState.save()
+	local e = load_econ(true)
+	local payout = e.jackpot_pool
+	e.chips += payout
+	e.total_won += payout
+	e.jackpot_pool = 1250000
+	save_econ(e)
 	return payout
 end
 
-function CasinoState.record_poker_win()
-	local st = CasinoState.load()
-	st.poker_hands_won += 1
-	CasinoState.save()
+function CasinoState.set_vip_pass(granted: boolean)
+	local e = load_econ(true)
+	e.vip_pass = granted
+	save_econ(e)
+end
+
+function CasinoState.has_vip_access(): boolean
+	local e = load_econ(false)
+	e.vip_tier = compute_vip_tier(e)
+	return e.vip_pass or e.vip_tier ~= "guest" or e.chips >= 50000
+end
+
+function CasinoState.set_rival_bankroll(id: string, stack: number)
+	if type(id) ~= "string" or id == "" or type(stack) ~= "number" or stack ~= stack then return end
+	local e = load_econ(true)
+	e.rival_bankrolls[id] = math.max(0, math.floor(stack))
+	save_econ(e)
+end
+
+function CasinoState.record_poker_win(count: number?)
+	local e = load_econ(true)
+	local n = if type(count) == "number" and count > 0 then math.floor(count) else 1
+	e.poker_hands_won += n
+	save_econ(e)
 end
 
 function CasinoState.record_pool_win()
-	local st = CasinoState.load()
-	st.pool_matches_won += 1
-	CasinoState.save()
+	local e = load_econ(true)
+	e.pool_matches_won += 1
+	save_econ(e)
 end
 
+-- Heist-owned persistence ONLY (`vicefix_casino_heist_v1`) — NEVER touches `vicefix_casino_v1`!
 function CasinoState.record_heist_loot(amount: number, target_kind: string)
-	local st = CasinoState.load()
-	st.heists_completed += 1
-	st.heist_loot_total += math.max(0, math.floor(amount))
+	local h = load_heist(true)
+	h.heists_completed += 1
+	h.heist_loot_total += math.max(0, math.floor(amount))
 	local t = sim_clock
 	if target_kind == "cage" then
-		st.cage_cooldown_until = t + 360.0
+		rt_cage_cooldown_until = t + 360.0
 	elseif target_kind == "safe" then
-		st.safe_cooldown_until = t + 480.0
-	elseif target_kind == "vault" then
-		st.vault_cooldown_until = t + 720.0
+		rt_safe_cooldown_until = t + 480.0
 	elseif target_kind == "atm" then
-		st.atm_cooldown_until = t + 300.0
-	elseif target_kind == "truck" then
-		st.truck_cooldown_until = t + 420.0
+		rt_atm_cooldown_until = t + 300.0
 	end
-	CasinoState.save()
+	save_heist(h)
 end
 
 function CasinoState.is_alarm_disabled(): boolean
-	local st = CasinoState.load()
-	return st.alarm_disabled_until > sim_clock
+	return rt_alarm_disabled_until > sim_clock
 end
 
 function CasinoState.is_cameras_disabled(): boolean
-	local st = CasinoState.load()
-	return st.cameras_disabled_until > sim_clock
+	return rt_cameras_disabled_until > sim_clock
 end
 
 function CasinoState.disable_security(duration_sec: number)
-	local st = CasinoState.load()
-	st.alarm_disabled_until = sim_clock + duration_sec
-	st.cameras_disabled_until = sim_clock + duration_sec
-	CasinoState.save()
+	rt_alarm_disabled_until = sim_clock + duration_sec
+	rt_cameras_disabled_until = sim_clock + duration_sec
 end
 
 function CasinoState.cooldown_remaining(target_kind: string): number
-	local st = CasinoState.load()
 	local until_t = 0.0
-	if target_kind == "cage" then until_t = st.cage_cooldown_until
-	elseif target_kind == "safe" then until_t = st.safe_cooldown_until
-	elseif target_kind == "vault" then until_t = st.vault_cooldown_until
-	elseif target_kind == "atm" then until_t = st.atm_cooldown_until
-	elseif target_kind == "truck" then until_t = st.truck_cooldown_until
+	if target_kind == "cage" then until_t = rt_cage_cooldown_until
+	elseif target_kind == "safe" then until_t = rt_safe_cooldown_until
+	elseif target_kind == "atm" then until_t = rt_atm_cooldown_until
 	end
 	return math.max(0.0, until_t - sim_clock)
 end
 
--- Helper to format dollar/chip amounts cleanly (e.g. "$1,250,000" or "$250M")
 function CasinoState.fmt_money(n: number): string
 	local v = math.floor(n + 0.5)
 	local sign = if v < 0 then "-" else ""

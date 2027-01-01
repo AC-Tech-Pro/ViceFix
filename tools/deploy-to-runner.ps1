@@ -80,7 +80,7 @@ New-Item -ItemType Directory -Force -Path $sunPics | Out-Null
 $hasRgvi = (Test-Path (Join-Path $pluginsDst 'rgvi-phone.asi')) -or (Test-Path (Join-Path $pluginsDst 'rgvi-phone\rgvi-phone.asi'))
 if ($hasRgvi -and (Test-Path (Join-Path $sunshineDir 'marv.png'))) {
   # Real Garages VI installed alongside ViceFix: keep coexistence patch!
-  Copy-Item (Join-Path $RepoRoot 'src\phone\apps\leonida-realty\pics\*.jpg') $sunPics -Force -ErrorAction SilentlyContinue
+  Copy-Item (Join-Path $RepoRoot 'src\phone\apps\sunshine\pics\*.jpg') $sunPics -Force -ErrorAction SilentlyContinue
   Copy-Item (Join-Path $RepoRoot 'src\phone\apps\sunshine-patch\index.html') (Join-Path $sunshineDir 'index.html') -Force
   Write-Host "[Deploy] Applied unified 4-app Sunshine suite (Real Garages VI coexistence mode)."
 } else {
@@ -91,7 +91,11 @@ if ($hasRgvi -and (Test-Path (Join-Path $sunshineDir 'marv.png'))) {
   Write-Host "[Deploy] Applied standalone 4-app ViceFix Sunshine suite (Sunshine, Motors, Marine, Aviation)."
 }
 
-# 4. Custom map icons & fallback studio voices
+# 4. Custom map icons & fallback studio voices (prune retired orphan PNGs first)
+foreach ($staleIcon in @('realty.png', 'realty_lux.png', 'phone_motors.png', 'phone_realty.png')) {
+  $sp = Join-Path $iconsDst $staleIcon
+  if (Test-Path $sp) { Remove-Item $sp -Force -ErrorAction SilentlyContinue }
+}
 Copy-Item (Join-Path $RepoRoot 'src\assets\icons\*') $iconsDst -Force
 Copy-Item (Join-Path $RepoRoot 'src\assets\voices\*') $voicesDst -Force
 Write-Host "[Deploy] Synced custom icons and studio fallback voices."
@@ -170,10 +174,11 @@ if (Test-Path (Join-Path $casStreamSrc 'stream\addon')) {
   Get-ChildItem $dstAddon -Filter 'vf_cas_*' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
   Get-ChildItem $dstCas   -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
   Get-ChildItem $dstTex   -Filter '*.dgtex' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+  $texFiles = @(Get-ChildItem (Join-Path $casStreamSrc 'textures\vicefix_casino\*.dgtex') -ErrorAction SilentlyContinue)
   Copy-Item (Join-Path $casStreamSrc 'stream\addon\vf_cas_*') $dstAddon -Force
   Copy-Item (Join-Path $casStreamSrc 'stream\vicefix_casino\*') $dstCas -Force
   Copy-Item (Join-Path $casStreamSrc 'textures\vicefix_casino\*.dgtex') $dstTex -Force
-  Write-Host "[Deploy] Synced Vice City Casino 3D architecture, doorways & 12 BC7 textures -> $RunnerDir\mods\"
+  Write-Host "[Deploy] Synced Vice City Casino 3D architecture, doorways & $($texFiles.Count) BC7 textures -> $RunnerDir\mods\"
 }
 
 Write-Host "[ViceFix] Deployment to $RunnerDir complete."

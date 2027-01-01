@@ -6,7 +6,7 @@
 --     `Check In / Rooms` (primary -> opens GTA VI's REAL native `ListMenu` directly in-world!) and
 --     `Talk to <Name>` (plays deep multi-beat rotating stories from `leonida_dialogue.luau`).
 --   * R8 (Contextual World NPCs & Environments): Y Hotel concierge stands INSIDE the real walk-in
---     Ocean Beach marble lobby `(1966.20, 1587.57, 4.54)`, adopting any existing ambient concierge ped
+--     Ocean Beach marble lobby `(1959.50, 1588.50, 4.60)`, adopting any existing ambient concierge ped
 --     already staffing the desk! Roadside motels build grounded reception counter kiosks (`counter_kiosk`).
 --   * R12 & R14 (Physical Walk-In Rooms + Paid Duration Clock + Bed + Buyable Room Food):
 --     Renting unlocks the REAL physical room door via `VISE::_DOOR_FIND_NEAREST` +
@@ -43,6 +43,15 @@ local SCEN_DRINK_BOTTLE = 0x68AA60CB
 local SCEN_DRINK_COFFEE = 0x03440D83
 local PROP_MINIBAR      = "0x1867364B73ECF974" -- vise-validate: model-hash (prop_am_bar_fridge_01a)
 local PROP_COOLER       = "0x8D2BC7351CB3FB15" -- vise-validate: model-hash (prop_am_champagne_cooler_01a)
+local DOOR_FLAGS_PERMANENTLY_LOCKED = 0x01000001
+
+export type RoomUnit = {
+	unit_id: string,
+	label: string,
+	door: { x: number, y: number, z: number },
+	room: { x: number, y: number, z: number, h: number },
+	minibar: { x: number, y: number, z: number, h: number },
+}
 
 export type HotelDef = {
 	id: string,
@@ -58,15 +67,40 @@ export type HotelDef = {
 	adopt_existing: boolean,
 	room_label: string,
 	desk: { x: number, y: number, z: number, h: number },
-	door: { x: number, y: number, z: number },          -- physical lockable room door coords
-	room: { x: number, y: number, z: number, h: number }, -- physical walk-in room center
+	door: { x: number, y: number, z: number },          -- primary physical lockable room door coords
+	room: { x: number, y: number, z: number, h: number }, -- primary physical walk-in room center
 	minibar: { x: number, y: number, z: number, h: number },
+	units: { RoomUnit }?,                               -- 100% RPF-verified walk-in MLO rooms (18 total rooms across 7 hotels!)
 	elevators: { { x: number, y: number, z: number } }?,
 	greeting: string,
 	amenities: string,
 }
 
--- All 7 verified real walk-in Hotel & Motel MLOs across Leonida (ZERO fake outdoor rooms!)
+-- Verified GTA VI 1.0.2.1 Starlet Motel (`lo_int1_01`) boarded-window IPL hashes & exact board props
+-- extracted directly from `levels.rpf/.../lo_int1_01_lo_int1_01_boarded_windows.zmap`!
+local STARLET_BOARD_IPLS: { number } = {
+	0xDA69885D, -- lo_int1_01_lo_int1_01_boarded_windows
+	0x42FE6302, -- lo_int1_01_lo_int1_01_boarded_windows_lod
+	0xB20AD7FE, -- lo_int1_01_lo_int1_01_boarded_windows_slod
+	0x00D53B71, -- lo_int1_01_lo_int1_01_boarded_windows_instances_0
+}
+local STARLET_BOARD_HIDES: { { x: number, y: number, z: number, r: number, model: string } } = {
+	{ x = -5343.55, y = 3449.12, z = 65.77, r = 4.0, model = "0x2BC3482E20BFE3FF" }, -- vise-validate: model-hash
+	{ x = -5342.31, y = 3447.02, z = 65.80, r = 4.0, model = "0xFB8822DB8E06A6E0" }, -- vise-validate: model-hash
+	{ x = -5340.63, y = 3443.44, z = 65.80, r = 4.0, model = "0xD111F8DD6681E212" }, -- vise-validate: model-hash
+	{ x = -5341.29, y = 3444.76, z = 65.81, r = 4.0, model = "0x275C43E801412F21" }, -- vise-validate: model-hash
+	{ x = -5355.61, y = 3498.61, z = 65.98, r = 4.0, model = "0x99D2AE3F5C3FAC90" }, -- vise-validate: model-hash
+	{ x = -5346.64, y = 3477.94, z = 66.88, r = 45.0, model = "0xEC41315156663867" }, -- vise-validate: model-hash (lo_int1_01_boarded_windows)
+	{ x = -5331.50, y = 3505.67, z = 66.89, r = 4.0, model = "0xD0FBAC03FC553FB6" }, -- vise-validate: model-hash
+	{ x = -5365.59, y = 3491.89, z = 66.67, r = 4.0, model = "0x3CFD2FE78C8C8370" }, -- vise-validate: model-hash
+	{ x = -5342.26, y = 3449.89, z = 66.92, r = 4.0, model = "0x41F862DD38F292B4" }, -- vise-validate: model-hash
+	{ x = -5352.78, y = 3468.87, z = 66.87, r = 4.0, model = "0x41F862DD38F292B4" }, -- vise-validate: model-hash
+	{ x = -5365.58, y = 3492.10, z = 66.64, r = 4.0, model = "0x1ABB9B7738F24676" }, -- vise-validate: model-hash
+	{ x = -5357.98, y = 3478.20, z = 66.89, r = 4.0, model = "0x1ABB9B7738F24676" }, -- vise-validate: model-hash
+	{ x = -5355.78, y = 3499.15, z = 65.93, r = 4.0, model = "0x1A1CAF49822BBC99" }, -- vise-validate: model-hash
+}
+
+-- 7 real walk-in Hotel & Motel venues across Leonida offering 18 RPF-verified physical MLO walk-in rooms (ZERO synthetic guesses, ZERO teleports!)
 local HOTELS: { HotelDef } = {
 	{
 		id = "y_hotel",
@@ -80,18 +114,25 @@ local HOTELS: { HotelDef } = {
 		npc_model = "0x2BB2B91B64B55801", -- vise-validate: model-hash (s_m_x_yh_yhotelstaffconcierge_00)
 		prop_kit = "indoor_only",
 		adopt_existing = true,
-		room_label = "Suite 701 (Floor 7 via Lobby Elevators)",
-		-- Live-verified Rockstar Y Hotel front reception desk with real ambient concierge at (1959.5, 1588.5)!
+		room_label = "Floor 7 Suite 701 (via Elevators)",
 		desk = { x = 1959.50, y = 1588.50, z = 4.60, h = 3.14 },
 		door = { x = 1999.33, y = 1585.46, z = 25.72 },
 		room = { x = 2001.47, y = 1588.82, z = 25.72, h = 1.60 },
 		minibar = { x = 2002.60, y = 1587.20, z = 25.72, h = 3.14 },
+		units = {
+			{
+				unit_id = "y_701", label = "Suite 701 (Ocean View · nb15b_hot_1_f1a)",
+				door = { x = 1999.33, y = 1585.46, z = 25.72 },
+				room = { x = 2001.47, y = 1588.82, z = 25.72, h = 1.60 },
+				minibar = { x = 2002.60, y = 1587.20, z = 25.72, h = 3.14 },
+			},
+		},
 		elevators = {
 			{ x = 1945.09, y = 1586.60, z = 4.54 },
 			{ x = 1987.31, y = 1588.54, z = 4.54 },
 		},
-		greeting = "Good evening, welcome to the Y Hotel lobby. Suite 701 upstairs is prepared whenever you'd like to check in.",
-		amenities = "Floor 7 King Suite · Real Elevator Access · Bed & Luxury Minibar",
+		greeting = "Good evening, welcome to the Y Hotel lobby. Floor 7 Suite 701 is prepared whenever you'd like to check in.",
+		amenities = "Floor 7 Ocean Suite · Real Elevator Access · Bed, Wardrobe & Minibar",
 	},
 	{
 		id = "sweetbay_inn",
@@ -104,14 +145,35 @@ local HOTELS: { HotelDef } = {
 		voice_pack = "hotel_luxury",
 		npc_model = "0x268D3D24EDE9306E", -- vise-validate: model-hash (s_m_x_aa_hotelstafffrontdeskmid_00)
 		prop_kit = "counter_kiosk",
-		adopt_existing = false,
-		room_label = "Unit 102 (Walk-In Courtyard)",
+		adopt_existing = true,
+		room_label = "Units 102, 201 & 204 (Walk-In MLOs)",
 		desk = { x = -6814.20, y = 145.50, z = 11.40, h = 1.45 },
 		door = { x = -6820.20, y = 138.00, z = 12.10 },
 		room = { x = -6821.60, y = 136.60, z = 12.10, h = 1.57 },
 		minibar = { x = -6822.40, y = 135.40, z = 12.10, h = 0.0 },
-		greeting = "Welcome to Sweetbay Coast Inn in Capri. Walk-in bayside rooms with stocked minibar and quiet parking.",
-		amenities = "Walk-In Queen Room · Bayside View · Bed & Room Minibar",
+		-- All 3 real RPF-verified `tw4_26_interior_int_mot_2_gfa_bespoke_milo` units!
+		units = {
+			{
+				unit_id = "sb_102", label = "Unit 102 (Courtyard Queen)",
+				door = { x = -6820.20, y = 138.00, z = 12.10 },
+				room = { x = -6821.60, y = 136.60, z = 12.10, h = 1.57 },
+				minibar = { x = -6822.40, y = 135.40, z = 12.10, h = 0.0 },
+			},
+			{
+				unit_id = "sb_201", label = "Unit 201 (Upper West Suite)",
+				door = { x = -6824.20, y = 159.35, z = 14.99 },
+				room = { x = -6827.64, y = 159.35, z = 14.99, h = 1.57 },
+				minibar = { x = -6828.60, y = 158.20, z = 14.99, h = 0.0 },
+			},
+			{
+				unit_id = "sb_204", label = "Unit 204 (Upper East Bayside)",
+				door = { x = -6793.80, y = 143.22, z = 14.94 },
+				room = { x = -6790.39, y = 143.22, z = 14.94, h = 4.71 },
+				minibar = { x = -6789.40, y = 142.10, z = 14.94, h = 0.0 },
+			},
+		},
+		greeting = "Welcome to Sweetbay Coast Inn in Capri. Three walk-in bayside units with stocked minibars and quiet parking.",
+		amenities = "3 Real Walk-In MLO Rooms · Bayside View · Bed, Wardrobe & Minibar",
 	},
 	{
 		id = "sunlite_motel",
@@ -124,14 +186,23 @@ local HOTELS: { HotelDef } = {
 		voice_pack = "hotel_motel",
 		npc_model = "0xC36725CDEF16DC51", -- vise-validate: model-hash (s_f_x_aa_hotelstafffrontdesklow_00)
 		prop_kit = "counter_kiosk",
-		adopt_existing = false,
+		adopt_existing = true,
 		room_label = "Room 204 (Upper Walkway)",
 		desk = { x = 1926.20, y = 415.20, z = 2.85, h = 4.70 },
 		door = { x = 1916.20, y = 415.50, z = 7.70 },
 		room = { x = 1914.70, y = 415.50, z = 7.70, h = 4.70 },
 		minibar = { x = 1913.60, y = 414.40, z = 7.70, h = 0.0 },
+		-- Verified real `sb_23_interior_sb23_mot_1_f1_bespoke_milo_` MLO
+		units = {
+			{
+				unit_id = "sl_204", label = "Room 204 (Upper Walkway)",
+				door = { x = 1916.20, y = 415.50, z = 7.70 },
+				room = { x = 1914.70, y = 415.50, z = 7.70, h = 4.70 },
+				minibar = { x = 1913.60, y = 414.40, z = 7.70, h = 0.0 },
+			},
+		},
 		greeting = "Hey hon, welcome to Sunlite Motel! Clean room upstairs, cold AC, stocked mini-fridge and zero questions.",
-		amenities = "Walk-In Motel Room · Beach Access · Bed & Stocked Fridge",
+		amenities = "Walk-In Upper MLO Room · Beach Access · Bed, Wardrobe & Fridge",
 	},
 	{
 		id = "velvet_palm_motel",
@@ -144,14 +215,22 @@ local HOTELS: { HotelDef } = {
 		voice_pack = "hotel_motel",
 		npc_model = "0xC36725CDEF16DC51", -- vise-validate: model-hash (s_f_x_aa_hotelstafffrontdesklow_00)
 		prop_kit = "counter_kiosk",
-		adopt_existing = false,
+		adopt_existing = true,
 		room_label = "Room 104 (Courtyard Entry)",
 		desk = { x = -1125.80, y = -978.50, z = 2.15, h = 0.55 },
 		door = { x = -1137.80, y = -972.20, z = 2.40 },
 		room = { x = -1139.60, y = -971.80, z = 2.40, h = 0.0 },
 		minibar = { x = -1140.40, y = -970.80, z = 2.40, h = 1.57 },
-		greeting = "Looking for a discreet room off the boulevard? Velvet Palm's walk-in room is clean and ready.",
-		amenities = "Walk-In Ground Room · Downtown Access · Bed & Mini-Fridge",
+		units = {
+			{
+				unit_id = "vp_104", label = "Room 104 (Courtyard Entry)",
+				door = { x = -1137.80, y = -972.20, z = 2.40 },
+				room = { x = -1139.60, y = -971.80, z = 2.40, h = 0.0 },
+				minibar = { x = -1140.40, y = -970.80, z = 2.40, h = 1.57 },
+			},
+		},
+		greeting = "Looking for a discreet room off the boulevard? Velvet Palm's walk-in courtyard room is clean and ready.",
+		amenities = "Walk-In Ground Room · Downtown Access · Bed, Wardrobe & Fridge",
 	},
 	{
 		id = "manatee_motel",
@@ -164,14 +243,29 @@ local HOTELS: { HotelDef } = {
 		voice_pack = "hotel_motel",
 		npc_model = "0xC36725CDEF16DC51", -- vise-validate: model-hash (s_f_x_aa_hotelstafffrontdesklow_00)
 		prop_kit = "counter_kiosk",
-		adopt_existing = false,
-		room_label = "Unit 101 (Keys Highway Wing)",
+		adopt_existing = true,
+		room_label = "Units 101 & 102 (Keys Highway MLOs)",
 		desk = { x = -3022.00, y = -4126.20, z = 1.55, h = 0.15 },
 		door = { x = -3019.20, y = -4120.20, z = 2.90 },
 		room = { x = -3018.10, y = -4118.70, z = 2.90, h = 1.50 },
 		minibar = { x = -3017.20, y = -4117.60, z = 2.90, h = 3.14 },
-		greeting = "Welcome to Manatee Motel — right off the Keys highway. Grab a key and walk right into Unit 101.",
-		amenities = "Walk-In Roadside Room · Keys Highway · Bed & Cold Cooler",
+		-- Both real RPF-verified `ma_mar_02_interior_ma_mar02_mot_1_gfa_bespoke_milo` units!
+		units = {
+			{
+				unit_id = "mn_101", label = "Unit 101 (East Highway Wing)",
+				door = { x = -3019.20, y = -4120.20, z = 2.90 },
+				room = { x = -3018.10, y = -4118.70, z = 2.90, h = 1.50 },
+				minibar = { x = -3017.20, y = -4117.60, z = 2.90, h = 3.14 },
+			},
+			{
+				unit_id = "mn_102", label = "Unit 102 (West Marsh Wing)",
+				door = { x = -3028.80, y = -4114.60, z = 2.57 },
+				room = { x = -3026.92, y = -4109.60, z = 2.57, h = 1.50 },
+				minibar = { x = -3026.00, y = -4108.50, z = 2.57, h = 3.14 },
+			},
+		},
+		greeting = "Welcome to Manatee Motel — right off the Keys highway. Grab a key and walk right into Unit 101 or 102.",
+		amenities = "2 Real Walk-In MLO Rooms · Keys Highway · Bed, Wardrobe & Cooler",
 	},
 	{
 		id = "gellhorn_motel",
@@ -184,14 +278,53 @@ local HOTELS: { HotelDef } = {
 		voice_pack = "hotel_motel",
 		npc_model = "0xC36725CDEF16DC51", -- vise-validate: model-hash (s_f_x_aa_hotelstafffrontdesklow_00)
 		prop_kit = "counter_kiosk",
-		adopt_existing = false,
-		room_label = "Unit 11 (Courtyard Walk-In)",
+		adopt_existing = true,
+		room_label = "Units 11–16 (Unboarded Walk-In MLOs)",
 		desk = { x = -5352.40, y = 3496.00, z = 66.85, h = 2.15 },
 		door = { x = -5340.60, y = 3503.80, z = 67.00 },
 		room = { x = -5338.86, y = 3504.67, z = 67.00, h = 2.10 },
 		minibar = { x = -5337.90, y = 3505.40, z = 67.00, h = 0.0 },
-		greeting = "Long drive up to Port Gellhorn? Starlet Motel's got Unit 11 ready — walk straight in and rest up.",
-		amenities = "Walk-In Gellhorn Room · Near Raceway · Bed & Mini-Fridge",
+		-- 6 real RPF-verified `lo_int1_01_interior_lo_int101_mot_1_*` MLO units (boards stripped via IPL/ModelHide!)
+		units = {
+			{
+				unit_id = "st_11", label = "Unit 11 (North Courtyard · gfc)",
+				door = { x = -5340.60, y = 3503.80, z = 67.00 },
+				room = { x = -5338.86, y = 3504.67, z = 67.00, h = 2.10 },
+				minibar = { x = -5337.90, y = 3505.40, z = 67.00, h = 0.0 },
+			},
+			{
+				unit_id = "st_12", label = "Unit 12 (Restored Queen · gff_4)",
+				door = { x = -5352.57, y = 3501.50, z = 66.55 },
+				room = { x = -5353.56, y = 3505.80, z = 66.55, h = 2.10 },
+				minibar = { x = -5354.40, y = 3506.60, z = 66.55, h = 0.0 },
+			},
+			{
+				unit_id = "st_13", label = "Unit 13 (Center Courtyard · gfd)",
+				door = { x = -5355.31, y = 3499.98, z = 66.53 },
+				room = { x = -5358.46, y = 3503.18, z = 66.53, h = 2.10 },
+				minibar = { x = -5359.30, y = 3503.90, z = 66.53, h = 0.0 },
+			},
+			{
+				unit_id = "st_14", label = "Unit 14 (West Wing · gff_6)",
+				door = { x = -5362.09, y = 3496.23, z = 66.53 },
+				room = { x = -5363.09, y = 3500.52, z = 66.53, h = 2.10 },
+				minibar = { x = -5363.90, y = 3501.30, z = 66.53, h = 0.0 },
+			},
+			{
+				unit_id = "st_15", label = "Unit 15 (Corner Suite · gff_5)",
+				door = { x = -5366.83, y = 3493.61, z = 66.54 },
+				room = { x = -5367.82, y = 3497.90, z = 66.54, h = 2.10 },
+				minibar = { x = -5368.60, y = 3498.70, z = 66.54, h = 0.0 },
+			},
+			{
+				unit_id = "st_16", label = "Unit 16 (South Wing · gff)",
+				door = { x = -5365.36, y = 3487.59, z = 66.52 },
+				room = { x = -5369.68, y = 3486.60, z = 66.52, h = 2.10 },
+				minibar = { x = -5370.40, y = 3485.80, z = 66.52, h = 0.0 },
+			},
+		},
+		greeting = "Long drive up to Port Gellhorn? Starlet Motel's got Units 11 through 16 freshly unboarded and open — walk straight in and rest up.",
+		amenities = "6 Real Unboarded Gellhorn MLOs · Near Raceway · Bed, Wardrobe & Fridge",
 	},
 	{
 		id = "big_day_motel",
@@ -204,16 +337,50 @@ local HOTELS: { HotelDef } = {
 		voice_pack = "hotel_luxury",
 		npc_model = "0x268D3D24EDE9306E", -- vise-validate: model-hash (s_m_x_aa_hotelstafffrontdeskmid_00)
 		prop_kit = "counter_kiosk",
-		adopt_existing = false,
-		room_label = "Unit 2 (Ground Walk-In)",
+		adopt_existing = true,
+		room_label = "Units 2, 4, 6 & 8 (Walk-In MLOs)",
 		desk = { x = -2793.50, y = 4517.20, z = 24.15, h = 5.40 },
 		door = { x = -2788.60, y = 4519.20, z = 24.20 },
 		room = { x = -2787.20, y = 4520.00, z = 24.20, h = 1.20 },
 		minibar = { x = -2786.20, y = 4520.90, z = 24.20, h = 3.14 },
-		greeting = "Welcome to Big Day Motel in Ambrosia. Quiet ground-floor unit right across the courtyard.",
-		amenities = "Walk-In Ground Unit · Ambrosia · Bed & Stocked Fridge",
+		-- All 4 real RPF-verified `tw3_10_interior_int_mot_3` + `tw3_10_mot_1` MLO units!
+		units = {
+			{
+				unit_id = "bd_2", label = "Unit 2 (Ground East · int_mot_3)",
+				door = { x = -2788.60, y = 4519.20, z = 24.20 },
+				room = { x = -2787.20, y = 4520.00, z = 24.20, h = 1.20 },
+				minibar = { x = -2786.20, y = 4520.90, z = 24.20, h = 3.14 },
+			},
+			{
+				unit_id = "bd_4", label = "Unit 4 (North Strip · int_mot_3_1)",
+				door = { x = -2782.93, y = 4535.18, z = 23.00 },
+				room = { x = -2779.23, y = 4535.33, z = 23.00, h = 1.20 },
+				minibar = { x = -2778.20, y = 4536.20, z = 23.00, h = 3.14 },
+			},
+			{
+				unit_id = "bd_6", label = "Unit 6 (Far North · int_mot_3_2)",
+				door = { x = -2780.90, y = 4542.80, z = 23.00 },
+				room = { x = -2777.19, y = 4542.95, z = 23.00, h = 1.20 },
+				minibar = { x = -2776.20, y = 4543.80, z = 23.00, h = 3.14 },
+			},
+			{
+				unit_id = "bd_8", label = "Unit 8 (West Corner · tw3_10_mot_1)",
+				door = { x = -2806.85, y = 4514.14, z = 23.77 },
+				room = { x = -2806.06, y = 4510.27, z = 23.77, h = 1.20 },
+				minibar = { x = -2805.20, y = 4509.40, z = 23.77, h = 3.14 },
+			},
+		},
+		greeting = "Welcome to Big Day Motel in Ambrosia. Four quiet ground-floor walk-in units right across the courtyard.",
+		amenities = "4 Real Walk-In MLO Rooms · Ambrosia · Bed, Wardrobe & Fridge",
 	},
 }
+
+local function hotel_units(h: HotelDef): { RoomUnit }
+	if h.units ~= nil and #h.units > 0 then return h.units end
+	return {
+		{ unit_id = h.id .. "_main", label = h.room_label, door = h.door, room = h.room, minibar = h.minibar },
+	}
+end
 
 -- Buyable In-Room Minibar & Room Service Menu (R12)
 type FoodItem = { label: string, price: number, heal: number, scen: number, msg: string }
@@ -324,19 +491,44 @@ local function save_stays()
 	})
 end
 
--- Safe 1.0.2.1 Door Unlock / Lock Helper (`VISE::_DOOR_FIND_NEAREST` + `_REQUEST_SET_DOOR_FLAGS`)
+-- Safe 1.0.2.1 Door Unlock / Lock Helper (`VISE::_DOOR_FIND_NEAREST` + `_DOOR_GET_INFO` checking `flags ~= 0x01000001`!)
 local room_door_ids: { [string]: string } = {}
-local room_door_state: { [string]: string } = {} -- "unlocked" | "locked"
+local room_door_state: { [string]: string } = {} -- unit_id -> "unlocked" | "locked"
+local hotel_active_unit: { [string]: number } = {} -- hotel_id -> 1-based selected unit index
+local hotel_outfit_idx = 0
+local starlet_unboarded = false
 
-local function resolve_room_door(h: HotelDef): string?
-	if room_door_ids[h.id] ~= nil then return room_door_ids[h.id] end
+-- Genuine Starlet Motel (`lo_int1_01`) Unboarding:
+-- Unloads `lo_int1_01_lo_int1_01_boarded_windows` IPL hashes via binary-verified `REMOVE_IPL_HASH("u32->")`
+-- AND hides all 13 boarded-window/door props via binary-verified `CREATE_MODEL_HIDE("v3,f32,u64,b,b->")`!
+local function set_starlet_unboarded(active: boolean)
+	if active == starlet_unboarded then return end
+	starlet_unboarded = active
+	if active then
+		for _, ipl_h in ipairs(STARLET_BOARD_IPLS) do
+			if ncall("STREAMING::IS_IPL_ACTIVE_HASH", "u32->b", ipl_h) == true then
+				ncall("STREAMING::REMOVE_IPL_HASH", "u32->", ipl_h)
+			end
+		end
+		for _, bh in ipairs(STARLET_BOARD_HIDES) do
+			ncall("ENTITY::CREATE_MODEL_HIDE", "v3,f32,u64,b,b->", bh.x, bh.y, bh.z, bh.r, bh.model, false, false)
+		end
+	else
+		for _, bh in ipairs(STARLET_BOARD_HIDES) do
+			ncall("ENTITY::REMOVE_MODEL_HIDE", "v3,f32,u64,b->", bh.x, bh.y, bh.z, bh.r, bh.model, false)
+		end
+	end
+end
+
+local function resolve_unit_door(u: RoomUnit): string?
+	if room_door_ids[u.unit_id] ~= nil then return room_door_ids[u.unit_id] end
 	local ok, did = pcall(vise.native.call, "VISE::_DOOR_FIND_NEAREST", "f32,f32,f32,f32->u64",
-		h.door.x, h.door.y, h.door.z, 6.0)
+		u.door.x, u.door.y, u.door.z, 6.0)
 	if ok and type(did) == "string" and did ~= "" and did ~= "0x0" and did ~= "0x0000000000000000" then
-		-- Verify door exists in engine door table via `_DOOR_GET_INFO` before touching flags
-		local ok2, found = pcall(vise.native.call, "VISE::_DOOR_GET_INFO", "u64->b,u32,f32,f32", did)
-		if ok2 and found == true then
-			room_door_ids[h.id] = did
+		-- Verify door exists AND is NOT permanently locked (`flags ~= 0x01000001` per NR-17!)
+		local ok2, found, flags = pcall(vise.native.call, "VISE::_DOOR_GET_INFO", "u64->b,u32,f32,f32", did)
+		if ok2 and found == true and flags ~= DOOR_FLAGS_PERMANENTLY_LOCKED then
+			room_door_ids[u.unit_id] = did
 			return did
 		end
 	end
@@ -345,7 +537,6 @@ end
 
 local function set_hotel_access(h: HotelDef, unlocked: boolean, swing_open: boolean?)
 	-- Enable all floors on Y Hotel's real lobby elevators while stay is active!
-	-- Binary-verified 1.0.2.1: `_FIND_ELEVATOR_AT_COORDS` returns a 32-bit hash (`u32`, non-zero = valid!)
 	if unlocked and h.elevators ~= nil then
 		for _, el in ipairs(h.elevators) do
 			local eid = ncall("MISC::_FIND_ELEVATOR_AT_COORDS", "v3->u32", el.x, el.y, el.z)
@@ -355,21 +546,33 @@ local function set_hotel_access(h: HotelDef, unlocked: boolean, swing_open: bool
 		end
 	end
 
-	local did = resolve_room_door(h)
-	if did == nil then return end
-	local want = if unlocked then "unlocked" else "locked"
-	if room_door_state[h.id] ~= want or swing_open == true then
-		if unlocked then
-			ncall("OBJECT::_REQUEST_SET_DOOR_FLAGS", "u64,b,i32,i32,i32->", did, true, 1, 0, 0)
-			if swing_open == true then
-				ncall("OBJECT::_SET_DOOR_OPEN_RATIO", "u64,f32,b,i32->", did, 0.92, false, 2)
+	local units = hotel_units(h)
+	local sel_idx = hotel_active_unit[h.id] or 1
+	for idx, u in ipairs(units) do
+		local did = resolve_unit_door(u)
+		if did ~= nil then
+			local should_open = unlocked and (idx == sel_idx or #units == 1)
+			local want = if should_open then "unlocked" else "locked"
+			if room_door_state[u.unit_id] ~= want or (should_open and swing_open == true) then
+				if should_open then
+					ncall("OBJECT::_REQUEST_SET_DOOR_FLAGS", "u64,b,i32,i32,i32->", did, true, 1, 0, 0)
+					if swing_open == true then
+						ncall("OBJECT::_SET_DOOR_OPEN_RATIO", "u64,f32,b,i32->", did, 0.92, false, 2)
+					end
+				else
+					ncall("OBJECT::_SET_DOOR_OPEN_RATIO", "u64,f32,b,i32->", did, 0.0, false, 2)
+					ncall("OBJECT::_REQUEST_SET_DOOR_FLAGS", "u64,b,i32,i32,i32->", did, true, 1, 1, 0)
+				end
+				room_door_state[u.unit_id] = want
 			end
-		else
-			ncall("OBJECT::_SET_DOOR_OPEN_RATIO", "u64,f32,b,i32->", did, 0.0, false, 2)
-			ncall("OBJECT::_REQUEST_SET_DOOR_FLAGS", "u64,b,i32,i32,i32->", did, true, 1, 1, 0)
 		end
-		room_door_state[h.id] = want
 	end
+end
+
+local function active_unit_for(h: HotelDef): RoomUnit
+	local units = hotel_units(h)
+	local idx = hotel_active_unit[h.id] or 1
+	return units[idx] or units[1]
 end
 
 -- Streamed Physical In-Room Minibar Props (VISE 1.2.0 tracked async spawn!)
@@ -378,6 +581,7 @@ local minibar_props: { [string]: string } = {}
 local minibar_jobs: { [string]: MinibarJob } = {}
 
 local function ensure_minibar_prop(h: HotelDef)
+	local u = active_unit_for(h)
 	if exists(minibar_props[h.id]) or minibar_jobs[h.id] ~= nil then return end
 	local mdl = if h.tier == "luxury" then PROP_COOLER else PROP_MINIBAR
 	if ncall("STREAMING::HAS_MODEL_LOADED", "u64->b", mdl) ~= true then
@@ -385,9 +589,9 @@ local function ensure_minibar_prop(h: HotelDef)
 		return
 	end
 	local req = ncall("VISE::_CREATE_OBJECT_TRACKED", "u64,v3,b->u32",
-		mdl, h.minibar.x, h.minibar.y, h.minibar.z, false)
+		mdl, u.minibar.x, u.minibar.y, u.minibar.z, false)
 	if type(req) == "number" and req > 0 then
-		minibar_jobs[h.id] = { req_id = req, model = mdl, heading = h.minibar.h, age = 0.0 }
+		minibar_jobs[h.id] = { req_id = req, model = mdl, heading = u.minibar.h, age = 0.0 }
 	else
 		ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", mdl)
 	end
@@ -452,6 +656,12 @@ local function close_list()
 	G.ui_release("hotel_menu")
 end
 
+local npc_handles: { [string]: string } = {}
+local HOTEL_PATROL: { Talk.PatrolOffset } = {
+	{ fwd = 0.4, right = 1.1, dh = 0.35, scen = Talk.SCENARIOS.TABLET },
+	{ fwd = 0.2, right = -1.1, dh = -0.35, scen = Talk.SCENARIOS.LEAN_PHONE },
+}
+
 local function complete_booking(h: HotelDef, days: number, mult: number)
 	local cost = math.floor(h.rate * days * mult + 0.5)
 	if not charge_any(cost) then
@@ -459,6 +669,7 @@ local function complete_booking(h: HotelDef, days: number, mult: number)
 		play_snd("back")
 		return
 	end
+	local u = active_unit_for(h)
 	local was_active = (stays_hours[h.id] or 0) > 0
 	stays_hours[h.id] = (stays_hours[h.id] or 0) + days * 24.0
 	save_stays()
@@ -466,15 +677,14 @@ local function complete_booking(h: HotelDef, days: number, mult: number)
 	pcall(vise.events.emit, "leonida:hotel_checked_in", { id = h.id, name = h.name, days = days })
 
 	local total_days = math.max(1, math.ceil((stays_hours[h.id] or 24) / 24.0))
-	local msg_body = string.format("%s unlocked (%d day%s · %s). Walk right in — bed & room food inside!",
-		h.room_label, total_days, if total_days == 1 then "" else "s", Catalog.fmt_money(cost))
-	Talk.speak(nil, h.npc_name, h.voice_pack, "rent",
+	local msg_body = string.format("%s unlocked (%d day%s · %s). Walk right in — bed, wardrobe & room food inside!",
+		u.label, total_days, if total_days == 1 then "" else "s", Catalog.fmt_money(cost))
+	Talk.speak(npc_handles[h.id], h.npc_name, h.voice_pack, "rent",
 		string.format("Your keycard for %s is active for %d day%s. Walk straight in anytime — minibar's stocked!",
-			h.room_label, total_days, if total_days == 1 then "" else "s"), 5200)
+			u.label, total_days, if total_days == 1 then "" else "s"), 5200)
 	play_snd("select")
 
 	-- R13: Smooth post-check-in reveal cinematic toward unlocked room door / lobby elevator (ZERO teleports!)
-	-- Delay bottom banner hint until after cinematic ends so camera sweep is 100% unobstructed!
 	if not was_active then
 		if h.elevators ~= nil and #h.elevators > 0 then
 			local el = h.elevators[1]
@@ -482,7 +692,7 @@ local function complete_booking(h: HotelDef, days: number, mult: number)
 				hint("Checked In — " .. h.name, msg_body, 7)
 			end)
 		else
-			Cinematics.play_hotel_checkin(h.desk.x, h.desk.y, h.desk.z, h.door.x, h.door.y, h.door.z, function()
+			Cinematics.play_hotel_checkin(h.desk.x, h.desk.y, h.desk.z, u.door.x, u.door.y, u.door.z, function()
 				hint("Checked In — " .. h.name, msg_body, 7)
 			end)
 		end
@@ -498,10 +708,26 @@ local function open_native_desk_menu(h: HotelDef)
 	if not G.ui_acquire("hotel_menu", "list") then return end
 	local hrs = stays_hours[h.id] or 0
 	local actions: { MenuAction } = {}
+	local units = hotel_units(h)
+	local sel_u = active_unit_for(h)
 
 	local p1 = Catalog.fmt_money(h.rate)
 	local p3 = Catalog.fmt_money(h.rate * 3)
 	local p7 = Catalog.fmt_money(math.floor(h.rate * 7 * 0.85 + 0.5))
+
+	if #units > 1 then
+		table.insert(actions, {
+			label = "Selected Room: " .. sel_u.label .. " (Cycle)",
+			fn = function()
+				local nxt = ((hotel_active_unit[h.id] or 1) % #units) + 1
+				hotel_active_unit[h.id] = nxt
+				release_minibar_prop(h.id)
+				if (stays_hours[h.id] or 0) > 0 then set_hotel_access(h, true, true) end
+				hint(h.name, "Assigned room changed to " .. units[nxt].label .. ".", 5)
+				play_snd("select")
+			end,
+		})
+	end
 
 	if hrs > 0 then
 		local rem_d = math.floor(hrs / 24)
@@ -521,7 +747,7 @@ local function open_native_desk_menu(h: HotelDef)
 		table.insert(actions, {
 			label = "Room Info & Key Status",
 			fn = function()
-				hint(h.name, string.format("%s unlocked · %dd %dh remaining. Walk in directly for bed & minibar.", h.room_label, rem_d, rem_h), 6)
+				hint(h.name, string.format("%s unlocked · %dd %dh remaining. Walk in directly for bed, wardrobe & minibar.", sel_u.label, rem_d, rem_h), 6)
 			end,
 		})
 		table.insert(actions, {
@@ -530,7 +756,7 @@ local function open_native_desk_menu(h: HotelDef)
 				stays_hours[h.id] = nil
 				save_stays()
 				set_hotel_access(h, false, false)
-				Talk.speak(nil, h.npc_name, h.voice_pack, "bye", "Thank you for staying with us. Safe travels across Leonida!", 3500)
+				Talk.speak(npc_handles[h.id], h.npc_name, h.voice_pack, "bye", "Thank you for staying with us. Safe travels across Leonida!", 3500)
 				hint("Checked Out", "Returned room key for " .. h.name .. ".", 5)
 				play_snd("back")
 			end,
@@ -566,11 +792,50 @@ local function open_native_desk_menu(h: HotelDef)
 		end,
 	})
 	if okm then
-		Talk.speak(nil, h.npc_name, h.voice_pack, "greet", h.greeting, 4200)
+		Talk.speak(npc_handles[h.id], h.npc_name, h.voice_pack, "greet", h.greeting, 4200)
 		play_snd("select")
 	else
 		G.ui_release("hotel_menu")
 	end
+end
+
+local function open_room_wardrobe_menu(_h: HotelDef)
+	if is_list_open() or Cinematics.is_active() or G.is_other_ui_active("hotel_menu") then return end
+	if not (ok_gui and type(GameUI) == "table" and type(GameUI.menu) == "function") then return end
+	ensure_gameplay_cam()
+	if not G.ui_acquire("hotel_menu", "list") then return end
+	local labels: { any } = {
+		"Change Outfit (Next Preset)",
+		"Shower & Freshen Up",
+		"Press & Clean Clothes",
+	}
+	local okm = GameUI.menu(labels, {
+		highlight = 1,
+		stay_open = false,
+		on_select = function(idx: number)
+			G.ui_release("hotel_menu")
+			local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
+			if not exists(ped) then return end
+			if idx == 1 then
+				hotel_outfit_idx = (hotel_outfit_idx + 1) % 6
+				ncall("PED::_SET_PRESET_OUTFIT_FOR_PED", "h,u32->b", ped, hotel_outfit_idx)
+				ncall("PED::_SET_OUTFIT_DIRT_LEVEL", "h,f32->", ped, 0.0)
+				ncall("PED::_SET_OUTFIT_WETNESS_LEVEL", "h,f32->", ped, 0.0)
+			elseif idx == 2 then
+				ncall("PED::_SET_OUTFIT_DIRT_LEVEL", "h,f32->", ped, 0.0)
+				ncall("PED::_SET_OUTFIT_WETNESS_LEVEL", "h,f32->", ped, 0.0)
+				G.start_bar_refill(25, true, 1.0)
+			elseif idx == 3 then
+				ncall("PED::_SET_OUTFIT_DIRT_LEVEL", "h,f32->", ped, 0.0)
+			end
+			play_snd("select")
+		end,
+		on_cancel = function()
+			G.ui_release("hotel_menu")
+			play_snd("back")
+		end,
+	})
+	if okm then play_snd("select") else G.ui_release("hotel_menu") end
 end
 
 local function consume_room_food(item: FoodItem)
@@ -631,8 +896,8 @@ local blips_built = false
 local npc_cast = NpcDirector.Director.new({ auto_cleanup_on_unload = true, default_cleanup_mode = "delete" })
 local npc_spawned: { [string]: boolean } = {}
 local npc_adopted: { [string]: boolean } = {}
-local npc_handles: { [string]: string } = {}
 local npc_wait_t: { [string]: number } = {}
+local hotel_disc_fired = false
 
 local function ensure_blips()
 	if blips_built then return end
@@ -694,6 +959,40 @@ local room_minibar_prompt: any = nil
 local room_minibar_hid = ""
 local room_bed_prompt: any = nil
 local room_bed_hid = ""
+local room_wardrobe_prompt: any = nil
+local room_wardrobe_hid = ""
+local last_sleep_deduct_t = -10.0
+
+local function deduct_stay_hours(delta_h: number)
+	if delta_h <= 0 then return end
+	local changed = false
+	for _, h in ipairs(HOTELS) do
+		local rem = stays_hours[h.id]
+		if rem ~= nil and rem > 0 then
+			rem -= delta_h
+			if rem <= 0 then
+				stays_hours[h.id] = nil
+				changed = true
+				set_hotel_access(h, false, false)
+				hint("Stay Expired — " .. h.name, "Your paid room stay has ended. Check in again anytime at the front desk.", 6)
+			else
+				stays_hours[h.id] = rem
+			end
+		end
+	end
+	if changed then save_stays() end
+end
+
+local boot_s = 0.0
+-- Directly honor exact slept hours (fixes 24h mod-1440 zero-deduction bug!)
+vise.events.on("leonida:slept", function(p: any)
+	if type(p) ~= "table" then return end
+	local hrs = tonumber(p.hours)
+	if type(hrs) == "number" and hrs > 0 then
+		last_sleep_deduct_t = boot_s
+		deduct_stay_hours(hrs)
+	end
+end)
 
 local function clear_room_prompts()
 	if room_minibar_prompt ~= nil then
@@ -705,6 +1004,11 @@ local function clear_room_prompts()
 		pcall(function() room_bed_prompt:remove() end)
 		room_bed_prompt = nil
 		room_bed_hid = ""
+	end
+	if room_wardrobe_prompt ~= nil then
+		pcall(function() room_wardrobe_prompt:remove() end)
+		room_wardrobe_prompt = nil
+		room_wardrobe_hid = ""
 	end
 end
 
@@ -753,7 +1057,6 @@ end)
 -- ---------------------------------------------------------------------------
 -- Main Tick: Paid Stay Clock, Door Access, Contextual NPCs/Props & Room Prompts
 -- ---------------------------------------------------------------------------
-local boot_s = 0.0
 local last_clock_min: number? = nil
 local door_poll_t = 0.0
 
@@ -772,30 +1075,15 @@ vise.on_tick(function(dt: number)
 	end
 	G.tick_bar_refill(step)
 
-	-- Advance real in-game paid stay duration clock (even across sleep jumps!)
+	-- Advance real in-game paid stay duration clock (skip duplicate tick right after leonida:slept!)
 	local ch = ncall("CLOCK::GET_CLOCK_HOURS", "->i32")
 	local cm = ncall("CLOCK::GET_CLOCK_MINUTES", "->i32")
 	if type(ch) == "number" and type(cm) == "number" then
 		local total_min = ch * 60 + cm
 		if last_clock_min ~= nil then
 			local delta_min = (total_min - (last_clock_min :: number)) % 1440
-			if delta_min > 0 and delta_min < 1200 then
-				local delta_h = delta_min / 60.0
-				local changed = false
-				for _, h in ipairs(HOTELS) do
-					local rem = stays_hours[h.id]
-					if rem ~= nil and rem > 0 then
-						rem -= delta_h
-						if rem <= 0 then
-							stays_hours[h.id] = nil
-							changed = true
-							hint("Stay Expired — " .. h.name, "Your paid room stay has ended. Check in again anytime at the front desk.", 6)
-						else
-							stays_hours[h.id] = rem
-						end
-					end
-				end
-				if changed then save_stays() end
+			if delta_min > 0 and delta_min < 1200 and (boot_s - last_sleep_deduct_t) > 2.5 then
+				deduct_stay_hours(delta_min / 60.0)
 			end
 		end
 		last_clock_min = total_min
@@ -820,9 +1108,32 @@ vise.on_tick(function(dt: number)
 
 	if px and py and pz then
 		for _, h in ipairs(HOTELS) do
+			local u = active_unit_for(h)
 			local d_desk = dist2d(px, py, h.desk.x, h.desk.y)
-			local d_room = dist2d(px, py, h.room.x, h.room.y)
+			local d_room = dist2d(px, py, u.room.x, u.room.y)
 			local hrs = stays_hours[h.id] or 0
+
+			-- First-time organic discovery card when approaching any hotel/motel reception
+			if d_desk < 18.0 and not hotel_disc_fired then
+				hotel_disc_fired = true
+				pcall(vise.events.emit, "vicefix:discovery", {
+					id = "vicefix_hotels",
+					kicker = "FIRST DISCOVERY  ·  HOSPITALITY",
+					title = "WALK-IN HOTELS & MOTELS",
+					body = "Focus on front desk staff with LT / RMB at 7 hotels & motels (18 real walk-in MLO rooms across Leonida, including Y Hotel Floor 7 & unboarded Starlet Motel). Renting unlocks real physical doors, elevators, beds, wardrobes, and minibars.",
+					footer = "18 REAL WALK-IN ROOMS  ·  REAL LEASE CLOCK",
+					look_at = { x = h.desk.x, y = h.desk.y, z = h.desk.z },
+				})
+			end
+
+			-- Unboard Starlet Motel's real boarded-window IPL & props when approaching Port Gellhorn!
+			if h.id == "gellhorn_motel" and check_doors then
+				if d_desk < 130.0 then
+					set_starlet_unboarded(true)
+				elseif d_desk > 190.0 then
+					set_starlet_unboarded(false)
+				end
+			end
 
 			-- Build grounded reception kiosk props for outdoor motel desks
 			if d_desk < 65.0 then
@@ -832,10 +1143,10 @@ vise.on_tick(function(dt: number)
 			end
 
 			-- Adopt existing ambient receptionist if present at real lobby/desk, else spawn contextual clerk
-			-- Wait 2.4s for adopt_existing interiors so Rockstar's built-in front desk staff streams in first!
+			-- Wait 2.4s for indoor interiors so Rockstar's built-in front desk staff streams in first!
 			if d_desk < 52.0 and not npc_spawned[h.id] then
 				npc_wait_t[h.id] = (npc_wait_t[h.id] or 0) + step
-				local need_wait = if h.adopt_existing then 2.4 else 0.4
+				local need_wait = if h.prop_kit == "indoor_only" then 2.4 else 1.4
 				if npc_wait_t[h.id] >= need_wait then
 					local adopted: string? = nil
 					if h.adopt_existing then
@@ -875,7 +1186,8 @@ vise.on_tick(function(dt: number)
 					npc_spawned[h.id] = false
 					npc_adopted[h.id] = false
 				else
-					Talk.maintain_living_npc(npc_handles[h.id], h.desk.x, h.desk.y, h.desk.z, h.desk.h, h.npc_scenario)
+					local pat = if h.prop_kit == "indoor_only" then nil else HOTEL_PATROL
+					Talk.maintain_living_npc(npc_handles[h.id], h.desk.x, h.desk.y, h.desk.z, h.desk.h, h.npc_scenario, pat)
 				end
 			elseif d_desk > 92.0 and npc_spawned[h.id] then
 				Focus.unregister("hotel_" .. h.id)
@@ -895,13 +1207,12 @@ vise.on_tick(function(dt: number)
 				if hrs > 0 then
 					set_hotel_access(h, true, false)
 				else
-					-- Only re-lock once player is safely outside the room (> 5m)
 					if d_room > 5.0 then set_hotel_access(h, false, false) end
 				end
 			end
 
 			-- Stream in-room minibar prop & detect player physically inside their rented room!
-			if hrs > 0 and d_room < 22.0 and math.abs(pz - h.room.z) < 3.5 then
+			if hrs > 0 and d_room < 22.0 and math.abs(pz - u.room.z) < 3.5 then
 				ensure_minibar_prop(h)
 				if d_room < 6.0 and on_foot then
 					active_room_h = h
@@ -912,10 +1223,11 @@ vise.on_tick(function(dt: number)
 		end
 	end
 
-	-- Native In-Room Prompts: Minibar/Room Service Food (anchored directly onto the physical prop!) + Guaranteed Suite Bed!
+	-- Native In-Room Prompts: Minibar/Room Service + In-Room Wardrobe + Guaranteed Suite Bed!
 	if active_room_h ~= nil and not is_list_open() and not Cinematics.is_active() and not G.is_other_ui_active("hotel_menu") and px and py and pz then
 		local rh = active_room_h
-		local mbx, mby, mbz = rh.minibar.x, rh.minibar.y, rh.minibar.z
+		local ru = active_unit_for(rh)
+		local mbx, mby, mbz = ru.minibar.x, ru.minibar.y, ru.minibar.z
 		local mb_ent = minibar_props[rh.id]
 		if exists(mb_ent) then
 			local ex, ey, ez = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", mb_ent, true)
@@ -924,7 +1236,7 @@ vise.on_tick(function(dt: number)
 		-- 1. Buyable Room Minibar / Food prompt anchored strictly beside the physical minibar prop
 		local d_mb = dist2d(px, py, mbx, mby)
 		if d_mb < 2.1 then
-			if room_minibar_hid ~= rh.id or (room_minibar_prompt ~= nil and not room_minibar_prompt:exists()) then
+			if room_minibar_hid ~= ru.unit_id or (room_minibar_prompt ~= nil and not room_minibar_prompt:exists()) then
 				if room_minibar_prompt ~= nil then pcall(function() room_minibar_prompt:remove() end) end
 				if ok_gui and type(GameUI) == "table" and type(GameUI.prompt) == "function" then
 					local okp, ph = pcall(GameUI.prompt, {
@@ -934,7 +1246,7 @@ vise.on_tick(function(dt: number)
 					})
 					if okp and ph ~= nil then
 						room_minibar_prompt = ph
-						room_minibar_hid = rh.id
+						room_minibar_hid = ru.unit_id
 					end
 				end
 			end
@@ -944,24 +1256,48 @@ vise.on_tick(function(dt: number)
 			room_minibar_hid = ""
 		end
 
-		-- 2. Guaranteed Suite Bed prompt (only when standing right next to the bed and leonida_sleep didn't already show it!)
-		if not near_bed_from_sleep and d_mb >= 2.1 and dist2d(px, py, rh.room.x, rh.room.y) < 2.2 then
-			if room_bed_hid ~= rh.id or (room_bed_prompt ~= nil and not room_bed_prompt:exists()) then
+		-- 2. In-Room Wardrobe Prompt (opposite side of suite from minibar)
+		local wx, wy, wz = ru.room.x - (mbx - ru.room.x), ru.room.y - (mby - ru.room.y), ru.room.z
+		local d_w = dist2d(px, py, wx, wy)
+		if d_mb >= 2.1 and d_w < 2.0 then
+			if room_wardrobe_hid ~= ru.unit_id or (room_wardrobe_prompt ~= nil and not room_wardrobe_prompt:exists()) then
+				if room_wardrobe_prompt ~= nil then pcall(function() room_wardrobe_prompt:remove() end) end
+				if ok_gui and type(GameUI) == "table" and type(GameUI.prompt) == "function" then
+					local okp, ph = pcall(GameUI.prompt, {
+						text = "Room Wardrobe",
+						at = { x = wx, y = wy, z = wz + 0.90 },
+						on_press = function() open_room_wardrobe_menu(rh) end,
+					})
+					if okp and ph ~= nil then
+						room_wardrobe_prompt = ph
+						room_wardrobe_hid = ru.unit_id
+					end
+				end
+			end
+		elseif room_wardrobe_prompt ~= nil then
+			pcall(function() room_wardrobe_prompt:remove() end)
+			room_wardrobe_prompt = nil
+			room_wardrobe_hid = ""
+		end
+
+		-- 3. Guaranteed Suite Bed prompt (only when standing right next to the bed and leonida_sleep didn't already show it!)
+		if not near_bed_from_sleep and d_mb >= 2.1 and d_w >= 2.0 and dist2d(px, py, ru.room.x, ru.room.y) < 2.2 then
+			if room_bed_hid ~= ru.unit_id or (room_bed_prompt ~= nil and not room_bed_prompt:exists()) then
 				if room_bed_prompt ~= nil then pcall(function() room_bed_prompt:remove() end) end
 				if ok_gui and type(GameUI) == "table" and type(GameUI.prompt) == "function" then
 					local okp, ph = pcall(GameUI.prompt, {
 						text = I18n.t("sleep_bed"),
-						at = { x = rh.room.x, y = rh.room.y, z = rh.room.z + 0.85 },
+						at = { x = ru.room.x, y = ru.room.y, z = ru.room.z + 0.85 },
 						on_press = function()
 							vise.events.emit("leonida:trigger_sleep", {
-								title = rh.name,
-								x = rh.room.x, y = rh.room.y, z = rh.room.z, h = rh.room.h,
+								title = rh.name .. " · " .. ru.label,
+								x = ru.room.x, y = ru.room.y, z = ru.room.z, h = ru.room.h,
 							})
 						end,
 					})
 					if okp and ph ~= nil then
 						room_bed_prompt = ph
-						room_bed_hid = rh.id
+						room_bed_hid = ru.unit_id
 					end
 				end
 			end
@@ -985,6 +1321,7 @@ vise.on_unload(function(reason: string)
 	Cinematics.stop()
 	Talk.stop()
 	clear_room_prompts()
+	set_starlet_unboarded(false)
 	for _, h in ipairs(HOTELS) do
 		Talk.release_venue_props("hotel_" .. h.id)
 		release_minibar_prop(h.id)

@@ -7,9 +7,12 @@
 --   * Ports 1:1 to `vicefix_shared/casino_catalog.lua` on a SixM multiplayer server.
 --   * Exact coordinate frame inside Rockstar's real Vice City Casino building (`nm_38_casino`):
 --       Origin (0, 0, 0) = (-152.0, 3112.0, 1.94), heading = -0.34074 rad (-19.523 deg)
---       +X = East deeper into the enclosed 53.1m x 30.5m 7-room Casino interior
+--       +X = East deeper into the enclosed multi-room Casino interior
 --       +Y = North-East (left when walking through the West Porte-Cochere doors)
 --       +Z = Up above the ground-floor slab (z = 1.94m world)
+--   * EX-12 Compliance: Unintegrated Vault Chamber & synthetic Stockade loop removed;
+--     Back-of-House cleanly encloses Room 6A (Security Ops) & Room 6B (Manager's Executive
+--     Office + Reinforced Safe), alongside the Cashier Cage & 2 Bank of Liberty ATMs.
 
 local CasinoCatalog = {}
 
@@ -32,10 +35,6 @@ CasinoCatalog.ANCHOR = {
 }
 
 -- Pure local-to-world transform matching `tools/casino_assets/gen_meshes.py` to 0.000mm!
---   lx: +East into building (0.4 .. 53.5)
---   ly: +North-East (-19.5 .. +11.0)
---   dz: height above Casino floor (0.0 = world z 1.94m)
---   rel_h: heading offset relative to building North (+Y local = 0, -X West = +pi/2, -Y South = pi, +X East = -pi/2)
 function CasinoCatalog.local_to_world(lx: number, ly: number, dz: number, rel_h: number): (number, number, number, number)
 	local a = CasinoCatalog.ANCHOR
 	local wx = a.ox + lx * a.ex + ly * a.nx
@@ -63,7 +62,7 @@ end
 -- (Compiled via `tools/casino_assets/build_all.py` into `vf_cas_vis_types.ztyp` & `vf_cas_col_types.ztyp`)
 -- ============================================================================
 CasinoCatalog.CUSTOM = {
-	-- 9 Enclosed 7-Room Architecture Visual Meshes (spawned at exact ANCHOR origin!)
+	-- 9 Enclosed Multi-Room Architecture Visual Meshes (spawned at exact ANCHOR origin!)
 	arch_vis = {
 		"0xA4807373483CBA2F", -- vise-validate: model-hash (vf_cas_arch_floor_foyer)
 		"0x12832E149ADAD034", -- vise-validate: model-hash (vf_cas_arch_floor_main)
@@ -75,58 +74,84 @@ CasinoCatalog.CUSTOM = {
 		"0xD43213B21B03D184", -- vise-validate: model-hash (vf_cas_arch_ceiling)
 		"0xD4F2EE4D496AFEA5", -- vise-validate: model-hash (vf_cas_arch_bar_back)
 	},
-	-- 23 Compact Centered Invisible Box Collision Slabs `{ hash, lx, ly, dz }` (ZERO degenerate tris, ZERO offset phBoundBox!)
+	-- 31 Compact Centered Solid Box Collision Slabs `{ m, lx, ly, dz }` covering ALL floors,
+	-- exterior/interior walls, Foyer divider, BOH partitions, Cashier Cage, Main Bar + returns + back-bar,
+	-- & VIP Mini-Bar! (ZERO degenerate tris, ZERO offset phBoundBox, ZERO walk-through walls!)
 	arch_col = {
 		{ m = "0x5E813E7081B6BBCB", lx =  5.950, ly =  -0.250, dz = -0.175 }, -- vise-validate: model-hash (vf_cas_col_floor_foyer)
 		{ m = "0xFD4E4B2D165A06F8", lx = 18.500, ly =  -0.450, dz = -0.175 }, -- vise-validate: model-hash (vf_cas_col_floor_main1)
 		{ m = "0xCE25E4F331A97114", lx = 32.500, ly =  -0.450, dz = -0.175 }, -- vise-validate: model-hash (vf_cas_col_floor_main2)
 		{ m = "0x34651F63F087D2DA", lx = 46.550, ly =  -0.450, dz = -0.175 }, -- vise-validate: model-hash (vf_cas_col_floor_vip)
-		{ m = "0x077ADFE4D9DEB7EA", lx = 14.950, ly = -15.550, dz = -0.175 }, -- vise-validate: model-hash (vf_cas_col_floor_boh1)
-		{ m = "0x49400AAF066467EA", lx = 40.650, ly = -15.550, dz = -0.175 }, -- vise-validate: model-hash (vf_cas_col_floor_boh2)
+		{ m = "0x077ADFE4D9DEB7EA", lx = 14.425, ly = -15.550, dz = -0.175 }, -- vise-validate: model-hash (vf_cas_col_floor_boh1)
 		{ m = "0x03FE28CE9C685203", lx = 15.050, ly =  11.050, dz =  3.400 }, -- vise-validate: model-hash (vf_cas_col_wall_n1)
 		{ m = "0xA3BBBAC10ED635F2", lx = 40.750, ly =  11.050, dz =  3.400 }, -- vise-validate: model-hash (vf_cas_col_wall_n2)
-		{ m = "0xC6272884EB78DEC8", lx = 15.050, ly = -19.550, dz =  3.400 }, -- vise-validate: model-hash (vf_cas_col_wall_s1)
-		{ m = "0x7B614E41C247FCDB", lx = 40.750, ly = -19.550, dz =  3.400 }, -- vise-validate: model-hash (vf_cas_col_wall_s2)
-		{ m = "0x1EEB8CEA08636286", lx = 53.525, ly =  -4.200, dz =  3.400 }, -- vise-validate: model-hash (vf_cas_col_wall_e)
+		{ m = "0xC6272884EB78DEC8", lx = 14.425, ly = -19.550, dz =  2.300 }, -- vise-validate: model-hash (vf_cas_col_wall_s1)
+		{ m = "0x1EEB8CEA08636286", lx = 53.525, ly =  -0.475, dz =  3.400 }, -- vise-validate: model-hash (vf_cas_col_wall_e)
 		{ m = "0x3F4AFDFFD4A32793", lx =  0.550, ly =  -8.325, dz =  3.400 }, -- vise-validate: model-hash (vf_cas_col_wall_w_s)
+		{ m = "0x693581EBCF44C860", lx =  1.400, ly =  -2.600, dz =  3.400 }, -- vise-validate: model-hash (vf_cas_col_wall_w_ret)
+		{ m = "0xEC1D2E4A8DA66876", lx =  1.040, ly =   2.750, dz =  3.400 }, -- vise-validate: model-hash (vf_cas_col_wall_w_nw)
 		{ m = "0xF37CFC2D3FA315A2", lx =  2.250, ly =   6.975, dz =  3.400 }, -- vise-validate: model-hash (vf_cas_col_wall_w_n)
 		{ m = "0xE02BC4D4025B5338", lx =  2.250, ly = -15.500, dz =  3.400 }, -- vise-validate: model-hash (vf_cas_col_wall_w_boh)
+		{ m = "0xDE097497D879178F", lx = 11.500, ly =  -9.475, dz =  3.400 }, -- vise-validate: model-hash (vf_cas_col_foyer_s)
+		{ m = "0xCCC189F7C8CE0313", lx = 11.500, ly =   3.900, dz =  3.400 }, -- vise-validate: model-hash (vf_cas_col_foyer_m)
+		{ m = "0x419CD21DE518D520", lx = 11.500, ly =   9.825, dz =  3.400 }, -- vise-validate: model-hash (vf_cas_col_foyer_n)
 		{ m = "0xF75F8B7BB8F566D5", lx = 39.500, ly =   5.850, dz =  3.400 }, -- vise-validate: model-hash (vf_cas_col_vip_n)
 		{ m = "0x3EEBF0B2062AB835", lx = 39.500, ly =  -8.800, dz =  3.400 }, -- vise-validate: model-hash (vf_cas_col_vip_s)
 		{ m = "0x9B3DCADCE3D0F6CF", lx =  4.050, ly = -11.850, dz =  3.400 }, -- vise-validate: model-hash (vf_cas_col_boh_w)
 		{ m = "0x847882FA7C7C8F33", lx = 14.000, ly = -11.850, dz =  3.400 }, -- vise-validate: model-hash (vf_cas_col_boh_m)
-		{ m = "0x30012AAD203CF125", lx = 37.800, ly = -11.850, dz =  3.400 }, -- vise-validate: model-hash (vf_cas_col_boh_e)
-		{ m = "0x9F31789BE93CD641", lx = 36.000, ly = -13.050, dz =  3.400 }, -- vise-validate: model-hash (vf_cas_col_vault_n)
-		{ m = "0xBFD151E1DB95CA57", lx = 36.000, ly = -18.250, dz =  3.400 }, -- vise-validate: model-hash (vf_cas_col_vault_s)
+		{ m = "0x30012AAD203CF125", lx = 37.850, ly = -11.850, dz =  3.400 }, -- vise-validate: model-hash (vf_cas_col_boh_e)
+		{ m = "0xF0AA7B7B2005CB06", lx = 15.000, ly = -17.200, dz =  2.300 }, -- vise-validate: model-hash (vf_cas_col_boh_p1_s)
+		{ m = "0x093223989F72E922", lx = 15.000, ly = -12.375, dz =  2.300 }, -- vise-validate: model-hash (vf_cas_col_boh_p1_n)
+		{ m = "0x361819D67219B135", lx = 26.500, ly = -15.700, dz =  2.300 }, -- vise-validate: model-hash (vf_cas_col_boh_east)
 		{ m = "0x530D4E9E1DB76933", lx =  5.750, ly =   3.520, dz =  1.275 }, -- vise-validate: model-hash (vf_cas_col_cage)
 		{ m = "0xDEA3C754E1C0A1F7", lx = 19.000, ly =   6.600, dz =  0.570 }, -- vise-validate: model-hash (vf_cas_col_bar)
+		{ m = "0x64CC07B5793539B9", lx = 14.325, ly =   8.100, dz =  0.540 }, -- vise-validate: model-hash (vf_cas_col_bar_ret_w)
+		{ m = "0xBFBCC905412A48DF", lx = 23.675, ly =   8.100, dz =  0.540 }, -- vise-validate: model-hash (vf_cas_col_bar_ret_e)
+		{ m = "0xBF3E648B81BE52E0", lx = 19.000, ly =  10.310, dz =  1.425 }, -- vise-validate: model-hash (vf_cas_col_bar_back)
+		{ m = "0x80BB21CFE79DB0A3", lx = 44.500, ly =   8.250, dz =  0.570 }, -- vise-validate: model-hash (vf_cas_col_vip_bar)
 	},
-	-- Bespoke 3D Hinged Armored Steel Bank Vault Door (standalone visual, ZERO MLO dependency!)
-	vault_door     = "0x25A7C8E8761BCE6F", -- vise-validate: model-hash (vf_cas_vault_door)
-	-- Bespoke 3D Gaming Tables, Moving 3D Game Pieces & Per-Table Collision Boxes
-	tbl_poker      = "0xBDAFD7CE2D398C95", -- vise-validate: model-hash (vf_cas_tbl_poker)
-	tbl_poker_vip  = "0x25E47FB9FB4E8075", -- vise-validate: model-hash (vf_cas_tbl_poker_vip)
-	tbl_blackjack  = "0xD87ADEF06FD3A039", -- vise-validate: model-hash (vf_cas_tbl_blackjack)
-	tbl_roulette   = "0x4E4759117F838B72", -- vise-validate: model-hash (vf_cas_tbl_roulette)
-	tbl_craps      = "0xE5671ABE82E64073", -- vise-validate: model-hash (vf_cas_tbl_craps)
-	tbl_baccarat   = "0x7B5DC4CAC9373679", -- vise-validate: model-hash (vf_cas_tbl_baccarat)
-	roulette_rotor = "0x3A7718A10FFC96B4", -- vise-validate: model-hash (vf_cas_roulette_rotor)
-	roulette_ball  = "0xFCB3F36EE0D55D07", -- vise-validate: model-hash (vf_cas_roulette_ball)
-	die            = "0x2F3547AC12F79073", -- vise-validate: model-hash (vf_cas_die)
-	slot_cab       = "0x390194F2458E38CB", -- vise-validate: model-hash (vf_cas_slot_cab)
-	slot_reel      = "0x7ADF78ABB17BD665", -- vise-validate: model-hash (vf_cas_slot_reel)
-	col_tbl_poker  = "0xBE15E2A1EA02FA8F", -- vise-validate: model-hash (vf_cas_col_tbl_poker)
-	col_tbl_game   = "0x5A630B658990D45E", -- vise-validate: model-hash (vf_cas_col_tbl_game)
-	col_slot       = "0x9AE5D0521A1E2437", -- vise-validate: model-hash (vf_cas_col_slot)
+	-- All 14 Grand Main Hall, Foyer & VIP Pillar local coordinates (paired with `col_pillar`!)
+	pillars = {
+		{ lx = 16.5, ly = -9.6 }, { lx = 16.5, ly = 4.2 },
+		{ lx = 24.0, ly = -9.6 }, { lx = 24.0, ly = 4.2 },
+		{ lx = 31.5, ly = -9.6 }, { lx = 31.5, ly = 4.2 },
+		{ lx = 38.5, ly = -9.6 }, { lx = 38.5, ly = 4.2 },
+		{ lx =  6.2, ly = -7.2 }, { lx =  6.2, ly = 3.0 },
+		{ lx = 42.5, ly = -9.0 }, { lx = 42.5, ly = 7.5 },
+		{ lx = 51.0, ly = -9.0 }, { lx = 51.0, ly = 7.5 },
+	},
+	-- Bespoke 3D Gaming Tables, Moving 3D Game Pieces & Exact Per-Table Collision Boxes
+	tbl_poker         = "0xBDAFD7CE2D398C95", -- vise-validate: model-hash (vf_cas_tbl_poker)
+	tbl_poker_vip     = "0x25E47FB9FB4E8075", -- vise-validate: model-hash (vf_cas_tbl_poker_vip)
+	tbl_blackjack     = "0xD87ADEF06FD3A039", -- vise-validate: model-hash (vf_cas_tbl_blackjack)
+	tbl_roulette      = "0x4E4759117F838B72", -- vise-validate: model-hash (vf_cas_tbl_roulette)
+	tbl_roulette_us   = "0x0F69C3D39BB630F2", -- vise-validate: model-hash (vf_cas_tbl_roulette_us — split 0 & 00!)
+	tbl_craps         = "0xE5671ABE82E64073", -- vise-validate: model-hash (vf_cas_tbl_craps)
+	tbl_baccarat      = "0x7B5DC4CAC9373679", -- vise-validate: model-hash (vf_cas_tbl_baccarat)
+	roulette_rotor    = "0x3A7718A10FFC96B4", -- vise-validate: model-hash (vf_cas_roulette_rotor)
+	roulette_rotor_us = "0x3FBCB92748E50E63", -- vise-validate: model-hash (vf_cas_roulette_rotor_us — 38 pockets!)
+	roulette_ball     = "0xFCB3F36EE0D55D07", -- vise-validate: model-hash (vf_cas_roulette_ball)
+	craps_puck        = "0xCE0112BB939E937C", -- vise-validate: model-hash (vf_cas_craps_puck — ON/OFF!)
+	die               = "0x2F3547AC12F79073", -- vise-validate: model-hash (vf_cas_die)
+	slot_cab          = "0x390194F2458E38CB", -- vise-validate: model-hash (vf_cas_slot_cab — Vice Sunset 777)
+	slot_cab_5reel    = "0x891300CC4D4CD621", -- vise-validate: model-hash (vf_cas_slot_cab_5reel — Leonida Gold 5-Reel!)
+	slot_cab_vip      = "0x05CEE28B3C991049", -- vise-validate: model-hash (vf_cas_slot_cab_vip — Diamond Vault!)
+	slot_reel         = "0x7ADF78ABB17BD665", -- vise-validate: model-hash (vf_cas_slot_reel)
+	col_pillar        = "0x1FA4EA5373852731", -- vise-validate: model-hash (vf_cas_col_pillar)
+	col_tbl_poker     = "0xBE15E2A1EA02FA8F", -- vise-validate: model-hash (vf_cas_col_tbl_poker)
+	col_tbl_poker_vip = "0xCED8EC208E6B5C54", -- vise-validate: model-hash (vf_cas_col_tbl_poker_vip — 3.10m x 1.76m!)
+	col_tbl_game      = "0x5A630B658990D45E", -- vise-validate: model-hash (vf_cas_col_tbl_game)
+	col_slot          = "0x9AE5D0521A1E2437", -- vise-validate: model-hash (vf_cas_col_slot)
+	col_slot_5reel    = "0xED6AAD3023AE537F", -- vise-validate: model-hash (vf_cas_col_slot_5reel)
 	-- 3D Chip Stacks & Dealer Puck
-	chip_red       = "0x05798CD63338F640", -- vise-validate: model-hash (vf_cas_chip_red)
-	chip_green     = "0x9CE73467F5366AE9", -- vise-validate: model-hash (vf_cas_chip_green)
-	chip_black     = "0x2C244A3EEF57AC3F", -- vise-validate: model-hash (vf_cas_chip_black)
-	chip_purple    = "0x9E3E1C554282E36B", -- vise-validate: model-hash (vf_cas_chip_purple)
-	chip_gold      = "0xC80A385F7639A283", -- vise-validate: model-hash (vf_cas_chip_gold)
-	chip_platinum  = "0xAA96C86E271479B9", -- vise-validate: model-hash (vf_cas_chip_platinum)
-	chip_sovereign = "0x15AE76D02BBA7D52", -- vise-validate: model-hash (vf_cas_chip_sovereign)
-	dealer_btn     = "0x4B85CBB789D0C350", -- vise-validate: model-hash (vf_cas_dealer_btn)
+	chip_red          = "0x05798CD63338F640", -- vise-validate: model-hash (vf_cas_chip_red)
+	chip_green        = "0x9CE73467F5366AE9", -- vise-validate: model-hash (vf_cas_chip_green)
+	chip_black        = "0x2C244A3EEF57AC3F", -- vise-validate: model-hash (vf_cas_chip_black)
+	chip_purple       = "0x9E3E1C554282E36B", -- vise-validate: model-hash (vf_cas_chip_purple)
+	chip_gold         = "0xC80A385F7639A283", -- vise-validate: model-hash (vf_cas_chip_gold)
+	chip_platinum     = "0xAA96C86E271479B9", -- vise-validate: model-hash (vf_cas_chip_platinum)
+	chip_sovereign    = "0x15AE76D02BBA7D52", -- vise-validate: model-hash (vf_cas_chip_sovereign)
+	dealer_btn        = "0x4B85CBB789D0C350", -- vise-validate: model-hash (vf_cas_dealer_btn)
 }
 
 -- All 53 Double-Sided Physical 3D Playing Cards ("back" + 52 faces matching C++ card_code!)
@@ -201,7 +226,7 @@ CasinoCatalog.POOL_BALLS = {
 	[10] = "0x4C3E07F9974FA23F", -- vise-validate: model-hash (prop_am_pool_ball_10a)
 	[11] = "0x995AE8FBDE529694", -- vise-validate: model-hash (prop_am_pool_ball_11a)
 	[12] = "0x77EA6A0C3201AA98", -- vise-validate: model-hash (prop_am_pool_ball_12a)
-	[13] = "0xFA9A5BCB02E3DA86", -- vise-validate: model-hash (vf_cas -> prop_am_pool_ball_13a)
+	[13] = "0xFA9A5BCB02E3DA86", -- vise-validate: model-hash (prop_am_pool_ball_13a)
 	[14] = "0x2D7FF0AE0FC14FE5", -- vise-validate: model-hash (prop_am_pool_ball_14a)
 	[15] = "0x29507D7F7D9CEEEE", -- vise-validate: model-hash (prop_am_pool_ball_15a)
 } :: { [number]: string }
@@ -209,13 +234,15 @@ CasinoCatalog.POOL_BALLS = {
 -- Binary-verified GTA VI 1.0.2.1 Stock Props, Peds & Vehicles
 CasinoCatalog.MODELS = {
 	props = {
-		pool_table        = "0x301C91A7E61709BC", -- vise-validate: model-hash (prop_am_pool_table_03a — clean playable pool table!)
+		pool_table        = "0x301C91A7E61709BC", -- vise-validate: model-hash (prop_am_pool_table_03a)
 		pool_cue          = "0xCFFB5AC427DF0E09", -- vise-validate: model-hash (prop_am_pool_cue_01a)
 		pool_triangle     = "0x85EA0589C407190C", -- vise-validate: model-hash (prop_am_pool_triangle_01a)
+		desk_exec         = "0xAAC43A02DBE9BFBB", -- vise-validate: model-hash (prop_am_desk_office_12a — Security Ops & Manager Office desks!)
 		table_console     = "0xAA7035FFCBC8862B", -- vise-validate: model-hash (prop_am_table_console_02a)
 		chair_ornate      = "0x1C77296938EBA2B6", -- vise-validate: model-hash (prop_am_chair_ornate_01a)
 		chair_ornate_b    = "0xA99782F37054729C", -- vise-validate: model-hash (prop_am_chair_ornate_01b)
 		chair_leather     = "0x1249C5D20C0E7757", -- vise-validate: model-hash (prop_am_chair_leather_02a)
+		chair_office      = "0xDB92490E41755F81", -- vise-validate: model-hash (prop_am_chair_office_01a)
 		stool_gold        = "0x912DDD5B5C416A2D", -- vise-validate: model-hash (prop_am_chair_stool_10a)
 		stool_bar         = "0xD751A2BCF06CAFCA", -- vise-validate: model-hash (prop_am_chair_stool_01a)
 		sofa_vip_l        = "0xEA4DC5013CABA066", -- vise-validate: model-hash (prop_am_sofa_38a_l)
@@ -234,7 +261,7 @@ CasinoCatalog.MODELS = {
 		glass_cocktail    = "0x61DC4BDC2388CEBC", -- vise-validate: model-hash (prop_am_glass_cocktail_01a)
 		bottle_champagne  = "0xA5A8E016D8240644", -- vise-validate: model-hash (prop_am_champagne_antoine_houbert_01a)
 		bottle_gin        = "0x8B3100346CD14AA1", -- vise-validate: model-hash (prop_am_gin_windsor_bottle_01c)
-		-- Native GTA VI Robbery, ATM, Safe, Alarm, CCTV & Real Bank Vault Props
+		-- Native GTA VI Robbery, ATM, Safe, Alarm & CCTV Props
 		atm_int_bank      = "0xEFB39D51127C980C", -- vise-validate: model-hash (prop_am_atm_int_bankofliberty_01a)
 		safe_large        = "0x5C5DD3FBE570FFE9", -- vise-validate: model-hash (prop_am_rob_safe_reinforced_large_01a)
 		alarm_silent      = "0x27BFB245D173436E", -- vise-validate: model-hash (prop_am_rob_alarm_silent_01a)
@@ -243,17 +270,12 @@ CasinoCatalog.MODELS = {
 		cctv_cam_b        = "0xE3AE032C9DD1E87F", -- vise-validate: model-hash (prop_am_cctv_camera_02a)
 		cctv_control      = "0x3825D7C90BFC1715", -- vise-validate: model-hash (prop_am_cctv_control_01b)
 		cctv_monitor      = "0xA62AFEBC10F032C0", -- vise-validate: model-hash (prop_am_cctv_monitor_01a)
-		keypad            = "0xB7CF00AA35C2846C", -- vise-validate: model-hash (prop_am_keypad_01a)
 		fuse_box          = "0x67FE990479CBA4DA", -- vise-validate: model-hash (prop_am_fuse_box_01a)
-		vault_door        = "0x25A7C8E8761BCE6F", -- vise-validate: model-hash (vf_cas_vault_door — bespoke hinged steel bank vault door!)
-		vault_trolley     = "0x8EEF7C3D86C744D8", -- vise-validate: model-hash (prop_am_trolley_cart_01a — standalone safe prop!)
 		cash_stack_1      = "0xEFFFD54F1D2716A5", -- vise-validate: model-hash (prop_am_com_cash_pile_pocket_01a)
 		cash_stack_2      = "0xA52EB6EE3D6D2989", -- vise-validate: model-hash (prop_am_com_cash_pile_pocket_02a)
 		cash_stack_3      = "0x96CBFC2474941578", -- vise-validate: model-hash (prop_am_com_cash_strap_bagged_01a)
 		cash_cassette     = "0x87F3B035A37F98A9", -- vise-validate: model-hash (prop_am_com_cash_cassette_01a)
 		cash_strap        = "0x96CBFC2474941578", -- vise-validate: model-hash (prop_am_com_cash_strap_bagged_01a)
-		duffle_bag        = "0xCC8B2EC5037E818D", -- vise-validate: model-hash (prop_am_con_bag_player_duffle_01a)
-		gold_coin         = "0xB5F9F3D6D3969248", -- vise-validate: model-hash (prop_am_ld_dis_goldcoin_01a)
 		cash_cart         = "0x8EEF7C3D86C744D8", -- vise-validate: model-hash (prop_am_trolley_cart_01a)
 		bank_display      = "0x88E17947D430D802", -- vise-validate: model-hash (prop_am_display_bank_01a)
 	},
@@ -271,10 +293,8 @@ CasinoCatalog.MODELS = {
 		bouncer_m         = "0xF63449A8E51DB6A3", -- vise-validate: model-hash (s_m_m_aa_bouncerhigh_00)
 		security_m        = "0x416BE529F9324D33", -- vise-validate: model-hash (s_m_x_aa_privatesecurityhigh_00)
 		security_f        = "0x1DB6838691F188B1", -- vise-validate: model-hash (s_f_x_aa_privatesecurityhighend_00)
-		vault_guard_m     = "0x7A0560E1931C1ECE", -- vise-validate: model-hash (s_m_x_aa_securityguardbank_00)
+		bank_guard_m      = "0x7A0560E1931C1ECE", -- vise-validate: model-hash (s_m_x_aa_securityguardbank_00)
 		vip_sec_a         = "0x0CF7D6E42B585A9F", -- vise-validate: model-hash (g_m_m_penthouse_security_00)
-		truck_driver      = "0x719B973E3C6E8792", -- vise-validate: model-hash (s_m_x_aa_armoredtruckdriver_00)
-		truck_swat        = "0xE30935864A8FDB5A", -- vise-validate: model-hash (s_m_x_aa_armoredswat_00)
 		-- Billionaires, High-Rollers & Guests
 		whale_old_m       = "0x5E71AA00C46D8770", -- vise-validate: model-hash (a_m_x_aa_wealthyoldmoney_mixed_mixed_high_00)
 		whale_old_f       = "0x9E64B8BEF9416991", -- vise-validate: model-hash (a_f_x_aa_wealthyoldmoney_mixed_mixed_high_00)
@@ -290,7 +310,6 @@ CasinoCatalog.MODELS = {
 		nightlife_f       = "0x42F8BE656D5B90EA", -- vise-validate: model-hash (a_f_y_aa_nightlife_sexy_mixed_mid_00)
 	},
 	vehicles = {
-		armored_truck     = "0xBD6121AD56729DC4", -- vise-validate: model-hash (stockade)
 		emerus            = "0x9132B1FA6B156C7C", -- vise-validate: model-hash (emerus)
 	},
 }
@@ -407,7 +426,7 @@ CasinoCatalog.OPPONENTS = {
 		quip_lose = "Aw man, I swore my jacks were good!",
 		quip_bluff = "Come on, fold already!",
 	},
-	-- Pool Sharks
+	-- Pool Sharks (BOTH physically present in the Pool Parlor so models always match!)
 	{
 		id = "shark_rico", name = "Rico 'Eight-Ball' Navarro", title = "Vice City Hustler", tier = "pool",
 		ped_model = CasinoCatalog.MODELS.peds.bigshot_m, bankroll = 1200000,
@@ -436,8 +455,7 @@ function CasinoCatalog.get_opponent(id: string): OpponentDef?
 end
 
 -- ============================================================================
--- Enclosed 7-Room Gaming Floor Tables, 10 Slot Machines & 8-Ball Pool Parlor
--- ALL coordinates are exact local `(lx, ly, dz=0.0)` inside our enclosed Casino!
+-- Enclosed Gaming Floor Tables, 10 Slot Machines (3-Reel & 5-Reel!) & Pool Parlor
 -- ============================================================================
 export type TableDef = {
 	id: string,
@@ -447,7 +465,7 @@ export type TableDef = {
 	zone: string, -- "main_hall" | "pool_parlor" | "vip_salon"
 	lx: number,
 	ly: number,
-	rel_h: number, -- heading offset relative to BLDG_H (0 = front/player faces North +Y!)
+	rel_h: number,
 	min_bet: number,
 	max_bet: number,
 	small_blind: number?,
@@ -460,25 +478,23 @@ export type TableDef = {
 }
 
 CasinoCatalog.TABLES = {
-	-- ========== ROOM 2: 10 BESPOKE 3D SLOT MACHINES (Back-to-Back Art Deco Banks, lx=13.75 & 15.05) ==========
-	-- West-facing bank (front faces -X toward arriving players from Foyer: rel_h = -pi/2)
+	-- ========== ROOM 2: 10 BESPOKE 3D SLOT MACHINES (3 Distinct Skins; Leonida Gold = 5 Physical Reels!) ==========
 	{ id = "slot_1",  label = "Vice Sunset 777 Slots ($10-$5K)",           game = "slots", tier = "public",    zone = "main_hall", lx = 13.75, ly = -7.5, rel_h = -1.5708, min_bet = 10,    max_bet = 5000,    theme = "sunset777" },
 	{ id = "slot_2",  label = "Vice Sunset 777 Slots ($10-$5K)",           game = "slots", tier = "public",    zone = "main_hall", lx = 13.75, ly = -5.5, rel_h = -1.5708, min_bet = 10,    max_bet = 5000,    theme = "sunset777" },
-	{ id = "slot_3",  label = "Leonida Gold Megaways ($50-$25K)",          game = "slots", tier = "public",    zone = "main_hall", lx = 13.75, ly = -3.5, rel_h = -1.5708, min_bet = 50,    max_bet = 25000,   theme = "leonida_gold" },
-	{ id = "slot_4",  label = "Leonida Gold Progressive ($250-$100K)",     game = "slots", tier = "executive", zone = "main_hall", lx = 13.75, ly = -1.5, rel_h = -1.5708, min_bet = 250,   max_bet = 100000,  theme = "leonida_gold" },
+	{ id = "slot_3",  label = "Leonida Gold 5-Reel ($50-$25K)",            game = "slots", tier = "public",    zone = "main_hall", lx = 13.75, ly = -3.5, rel_h = -1.5708, min_bet = 50,    max_bet = 25000,   theme = "leonida_gold" },
+	{ id = "slot_4",  label = "Leonida Gold 5-Reel Progressive ($250-$100K)", game = "slots", tier = "executive", zone = "main_hall", lx = 13.75, ly = -1.5, rel_h = -1.5708, min_bet = 250,   max_bet = 100000,  theme = "leonida_gold" },
 	{ id = "slot_5",  label = "Billionaire Diamond Vault ($5K-$500K)",     game = "slots", tier = "vip",       zone = "main_hall", lx = 13.75, ly =  0.5, rel_h = -1.5708, min_bet = 5000,  max_bet = 500000,  theme = "diamond_vault" },
-	-- East-facing bank (front faces +X toward main gaming tables: rel_h = +pi/2)
 	{ id = "slot_6",  label = "Vice Sunset 777 Slots ($10-$5K)",           game = "slots", tier = "public",    zone = "main_hall", lx = 15.05, ly = -7.5, rel_h =  1.5708, min_bet = 10,    max_bet = 5000,    theme = "sunset777" },
 	{ id = "slot_7",  label = "Vice Sunset 777 Progressive ($100-$50K)",   game = "slots", tier = "executive", zone = "main_hall", lx = 15.05, ly = -5.5, rel_h =  1.5708, min_bet = 100,   max_bet = 50000,   theme = "sunset777" },
-	{ id = "slot_8",  label = "Leonida Gold Megaways ($50-$25K)",          game = "slots", tier = "public",    zone = "main_hall", lx = 15.05, ly = -3.5, rel_h =  1.5708, min_bet = 50,    max_bet = 25000,   theme = "leonida_gold" },
-	{ id = "slot_9",  label = "Leonida Gold Progressive ($500-$250K)",     game = "slots", tier = "executive", zone = "main_hall", lx = 15.05, ly = -1.5, rel_h =  1.5708, min_bet = 500,   max_bet = 250000,  theme = "leonida_gold" },
+	{ id = "slot_8",  label = "Leonida Gold 5-Reel ($50-$25K)",            game = "slots", tier = "public",    zone = "main_hall", lx = 15.05, ly = -3.5, rel_h =  1.5708, min_bet = 50,    max_bet = 25000,   theme = "leonida_gold" },
+	{ id = "slot_9",  label = "Leonida Gold 5-Reel Progressive ($500-$250K)", game = "slots", tier = "executive", zone = "main_hall", lx = 15.05, ly = -1.5, rel_h =  1.5708, min_bet = 500,   max_bet = 250000,  theme = "leonida_gold" },
 	{ id = "slot_10", label = "Billionaire Diamond Vault ($10K-$1M)",      game = "slots", tier = "vip",       zone = "main_hall", lx = 15.05, ly =  0.5, rel_h =  1.5708, min_bet = 10000, max_bet = 1000000, theme = "diamond_vault" },
 
 	-- ========== ROOM 2: GRAND MAIN GAMING HALL TABLE GAMES (lx=20.5..36.2) ==========
 	{ id = "bj_public",     label = "Classic Blackjack ($50-$5,000)",               game = "blackjack", tier = "public",    zone = "main_hall", lx = 20.5, ly =  0.5, rel_h = 0.0, min_bet = 50,   max_bet = 5000,   dealer_model = CasinoCatalog.MODELS.peds.dealer_f },
 	{ id = "bj_exec",       label = "Executive Blackjack ($1,000-$50,000)",         game = "blackjack", tier = "executive", zone = "main_hall", lx = 20.5, ly = -5.5, rel_h = 0.0, min_bet = 1000, max_bet = 50000,  dealer_model = CasinoCatalog.MODELS.peds.dealer_m },
 	{ id = "roulette_eu",   label = "European Roulette ($25-$100,000)",             game = "roulette",  tier = "public",    zone = "main_hall", lx = 26.0, ly =  0.5, rel_h = 0.0, min_bet = 25,   max_bet = 100000, theme = "european", dealer_model = CasinoCatalog.MODELS.peds.dealer_f },
-	{ id = "roulette_us",   label = "American Roulette ($100-$250,000)",            game = "roulette",  tier = "executive", zone = "main_hall", lx = 26.0, ly = -5.5, rel_h = 0.0, min_bet = 100,  max_bet = 250000, theme = "american", dealer_model = CasinoCatalog.MODELS.peds.dealer_m },
+	{ id = "roulette_us",   label = "American Roulette 00 ($100-$250,000)",         game = "roulette",  tier = "executive", zone = "main_hall", lx = 26.0, ly = -5.5, rel_h = 0.0, min_bet = 100,  max_bet = 250000, theme = "american", dealer_model = CasinoCatalog.MODELS.peds.dealer_m },
 	{ id = "craps_main",    label = "Vice City Craps ($50-$100,000)",               game = "craps",     tier = "public",    zone = "main_hall", lx = 31.5, ly =  0.5, rel_h = 0.0, min_bet = 50,   max_bet = 100000, dealer_model = CasinoCatalog.MODELS.peds.pit_boss_m },
 	{ id = "baccarat_main", label = "Punto Banco Baccarat ($100-$250,000)",         game = "baccarat",  tier = "executive", zone = "main_hall", lx = 31.5, ly = -5.5, rel_h = 0.0, min_bet = 100,  max_bet = 250000, dealer_model = CasinoCatalog.MODELS.peds.dealer_m },
 	{ id = "poker_public",  label = "Texas Hold'em — Vice Palms ($50/$100)",        game = "poker",     tier = "public",    zone = "main_hall", lx = 36.2, ly =  0.5, rel_h = 0.0, min_bet = 100,  max_bet = 25000,
@@ -506,7 +522,7 @@ CasinoCatalog.TABLES = {
 } :: { TableDef }
 
 -- ============================================================================
--- Luxury Bar Locations (Main Cocktail Bar + VIP Private Mini-Bar) & Drinks Menu
+-- Luxury Bar Locations (Main Cocktail Bar + VIP Private Mini-Bar) & All 6 Drinks
 -- ============================================================================
 export type DrinkDef = {
 	id: string,
@@ -530,34 +546,142 @@ CasinoCatalog.BAR = {
 	} :: { DrinkDef },
 }
 
+-- ============================================================================
+-- Living Multi-Step Casino NPC Routines (Pit Bosses, Cocktail Servers, Walking Patrons)
+-- ============================================================================
+export type PatrolWaypoint = { lx: number, ly: number, rel_h: number, scen: number, dwell: number }
+export type LivingRouteDef = {
+	id: string,
+	role: string, -- "pit_boss" | "cocktail_server" | "patron"
+	model: string,
+	waypoints: { PatrolWaypoint },
+}
+
+local S_CLIP   = 0xD5BA327D -- stand_clipboard_inventory
+local S_TAB    = 0x671519D0 -- stand_tablet
+local S_DRINK  = 0x68AA60CB -- stand_drink_bottle
+local S_CHEER  = 0x739EC644 -- stand_cheer
+local S_WAIT   = 0xC6315488 -- stand_wait
+local S_CROSS  = 0x240964F6 -- stand_armscrossed
+
+CasinoCatalog.LIVING_ROUTES = {
+	-- 2 Patrolling Pit Bosses inspecting Main Gaming Hall & VIP Salon tables
+	{
+		id = "pitboss_main", role = "pit_boss", model = CasinoCatalog.MODELS.peds.pit_boss_m,
+		waypoints = {
+			{ lx = 20.5, ly =  2.6, rel_h = 3.14159, scen = S_CLIP, dwell = 8.0 },
+			{ lx = 26.0, ly =  2.6, rel_h = 3.14159, scen = S_TAB,  dwell = 7.5 },
+			{ lx = 31.5, ly = -2.5, rel_h = 0.0,     scen = S_CLIP, dwell = 8.0 },
+			{ lx = 36.2, ly = -2.5, rel_h = 3.14159, scen = S_TAB,  dwell = 8.5 },
+			{ lx = 20.5, ly = -7.6, rel_h = 0.0,     scen = S_CLIP, dwell = 7.5 },
+		},
+	},
+	{
+		id = "pitboss_vip", role = "pit_boss", model = CasinoCatalog.MODELS.peds.concierge_m,
+		waypoints = {
+			{ lx = 41.8, ly =  0.2, rel_h = 0.0,     scen = S_TAB,   dwell = 8.5 },
+			{ lx = 49.5, ly =  0.8, rel_h = 0.0,     scen = S_CLIP,  dwell = 8.0 },
+			{ lx = 47.0, ly = -5.8, rel_h = 0.0,     scen = S_CROSS, dwell = 9.0 },
+			{ lx = 42.6, ly = -5.8, rel_h = 3.14159, scen = S_TAB,   dwell = 7.5 },
+		},
+	},
+	-- 2 Roving Cocktail Servers looping cleanly between Bars <-> Active Gaming Tables!
+	{
+		id = "server_main", role = "cocktail_server", model = CasinoCatalog.MODELS.peds.bartender_f,
+		waypoints = {
+			{ lx = 18.8, ly =  5.2, rel_h = 0.0,     scen = S_WAIT,  dwell = 5.5 }, -- Pickup at Main Bar
+			{ lx = 20.5, ly = -2.4, rel_h = 0.0,     scen = S_WAIT,  dwell = 6.5 }, -- Serve Blackjack Pit
+			{ lx = 26.0, ly = -2.4, rel_h = 3.14159, scen = S_WAIT,  dwell = 6.5 }, -- Serve Roulette
+			{ lx = 35.0, ly = -2.4, rel_h = -1.5708, scen = S_WAIT,  dwell = 6.5 }, -- Serve Poker Pit
+			{ lx = 31.0, ly =  5.4, rel_h = 0.0,     scen = S_WAIT,  dwell = 6.0 }, -- Serve Pool Parlor
+		},
+	},
+	{
+		id = "server_vip", role = "cocktail_server", model = CasinoCatalog.MODELS.peds.hostess_f,
+		waypoints = {
+			{ lx = 44.5, ly =  6.8, rel_h = 0.0,     scen = S_WAIT,  dwell = 5.5 }, -- Pickup at VIP Mini-Bar
+			{ lx = 45.8, ly =  3.4, rel_h = 1.5708,  scen = S_WAIT,  dwell = 7.0 }, -- Serve VIP Blackjack
+			{ lx = 44.8, ly = -2.5, rel_h = -1.5708, scen = S_WAIT,  dwell = 7.5 }, -- Serve Billionaires' Poker
+			{ lx = 50.8, ly = -5.8, rel_h = 3.14159, scen = S_WAIT,  dwell = 6.5 }, -- Serve VIP High-Roller
+		},
+	},
+	-- 6 Active Walking Casino Patrons strolling between Foyer, Slots, Cocktail Bar, Pool & Tables!
+	{
+		id = "patron_1", role = "patron", model = CasinoCatalog.MODELS.peds.nightlife_f,
+		waypoints = {
+			{ lx = 12.6, ly = -5.5, rel_h = -1.5708, scen = S_CHEER, dwell = 10.0 },
+			{ lx = 16.4, ly =  4.9, rel_h =  0.0,    scen = S_DRINK, dwell = 9.0 },
+			{ lx = 24.4, ly =  0.5, rel_h = -1.5708, scen = S_CHEER, dwell = 10.0 },
+		},
+	},
+	{
+		id = "patron_2", role = "patron", model = CasinoCatalog.MODELS.peds.socialite_f,
+		waypoints = {
+			{ lx = 16.2, ly = -1.5, rel_h =  1.5708, scen = S_DRINK, dwell = 11.0 },
+			{ lx = 29.8, ly =  2.0, rel_h = -1.5708, scen = S_CHEER, dwell = 10.0 },
+			{ lx = 21.2, ly =  4.9, rel_h =  0.0,    scen = S_DRINK, dwell = 9.0 },
+		},
+	},
+	{
+		id = "patron_3", role = "patron", model = CasinoCatalog.MODELS.peds.club_eleg_m,
+		waypoints = {
+			{ lx =  7.4, ly = -3.4, rel_h = -1.5708, scen = S_WAIT,  dwell = 8.0 },
+			{ lx = 25.5, ly =  2.3, rel_h =  3.14159, scen = S_DRINK, dwell = 11.0 },
+			{ lx = 31.2, ly =  5.8, rel_h =  0.0,    scen = S_CHEER, dwell = 10.0 },
+		},
+	},
+	{
+		id = "patron_4", role = "patron", model = CasinoCatalog.MODELS.peds.club_eleg_f,
+		waypoints = {
+			{ lx = 30.8, ly =  2.2, rel_h = 3.14159, scen = S_CHEER, dwell = 10.0 },
+			{ lx = 19.6, ly = -2.4, rel_h = 0.0,     scen = S_DRINK, dwell = 11.0 },
+			{ lx = 12.6, ly = -1.5, rel_h = -1.5708, scen = S_WAIT,  dwell = 9.0 },
+		},
+	},
+	{
+		id = "patron_5", role = "patron", model = CasinoCatalog.MODELS.peds.whale_old_f,
+		waypoints = {
+			{ lx = 46.2, ly =  1.6, rel_h = 0.0,     scen = S_DRINK, dwell = 12.0 },
+			{ lx = 46.4, ly =  6.4, rel_h = 0.0,     scen = S_DRINK, dwell = 10.0 },
+			{ lx = 51.2, ly =  1.4, rel_h = 0.0,     scen = S_CHEER, dwell = 11.0 },
+		},
+	},
+	{
+		id = "patron_6", role = "patron", model = CasinoCatalog.MODELS.peds.corp_exec_m,
+		waypoints = {
+			{ lx = 17.6, ly =  4.9, rel_h = 0.0,     scen = S_DRINK, dwell = 11.0 },
+			{ lx =  5.8, ly =  1.6, rel_h = 0.0,     scen = S_WAIT,  dwell = 8.0 },
+			{ lx = 26.0, ly = -7.6, rel_h = 0.0,     scen = S_CHEER, dwell = 10.0 },
+		},
+	},
+} :: { LivingRouteDef }
+
 -- Rich Warm Bellagio-Grade Interior Chandelier & Tabletop Lighting Rig!
 CasinoCatalog.LIGHTS = {
 	-- Grand Entry Foyer & Cashier Cage
 	{ lx =  6.0, ly = -3.0, dz = 4.5, r = 255, g = 222, b = 158, range = 18.0, intensity = 16.0 },
-	{ lx =  6.0, ly =  6.2, dz = 3.8, r = 255, g = 236, b = 194, range = 13.0, intensity = 14.0 }, -- Cashier Cage
-	-- Main Gaming Hall (Chandeliers + Direct Warm Tabletop Pools!)
-	{ lx = 14.4, ly = -3.5, dz = 4.2, r = 255, g = 182, b = 146, range = 16.0, intensity = 14.0 }, -- Slot Banks
-	{ lx = 20.5, ly = -2.5, dz = 3.4, r = 255, g = 220, b = 152, range = 14.0, intensity = 16.0 }, -- Blackjack Pit
-	{ lx = 26.0, ly = -2.5, dz = 3.4, r = 255, g = 220, b = 152, range = 14.0, intensity = 16.0 }, -- Roulette Wheels
-	{ lx = 31.5, ly = -2.5, dz = 3.4, r = 255, g = 218, b = 148, range = 14.0, intensity = 16.0 }, -- Craps & Baccarat
-	{ lx = 36.2, ly = -2.5, dz = 3.4, r = 255, g = 218, b = 148, range = 14.0, intensity = 16.0 }, -- Main Poker Pit
+	{ lx =  6.0, ly =  6.2, dz = 3.8, r = 255, g = 236, b = 194, range = 13.0, intensity = 14.0 },
+	-- Main Gaming Hall
+	{ lx = 14.4, ly = -3.5, dz = 4.2, r = 255, g = 182, b = 146, range = 16.0, intensity = 14.0 },
+	{ lx = 20.5, ly = -2.5, dz = 3.4, r = 255, g = 220, b = 152, range = 14.0, intensity = 16.0 },
+	{ lx = 26.0, ly = -2.5, dz = 3.4, r = 255, g = 220, b = 152, range = 14.0, intensity = 16.0 },
+	{ lx = 31.5, ly = -2.5, dz = 3.4, r = 255, g = 218, b = 148, range = 14.0, intensity = 16.0 },
+	{ lx = 36.2, ly = -2.5, dz = 3.4, r = 255, g = 218, b = 148, range = 14.0, intensity = 16.0 },
 	-- Cocktail Bar & 8-Ball Pool Parlor
-	{ lx = 19.0, ly =  7.8, dz = 3.8, r = 255, g = 178, b = 128, range = 14.0, intensity = 15.0 }, -- Cocktail Bar
-	{ lx = 32.5, ly =  7.8, dz = 3.0, r = 245, g = 255, b = 232, range = 12.0, intensity = 15.0 }, -- Pool Table Pendant
-	-- Sovereign Billionaires' VIP Salon (Warm Gold Centerpiece + Perimeter Sconces!)
-	{ lx = 47.0, ly = -2.5, dz = 3.1, r = 255, g = 222, b = 144, range = 16.0, intensity = 22.0 }, -- Sovereign Poker Table!
-	{ lx = 43.2, ly =  3.6, dz = 3.6, r = 255, g = 212, b = 142, range = 14.0, intensity = 14.0 }, -- VIP Blackjack
-	{ lx = 49.5, ly = -8.0, dz = 3.6, r = 255, g = 212, b = 142, range = 14.0, intensity = 14.0 }, -- VIP High-Roller
-	-- Back-of-House Security Ops, Manager Office & Armored Vault Chamber
-	{ lx =  8.5, ly = -15.6, dz = 3.4, r = 195, g = 230, b = 255, range = 14.0, intensity = 14.0 }, -- Security Ops
-	{ lx = 20.5, ly = -15.6, dz = 3.4, r = 255, g = 230, b = 182, range = 14.0, intensity = 14.0 }, -- Manager Office
-	{ lx = 31.5, ly = -15.6, dz = 3.4, r = 225, g = 238, b = 255, range = 13.0, intensity = 14.0 }, -- Vault Antechamber
-	{ lx = 44.5, ly = -15.6, dz = 3.8, r = 255, g = 240, b = 185, range = 18.0, intensity = 20.0 }, -- Armored Steel Vault!
+	{ lx = 19.0, ly =  7.8, dz = 3.8, r = 255, g = 178, b = 128, range = 14.0, intensity = 15.0 },
+	{ lx = 32.5, ly =  7.8, dz = 3.0, r = 245, g = 255, b = 232, range = 12.0, intensity = 15.0 },
+	-- Sovereign Billionaires' VIP Salon
+	{ lx = 47.0, ly = -2.5, dz = 3.1, r = 255, g = 222, b = 144, range = 16.0, intensity = 22.0 },
+	{ lx = 43.2, ly =  3.6, dz = 3.6, r = 255, g = 212, b = 142, range = 14.0, intensity = 14.0 },
+	{ lx = 49.5, ly = -8.0, dz = 3.6, r = 255, g = 212, b = 142, range = 14.0, intensity = 14.0 },
+	-- Back-of-House Room 6A Security Ops & Room 6B Manager's Executive Office
+	{ lx =  8.5, ly = -15.6, dz = 3.4, r = 195, g = 230, b = 255, range = 14.0, intensity = 14.0 },
+	{ lx = 20.5, ly = -15.6, dz = 3.4, r = 255, g = 230, b = 182, range = 14.0, intensity = 16.0 },
 }
 
 -- ============================================================================
--- Room 5 & Room 6: Enclosed Cashier Cage, ATMs, Security Ops, Manager Safe,
--- Armored Steel Vault Chamber & Scheduled Armored Truck (`stockade`) Route!
+-- Room 5 & Room 6: Enclosed Cashier Cage, Stealable ATMs, Security Ops & Manager Safe
+-- (EX-12 Compliant: ZERO unintegrated Vault Chamber or disconnected Stockade loop!)
 -- ============================================================================
 CasinoCatalog.SECURITY = {
 	-- Cashier Cage service window facing Foyer (lx=5.8, ly=3.5)
@@ -576,49 +700,44 @@ CasinoCatalog.SECURITY = {
 		alarm_box  = { lx = 11.8, ly = -19.1, rel_h = 0.0 },
 		fuse_box   = { lx = 13.4, ly = -19.1, rel_h = 0.0 },
 	},
-	-- Room 6B: Manager's Executive Office Reinforced Safe (lx=15.0..26.5, ly=-19.3..-12.0)
+	-- Room 6B: Manager's Executive Office & Reinforced Bank Safe (lx=15.0..26.5, ly=-19.3..-12.0)
 	manager_safe = {
 		lx = 21.5, ly = -18.5, rel_h = 0.0,
 		loot_min = 180000, loot_max = 450000,
+		grace_window_sec = 70.0,
 	},
-	-- Room 6C & 6D: Armored Steel Vault Chamber (Hinge flush at lx=36.0, ly=-16.8, rel_h=0.0!)
-	vault = {
-		door_lx = 36.0, door_ly = -16.8, door_rel_h = 0.0,
-		keypad_lx = 35.55, keypad_ly = -13.95, keypad_rel_h = 1.5708,
-		chamber_lx = 44.0, chamber_ly = -15.6,
-		loot_min = 1800000, loot_max = 4800000,
-		grace_window_sec = 75.0,
-	},
-	-- 6 Live Sweeping & Shootable Interior CCTV Cameras
+	-- 6 Live Sweeping, LOS-Gated & Shootable Interior CCTV Cameras
 	cameras = {
-		{ id = "cam_foyer",  label = "Entry Foyer CCTV",       lx = 11.0, ly =  -0.5, dz = 4.8, rel_h =  1.5708, range = 13.0, fov_deg = 62 },
-		{ id = "cam_cage",   label = "Cashier Cage CCTV",      lx =  3.0, ly =   4.2, dz = 4.5, rel_h = -0.80,   range = 12.0, fov_deg = 60 },
-		{ id = "cam_main",   label = "Main Gaming Hall CCTV",  lx = 26.0, ly = -11.4, dz = 5.0, rel_h =  0.0,    range = 15.0, fov_deg = 65 },
-		{ id = "cam_vip",    label = "Sovereign VIP CCTV",     lx = 52.8, ly =  -2.5, dz = 5.0, rel_h =  1.5708, range = 14.0, fov_deg = 62 },
-		{ id = "cam_sec",    label = "Back-of-House CCTV",     lx = 14.4, ly = -12.4, dz = 3.8, rel_h =  3.14159,range = 12.0, fov_deg = 60 },
-		{ id = "cam_vault",  label = "Vault Antechamber CCTV", lx = 35.2, ly = -12.4, dz = 3.8, rel_h =  2.40,   range = 12.0, fov_deg = 64 },
+		{ id = "cam_foyer",  label = "Entry Foyer CCTV",         lx = 11.0, ly =  -0.5, dz = 4.8, rel_h =  1.5708, range = 13.0, fov_deg = 62 },
+		{ id = "cam_cage",   label = "Cashier Cage CCTV",        lx =  3.0, ly =   4.2, dz = 4.5, rel_h = -0.80,   range = 12.0, fov_deg = 60 },
+		{ id = "cam_main",   label = "Main Gaming Hall CCTV",    lx = 26.0, ly = -11.4, dz = 5.0, rel_h =  0.0,    range = 15.0, fov_deg = 65 },
+		{ id = "cam_vip",    label = "Sovereign VIP CCTV",       lx = 52.8, ly =  -2.5, dz = 5.0, rel_h =  1.5708, range = 14.0, fov_deg = 62 },
+		{ id = "cam_sec",    label = "Security Ops CCTV",        lx = 14.4, ly = -12.4, dz = 3.8, rel_h =  3.14159,range = 12.0, fov_deg = 60 },
+		{ id = "cam_mgr",    label = "Manager Safe Office CCTV", lx = 25.8, ly = -12.4, dz = 3.8, rel_h =  2.40,   range = 12.0, fov_deg = 64 },
 	},
-	-- 7 Armed Casino Security & Vault Heavy Guards stationed inside our enclosed Casino!
+	-- 7 Armed, Killable, Fearless Casino Security & Bank Guards (including 2 active shift patrols!)
 	guard_posts = {
-		{ id = "guard_foyer",    lx =  9.2, ly =  -9.8, rel_h =  0.50,   model = CasinoCatalog.MODELS.peds.security_m,    role = "floor_guard" },
-		{ id = "guard_cage",     lx = 10.2, ly =   6.2, rel_h =  3.14159,model = CasinoCatalog.MODELS.peds.security_f,    role = "cage_guard" },
-		{ id = "guard_vip_door", lx = 38.6, ly =  -5.6, rel_h =  1.5708, model = CasinoCatalog.MODELS.peds.bouncer_m,     role = "vip_guard" },
-		{ id = "guard_vip_in",   lx = 41.2, ly =   6.5, rel_h = -1.5708, model = CasinoCatalog.MODELS.peds.vip_sec_a,     role = "vip_guard" },
-		{ id = "guard_sec_ops",  lx =  6.8, ly = -15.2, rel_h =  0.0,    model = CasinoCatalog.MODELS.peds.security_m,    role = "sec_guard" },
-		{ id = "guard_vault_1",  lx = 33.2, ly = -14.2, rel_h =  1.5708, model = CasinoCatalog.MODELS.peds.vault_guard_m, role = "vault_heavy" },
-		{ id = "guard_vault_2",  lx = 33.2, ly = -17.4, rel_h =  1.5708, model = CasinoCatalog.MODELS.peds.vault_guard_m, role = "vault_heavy" },
-	},
-	-- Scheduled Armored Truck (`stockade`) Convoy linking Casino West Service Bay <-> Lombank <-> Fleeca
-	armored_truck_route = {
-		dock_dwell_seconds = 90.0,
-		loot_min = 280000,
-		loot_max = 750000,
-		stops = {
-			{ name = "Vice City Casino Vault Bay", x = -159.5, y = 3136.0, z = 2.94, h = 4.38 },
-			{ name = "Vice City Blvd North",       x = -268.0, y = 2780.0, z = 3.20, h = 3.10 },
-			{ name = "Lombank Bayside Branch",     x = -390.0, y = 1650.0, z = 4.50, h = 3.20 },
-			{ name = "Fleeca Downtown Plaza",      x =  110.0, y = 1120.0, z = 4.10, h = 0.20 },
-			{ name = "Casino Return Expressway",   x = -245.0, y = 2945.0, z = 3.10, h = 6.00 },
+		{ id = "guard_foyer",       lx =  9.2, ly =  -9.8, rel_h =  0.50,    model = CasinoCatalog.MODELS.peds.security_m,   role = "floor_guard" },
+		{ id = "guard_cage",        lx = 10.2, ly =   6.2, rel_h =  3.14159, model = CasinoCatalog.MODELS.peds.security_f,   role = "cage_guard" },
+		{ id = "guard_vip_door",    lx = 38.6, ly =  -5.6, rel_h =  1.5708,  model = CasinoCatalog.MODELS.peds.bouncer_m,    role = "vip_guard" },
+		{ id = "guard_vip_in",      lx = 41.2, ly =   6.5, rel_h = -1.5708,  model = CasinoCatalog.MODELS.peds.vip_sec_a,    role = "vip_guard" },
+		{ id = "guard_sec_ops",     lx =  6.8, ly = -15.2, rel_h =  0.0,     model = CasinoCatalog.MODELS.peds.bank_guard_m, role = "sec_guard" },
+		{ id = "guard_patrol_main", lx = 17.5, ly =  -9.2, rel_h =  0.0,     model = CasinoCatalog.MODELS.peds.security_m,   role = "patrol_floor",
+			patrol = {
+				{ lx = 17.5, ly = -9.2, rel_h =  0.0,     dwell = 6.0 },
+				{ lx = 28.0, ly = -9.2, rel_h =  0.0,     dwell = 6.0 },
+				{ lx = 34.5, ly = -2.5, rel_h =  1.5708,  dwell = 6.0 },
+				{ lx = 23.0, ly =  3.4, rel_h =  3.14159, dwell = 6.0 },
+				{ lx = 12.6, ly =  1.5, rel_h =  1.5708,  dwell = 6.0 },
+			},
+		},
+		{ id = "guard_patrol_boh",  lx = 18.0, ly = -14.0, rel_h =  0.0,     model = CasinoCatalog.MODELS.peds.bank_guard_m, role = "patrol_boh",
+			patrol = {
+				{ lx = 18.0, ly = -14.0, rel_h =  3.14159, dwell = 7.0 },
+				{ lx = 23.2, ly = -15.8, rel_h =  1.5708,  dwell = 7.0 },
+				{ lx = 12.0, ly = -14.0, rel_h =  3.14159, dwell = 7.0 },
+				{ lx =  9.2, ly = -15.0, rel_h =  0.0,     dwell = 7.0 },
+			},
 		},
 	},
 }

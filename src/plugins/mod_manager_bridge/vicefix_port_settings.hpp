@@ -1036,9 +1036,14 @@ inline void sync_lmb_and_env_config(const fs::path& port_root, const std::map<st
                 if (k == "hdr" || k == "hdr_auto") set_toml_in("[display]", k, as_bool(v));
                 else if ((k == "hdr_paper_white" || k == "gamma" || k == "sync_interval") && is_int_str(v)) set_toml_in("[display]", k, v);
                 else set_toml_in("[display]", k, "\"" + v + "\"");
+            } else if (k == "vignette" || k == "aim_vignette") {
+                set_toml_in("[graphics]", k, as_bool(v));
+            } else if (k == "frame_pacing" || k == "background_fps") {
+                set_toml_in("[display]", k, "\"" + v + "\"");
             } else if (BOOL_RAW.count(k)) {
                 set_toml_in("[raw_block]", k, as_bool(v));
-            } else if (k != "hud_placement" && k != "hud_scale" && k != "perf_overlay" && k != "desired_fps") {
+            } else if (k != "hud_placement" && k != "hud_scale" && k != "perf_overlay" && k != "desired_fps" &&
+                       k != "monitor" && k != "dark_edges" && k != "no_tearing" && k != "borderless" && k != "vsync") {
                 set_toml_in("[raw_block]", k, "\"" + v + "\"");
             }
         }
@@ -1370,6 +1375,50 @@ inline std::string sync_first_install_or_propagate_baseline(const PortInfo& acti
     auto cur_defs = load_port_settings(active_port.settings_ini, active_port.template_ini);
     overlay_lmb_toml_values(active_port.root_dir, cur_defs);
 
+    // UI-18: Also capture & propagate extended Display keys from options.ini (`monitor`, `vignette`, etc.)!
+    static const std::set<std::string> EXT_OPT_KEYS = {
+        "monitor", "vignette", "aim_vignette", "dark_edges", "frame_pacing", "no_tearing", "background_fps"
+    };
+    auto read_ext_options = [&](const fs::path& proot) -> std::map<std::string, std::string> {
+        std::map<std::string, std::string> out;
+        std::error_code oec;
+        fs::path op = proot / "options.ini";
+        if (!fs::is_regular_file(op, oec)) return out;
+        for (const auto& raw : read_all_lines(op)) {
+            std::string t = trim_sv(raw);
+            if (t.empty() || t[0] == ';' || t[0] == '#') continue;
+            size_t eq = t.find('=');
+            if (eq == std::string::npos) continue;
+            std::string k = lo_str(trim_sv(std::string_view(t).substr(0, eq)));
+            if (!EXT_OPT_KEYS.count(k)) continue;
+            std::string v = strip_inline_comment(std::string_view(t).substr(eq + 1));
+            if (!v.empty()) out[k] = v;
+        }
+        return out;
+    };
+    auto write_ext_options = [&](const fs::path& proot, const std::map<std::string, std::string>& vals) {
+        if (vals.empty()) return;
+        std::error_code oec;
+        fs::path op = proot / "options.ini";
+        std::vector<std::string> lines = fs::is_regular_file(op, oec) ? read_all_lines(op) : std::vector<std::string>{"; Managed by ViceFix"};
+        for (const auto& kv : vals) {
+            bool rep = false;
+            for (auto& ln : lines) {
+                std::string t = trim_sv(ln);
+                if (t.empty() || t[0] == ';' || t[0] == '#') continue;
+                size_t eq = t.find('=');
+                if (eq != std::string::npos && lo_str(trim_sv(std::string_view(t).substr(0, eq))) == kv.first) {
+                    ln = kv.first + " = " + kv.second;
+                    rep = true;
+                    break;
+                }
+            }
+            if (!rep) lines.push_back(kv.first + " = " + kv.second);
+        }
+        std::ofstream out(op, std::ios::binary | std::ios::trunc);
+        for (const auto& ln : lines) out << ln << "\r\n";
+    };
+
     BaselineSnapshot base = load_graphics_baseline();
     if (!base.exists) {
         // TRUE FIRST INSTALL: Mirror active port settings cleanly WITHOUT writing to the port!
@@ -1378,6 +1427,9 @@ inline std::string sync_first_install_or_propagate_baseline(const PortInfo& acti
         base.origin_port = active_port.id;
         for (const auto& d : cur_defs) {
             if (!d.key.empty() && !d.value.empty()) base.values[d.key] = d.value;
+        }
+        for (const auto& ekv : read_ext_options(active_port.root_dir)) {
+            base.values[ekv.first] = ekv.second;
         }
         save_graphics_baseline(base);
         fs::create_directories(active_port.title_data_dir, ec);
@@ -1405,8 +1457,13 @@ inline std::string sync_first_install_or_propagate_baseline(const PortInfo& acti
             "pipeline_cache_dir", "overlay_style", "language", "perf_overlay", "perf_alerts"
         };
         std::map<std::string, std::string> to_apply;
+        std::map<std::string, std::string> ext_apply;
         for (const auto& kv : base.values) {
             if (SKIP_KEYS.count(kv.first)) continue;
+            if (EXT_OPT_KEYS.count(kv.first)) {
+                ext_apply[kv.first] = kv.second;
+                continue;
+            }
             auto it = dst_map.find(kv.first);
             if (it == dst_map.end()) continue;
             const auto& d = it->second;
@@ -1425,15 +1482,21 @@ inline std::string sync_first_install_or_propagate_baseline(const PortInfo& acti
             write_settings_ini_atomic(active_port.settings_ini, to_apply, active_port.template_ini);
             sync_lmb_and_env_config(active_port.root_dir, to_apply);
         }
+        if (!ext_apply.empty()) {
+            write_ext_options(active_port.root_dir, ext_apply);
+        }
         fs::create_directories(active_port.title_data_dir, ec);
         std::ofstream m(marker, std::ios::binary | std::ios::trunc);
         m << cur_stamp << "\r\n";
-        return "propagated_baseline (" + std::to_string(to_apply.size()) + " keys to " + active_port.display_name + ")";
+        return "propagated_baseline (" + std::to_string(to_apply.size() + ext_apply.size()) + " keys to " + active_port.display_name + ")";
     }
 
     // Port updated while user has never modified ViceFix yet -> refresh mirrored baseline
     for (const auto& d : cur_defs) {
         if (!d.key.empty() && !d.value.empty()) base.values[d.key] = d.value;
+    }
+    for (const auto& ekv : read_ext_options(active_port.root_dir)) {
+        base.values[ekv.first] = ekv.second;
     }
     save_graphics_baseline(base);
     fs::create_directories(active_port.title_data_dir, ec);

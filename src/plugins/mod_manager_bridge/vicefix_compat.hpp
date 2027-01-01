@@ -151,6 +151,12 @@ public:
     std::atomic<int> active_mode{static_cast<int>(ActiveMode::Story)};
     std::atomic<bool> online_use_default_settings{true};
 
+    void set_active_port_settings_paths(const fs::path& settings_ini, const fs::path& template_ini) {
+        std::lock_guard<std::mutex> lk(mtx_);
+        settings_ini_ = settings_ini;
+        template_ini_ = template_ini;
+    }
+
     // Evaluates current mode; returns true when mode changed (so caller can broadcast to Luau & plugins)
     bool update(bool network_session_active) {
         CompatPreference pref = static_cast<CompatPreference>(preference.load(std::memory_order_relaxed));
@@ -182,6 +188,7 @@ public:
         }
         if (prev != static_cast<int>(next) || !wrote_once_) {
             wrote_once_ = true;
+            apply_default_settings_policy(next);
             write_shared_runtime_file(next, reason);
             return true;
         }
@@ -220,7 +227,35 @@ private:
             << "reason = " << reason << "\r\n";
     }
 
+    // UI-37: Real `restore_default_settings` implementation — safely backs up the player's Story settings.ini
+    // when entering Online Safe mode and restores vanilla defaults (restoring Story settings when returning!).
+    void apply_default_settings_policy(ActiveMode m) {
+        fs::path s_ini, t_ini;
+        {
+            std::lock_guard<std::mutex> lk(mtx_);
+            s_ini = settings_ini_;
+            t_ini = template_ini_;
+        }
+        if (s_ini.empty()) return;
+        fs::path bak = s_ini;
+        bak += ".vicefix_story_bak";
+        std::error_code ec;
+        if (m == ActiveMode::OnlineSafe && online_use_default_settings.load(std::memory_order_acquire)) {
+            if (fs::is_regular_file(s_ini, ec) && !fs::is_regular_file(bak, ec)) {
+                fs::copy_file(s_ini, bak, fs::copy_options::overwrite_existing, ec);
+            }
+            if (!t_ini.empty() && fs::is_regular_file(t_ini, ec)) {
+                fs::copy_file(t_ini, s_ini, fs::copy_options::overwrite_existing, ec);
+            }
+        } else if (m == ActiveMode::Story && fs::is_regular_file(bak, ec)) {
+            fs::copy_file(bak, s_ini, fs::copy_options::overwrite_existing, ec);
+            fs::remove(bak, ec);
+        }
+    }
+
     mutable std::mutex mtx_;
+    fs::path settings_ini_;
+    fs::path template_ini_;
     std::string last_reason_ = "Single-player story";
     bool wrote_once_ = false;
 };

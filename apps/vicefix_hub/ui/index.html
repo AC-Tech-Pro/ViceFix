@@ -10,7 +10,27 @@
   <div class="sunset-bar"></div>
   <header class="topbar">
     <div class="brand">
-      <div class="brand-mark">V</div>
+      <div class="brand-mark" aria-hidden="true">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="38" height="38" fill="none">
+          <defs>
+            <linearGradient id="vfBg" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#221735"/><stop offset="52%" stop-color="#3D1F4B"/><stop offset="100%" stop-color="#6B2B63"/>
+            </linearGradient>
+            <linearGradient id="vfSun" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#FFE08A"/><stop offset="35%" stop-color="#FF78B7"/><stop offset="72%" stop-color="#C66BFF"/><stop offset="100%" stop-color="#4BE2F7"/>
+            </linearGradient>
+            <clipPath id="vfClip"><rect x="24" y="24" width="464" height="464" rx="108"/></clipPath>
+          </defs>
+          <g clip-path="url(#vfClip)">
+            <rect x="24" y="24" width="464" height="464" fill="url(#vfBg)"/>
+            <circle cx="330" cy="148" r="185" fill="#FF7AB6" fill-opacity="0.22"/>
+            <path d="M78 118 H150 L204 338 L258 118 H326 L236 394 H172 L78 118 Z" fill="url(#vfSun)" fill-opacity="0.26" stroke="url(#vfSun)" stroke-width="18"/>
+            <path d="M350 118 H434 V172 H396 V228 H426 V278 H396 V394 H350 Z" fill="#FFFFFF" fill-opacity="0.96"/>
+            <rect x="82" y="424" width="348" height="10" rx="5" fill="url(#vfSun)"/>
+          </g>
+          <rect x="28" y="28" width="456" height="456" rx="104" stroke="url(#vfSun)" stroke-width="10" stroke-opacity="0.9"/>
+        </svg>
+      </div>
       <div>
         <div class="brand-name">ViceFix Hub</div>
         <div class="brand-sub">GTA VI Gameplay, Immersion &amp; World Engine</div>
@@ -42,8 +62,9 @@
             <div class="kicker">Recommended · 1 Click</div>
             <h2>Express Default Install</h2>
             <p class="muted">
-              Installs the full ViceFix engine, auto-verifies/fetches VISE &ge; 1.2.0, applies GPU-calibrated
-              graphics &amp; verified DLSS 5 FP16, backs up your story saves, and attaches all detected ports automatically.
+              Installs the full ViceFix engine, auto-verifies/fetches VISE &ge; 1.2.0, mirrors your active port&rsquo;s
+              current graphics settings safely (zero overwrites), stages verified DLSS 5 FP16, backs up your story saves,
+              and attaches all detected ports automatically.
             </p>
           </div>
           <div class="btn-row" style="margin-top: auto;">

@@ -163,7 +163,7 @@ const LANG_CODES: [(Lang, &[&str]); 12] = [
 ];
 
 /// Legacy small language ids, kept as a fallback for hosts that return them.
-const LEGACY_RAGE_LANG_IDS: [Lang; 13] = [
+const LEGACY_RAGE_LANG_IDS: [Lang; 14] = [
     Lang::En,
     Lang::Fr,
     Lang::De,
@@ -177,6 +177,7 @@ const LEGACY_RAGE_LANG_IDS: [Lang; 13] = [
     Lang::Ja,
     Lang::Es,
     Lang::Zh,
+    Lang::Tr,
 ];
 
 /// Maps the value returned by `LOCALIZATION::GET_CURRENT_LANGUAGE` onto a [`Lang`].

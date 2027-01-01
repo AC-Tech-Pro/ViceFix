@@ -1,15 +1,14 @@
 #pragma once
-// ViceFix Complete Luxury Casino Minigames & Tactile Heist Engines
-// (`vicefix_casino_games.hpp`)
+// ViceFix Complete Luxury Casino Minigames Engine Suite (`vicefix_casino_games.hpp`)
 //
 // Contains self-contained, 60 FPS deterministic C++ game engines for:
-//   1. Multi-Deck Casino Blackjack (Hit, Stand, Double, Split Pairs, Insurance, 3:2 Natural)
-//   2. European & American Roulette (physical decelerating wheel + full inside/outside felt)
-//   3. 3-Theme Luxury Slot Machines (Vice Sunset 777, Leonida Gold 5-Reel, Billionaire Diamond Vault + Progressive Jackpot)
-//   4. Vice City Craps (Come-Out / Point puck, Pass/Don't Pass, Field, Place 6/8, Hardways, Any 7/Craps + tumbling dice)
-//   5. Punto Banco Baccarat (8-deck shoe, exact 3rd-card tableau, slow squeeze reveal, Bead Road)
+//   1. Multi-Deck Casino Blackjack (6-Deck Shoe, Hit, Stand, Double, Split Pairs, Insurance, 3:2 Natural)
+//   2. European (37) & American (38: 0 + 00) Roulette (calibrated decelerating wheel + full multi-bet felt)
+//   3. 3-Theme Luxury Slot Machines (8-symbol synchronized reel strip: Vice Sunset 777, Leonida Gold 5-Reel,
+//      Billionaire Diamond Vault + Progressive Jackpot)
+//   4. Vice City Craps (Come-Out / Point ON-OFF puck, Pass/Don't Pass, Field, Place 6/8, Any 7/Craps + tumbling dice)
+//   5. Punto Banco Baccarat (true 416-card 8-deck shoe, exact 3rd-card tableau, Bead Road)
 //   6. Wagered 8-Ball Pool (16-ball rigid-body billiard physics, cushions, pockets, ball-in-hand & Pool Shark AI)
-//   7. Tactile Safe-Crack Combination Dial & Security Alarm / Armored Vault Frequency Bypass!
 
 #include <algorithm>
 #include <array>
@@ -54,6 +53,7 @@ struct BlackjackEngine {
     std::string table_id, table_label, tier;
     int64_t min_bet = 50, max_bet = 5000;
     int64_t chips = 5000, initial_chips = 5000;
+    int64_t total_wagered = 0;
     int64_t current_wager = 100;
     int64_t insurance_bet = 0;
 
@@ -95,6 +95,7 @@ struct BlackjackEngine {
         max_bet = std::max(min_bet, mx);
         chips = std::max<int64_t>(0, ch);
         initial_chips = chips;
+        total_wagered = 0;
         current_wager = std::clamp(min_bet * 2, min_bet, std::min(max_bet, std::max(min_bet, chips)));
         rng.seed(seed ? seed : 0x424C41434B4AULL);
         refill_shoe();
@@ -117,6 +118,7 @@ struct BlackjackEngine {
         int64_t w = std::clamp(current_wager, min_bet, std::min(max_bet, chips));
         current_wager = w;
         chips -= w;
+        total_wagered += w;
         insurance_bet = 0;
         player_hands.clear();
         BjHand h{};
@@ -168,6 +170,7 @@ struct BlackjackEngine {
         if (!can_insure()) return;
         insurance_bet = player_hands[0].bet / 2;
         chips -= insurance_bet;
+        total_wagered += insurance_bet;
         banner = "Insurance placed (" + PokerEngine::fmt_chips(insurance_bet) + ").";
     }
 
@@ -216,6 +219,7 @@ struct BlackjackEngine {
         if (!can_double()) return;
         auto& h = player_hands[active_hand];
         chips -= h.bet;
+        total_wagered += h.bet;
         h.bet *= 2;
         h.doubled = true;
         h.cards.push_back(draw());
@@ -228,6 +232,7 @@ struct BlackjackEngine {
         if (!can_split()) return;
         auto& h0 = player_hands[0];
         chips -= h0.bet;
+        total_wagered += h0.bet;
         BjHand h1{};
         h1.bet = h0.bet;
         h1.cards.push_back(h0.cards[1]);
@@ -298,14 +303,18 @@ struct BlackjackEngine {
 // 2. EUROPEAN & AMERICAN ROULETTE (Animated Wheel + Full Inside/Outside Board)
 // ============================================================================
 struct RouletteBet {
-    int kind = 0;    // 0=Straight(0..36), 1=Red, 2=Black, 3=Even, 4=Odd, 5=1-18, 6=19-36, 7=1st12, 8=2nd12, 9=3rd12
-    int number = 0;  // for Straight Up
+    int kind = 0;    // 0=Straight(0..36 or 37="00"), 1=Red, 2=Black, 3=Even, 4=Odd, 5=1-18, 6=19-36, 7=1st12, 8=2nd12, 9=3rd12
+    int number = 0;  // for Straight Up (37 == "00" on American tables)
     int64_t amount = 0;
 };
 
 struct RouletteEngine {
     static constexpr int kEuroOrder[37] = {
         0,32,15,19,4,21,2,25,17,34,6,27,13,36,11,30,8,23,10,5,24,16,33,1,20,14,31,9,22,18,29,7,28,12,35,3,26
+    };
+    // Exact Las Vegas American 38-pocket order matching `vf_cas_tex_roulette_us` (37 == "00")!
+    static constexpr int kAmerOrder[38] = {
+        0,28,9,26,30,11,7,20,32,17,5,22,34,15,3,24,36,13,1,37,27,10,25,29,12,8,19,31,18,6,21,33,16,4,23,35,14,2
     };
     static bool is_red(int n) {
         static constexpr int kReds[] = {1,3,5,7,9,12,14,16,18,19,21,23,25,27,30,32,34,36};
@@ -317,14 +326,16 @@ struct RouletteEngine {
     bool american = false;
     int64_t min_bet = 25, max_bet = 100000;
     int64_t chips = 5000, initial_chips = 5000;
+    int64_t total_wagered = 0;
     int64_t chip_denom = 100;
 
     std::vector<RouletteBet> bets;
     std::vector<RouletteBet> last_bets;
-    std::vector<int> history; // last 12 winning numbers
+    std::vector<int> history; // last 12 winning numbers (37 == "00")
     std::mt19937_64 rng{0x524F554C4554ULL};
 
-    // Cursor over board: 0..36 = Straight numbers, 37=Red, 38=Black, 39=Even, 40=Odd, 41=1-18, 42=19-36, 43=1st12, 44=2nd12, 45=3rd12
+    // Cursor over board: 0..36 = Straight numbers, 37=Red, 38=Black, 39=Even, 40=Odd,
+    // 41=1-18, 42=19-36, 43=1st12, 44=2nd12, 45=3rd12, 46="00" (American tables only!)
     int cursor = 37;
     bool spinning = false;
     float spin_t = 0.0f;
@@ -338,6 +349,14 @@ struct RouletteEngine {
     int64_t last_payout = 0;
     std::string banner;
 
+    int num_slots() const { return american ? 47 : 46; }
+
+    float pocket_world_angle(int slot) const {
+        const float n = american ? 38.0f : 37.0f;
+        // Exact inverse of gen_textures.py (-90° + (i+0.5)*360/N CW) mapped onto gen_meshes.py (+Y top-cap CCW)
+        return wheel_angle + 1.5707963f - ((static_cast<float>(slot) + 0.5f) / n) * 6.2831853f;
+    }
+
     void init(const std::string& tid, const std::string& lbl, const std::string& tr,
               bool is_am, int64_t mn, int64_t mx, int64_t ch, uint64_t seed) {
         table_id = tid; table_label = lbl; tier = tr; american = is_am;
@@ -345,12 +364,15 @@ struct RouletteEngine {
         max_bet = std::max(min_bet, mx);
         chips = std::max<int64_t>(0, ch);
         initial_chips = chips;
+        total_wagered = 0;
         chip_denom = std::clamp(min_bet * 4, min_bet, max_bet);
         rng.seed(seed ? seed : 0x524F554C4554ULL);
         bets.clear(); last_bets.clear();
         history = {17, 32, 0, 23, 8, 14};
         spinning = false; last_win_num = -1; last_payout = 0;
-        banner = "Place your chips on numbers or outside bets, then Spin.";
+        cursor = 37;
+        banner = american ? "American Roulette (0 & 00) — Place your chips and Spin."
+                          : "European Roulette — Place your chips and Spin.";
     }
 
     int64_t total_bet() const {
@@ -369,8 +391,16 @@ struct RouletteEngine {
         if (spinning) return;
         int64_t amt = std::min(chip_denom, chips);
         if (amt < min_bet) { banner = "Not enough chips for this stake."; return; }
-        int kind = (slot_idx <= 36) ? 0 : (slot_idx - 36);
-        int num = (slot_idx <= 36) ? slot_idx : 0;
+        int kind = 0;
+        int num = 0;
+        if (slot_idx == 46 && american) {
+            kind = 0; num = 37; // Straight Up "00"!
+        } else if (slot_idx <= 36) {
+            kind = 0; num = std::clamp(slot_idx, 0, 36);
+        } else {
+            kind = std::clamp(slot_idx - 36, 1, 9);
+            num = 0;
+        }
         if (total_bet() + amt > max_bet) { banner = "Table maximum bet reached."; return; }
         chips -= amt;
         for (auto& b : bets) {
@@ -402,9 +432,16 @@ struct RouletteEngine {
             return;
         }
         last_bets = bets;
-        std::uniform_int_distribution<int> d(0, 36);
-        target_slot = d(rng);
-        target_num = kEuroOrder[target_slot];
+        total_wagered += total_bet();
+        if (american) {
+            std::uniform_int_distribution<int> d(0, 37);
+            target_slot = d(rng);
+            target_num = kAmerOrder[target_slot];
+        } else {
+            std::uniform_int_distribution<int> d(0, 36);
+            target_slot = d(rng);
+            target_num = kEuroOrder[target_slot];
+        }
         spinning = true;
         spin_t = 0.0f;
         ball_radius = 1.0f;
@@ -414,41 +451,53 @@ struct RouletteEngine {
     void settle() {
         spinning = false;
         last_win_num = target_num;
+        ball_angle = pocket_world_angle(target_slot);
+        ball_radius = 0.68f;
         history.insert(history.begin(), target_num);
         if (history.size() > 12) history.pop_back();
 
         int64_t pay = 0;
-        bool red = is_red(target_num);
+        bool is_green = (target_num == 0 || target_num == 37);
+        bool red = (!is_green) && is_red(target_num);
         for (const auto& b : bets) {
             if (b.kind == 0 && b.number == target_num) pay += b.amount * 36;
-            else if (b.kind == 1 && target_num > 0 && red) pay += b.amount * 2;
-            else if (b.kind == 2 && target_num > 0 && !red) pay += b.amount * 2;
-            else if (b.kind == 3 && target_num > 0 && (target_num % 2 == 0)) pay += b.amount * 2;
-            else if (b.kind == 4 && target_num > 0 && (target_num % 2 == 1)) pay += b.amount * 2;
-            else if (b.kind == 5 && target_num >= 1 && target_num <= 18) pay += b.amount * 2;
-            else if (b.kind == 6 && target_num >= 19 && target_num <= 36) pay += b.amount * 2;
-            else if (b.kind == 7 && target_num >= 1 && target_num <= 12) pay += b.amount * 3;
-            else if (b.kind == 8 && target_num >= 13 && target_num <= 24) pay += b.amount * 3;
-            else if (b.kind == 9 && target_num >= 25 && target_num <= 36) pay += b.amount * 3;
+            else if (b.kind == 1 && !is_green && red) pay += b.amount * 2;
+            else if (b.kind == 2 && !is_green && !red) pay += b.amount * 2;
+            else if (b.kind == 3 && !is_green && (target_num % 2 == 0)) pay += b.amount * 2;
+            else if (b.kind == 4 && !is_green && (target_num % 2 == 1)) pay += b.amount * 2;
+            else if (b.kind == 5 && !is_green && target_num >= 1 && target_num <= 18) pay += b.amount * 2;
+            else if (b.kind == 6 && !is_green && target_num >= 19 && target_num <= 36) pay += b.amount * 2;
+            else if (b.kind == 7 && !is_green && target_num >= 1 && target_num <= 12) pay += b.amount * 3;
+            else if (b.kind == 8 && !is_green && target_num >= 13 && target_num <= 24) pay += b.amount * 3;
+            else if (b.kind == 9 && !is_green && target_num >= 25 && target_num <= 36) pay += b.amount * 3;
         }
         chips += pay;
         last_payout = pay;
         bets.clear();
-        const char* col = (target_num == 0) ? "GREEN" : (red ? "RED" : "BLACK");
-        if (pay > 0) banner = "Landed " + std::to_string(target_num) + " " + col + " — YOU WIN " + PokerEngine::fmt_chips(pay) + "!";
-        else banner = "Landed " + std::to_string(target_num) + " " + col + " — House takes the board.";
+        const std::string num_s = (target_num == 37) ? "00" : std::to_string(target_num);
+        const char* col = is_green ? "GREEN" : (red ? "RED" : "BLACK");
+        if (pay > 0) banner = "Landed " + num_s + " " + col + " — YOU WIN " + PokerEngine::fmt_chips(pay) + "!";
+        else banner = "Landed " + num_s + " " + col + " — House takes the board.";
+    }
+
+    void finish_if_spinning() {
+        if (spinning) settle();
     }
 
     void tick(float dt) {
         if (!spinning) {
             wheel_angle += dt * 0.28f;
+            if (last_win_num >= 0) {
+                ball_angle = pocket_world_angle(target_slot);
+                ball_radius = 0.68f;
+            }
             return;
         }
         spin_t += dt;
         float u = std::clamp(spin_t / spin_dur, 0.0f, 1.0f);
         float ease = 1.0f - std::pow(1.0f - u, 3.0f);
         wheel_angle += dt * (2.6f * (1.0f - ease * 0.85f));
-        float slot_rad = wheel_angle + (static_cast<float>(target_slot) / 37.0f) * 6.2831853f;
+        float slot_rad = pocket_world_angle(target_slot);
         if (u < 0.78f) {
             ball_angle -= dt * (9.5f * (1.0f - u));
             ball_radius = 1.0f - std::max(0.0f, (u - 0.55f) / 0.23f) * 0.28f;
@@ -464,7 +513,7 @@ struct RouletteEngine {
 };
 
 // ============================================================================
-// 3. 3-THEME LUXURY SLOT MACHINES (+ Progressive Vice Jackpot!)
+// 3. 3-THEME LUXURY SLOT MACHINES (8-Symbol Synchronized Strip + Progressive Jackpot!)
 // ============================================================================
 struct SlotsEngine {
     std::string table_id, table_label, theme;
@@ -472,14 +521,17 @@ struct SlotsEngine {
     int64_t min_bet = 10, max_bet = 5000;
     int64_t bet = 100;
     int64_t chips = 5000, initial_chips = 5000;
+    int64_t total_wagered = 0;
     int64_t jackpot_pool = 1250000;
     bool hit_jackpot = false;
 
-    // Symbols 0..6: 0=CHERRY, 1=LEMON, 2=BAR, 3=BELL, 4=DIAMOND, 5=CROWN, 6=VICE 777 (Jackpot!)
+    // EXACT 1:1 8-symbol reel order matching `tools/casino_assets/gen_textures.py`:
+    //   0=CHERRY, 1=PALM, 2=BAR, 3=BELL, 4=DIAMOND, 5=CROWN, 6=777 (Jackpot!), 7=WILD!
     int reels[5] = {6, 5, 6, 4, 6};
     int target_reels[5] = {6, 5, 6, 4, 6};
     float reel_stop_t[5]{};
     float spin_elapsed = 0.0f;
+    float lever_anim = 0.0f;
     bool spinning = false;
     int free_spins = 0;
     int64_t last_win = 0;
@@ -487,8 +539,8 @@ struct SlotsEngine {
     std::mt19937_64 rng{0x534C4F545337ULL};
 
     static const char* symbol_name(int s) {
-        static constexpr const char* kN[] = {"CHERRY", "CITRUS", "BAR", "BELL", "DIAMOND", "CROWN", "777"};
-        return kN[std::clamp(s, 0, 6)];
+        static constexpr const char* kN[8] = {"CHERRY", "PALM", "BAR", "BELL", "DIAMOND", "CROWN", "777", "WILD"};
+        return kN[std::clamp(s, 0, 7)];
     }
 
     void init(const std::string& tid, const std::string& lbl, const std::string& th,
@@ -499,11 +551,12 @@ struct SlotsEngine {
         max_bet = std::max(min_bet, mx);
         chips = std::max<int64_t>(0, ch);
         initial_chips = chips;
+        total_wagered = 0;
         jackpot_pool = std::max<int64_t>(1250000, jp);
         bet = std::clamp(min_bet * 5, min_bet, std::min(max_bet, std::max(min_bet, chips)));
         rng.seed(seed ? seed : 0x534C4F545337ULL);
-        spinning = false; free_spins = 0; last_win = 0; hit_jackpot = false;
-        banner = "Press SPIN to roll the reels — Triple 777 wins the Progressive Jackpot!";
+        spinning = false; free_spins = 0; last_win = 0; hit_jackpot = false; lever_anim = 0.0f;
+        banner = "Pull the lever — Triple 777 wins the Progressive Jackpot!";
     }
 
     void adjust_bet(int dir) {
@@ -514,16 +567,17 @@ struct SlotsEngine {
     }
 
     int roll_weighted_symbol() {
-        // Authentic generous casino reel weighting (RTP ~97.2% + exciting near-misses!)
+        // Authentic generous casino reel weighting across all 8 strip symbols (RTP ~97.2%)
         std::uniform_int_distribution<int> d(0, 99);
         int v = d(rng);
-        if (v < 24) return 0; // Cherry
-        if (v < 45) return 1; // Citrus
-        if (v < 63) return 2; // Bar
-        if (v < 78) return 3; // Bell
-        if (v < 89) return 4; // Diamond
-        if (v < 96) return 5; // Crown
-        return 6;             // 777
+        if (v < 22) return 0; // Cherry
+        if (v < 42) return 1; // Palm
+        if (v < 59) return 2; // Bar
+        if (v < 74) return 3; // Bell
+        if (v < 85) return 4; // Diamond
+        if (v < 92) return 5; // Crown
+        if (v < 97) return 6; // 777 (Jackpot!)
+        return 7;             // WILD (Substitutes!)
     }
 
     void spin() {
@@ -532,15 +586,17 @@ struct SlotsEngine {
         if (!using_free) {
             if (chips < bet) { banner = "Not enough chips — lower your bet or visit the Cashier."; return; }
             chips -= bet;
+            total_wagered += bet;
             jackpot_pool += std::max<int64_t>(25, bet / 20);
         } else {
             --free_spins;
         }
         hit_jackpot = false;
         last_win = 0;
+        lever_anim = 1.0f;
         for (int i = 0; i < num_reels; ++i) {
             target_reels[i] = roll_weighted_symbol();
-            reel_stop_t[i] = 0.75f + i * 0.34f;
+            reel_stop_t[i] = 0.72f + i * 0.30f;
         }
         spin_elapsed = 0.0f;
         spinning = true;
@@ -551,67 +607,93 @@ struct SlotsEngine {
         spinning = false;
         int64_t win = 0;
         if (num_reels == 3) {
-            int a = reels[0], b = reels[1], c = reels[2];
-            if (a == b && b == c) {
-                static constexpr int64_t kMult[7] = {8, 12, 20, 35, 75, 150, 500};
-                if (a == 6) {
+            int r0 = reels[0], r1 = reels[1], r2 = reels[2];
+            int wilds = (r0 == 7) + (r1 == 7) + (r2 == 7);
+            if (wilds == 3) {
+                win = bet * 250;
+                banner = "TRIPLE WILD! YOU WIN " + PokerEngine::fmt_chips(win) + "!";
+            } else {
+                // Check exact triple (or triple with WILD substituting for non-777 symbols)
+                int non_wild = -1;
+                bool all_match_non7 = true;
+                for (int r : {r0, r1, r2}) {
+                    if (r == 7) continue;
+                    if (non_wild < 0) non_wild = r;
+                    else if (non_wild != r) all_match_non7 = false;
+                }
+                if (r0 == 6 && r1 == 6 && r2 == 6) {
                     hit_jackpot = true;
                     win = jackpot_pool;
                     jackpot_pool = 1250000;
                     banner = "MEGA VICE JACKPOT!! +" + PokerEngine::fmt_chips(win) + "!!";
+                } else if (all_match_non7 && non_wild >= 0) {
+                    static constexpr int64_t kMult[8] = {8, 12, 20, 35, 75, 150, 200, 250};
+                    win = bet * kMult[non_wild];
+                    banner = std::string("TRIPLE ") + symbol_name(non_wild) + "! YOU WIN " + PokerEngine::fmt_chips(win) + "!";
+                } else if (r0 == r1 || r1 == r2 || r0 == r2 || wilds > 0) {
+                    int sym = (r0 == r1 && r0 != 7) ? r0 : ((r1 == r2 && r1 != 7) ? r1 : ((r0 == r2 && r0 != 7) ? r0 : std::max({r0 == 7 ? -1 : r0, r1 == 7 ? -1 : r1, r2 == 7 ? -1 : r2})));
+                    if (wilds > 0 && sym >= 4) { win = bet * 5; banner = std::string("WILD ") + symbol_name(sym) + " — +" + PokerEngine::fmt_chips(win); }
+                    else if (sym >= 4) { win = bet * 3; banner = std::string("DOUBLE ") + symbol_name(sym) + " — +" + PokerEngine::fmt_chips(win); }
+                    else if (sym == 0 || wilds > 0) { win = bet * 2; banner = "BONUS MATCH — +" + PokerEngine::fmt_chips(win); }
+                    else { banner = "So close — spin again!"; }
+                } else if (r0 == 0 || r1 == 0 || r2 == 0) {
+                    win = bet;
+                    banner = "Cherry scatter — Stake returned!";
                 } else {
-                    win = bet * kMult[a];
-                    banner = std::string("TRIPLE ") + symbol_name(a) + "! YOU WIN " + PokerEngine::fmt_chips(win) + "!";
+                    banner = "No payline hit — try again!";
                 }
-            } else if (a == b || b == c || a == c) {
-                int sym = (a == b) ? a : c;
-                if (sym >= 4) { win = bet * 3; banner = std::string("DOUBLE ") + symbol_name(sym) + " — +" + PokerEngine::fmt_chips(win); }
-                else if (sym == 0) { win = bet * 2; banner = "DOUBLE CHERRIES — +" + PokerEngine::fmt_chips(win); }
-                else { banner = "So close — spin again!"; }
-            } else if (a == 0 || b == 0 || c == 0) {
-                win = bet;
-                banner = "Cherry scatter — Stake returned!";
-            } else {
-                banner = "No payline hit — try again!";
             }
         } else {
-            // 5-Reel Leonida Gold Megaways (counts max matching symbol + Crown scatter awards 3 Free Spins!)
-            int cnt[7]{};
-            for (int i = 0; i < 5; ++i) cnt[reels[i]]++;
-            int best_sym = 0, best_cnt = 0;
-            for (int s = 6; s >= 0; --s) {
-                if (cnt[s] > best_cnt) { best_cnt = cnt[s]; best_sym = s; }
-            }
-            if (cnt[5] >= 3) free_spins += 3;
-            if (best_sym == 6 && best_cnt >= 4) {
+            // 5-Reel Leonida Gold Megaways (8-symbol synchronized + WILD substitution + Crown Free Spins!)
+            int cnt[8]{};
+            for (int i = 0; i < 5; ++i) cnt[std::clamp(reels[i], 0, 7)]++;
+            int wilds = cnt[7];
+            if (cnt[5] + wilds >= 3 && cnt[5] >= 2) free_spins += 3;
+            if (cnt[6] >= 4) {
                 hit_jackpot = true;
                 win = jackpot_pool;
                 jackpot_pool = 1250000;
                 banner = "LEONIDA GOLD MEGA JACKPOT!! +" + PokerEngine::fmt_chips(win) + "!!";
-            } else if (best_cnt >= 3) {
-                int64_t mult = (best_cnt == 5) ? 120 : (best_cnt == 4 ? 25 : 4);
-                win = bet * mult * (1 + best_sym / 2);
-                banner = std::to_string(best_cnt) + "x " + symbol_name(best_sym) + "! WIN " + PokerEngine::fmt_chips(win) +
-                         (cnt[5] >= 3 ? " + 3 FREE SPINS!" : "!");
-            } else if (cnt[0] >= 2 || cnt[4] >= 2) {
-                win = (bet * 3) / 2;
-                banner = "Bonus line hit — +" + PokerEngine::fmt_chips(win);
             } else {
-                banner = "Spin again for Leonida Gold!";
+                int best_sym = 0, best_cnt = 0;
+                for (int s = 6; s >= 0; --s) {
+                    int eff = cnt[s] + (s == 6 ? 0 : wilds);
+                    if (eff > best_cnt) { best_cnt = eff; best_sym = s; }
+                }
+                if (wilds >= 4) { best_sym = 7; best_cnt = wilds; }
+                if (best_cnt >= 3) {
+                    int64_t mult = (best_cnt >= 5) ? 120 : (best_cnt == 4 ? 25 : 4);
+                    win = bet * mult * (1 + best_sym / 2);
+                    banner = std::to_string(best_cnt) + "x " + symbol_name(best_sym) + "! WIN " + PokerEngine::fmt_chips(win) +
+                             (cnt[5] >= 3 ? " + 3 FREE SPINS!" : "!");
+                } else if (cnt[0] >= 2 || cnt[4] >= 2 || wilds >= 1) {
+                    win = (bet * 3) / 2;
+                    banner = "Bonus line hit — +" + PokerEngine::fmt_chips(win);
+                } else {
+                    banner = "Spin again for Leonida Gold!";
+                }
             }
         }
         last_win = win;
         chips += win;
     }
 
+    void finish_if_spinning() {
+        if (spinning) {
+            for (int i = 0; i < num_reels; ++i) reels[i] = target_reels[i];
+            evaluate();
+        }
+    }
+
     void tick(float dt) {
+        if (lever_anim > 0.0f) lever_anim = std::max(0.0f, lever_anim - dt * 2.5f);
         if (!spinning) return;
         spin_elapsed += dt;
         bool all_stopped = true;
         for (int i = 0; i < num_reels; ++i) {
             if (spin_elapsed < reel_stop_t[i]) {
                 all_stopped = false;
-                reels[i] = static_cast<int>(spin_elapsed * 22.0f + i * 3) % 7;
+                reels[i] = static_cast<int>(spin_elapsed * 22.0f + i * 3) % 8;
             } else {
                 reels[i] = target_reels[i];
             }
@@ -629,6 +711,7 @@ struct CrapsEngine {
     std::string table_id, table_label, tier;
     int64_t min_bet = 50, max_bet = 100000;
     int64_t chips = 5000, initial_chips = 5000;
+    int64_t total_wagered = 0;
     int64_t denom = 100;
 
     // 0=Pass, 1=DontPass, 2=Field, 3=Place6, 4=Place8, 5=Any7, 6=AnyCraps
@@ -646,6 +729,7 @@ struct CrapsEngine {
         table_id = tid; table_label = lbl; tier = tr;
         min_bet = std::max<int64_t>(25, mn); max_bet = std::max(min_bet, mx);
         chips = std::max<int64_t>(0, ch); initial_chips = chips;
+        total_wagered = 0;
         denom = std::clamp(min_bet * 4, min_bet, max_bet);
         for (auto& b : bets) b = 0;
         point = 0; rolling = false; cursor = 0;
@@ -662,13 +746,30 @@ struct CrapsEngine {
 
     void clear_bets() {
         if (rolling) return;
+        if (point > 0) {
+            // Contract Pass / Don't Pass bets cannot be pulled down mid-point!
+            for (int i : {2, 5, 6}) { chips += bets[i]; bets[i] = 0; }
+            return;
+        }
         for (auto& b : bets) { chips += b; b = 0; }
+    }
+
+    void on_session_close() {
+        if (rolling) settle_roll();
+        if (point == 0) {
+            for (auto& b : bets) { chips += b; b = 0; }
+        } else {
+            // Anti-exit-scum lock: active Pass/Don't Pass/Place contract bets forfeit on mid-round walk-away!
+            for (int i : {2, 5, 6}) { chips += bets[i]; bets[i] = 0; }
+            for (int i : {0, 1, 3, 4}) { bets[i] = 0; }
+        }
     }
 
     void roll_dice() {
         if (rolling) return;
         int64_t tot = 0; for (auto b : bets) tot += b;
         if (tot <= 0) { banner = "Place at least one bet first!"; return; }
+        total_wagered += tot;
         rolling = true; roll_t = 0.0f;
         banner = "Shooter throws the dice...";
     }
@@ -748,16 +849,18 @@ struct CrapsEngine {
 };
 
 // ============================================================================
-// 5. PUNTO BANCO BACCARAT (VIP Whale Favorite — Exact 3rd-Card Tableau & Bead Road)
+// 5. PUNTO BANCO BACCARAT (True 416-Card 8-Deck Shoe & Exact 3rd-Card Tableau)
 // ============================================================================
 struct BaccaratEngine {
     std::string table_id, table_label, tier;
     int64_t min_bet = 100, max_bet = 10000000;
     int64_t chips = 5000, initial_chips = 5000;
+    int64_t total_wagered = 0;
     int64_t denom = 1000;
 
     int64_t bet_player = 0, bet_banker = 0, bet_tie = 0;
     int cursor = 0; // 0=Player, 1=Banker, 2=Tie
+    std::vector<Card> shoe;
     std::vector<Card> p_cards, b_cards;
     std::vector<char> road; // 'P', 'B', 'T'
     bool dealing = false;
@@ -774,9 +877,21 @@ struct BaccaratEngine {
         int s = 0; for (const auto& c : v) s += card_pts(c); return s % 10;
     }
 
+    void refill_shoe() {
+        shoe.clear();
+        shoe.reserve(52 * 8);
+        for (int d = 0; d < 8; ++d)
+            for (int s = 0; s < 4; ++s)
+                for (int r = 2; r <= 14; ++r)
+                    shoe.push_back({r, s});
+        std::shuffle(shoe.begin(), shoe.end(), rng);
+    }
+
     Card draw() {
-        std::uniform_int_distribution<int> dr(2, 14), ds(0, 3);
-        return {dr(rng), ds(rng)};
+        if (shoe.size() < 52) refill_shoe();
+        Card c = shoe.back();
+        shoe.pop_back();
+        return c;
     }
 
     void init(const std::string& tid, const std::string& lbl, const std::string& tr,
@@ -784,12 +899,14 @@ struct BaccaratEngine {
         table_id = tid; table_label = lbl; tier = tr;
         min_bet = std::max<int64_t>(50, mn); max_bet = std::max(min_bet, mx);
         chips = std::max<int64_t>(0, ch); initial_chips = chips;
+        total_wagered = 0;
         denom = std::clamp(min_bet * 5, min_bet, max_bet);
         bet_player = bet_banker = bet_tie = 0;
         p_cards.clear(); b_cards.clear();
         road = {'B','P','B','B','T','P','B'};
         dealing = false;
         rng.seed(seed ? seed : 0x424143434152ULL);
+        refill_shoe();
         banner = "Punto Banco — Back Player (1:1), Banker (0.95:1), or Tie (8:1).";
     }
 
@@ -809,9 +926,15 @@ struct BaccaratEngine {
         bet_player = bet_banker = bet_tie = 0;
     }
 
+    void finish_if_dealing() {
+        if (dealing) settle();
+    }
+
     void deal() {
         if (dealing) return;
-        if (bet_player + bet_banker + bet_tie <= 0) { banner = "Place chips on Player, Banker, or Tie first!"; return; }
+        int64_t tot = bet_player + bet_banker + bet_tie;
+        if (tot <= 0) { banner = "Place chips on Player, Banker, or Tie first!"; return; }
+        total_wagered += tot;
         p_cards = {draw(), draw()};
         b_cards = {draw(), draw()};
         int pp = hand_pts(p_cards), bp = hand_pts(b_cards);
@@ -894,6 +1017,7 @@ struct PoolEngine {
     int64_t min_bet = 500, max_bet = 500000;
     int64_t wager = 2500;
     int64_t chips = 5000, initial_chips = 5000;
+    int64_t total_wagered = 0;
     float opp_skill = 0.78f;
 
     std::array<PoolBall, 16> balls{};
@@ -904,6 +1028,7 @@ struct PoolEngine {
     bool ball_in_hand = false;
     float aim_angle = 0.0f;
     float power = 0.65f;
+    float strike_anim = 0.0f; // 1.0 -> 0.0 physical forward cue strike thrust!
     bool charging = false;
     float ai_timer = 0.0f;
     bool pocketed_own_this_turn = false;
@@ -922,11 +1047,27 @@ struct PoolEngine {
         max_bet = std::max(min_bet, mx);
         chips = std::max<int64_t>(0, ch);
         initial_chips = chips;
+        total_wagered = 0;
         wager = std::clamp<int64_t>(2500, min_bet, std::min(max_bet, std::max(min_bet, chips)));
         rng.seed(seed ? seed : 0x504F4F4C3842ULL);
         rack_balls();
         phase = 0;
+        strike_anim = 0.0f;
         banner = "Set your match wager against " + opp_name + " and break the rack!";
+    }
+
+    void move_cue_ball(float dx, float dy) {
+        if (!ball_in_hand || phase != 1 || !player_turn) return;
+        float nx = std::clamp(balls[0].x + dx, kR * 1.6f, kW - kR * 1.6f);
+        float ny = std::clamp(balls[0].y + dy, kR * 1.6f, kH - kR * 1.6f);
+        // Reject overlaps with any live object ball
+        for (int i = 1; i < 16; ++i) {
+            if (balls[i].pocketed) continue;
+            float ox = nx - balls[i].x, oy = ny - balls[i].y;
+            if (ox * ox + oy * oy < (kR * 2.15f) * (kR * 2.15f)) return;
+        }
+        balls[0].x = nx;
+        balls[0].y = ny;
     }
 
     void rack_balls() {
@@ -954,9 +1095,10 @@ struct PoolEngine {
     void start_match() {
         if (chips < wager) { banner = "Not enough chips for this wager."; return; }
         chips -= wager;
+        total_wagered += wager;
         rack_balls();
         phase = 1;
-        banner = "Your break! Aim with Left/Right or Mouse, adjust Power, press ENTER/SPACE to strike.";
+        banner = "Your break! Aim and strike the cue ball.";
     }
 
     void shoot(float angle, float pwr) {
@@ -964,6 +1106,7 @@ struct PoolEngine {
         balls[0].vx = std::cos(angle) * spd;
         balls[0].vy = std::sin(angle) * spd;
         ball_in_hand = false;
+        strike_anim = 1.0f;
         pocketed_own_this_turn = false;
         scratched_this_turn = false;
         eight_pocketed_this_turn = false;
@@ -1056,6 +1199,7 @@ struct PoolEngine {
     }
 
     void tick(float dt) {
+        if (strike_anim > 0.0f) strike_anim = std::max(0.0f, strike_anim - dt * 4.5f);
         if (phase == 3) {
             ai_timer -= dt;
             if (ai_timer <= 0.0f) run_ai_shot();
@@ -1136,127 +1280,6 @@ struct PoolEngine {
     }
 
     int64_t net_delta() const { return chips - initial_chips; }
-};
-
-// ============================================================================
-// 7. TACTILE SAFE-CRACK DIAL & ALARM / VAULT FREQUENCY BYPASS MINIGAMES
-// ============================================================================
-struct HeistMiniEngine {
-    // mode: 0=SafeCrack (3-pin brass dial 0..99), 1=AlarmHack / VaultHack (4-channel frequency align)
-    int mode = 0;
-    std::string target_id;
-    std::string title;
-    bool finished = false;
-    bool success = false;
-    bool alarm_tripped = false;
-    std::mt19937_64 rng{0x484549535436ULL};
-
-    // Safe-crack state
-    float dial_val = 0.0f; // 0..100
-    int pins[3] = {24, 67, 41};
-    int cur_pin = 0;
-    int misses = 0;
-
-    // Signal hack state (4 sliding channels)
-    float sig_pos[4] = {0.2f, 0.7f, 0.4f, 0.8f};
-    float sig_dir[4] = {1.0f, -1.0f, 1.0f, -1.0f};
-    float sig_spd[4] = {0.58f, 0.72f, 0.85f, 0.96f};
-    bool sig_locked[4]{};
-    int cur_ch = 0;
-    float time_left = 35.0f;
-    std::string banner;
-
-    void init(int m, const std::string& tid, const std::string& ttl, uint64_t seed) {
-        mode = m; target_id = tid; title = ttl;
-        finished = false; success = false; alarm_tripped = false;
-        rng.seed(seed ? seed : 0x484549535436ULL);
-        if (mode == 0) {
-            std::uniform_int_distribution<int> d(8, 92);
-            pins[0] = d(rng); pins[1] = d(rng); pins[2] = d(rng);
-            dial_val = 0.0f; cur_pin = 0; misses = 0;
-            banner = "Rotate dial (A/D or Left/Right) until tension peaks, then press ENTER to lock tumbler.";
-        } else {
-            for (int i = 0; i < 4; ++i) {
-                sig_pos[i] = 0.15f + i * 0.2f;
-                sig_dir[i] = (i % 2 == 0) ? 1.0f : -1.0f;
-                sig_spd[i] = (tid == "vault") ? (0.78f + i * 0.18f) : (0.55f + i * 0.14f);
-                sig_locked[i] = false;
-            }
-            cur_ch = 0;
-            time_left = (tid == "vault") ? 28.0f : 38.0f;
-            banner = "Lock each security frequency inside the green center band (ENTER / SPACE).";
-        }
-    }
-
-    float dial_proximity() const {
-        if (cur_pin >= 3) return 0.0f;
-        float diff = std::fabs(dial_val - static_cast<float>(pins[cur_pin]));
-        if (diff > 50.0f) diff = 100.0f - diff;
-        return std::clamp(1.0f - diff / 14.0f, 0.0f, 1.0f);
-    }
-
-    void rotate_dial(float delta) {
-        if (finished || mode != 0) return;
-        dial_val = std::fmod(dial_val + delta + 100.0f, 100.0f);
-    }
-
-    void commit_action() {
-        if (finished) return;
-        if (mode == 0) {
-            float diff = std::fabs(dial_val - static_cast<float>(pins[cur_pin]));
-            if (diff > 50.0f) diff = 100.0f - diff;
-            if (diff <= 3.6f) {
-                ++cur_pin;
-                if (cur_pin >= 3) {
-                    finished = true; success = true;
-                    banner = "CLICK! Reinforced Safe unlocked!";
-                } else {
-                    banner = "Tumbler " + std::to_string(cur_pin) + " / 3 locked! Find the next pin.";
-                }
-            } else {
-                ++misses;
-                if (misses >= 3) {
-                    finished = true; success = false; alarm_tripped = true;
-                    banner = "Tumbler snapped — Silent alarm triggered!";
-                } else {
-                    banner = "Missed tumbler (" + std::to_string(3 - misses) + " tries left). Listen for the peak tension!";
-                }
-            }
-        } else {
-            if (std::fabs(sig_pos[cur_ch] - 0.50f) <= 0.11f) {
-                sig_locked[cur_ch] = true;
-                ++cur_ch;
-                if (cur_ch >= 4) {
-                    finished = true; success = true;
-                    banner = (target_id == "vault") ? "VAULT LOCK BYPASSED! Door opening!" : "SECURITY & ALARM NETWORK DISABLED!";
-                } else {
-                    banner = "Channel " + std::to_string(cur_ch) + " / 4 bypassed!";
-                }
-            } else {
-                time_left = std::max(0.0f, time_left - 4.0f);
-                banner = "Signal mismatch! -4s penalty.";
-                if (time_left <= 0.0f) {
-                    finished = true; success = false; alarm_tripped = true;
-                    banner = "Security trace complete — ALARM TRIPPED!";
-                }
-            }
-        }
-    }
-
-    void tick(float dt) {
-        if (finished || mode != 1) return;
-        time_left -= dt;
-        if (time_left <= 0.0f) {
-            finished = true; success = false; alarm_tripped = true;
-            banner = "Bypass timed out — ALARM TRIPPED!";
-            return;
-        }
-        if (cur_ch < 4) {
-            sig_pos[cur_ch] += sig_dir[cur_ch] * sig_spd[cur_ch] * dt;
-            if (sig_pos[cur_ch] >= 0.96f) { sig_pos[cur_ch] = 0.96f; sig_dir[cur_ch] = -1.0f; }
-            if (sig_pos[cur_ch] <= 0.04f) { sig_pos[cur_ch] = 0.04f; sig_dir[cur_ch] = 1.0f; }
-        }
-    }
 };
 
 } // namespace vicefix_casino

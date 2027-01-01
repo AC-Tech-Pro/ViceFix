@@ -1,39 +1,42 @@
 --!strict
--- Vice City Casino — 100% Native GTA VI Bank-Grade Security, Violent Armed Guards,
--- Sweeping/Shootable CCTV, Manager Safe, Armored Steel Vault & Armored Truck Convoy
+-- Vice City Casino — 100% Native GTA VI Bank-Grade Security, Violent Killable Armed Guards,
+-- LOS-Gated Sweeping/Shootable CCTV, Cashier Cage, ATMs, Security Ops & Manager Safe
 -- (`scripts/leonida_casino_heist.luau`)
 --
--- Official GTA VI Native Robbery Architecture — ZERO Invented UI / ZERO Synthetic Toasts!
---   * ZERO custom banners or HUD popups telling the player "CCTV is filming", "Working...",
---     "Alarm Active", or "Loot Grabbed" — uses ONLY GTA VI's real native world systems:
---       - Real native bank safety rules: drawing/showing ANY weapon inside the Casino,
---         aiming at staff, firing a shot, trespassing into Back-of-House in front of guards,
---         or robbing any target IMMEDIATELY makes armed Casino Security & Vault Heavy Guards
---         violently engage with deadly force (NEVER cowering or fleeing!).
---       - Real physical Cashier Cage holdup (aim a weapon at the tellers OR interact at the
---         window via `LT` Focus -> tellers raise hands, cash bundles drop onto the counter!).
---       - Real sweeping & shootable CCTV cameras (`prop_am_cctv_camera_01a/02a`) that silently
---         trip `SCRIPT::_TRIGGER_ROBBERY_SITE_ALARM` + native VCPD wanted stars unless shot
---         out or cut at the physical Security Ops Fuse Box (`prop_am_fuse_box_01a`).
---       - Real reinforced Manager Safe (`prop_am_rob_safe_reinforced_large_01a` +
---         `SCRIPT::_SET_ROBBERY_SAFE_STATE`), bespoke hinged 3D Armored Steel Vault Door
---         (`vf_cas_vault_door` physically swinging 105 deg!), native lootable cash bundles
---         (`ENTITY::_REGISTER_LOOTABLE_ENTITY`, `ENTITY::_SET_LOOT_CASH_AMOUNT`,
---         `TASK::_STUFF_ROBBERY_ITEM_FROM_OBJECT`), and Scheduled Armored Truck (`stockade`)
---         convoy route with violent SWAT escorts!
+-- Official GTA VI Native Robbery Architecture — ZERO Invented UI / ZERO Synthetic Toasts / EX-12 Compliant!
+--   * ZERO custom banners or HUD popups ("CCTV is filming", "Alarm Active", "Loot Grabbed") —
+--     uses ONLY GTA VI's real native world systems:
+--       - Real native bank safety rules: drawing/showing ANY weapon inside the Casino in line of
+--         sight of a guard, aiming at Cashier Cage staff, firing a shot, trespassing into Back-of-House
+--         in guard LOS, or robbing any target IMMEDIATELY makes armed killable Casino Security &
+--         Bank Guards violently engage with deadly force (NEVER invincible, NEVER cowering/fleeing!).
+--       - Real physical Cashier Cage holdup (aim a weapon at the tellers OR interact via `LT` Focus
+--         -> tellers raise hands, cash bundles drop onto the counter!).
+--       - Real sweeping, LOS-gated (`ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY`) & shootable CCTV
+--         cameras (`prop_am_cctv_camera_01a/02a`) that trip `SCRIPT::_TRIGGER_ROBBERY_SITE_ALARM`,
+--         audible alarm klaxon + red strobes on `sec_sounder`, and native VCPD wanted stars unless
+--         shot out or cut at the physical Security Ops Fuse Box (`prop_am_fuse_box_01a`).
+--       - Real grounded Security Ops & Manager's Executive Office desks (`prop_am_desk_office_12a`),
+--         Reinforced Manager Safe (`prop_am_rob_safe_reinforced_large_01a` + `SCRIPT::_SET_ROBBERY_SAFE_STATE`),
+--         2 Stealable Foyer ATMs, native lootable cash bundles (`ENTITY::_REGISTER_LOOTABLE_ENTITY`,
+--         `ENTITY::_SET_LOOT_CASH_AMOUNT`, `TASK::_STUFF_ROBBERY_ITEM_FROM_OBJECT`), and 2 actively
+--         patrolling armed security shifts (`guard_patrol_main`, `guard_patrol_boh`)!
+--   * EX-12 Compliance: Unintegrated Vault Chamber and disconnected synthetic `stockade` truck loop
+--     cleanly removed because GTA VI 1.0.2.1's native `armoredcarrobbery` routes are compiled fixed
+--     Downtown/Bayside layouts >2.1km south of `nm_38_casino`.
 
 local UI = require("ui_kit")
 local NpcDirector = require("npc_director")
 local ViseHelpers = require("vise_helpers")
-local Talk = require("leonida_npc_talk")
 local Focus = require("leonida_npc_focus")
+local I18n = require("leonida_i18n")
 local Cat = require("leonida_casino_catalog")
 local State = require("leonida_casino_state")
 
 local NO_ENTITY = string.rep("\0", 16)
 local WALLET = 0x96F2DE61
 local SCEN_GUARD = 0x240964F6  -- stand_armscrossed
-local SCEN_TAMPER = 0xEA981D61 -- stand_atm / panel tamper work!
+local SCEN_TAMPER = 0xEA981D61 -- stand_atm / panel tamper work
 local CASINO_SEC_REL = vise.joaat("REL_VICE_CASINO_SEC")
 local COP_REL = vise.joaat("COP")
 
@@ -64,13 +67,11 @@ end
 local function award_cash(amount: number)
 	local a = math.floor(amount)
 	if a > 0 then
-		-- Native GTA VI WALLET deposit triggers the game's own top-right `+$` cash display!
 		ncall("VISE::_ADD_CASH", "u32,i64->i64", WALLET, a)
 	end
 end
 
 local function ped_has_weapon_drawn(ped: string): boolean
-	-- Binary-verified 1.0.2.1: checks actual drawn weapon entity (identical to C++ FocusCoordinator!)
 	local went = ncall("WEAPON::GET_CURRENT_PED_WEAPON_ENTITY_INDEX", "h,i32->h", ped, 0)
 	return exists(went)
 end
@@ -82,8 +83,15 @@ local function angle_diff_rad(a: number, b: number): number
 	return math.abs(d)
 end
 
--- Configure any Casino Security / Vault Heavy / Armored Truck SWAT ped to behave
--- identically to GTA VI's fearless lethal bank security (NEVER cowering or fleeing!).
+-- Binary-verified 1.0.2.1 line-of-sight check (ZERO X-ray wall-hack detection!)
+local function has_clear_los(observer: string, target: string): boolean
+	return ncall("ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY", "h,h,b,b->b", observer, target, false, true) == true
+end
+
+-- ============================================================================
+-- Fearless, KILLABLE Lethal Casino Security & Bank Guard Configuration (`CA-15`)
+-- NEVER calls `Talk.setup_living_npc` (which sets invincibility)!
+-- ============================================================================
 local sec_rel_initialized = false
 
 local function ensure_security_rel_group(player_ped: string?, hostile: boolean)
@@ -105,8 +113,21 @@ local function ensure_security_rel_group(player_ped: string?, hostile: boolean)
 	end
 end
 
+-- Encode 16-byte entity handle as `{ lo, hi }` hex strings for JSON event bus (`[P1-3]`)
+local function handle_to_hex_pair(h: string): (string, string)
+	local b = buffer.fromstring(h)
+	local a0 = buffer.readu32(b, 0)
+	local a1 = buffer.readu32(b, 4)
+	local b0 = buffer.readu32(b, 8)
+	local b1 = buffer.readu32(b, 12)
+	return string.format("%08X%08X", a1, a0), string.format("%08X%08X", b1, b0)
+end
+
 local function configure_lethal_guard(ped: string, armor: number, accuracy: number)
 	ensure_security_rel_group(nil, false)
+	-- P0 FIX (`CA-15`): Guards MUST be genuinely killable in gunfights!
+	ncall("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", ped, false)
+	ncall("ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", ped, false)
 	ncall("PED::SET_PED_RELATIONSHIP_GROUP_HASH", "h,u32->", ped, CASINO_SEC_REL)
 	ncall("PED::_FORCE_SET_PED_ARMOUR_ON_BODY_PART", "h,f32,i32,b->", ped, armor, 0, true)
 	ncall("PED::SET_PED_ACCURACY", "h,i32->", ped, accuracy)
@@ -125,6 +146,7 @@ end
 local function engage_guard_violently(gped: string, player_ped: string)
 	if not (exists(gped) and exists(player_ped)) then return end
 	if ncall("ENTITY::IS_ENTITY_DEAD", "h,b->b", gped, false) == true then return end
+	ncall("ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", gped, false)
 	ncall("TASK::TASK_SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", "h,b->", gped, false)
 	ncall("PED::SET_PED_FLEE_ATTRIBUTES", "h,i32,b->", gped, 0, false)
 	ncall("PED::SET_PED_COMBAT_ATTRIBUTES", "h,i32,b->", gped, 7, true)
@@ -137,7 +159,7 @@ local function engage_guard_violently(gped: string, player_ped: string)
 end
 
 -- ============================================================================
--- Enclosed Back-of-House Security, Manager Safe & Armored Steel Vault Blueprint
+-- Enclosed Back-of-House Security Ops (Room 6A) & Manager Safe Office (Room 6B)
 -- ============================================================================
 type SecPropSpec = {
 	tag: string,
@@ -151,9 +173,19 @@ type CameraRt = {
 	base_h: number, cur_h: number, range: number, fov_rad: number,
 	phase: number, handle: string?, destroyed: boolean,
 }
+type GuardPatrolRt = {
+	id: string,
+	ped: string?,
+	waypoints: { { lx: number, ly: number, rel_h: number, dwell: number } },
+	wp_idx: number,
+	phase: string, -- "walk" | "dwell"
+	timer: number,
+	reissue_t: number,
+}
 
 local SEC_PROPS: { SecPropSpec } = {}
 local CAMERAS_RT: { CameraRt } = {}
+local GUARD_PATROLS: { GuardPatrolRt } = {}
 
 local function add_sec_local(tag: string, model: string, lx: number, ly: number, dz: number, rel_h: number, destr: boolean?)
 	local wx, wy, wz, wh = Cat.local_to_world(lx, ly, dz, rel_h)
@@ -167,9 +199,10 @@ local function build_security_blueprint()
 	local P = Cat.MODELS.props
 	local S = Cat.SECURITY
 
-	-- Room 6A: Back-of-House Security Operations Room
+	-- Room 6A: Back-of-House Security Operations Room (Grounded executive desk + chair + CCTV bank!)
 	local sd = S.security_room.desk
 	add_sec_local("sec_desk",    P.desk_exec,     sd.lx, sd.ly, 0.0, sd.rel_h, false)
+	add_sec_local("sec_chair",   P.chair_office,  sd.lx, sd.ly - 0.85, 0.0, sd.rel_h, false)
 	add_sec_local("sec_ctrl",    P.cctv_control,  sd.lx - 0.55, sd.ly, 0.78, sd.rel_h, false)
 	add_sec_local("sec_mon_1",   P.cctv_monitor,  sd.lx + 0.10, sd.ly, 0.78, sd.rel_h, false)
 	add_sec_local("sec_mon_2",   P.cctv_monitor,  sd.lx + 0.65, sd.ly, 0.78, sd.rel_h, false)
@@ -179,20 +212,11 @@ local function build_security_blueprint()
 
 	-- Room 6B: Manager's Executive Office & Reinforced Bank Safe (`prop_am_rob_safe_reinforced_large_01a`)
 	add_sec_local("mgr_desk",    P.desk_exec,     18.2, -16.8, 0.0, 0.0, false)
+	add_sec_local("mgr_chair",   P.chair_office,  18.2, -17.65, 0.0, 0.0, false)
 	add_sec_local("mgr_safe",    P.safe_large,    S.manager_safe.lx, S.manager_safe.ly, 0.0, S.manager_safe.rel_h, false)
 	add_sec_local("mgr_display", P.bank_display,  24.2, -18.6, 0.0, 0.0, false)
 
-	-- Room 6C & 6D: Bespoke Hinged 3D Armored Steel Vault Door (`vf_cas_vault_door`) & Vault Chamber
-	local vt = S.vault
-	add_sec_local("vault_door",    P.vault_door,    vt.door_lx, vt.door_ly, 0.0, vt.door_rel_h, false)
-	add_sec_local("vault_keypad",  P.keypad,        vt.keypad_lx, vt.keypad_ly, 1.30, vt.keypad_rel_h, false)
-	add_sec_local("vault_trol_1",  P.vault_trolley, 42.5, -15.6, 0.0, 1.5708, false)
-	add_sec_local("vault_trol_2",  P.vault_trolley, 46.8, -14.0, 0.0, 3.14159, false)
-	add_sec_local("vault_trol_3",  P.vault_trolley, 46.8, -17.2, 0.0, 0.0, false)
-	add_sec_local("vault_pile_bg", P.cash_stack_2,  44.5, -15.6, 0.0, 0.0, false)
-	add_sec_local("vault_duffel",  P.duffle_bag,    40.2, -17.6, 0.0, 0.5, false)
-
-	-- 6 Live Sweeping & Shootable Interior CCTV Cameras
+	-- 6 Live Sweeping, LOS-Gated & Shootable Interior CCTV Cameras
 	for i, c in ipairs(S.cameras) do
 		local wx, wy, wz, wh = Cat.local_to_world(c.lx, c.ly, c.dz, c.rel_h)
 		local m = if (i % 2 == 0) then P.cctv_cam_b else P.cctv_cam_a
@@ -208,8 +232,17 @@ local function build_security_blueprint()
 end
 build_security_blueprint()
 
+-- Precomputed Emergency Alarm Strobe Light Positions (`sec_sounder`, Entry Foyer, Main Hall)
+local ALARM_STROBES: { { number } } = {}
+do
+	local sx, sy, sz = Cat.local_to_world(Cat.SECURITY.security_room.alarm_box.lx, Cat.SECURITY.security_room.alarm_box.ly, 2.35, 0.0)
+	local fx, fy, fz = Cat.local_to_world(6.0, -2.5, 4.6, 0.0)
+	local mx, my, mz = Cat.local_to_world(26.0, -2.5, 4.6, 0.0)
+	ALARM_STROBES = { { sx, sy, sz }, { fx, fy, fz }, { mx, my, mz } }
+end
+
 -- ============================================================================
--- Native GTA VI Physical Lootable Cash Bundles (`ENTITY::_REGISTER_LOOTABLE_ENTITY` + `_STUFF_ROBBERY_ITEM_FROM_OBJECT`)
+-- Native GTA VI Physical Lootable Cash Bundles (`ENTITY::_REGISTER_LOOTABLE_ENTITY`)
 -- ============================================================================
 type LootBundle = {
 	id: string,
@@ -232,6 +265,7 @@ local function despawn_loot_bundle(lb: LootBundle)
 		lb.req_id = 0
 	end
 	if exists(lb.handle) then
+		ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", lb.handle, 0.0, 0.0, -500.0, false, false, false, 0.0)
 		ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", lb.handle)
 	end
 	lb.handle = nil
@@ -278,10 +312,12 @@ local function grab_loot_bundle(lb: LootBundle)
 	award_cash(lb.amount)
 	State.record_heist_loot(lb.amount, lb.category)
 	play_snd("select")
-	if lb.category == "vault" then
+	-- Unlock Milestone 110 ("Breaking the Bank") on Reinforced Manager Safe or Cashier Cage haul!
+	if lb.category == "safe" or lb.category == "cage" then
 		pcall(vise.events.emit, "vicefix:ach_unlock", { id = 110 })
 	end
 	if exists(lb.handle) then
+		ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", lb.handle, 0.0, 0.0, -500.0, false, false, false, 0.0)
 		ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", lb.handle)
 		lb.handle = nil
 	end
@@ -325,7 +361,7 @@ local function tick_loot_bundles()
 					ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", lb.model)
 					lb.req_id = 0
 					lb.handle = hs
-					ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", hs, lb.x, lb.y, lb.z, false, false, false, 0)
+					ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", hs, lb.x, lb.y, lb.z, false, false, false, 0.0)
 					ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", hs, lb.h)
 					ncall("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", hs, true)
 					pcall(vise.native.call, "ENTITY::_REGISTER_LOOTABLE_ENTITY", "h->", hs)
@@ -333,6 +369,7 @@ local function tick_loot_bundles()
 					Focus.prepare_object(hs, 3.0)
 				elseif ok and (st == 0 or st == 3) then
 					ncall("VISE::_CREATE_RELEASE", "u32->b", lb.req_id)
+					ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", lb.model)
 					lb.req_id = 0
 				end
 			else
@@ -348,7 +385,7 @@ local function tick_loot_bundles()
 end
 
 -- ============================================================================
--- Runtime Bank-Grade Security, Violent Guard Squad, Alarm & Vault State
+-- Runtime Native Robbery Site, Violent Guard Squad & Real Audible Alarm State
 -- ============================================================================
 local sec_streamed = false
 local sec_boot_grace_t = 0.0
@@ -365,16 +402,17 @@ local guards_spawned = false
 local guards_hostile = false
 local combat_enforce_t = 0.0
 
+local native_robbery_site_id = 0
 local alarm_active = false
 local alarm_grace_left = 0.0
 local alarm_wanted_applied = false
+local alarm_pending_stars = 3
+local alarm_sirens_on = false
 local alarm_cooldown_reset_t = 0.0
+local alarm_strobe_phase = 0.0
 local cctv_alert_meter = 0.0
 local weapon_sight_meter = 0.0
 local cage_holdup_done = false
-
-local vault_door_open = false
-local vault_door_anim = 0.0
 local safe_cracked = false
 local floor_ready = false
 local floor_wait_t = 0.0
@@ -382,6 +420,24 @@ local floor_wait_t = 0.0
 vise.events.on("vicefix:casino_arch_ready", function()
 	floor_ready = true
 end)
+
+local function set_native_alarm_sirens(on: boolean)
+	if alarm_sirens_on == on then return end
+	alarm_sirens_on = on
+	-- Binary-verified 1.0.2.1 (`+0x4BF34E0`, `"b->"`): real GTA VI police/building siren ambience (ZERO fake UI clicks!)
+	ncall("AUDIO::DISTANT_COP_CAR_SIRENS", "b->", on)
+end
+
+local function probe_native_robbery_site()
+	local a = Cat.ANCHOR
+	-- Strictly bind ONLY if a native robbery site actually exists within `nm_38_casino` (`<= 50m`, never 800m away!)
+	local sid = ncall("SCRIPT::_GET_NEAREST_ROBBERY_SITE", "v3,f32,b,b->u32", a.ox + 22.0, a.oy - 8.0, a.oz, 50.0, false, false)
+	if type(sid) == "number" and sid > 0 then
+		native_robbery_site_id = sid
+	else
+		native_robbery_site_id = 0
+	end
+end
 
 local function make_guards_hostile(player_ped: string)
 	if not exists(player_ped) then return end
@@ -399,10 +455,16 @@ local function trigger_casino_alarm(star_target: number, player_ped: string?)
 	local ped = player_ped or ncall("PLAYER::PLAYER_PED_ID", "->h")
 	if not alarm_active then
 		alarm_active = true
-		alarm_grace_left = 12.0
+		alarm_grace_left = 10.0
+		alarm_pending_stars = math.clamp(math.floor(star_target), 2, 5)
 		alarm_wanted_applied = false
 		alarm_cooldown_reset_t = 95.0
-		pcall(vise.native.call, "SCRIPT::_TRIGGER_ROBBERY_SITE_ALARM", "->")
+		if native_robbery_site_id > 0 and exists(ped) then
+			ncall("SCRIPT::_TRIGGER_ROBBERY_SITE_ALARM", "u32,h->", native_robbery_site_id, ped)
+		end
+		if not State.is_alarm_disabled() then
+			set_native_alarm_sirens(true)
+		end
 		pcall(vise.events.emit, "vicefix:casino_alarm_state", { active = true })
 	end
 	if exists(ped) then
@@ -417,20 +479,35 @@ local function trigger_casino_alarm(star_target: number, player_ped: string?)
 end
 
 local function trigger_silent_breach_response(star_target: number, player_ped: string?)
-	-- Alarm fuse box was cut: delays VCPD police callout window,
-	-- BUT nearby armed security & Vault Heavy Guards STILL fight violently on sight!
+	-- Fuse box was cut: silences alarm sounder and delays VCPD police callout window,
+	-- scaling delayed wanted level realistically (`star_target`, e.g. 3 for ATM / 4 for Safe/Cage)!
 	local ped = player_ped or ncall("PLAYER::PLAYER_PED_ID", "->h")
 	if not alarm_active then
 		alarm_active = true
-		alarm_grace_left = Cat.SECURITY.vault.grace_window_sec
+		alarm_grace_left = Cat.SECURITY.manager_safe.grace_window_sec
+		alarm_pending_stars = math.clamp(math.floor(star_target), 2, 5)
 		alarm_wanted_applied = false
 		alarm_cooldown_reset_t = 120.0
 		pcall(vise.events.emit, "vicefix:casino_alarm_state", { active = true, silent = true, star_target = star_target })
+	else
+		alarm_pending_stars = math.max(alarm_pending_stars, math.clamp(math.floor(star_target), 2, 5))
 	end
 	if exists(ped) then
 		make_guards_hostile(ped :: string)
 	end
 end
+
+-- Civilian panic inside the gaming floor alerts nearby security guards immediately (`[P1-6]`)!
+vise.events.on("vicefix:casino_weapon_panic", function()
+	local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
+	if exists(ped) and not guards_hostile then
+		if State.is_alarm_disabled() then
+			trigger_silent_breach_response(3, ped :: string)
+		else
+			trigger_casino_alarm(3, ped :: string)
+		end
+	end
+end)
 
 local function trigger_cage_robbery(player_ped: string)
 	if cage_holdup_done or State.cooldown_remaining("cage") > 0 then return end
@@ -450,7 +527,7 @@ local function trigger_cage_robbery(player_ped: string)
 end
 
 -- ============================================================================
--- Universal `LT` Focus Registration for Physical Heist Targets (Fuse, Safe, Vault!)
+-- Universal `LT` Focus Registration for Physical Heist Targets (Fuse Box & Manager Safe)
 -- ============================================================================
 local function register_heist_focus()
 	if sec_focus_registered then return end
@@ -463,7 +540,7 @@ local function register_heist_focus()
 	Focus.register({
 		id = "heist_alarm_fuse",
 		pos = { x = fbx, y = fby, z = fbz },
-		name = "Security Fuse Box",
+		name = I18n.t("casino_security"),
 		role = "Electrical Panel",
 		max_dist = 3.4, min_dot = 0.70, z_offset = 1.25,
 		is_object = true, allow_armed = true,
@@ -490,28 +567,28 @@ local function register_heist_focus()
 	Focus.register({
 		id = "heist_mgr_safe",
 		pos = { x = sfx, y = sfy, z = sfz },
-		name = "Reinforced Safe",
-		role = "Safe",
+		name = I18n.t("casino_safe"),
+		role = "Manager Office Safe",
 		max_dist = 3.4, min_dot = 0.72, z_offset = 1.0,
 		is_object = true, allow_armed = true,
 		actions = function()
 			local cd = State.cooldown_remaining("safe")
 			return {
 				{
-					label = if safe_cracked or cd > 0 then "Safe Open" else "Crack Safe",
+					label = if safe_cracked or cd > 0 then "Safe Open" else I18n.t("casino_safe"),
 					enabled = (not safe_cracked) and cd <= 0 and active_work == nil,
 					on_press = function()
 						start_physical_work("safe", 4.0, sfx, sfy, function()
 							safe_cracked = true
 							if exists(sec_handles["mgr_safe"]) then
-								pcall(vise.native.call, "SCRIPT::_SET_ROBBERY_SAFE_STATE", "h,i32->", sec_handles["mgr_safe"], 2)
+								ncall("SCRIPT::_SET_ROBBERY_SAFE_STATE", "h,i32->b", sec_handles["mgr_safe"], 2)
 							end
 							local tot = math.random(S.manager_safe.loot_min, S.manager_safe.loot_max)
 							local each = math.floor(tot / 3)
 							local stack_ms = { P.cash_stack_1, P.cash_stack_2, P.cash_stack_3 }
 							for i = 1, 3 do
 								local lx, ly, lz, lh = Cat.local_to_world(S.manager_safe.lx - 0.5 + (i - 1) * 0.45, S.manager_safe.ly + 0.85, 0.05, 0.0)
-								spawn_loot_bundle("safe_" .. tostring(i), "Safe Cash", "safe", stack_ms[i], lx, ly, lz, lh, each)
+								spawn_loot_bundle("safe_" .. tostring(i), "Safe Cash Bundle", "safe", stack_ms[i], lx, ly, lz, lh, each)
 							end
 							play_snd("select")
 							local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
@@ -519,54 +596,6 @@ local function register_heist_focus()
 								trigger_silent_breach_response(4, ped)
 							else
 								trigger_casino_alarm(4, ped)
-							end
-						end)
-					end,
-				},
-			}
-		end,
-	})
-
-	-- 3. Armored Steel Vault Keypad (`Room 6C` -> Swings Open `vf_cas_vault_door` 105 deg!)
-	local kpx, kpy, kpz = Cat.local_to_world(S.vault.keypad_lx, S.vault.keypad_ly, 0.0, 0.0)
-	Focus.register({
-		id = "heist_vault_keypad",
-		pos = { x = kpx, y = kpy, z = kpz },
-		name = "Vault Keypad",
-		role = "Armored Vault",
-		max_dist = 3.5, min_dot = 0.70, z_offset = 1.25,
-		is_object = true, allow_armed = true,
-		actions = function()
-			local cd = State.cooldown_remaining("vault")
-			return {
-				{
-					label = if vault_door_open then "Vault Open" elseif cd > 0 then "Vault Sealed" else "Breach Armored Vault",
-					enabled = (not vault_door_open) and cd <= 0 and active_work == nil,
-					on_press = function()
-						local ped0 = ncall("PLAYER::PLAYER_PED_ID", "->h")
-						-- Vault guards stationed right outside the door immediately open fire if still alive!
-						if exists(ped0) then make_guards_hostile(ped0 :: string) end
-						start_physical_work("vault", 4.8, kpx, kpy, function()
-							vault_door_open = true
-							local tot = math.random(S.vault.loot_min, S.vault.loot_max)
-							local spots = {
-								{ "vault_1", "Vault Cash Stack",   P.cash_stack_1,  42.5, -15.6, 0.85, 0.22 },
-								{ "vault_2", "Vault Cash Stack",   P.cash_stack_2,  46.8, -14.0, 0.85, 0.20 },
-								{ "vault_3", "Vault Cash Stack",   P.cash_stack_3,  46.8, -17.2, 0.85, 0.20 },
-								{ "vault_4", "Cash Cassette",      P.cash_cassette, 40.5, -14.2, 0.05, 0.14 },
-								{ "vault_5", "Gold Bullion",       P.gold_coin,     49.8, -15.6, 0.05, 0.14 },
-								{ "vault_6", "Reserve Cash Bag",   P.cash_strap,    44.5, -15.6, 0.08, 0.10 },
-							}
-							for _, sp in ipairs(spots) do
-								local lx, ly, lz, lh = Cat.local_to_world(sp[4], sp[5], sp[6], 0.0)
-								spawn_loot_bundle(sp[1], sp[2], "vault", sp[3], lx, ly, lz, lh, math.floor(tot * sp[7]))
-							end
-							play_snd("select")
-							local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
-							if State.is_alarm_disabled() then
-								trigger_silent_breach_response(5, ped)
-							else
-								trigger_casino_alarm(5, ped)
 							end
 						end)
 					end,
@@ -608,205 +637,29 @@ vise.events.on("vicefix:casino_heist_trigger", function(ev: any)
 end)
 
 -- ============================================================================
--- Scheduled Armored Truck (`stockade`) Vault Convoy Route
--- ============================================================================
-local ROUTE = Cat.SECURITY.armored_truck_route
-local truck_veh: string? = nil
-local truck_req_id = 0
-local truck_driver: string? = nil
-local truck_escorts: { string } = {}
-local truck_stop_idx = 1
-local truck_dwell_t = 0.0
-local truck_state = "docked" -- "docked" | "driving" | "ambushed" | "looted"
-local truck_drive_reissue_t = 0.0
-local truck_cast = NpcDirector.Director.new({ auto_cleanup_on_unload = true, default_cleanup_mode = "delete" })
-
-local function despawn_armored_truck()
-	Focus.unregister("heist_armored_truck")
-	if truck_req_id > 0 then
-		ncall("VISE::_CREATE_RELEASE", "u32->b", truck_req_id)
-		ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", Cat.MODELS.vehicles.armored_truck)
-		truck_req_id = 0
-	end
-	if exists(truck_veh) then ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", truck_veh) end
-	truck_veh = nil; truck_driver = nil; table.clear(truck_escorts)
-	pcall(function() truck_cast:cleanup() end)
-end
-
-local function make_truck_crew_hostile(player_ped: string)
-	if truck_state == "ambushed" then return end
-	truck_state = "ambushed"
-	ensure_security_rel_group(player_ped, true)
-	for _, ep in ipairs(truck_escorts) do
-		engage_guard_violently(ep, player_ped)
-	end
-	if exists(truck_driver) then
-		engage_guard_violently(truck_driver :: string, player_ped)
-	end
-end
-
-local function spawn_armored_truck_crew(veh: string, stop: any)
-	local PEDS = Cat.MODELS.peds
-	truck_cast:spawn_async({
-		model = PEDS.truck_driver, x = stop.x, y = stop.y, z = stop.z + 1.0, heading = stop.h,
-		snap_ground = false, invincible = false, block_non_temp_events = true,
-		mission_entity = true, behavior = "none", tag = "casino_truck_drv",
-		loadout = NpcDirector.LOADOUTS.POLICE_OFFICER,
-	}, function(ped)
-		if ped ~= nil and exists(ped) and exists(veh) then
-			truck_driver = ped
-			ncall("PED::SET_PED_INTO_VEHICLE", "h,h,i32->", ped, veh, -1)
-			configure_lethal_guard(ped, 100.0, 80)
-		end
-	end)
-	local fx, fy = -math.sin(stop.h), math.cos(stop.h)
-	local rx, ry = math.cos(stop.h), math.sin(stop.h)
-	for i, side in ipairs({ -1.7, 1.7 }) do
-		local gx = stop.x - fx * 4.4 + rx * side
-		local gy = stop.y - fy * 4.4 + ry * side
-		truck_cast:spawn_async({
-			model = PEDS.truck_swat, x = gx, y = gy, z = stop.z, heading = stop.h + math.pi,
-			snap_ground = true, invincible = false, block_non_temp_events = true,
-			mission_entity = true, behavior = "none", tag = "casino_truck_swat_" .. tostring(i),
-			loadout = NpcDirector.LOADOUTS.POLICE_OFFICER,
-		}, function(ped)
-			if ped ~= nil and exists(ped) then
-				table.insert(truck_escorts, ped)
-				configure_lethal_guard(ped, 100.0, 86)
-				Talk.setup_living_npc(ped, SCEN_GUARD, stop.h + math.pi)
-			end
-		end)
-	end
-end
-
-local function tick_armored_truck(dt: number, player_ped: string, px: number, py: number)
-	truck_cast:tick(dt)
-	local bay = ROUTE.stops[1]
-	local d_bay = dist2d(px, py, bay.x, bay.y)
-
-	if not exists(truck_veh) then
-		if truck_req_id > 0 then
-			local ok, st, vh = pcall(vise.native.call, "VISE::_CREATE_RESULT", "u32->i32,h", truck_req_id)
-			if ok and st == 2 and exists(vh) then
-				local vs = vh :: string
-				ncall("VISE::_CREATE_RELEASE", "u32->b", truck_req_id)
-				ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", Cat.MODELS.vehicles.armored_truck)
-				truck_req_id = 0
-				truck_veh = vs
-				truck_stop_idx = 1
-				truck_dwell_t = ROUTE.dock_dwell_seconds
-				truck_state = "docked"
-				ncall("VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY", "h,b,i32,b->b", vs, false, 0, false)
-				ncall("VEHICLE::SET_VEHICLE_ENGINE_ON", "h,b,b,b->", vs, true, true, false)
-				ncall("VEHICLE::SET_VEHICLE_LIGHTS", "h,i32->", vs, 2)
-				spawn_armored_truck_crew(vs, bay)
-				Focus.register({
-					id = "heist_armored_truck",
-					entity = vs,
-					name = "Armored Truck",
-					role = "Vault Convoy",
-					max_dist = 5.5, min_dot = 0.65, z_offset = 1.2,
-					is_object = true, allow_armed = true,
-					actions = function()
-						return {
-							{
-								label = "Breach Rear Vault Doors",
-								enabled = truck_state ~= "looted" and active_work == nil,
-								on_press = function()
-									if not exists(truck_veh) then return end
-									local vx, vy, vz = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", truck_veh, true)
-									if not (vx and vy and vz) then return end
-									local vh2 = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", truck_veh) or 0.0
-									local bx = vx + math.sin(vh2) * 3.8
-									local by = vy - math.cos(vh2) * 3.8
-									make_truck_crew_hostile(player_ped)
-									trigger_casino_alarm(4, player_ped)
-									start_physical_work("truck", 3.5, bx, by, function()
-										truck_state = "looted"
-										local tot = math.random(ROUTE.loot_min, ROUTE.loot_max)
-										spawn_loot_bundle("truck_1", "Armored Cash Cassette", "truck", Cat.MODELS.props.cash_cassette, bx - 0.35, by, vz - 0.6, vh2, math.floor(tot * 0.5))
-										spawn_loot_bundle("truck_2", "Armored Cash Cassette", "truck", Cat.MODELS.props.cash_cassette, bx + 0.35, by, vz - 0.6, vh2, math.floor(tot * 0.5))
-									end)
-								end,
-							},
-						}
-					end,
-				})
-			elseif ok and (st == 0 or st == 3) then
-				ncall("VISE::_CREATE_RELEASE", "u32->b", truck_req_id)
-				truck_req_id = 0
-			end
-			return
-		end
-		if d_bay < 165.0 and State.cooldown_remaining("truck") <= 0.0 then
-			local m = Cat.MODELS.vehicles.armored_truck
-			if ncall("STREAMING::HAS_MODEL_LOADED", "u64->b", m) == true then
-				local req = ncall("VISE::_CREATE_VEHICLE_TRACKED", "u64,v3,f32->u32", m, bay.x, bay.y, bay.z, bay.h)
-				if type(req) == "number" and req > 0 then truck_req_id = req end
-			else
-				ncall("STREAMING::REQUEST_MODEL", "u64->", m)
-			end
-		end
-		return
-	end
-
-	local tv = truck_veh :: string
-	local tx, ty, tz = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", tv, true)
-	if not (tx and ty and tz) then return end
-	local d_player = dist2d(px, py, tx, ty)
-	if d_player > 400.0 and d_bay > 240.0 then despawn_armored_truck(); return end
-
-	if truck_state ~= "ambushed" and truck_state ~= "looted" then
-		-- Bank-grade convoy rule: shooting OR drawing a weapon right beside the armored truck triggers SWAT!
-		if (ncall("PED::IS_PED_SHOOTING", "h->b", player_ped) == true and d_player < 35.0) or
-		   (ped_has_weapon_drawn(player_ped) and d_player < 10.0) or
-		   ncall("ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY", "h,h,i32->b", tv, player_ped, 1) == true then
-			make_truck_crew_hostile(player_ped)
-			trigger_casino_alarm(4, player_ped)
-		end
-	end
-
-	if truck_state == "docked" then
-		truck_dwell_t -= dt
-		if truck_dwell_t <= 0.0 then
-			for i, ep in ipairs(truck_escorts) do
-				if exists(ep) and ncall("ENTITY::IS_ENTITY_DEAD", "h,b->b", ep, false) ~= true then
-					ncall("PED::SET_PED_INTO_VEHICLE", "h,h,i32->", ep, tv, if i == 1 then 0 else 1)
-				end
-			end
-			truck_stop_idx = 2
-			truck_state = "driving"
-			truck_drive_reissue_t = 0.0
-		end
-	elseif truck_state == "driving" then
-		local dst = ROUTE.stops[truck_stop_idx]
-		if dist2d(tx, ty, dst.x, dst.y) < 16.0 then
-			if truck_stop_idx == 1 then
-				truck_state = "docked"
-				truck_dwell_t = ROUTE.dock_dwell_seconds
-			else
-				truck_stop_idx = (truck_stop_idx % #ROUTE.stops) + 1
-				truck_drive_reissue_t = 0.0
-			end
-		else
-			truck_drive_reissue_t -= dt
-			if truck_drive_reissue_t <= 0.0 and exists(truck_driver) then
-				truck_drive_reissue_t = 8.0
-				ncall("TASK::TASK_VEHICLE_DRIVE_TO_COORD", "h,h,v3,f32,i32,u64,i32,f32,f32->",
-					truck_driver, tv, dst.x, dst.y, dst.z, 14.0, 0, Cat.MODELS.vehicles.armored_truck, 786603, 12.0, -1.0)
-			end
-		end
-	end
-end
-
--- ============================================================================
--- Security Wing Prop & Lethal Armed Guard Streaming + Sweeping CCTV & Vault Door Swing
+-- Security Wing Prop & Lethal Killable Guard Streaming + Active Shift Patrols!
 -- ============================================================================
 local function spawn_casino_guards()
 	if guards_spawned then return end
 	guards_spawned = true
+	table.clear(GUARD_PATROLS)
+
 	for _, gp in ipairs(Cat.SECURITY.guard_posts) do
 		local gx, gy, gz, gh = Cat.local_to_world(gp.lx, gp.ly, 0.0, gp.rel_h)
+		local patrol_rt: GuardPatrolRt? = nil
+		if gp.patrol ~= nil and #gp.patrol > 0 then
+			patrol_rt = {
+				id = gp.id,
+				ped = nil,
+				waypoints = gp.patrol,
+				wp_idx = 1,
+				phase = "dwell",
+				timer = 4.5,
+				reissue_t = 0.0,
+			}
+			table.insert(GUARD_PATROLS, patrol_rt :: GuardPatrolRt)
+		end
+
 		guard_cast:spawn_async({
 			model = gp.model, x = gx, y = gy, z = gz + 0.05, heading = gh,
 			snap_ground = false, invincible = false, block_non_temp_events = true,
@@ -815,14 +668,63 @@ local function spawn_casino_guards()
 		}, function(ped)
 			if ped ~= nil and exists(ped) then
 				guard_handles[gp.id] = ped
-				ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", ped, gx, gy, gz + 1.0, false, false, false, 0)
+				if patrol_rt ~= nil then patrol_rt.ped = ped end
+				ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", ped, gx, gy, gz + 1.0, false, false, false, 0.0)
 				ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", ped, gh)
-				local armor = if gp.role == "vault_heavy" then 100.0 elseif gp.role == "vip_guard" then 85.0 else 65.0
-				local acc = if gp.role == "vault_heavy" then 88 elseif gp.role == "vip_guard" then 82 else 78
+				local armor = if gp.role == "sec_guard" or gp.role == "patrol_boh" then 95.0
+					elseif gp.role == "vip_guard" then 85.0
+					else 65.0
+				local acc = if gp.role == "sec_guard" or gp.role == "patrol_boh" then 86
+					elseif gp.role == "vip_guard" then 82
+					else 78
+				-- NEVER call Talk.setup_living_npc (which forces invincible=true)!
 				configure_lethal_guard(ped, armor, acc)
-				Talk.setup_living_npc(ped, SCEN_GUARD, gh)
+				ncall("TASK::TASK_START_SCENARIO_IN_PLACE_HASH", "h,u32,i32,b,u32,f32,b->", ped, SCEN_GUARD, -1, false, 0, gh, false)
+				if gp.id == "guard_vip_door" then
+					local lo_h, hi_h = handle_to_hex_pair(ped)
+					pcall(vise.events.emit, "vicefix:casino_vip_bouncer_ready", { lo = lo_h, hi = hi_h })
+				end
 			end
 		end)
+	end
+end
+
+local function tick_guard_patrols(dt: number)
+	if guards_hostile or alarm_active then return end
+	for _, pr in ipairs(GUARD_PATROLS) do
+		local ped = pr.ped
+		if ped ~= nil and exists(ped) and ncall("ENTITY::IS_ENTITY_DEAD", "h,b->b", ped, false) ~= true then
+			local wp = pr.waypoints[pr.wp_idx]
+			if wp ~= nil then
+				local wx, wy, wz, wh = Cat.local_to_world(wp.lx, wp.ly, 0.0, wp.rel_h)
+				if pr.phase == "dwell" then
+					pr.timer -= dt
+					if pr.timer <= 0.0 then
+						pr.wp_idx = (pr.wp_idx % #pr.waypoints) + 1
+						local nxt = pr.waypoints[pr.wp_idx]
+						local nx, ny, nz = Cat.local_to_world(nxt.lx, nxt.ly, 0.0, nxt.rel_h)
+						ncall("TASK::CLEAR_PED_TASKS", "h->", ped)
+						ncall("TASK::TASK_GO_TO_COORD_ANY_MEANS", "h,v3,f32,h,b,u32,f32->", ped, nx, ny, nz, 1.0, NO_ENTITY, false, 0, -1.0)
+						pr.phase = "walk"
+						pr.timer = 22.0
+						pr.reissue_t = 3.5
+					end
+				else
+					pr.timer -= dt
+					pr.reissue_t -= dt
+					local gx, gy = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, true)
+					if (gx and gy and dist2d(gx, gy, wx, wy) <= 0.95) or pr.timer <= 0.0 then
+						pr.phase = "dwell"
+						pr.timer = wp.dwell
+						ncall("TASK::CLEAR_PED_TASKS", "h->", ped)
+						ncall("TASK::TASK_START_SCENARIO_IN_PLACE_HASH", "h,u32,i32,b,u32,f32,b->", ped, SCEN_GUARD, -1, false, 0, wh, false)
+					elseif pr.reissue_t <= 0.0 then
+						pr.reissue_t = 3.5
+						ncall("TASK::TASK_GO_TO_COORD_ANY_MEANS", "h,v3,f32,h,b,u32,f32->", ped, wx, wy, wz, 1.0, NO_ENTITY, false, 0, -1.0)
+					end
+				end
+			end
+		end
 	end
 end
 
@@ -836,14 +738,13 @@ local function tick_security_props(dt: number)
 			ncall("VISE::_CREATE_RELEASE", "u32->b", job.req_id)
 			ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", job.spec.model)
 			if sec_streamed then
-				ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", hs, job.spec.x, job.spec.y, job.spec.z, false, false, false, 0)
+				ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", hs, job.spec.x, job.spec.y, job.spec.z, false, false, false, 0.0)
 				ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", hs, job.spec.h)
 				ncall("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", hs, true)
 				ncall("ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", hs, not job.spec.destructible)
 				sec_handles[job.spec.tag] = hs
 				if job.spec.tag == "sec_fuse" then Focus.set_entity("heist_alarm_fuse", hs)
 				elseif job.spec.tag == "mgr_safe" then Focus.set_entity("heist_mgr_safe", hs)
-				elseif job.spec.tag == "vault_keypad" then Focus.set_entity("heist_vault_keypad", hs)
 				end
 				if string.sub(job.spec.tag, 1, 5) == "cctv_" then
 					local cid = string.sub(job.spec.tag, 6)
@@ -852,6 +753,7 @@ local function tick_security_props(dt: number)
 					end
 				end
 			else
+				ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", hs, 0.0, 0.0, -500.0, false, false, false, 0.0)
 				ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", hs)
 			end
 			table.remove(sec_pending, i)
@@ -864,7 +766,6 @@ local function tick_security_props(dt: number)
 		end
 	end
 
-	-- Self-healing watchdog for non-destructible Back-of-House Security, Manager Safe & Armored Vault Door
 	sec_watchdog_t += dt
 	if sec_streamed and sec_watchdog_t >= 1.2 then
 		sec_watchdog_t = 0.0
@@ -908,16 +809,6 @@ local function tick_security_props(dt: number)
 			end
 		end
 	end
-
-	-- Smooth physical 105-degree hinge swing of our bespoke steel Vault Door (`vf_cas_vault_door`)!
-	if vault_door_open and vault_door_anim < 1.0 then
-		local vdh = sec_handles["vault_door"]
-		if exists(vdh) then
-			vault_door_anim = math.min(1.0, vault_door_anim + dt * 0.42)
-			local _, _, _, base_h = Cat.local_to_world(Cat.SECURITY.vault.door_lx, Cat.SECURITY.vault.door_ly, 0.0, Cat.SECURITY.vault.door_rel_h)
-			ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", vdh, (base_h + vault_door_anim * 1.83) % (math.pi * 2.0))
-		end
-	end
 end
 
 local function tick_bank_security_ai(dt: number, player_ped: string, px: number, py: number, pz: number)
@@ -925,15 +816,14 @@ local function tick_bank_security_ai(dt: number, player_ped: string, px: number,
 	local armed = ped_has_weapon_drawn(player_ped)
 	local shooting = ncall("PED::IS_PED_SHOOTING", "h->b", player_ped) == true
 
-	-- Exact Casino building-local coordinates (lx = East, ly = North)
 	local a = Cat.ANCHOR
 	local dx_a, dy_a = px - a.ox, py - a.oy
 	local local_x = dx_a * a.ex + dy_a * a.ey
 	local local_y = dx_a * a.nx + dy_a * a.ny
 	local inside_casino = (local_x >= 0.4 and local_x <= 53.8 and local_y >= -19.8 and local_y <= 11.4 and math.abs(pz - a.oz) < 3.4)
-	local in_restricted = (inside_casino and local_y < -12.3)
+	local in_restricted = (inside_casino and local_y < -12.3 and local_x <= 26.8)
 
-	-- 1. Gunfire inside/beside Casino -> IMMEDIATE bank alarm + violent guards + wanted stars!
+	-- 1. Gunfire inside/beside Casino -> IMMEDIATE bank alarm + violent guards + wanted stars (audible hearing!)
 	if shooting and dist2d(px, py, a.ox + 22.0, a.oy - 8.0) < 62.0 then
 		if State.is_alarm_disabled() then
 			trigger_silent_breach_response(4, player_ped)
@@ -942,7 +832,7 @@ local function tick_bank_security_ai(dt: number, player_ped: string, px: number,
 		end
 	end
 
-	-- 2. Native GTA VI Bank Holdup at Cashier Cage: aiming/showing a weapon right at the teller window!
+	-- 2. Native GTA VI Bank Holdup at Cashier Cage: aiming/showing a weapon at the teller window!
 	if inside_casino and armed and not cage_holdup_done then
 		local cg = Cat.SECURITY.cashier_cage
 		if dist2d(local_x, local_y, cg.lx, cg.ly) <= 5.2 then
@@ -950,7 +840,7 @@ local function tick_bank_security_ai(dt: number, player_ped: string, px: number,
 		end
 	end
 
-	-- 3. Native Bank Safety Rule: NO showing weapons inside the Casino & NO trespassing Back-of-House in front of guards!
+	-- 3. LOS-GATED Native Bank Safety Rule: Guards MUST actually SEE weapon/trespassing (`HAS_ENTITY_CLEAR_LOS_TO_ENTITY`)!
 	if inside_casino and not guards_hostile then
 		local guard_sees_crime = false
 		for _, gped in pairs(guard_handles) do
@@ -959,15 +849,19 @@ local function tick_bank_security_ai(dt: number, player_ped: string, px: number,
 				if gx and gy then
 					local dg = dist2d(px, py, gx, gy)
 					if (armed and dg <= 22.0) or (in_restricted and dg <= 15.0) then
-						guard_sees_crime = true
-						break
+						local gh = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", gped) or 0.0
+						local ang = math.atan2(-(px - gx), py - gy)
+						local in_cone = (dg <= 4.5) or (angle_diff_rad(ang, gh) <= 1.32)
+						if in_cone and has_clear_los(gped, player_ped) then
+							guard_sees_crime = true
+							break
+						end
 					end
 				end
 			end
 		end
 		if guard_sees_crime then
 			weapon_sight_meter += dt
-			-- Instant lethal violence if armed or caught deep in Back-of-House (>0.45s reaction beat)
 			if weapon_sight_meter >= 0.45 then
 				weapon_sight_meter = 0.0
 				if State.is_alarm_disabled() then
@@ -981,21 +875,22 @@ local function tick_bank_security_ai(dt: number, player_ped: string, px: number,
 		end
 	end
 
-	-- 4. Silent Physical Sweeping & Shootable CCTV Cameras (ZERO HUD text!)
+	-- 4. Silent Physical Sweeping, LOS-GATED & Shootable CCTV Cameras (ZERO wall-hack X-ray, ZERO HUD text!)
 	local spotted = false
 	for _, cam in ipairs(CAMERAS_RT) do
 		if not cam.destroyed and exists(cam.handle) then
-			if ncall("ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ANY_PED", "h->b", cam.handle) == true or
-			   (ncall("ENTITY::GET_ENTITY_HEALTH", "h->i32", cam.handle) or 100) <= 0 then
+			local ch = cam.handle :: string
+			if ncall("ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ANY_PED", "h->b", ch) == true or
+			   (ncall("ENTITY::GET_ENTITY_HEALTH", "h->i32", ch) or 100) <= 0 then
 				cam.destroyed = true
 			elseif not cams_offline then
 				cam.phase += dt * 0.52
 				cam.cur_h = (cam.base_h + math.sin(cam.phase) * 0.65) % (math.pi * 2.0)
-				ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", cam.handle, cam.cur_h)
+				ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", ch, cam.cur_h)
 				local dc = dist2d(px, py, cam.x, cam.y)
 				if inside_casino and dc <= cam.range and (armed or in_restricted) then
 					local ang = math.atan2(-(px - cam.x), py - cam.y)
-					if angle_diff_rad(ang, cam.cur_h) <= cam.fov_rad then
+					if angle_diff_rad(ang, cam.cur_h) <= cam.fov_rad and has_clear_los(ch, player_ped) then
 						spotted = true
 					end
 				end
@@ -1013,7 +908,7 @@ local function tick_bank_security_ai(dt: number, player_ped: string, px: number,
 		cctv_alert_meter = math.max(0.0, cctv_alert_meter - dt * 0.9)
 	end
 
-	-- 5. Keep violent guards locked in lethal combat (never revert to cowering!)
+	-- 5. Keep violent guards locked in lethal combat (never cowering, always killable!)
 	if guards_hostile then
 		combat_enforce_t += dt
 		if combat_enforce_t >= 2.5 then
@@ -1021,6 +916,7 @@ local function tick_bank_security_ai(dt: number, player_ped: string, px: number,
 			ensure_security_rel_group(player_ped, true)
 			for _, gped in pairs(guard_handles) do
 				if exists(gped) and ncall("ENTITY::IS_ENTITY_DEAD", "h,b->b", gped, false) ~= true then
+					ncall("ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", gped, false)
 					if ncall("PED::IS_PED_IN_COMBAT", "h,h->b", gped, player_ped) ~= true then
 						engage_guard_violently(gped, player_ped)
 					end
@@ -1029,20 +925,50 @@ local function tick_bank_security_ai(dt: number, player_ped: string, px: number,
 		end
 	end
 
-	-- 6. Silent-breach delayed VCPD escalation + natural escape reset
+	-- 6. Real Native Siren Ambience + Crimson Emergency Strobe Lights + Realistic Delayed Escalation!
 	if alarm_active then
+		local d_cas_now = dist2d(px, py, a.ox + 22.0, a.oy - 8.0)
+		if not State.is_alarm_disabled() and d_cas_now < 68.0 then
+			set_native_alarm_sirens(true)
+			alarm_strobe_phase += dt * 7.5
+			local pulse = 0.5 + 0.5 * math.sin(alarm_strobe_phase)
+			if pulse > 0.35 then
+				local inten = 18.0 * pulse
+				for _, stp in ipairs(ALARM_STROBES) do
+					ncall("GRAPHICS::DRAW_LIGHT_WITH_RANGE", "v3,i32,i32,i32,f32,f32->",
+						stp[1], stp[2], stp[3], 255, 22, 22, 16.0, inten)
+				end
+			end
+		else
+			set_native_alarm_sirens(false)
+		end
+
 		if not alarm_wanted_applied then
+			-- Escalate to 5 stars if lethal firefight kills a security guard during silent breach
+			local dead_guards = 0
+			for _, gped in pairs(guard_handles) do
+				if exists(gped) and ncall("ENTITY::IS_ENTITY_DEAD", "h,b->b", gped, false) == true then
+					dead_guards += 1
+				end
+			end
+			if dead_guards > 0 then
+				alarm_pending_stars = math.max(alarm_pending_stars, 5)
+			end
 			alarm_grace_left -= dt
 			if alarm_grace_left <= 0.0 then
 				alarm_wanted_applied = true
-				ViseHelpers.set_wanted_level(player_ped, 5)
+				local okw, cur_w = ViseHelpers.get_wanted_level(player_ped)
+				local want = math.max(alarm_pending_stars, if okw then cur_w else 0)
+				ViseHelpers.set_wanted_level(player_ped, want)
 			end
 		end
 		alarm_cooldown_reset_t -= dt
-		if alarm_cooldown_reset_t <= 0.0 and dist2d(px, py, a.ox + 22.0, a.oy - 8.0) > 120.0 then
+		if alarm_cooldown_reset_t <= 0.0 and d_cas_now > 120.0 then
 			alarm_active = false
 			guards_hostile = false
 			cage_holdup_done = false
+			safe_cracked = false
+			set_native_alarm_sirens(false)
 			ensure_security_rel_group(player_ped, false)
 			pcall(vise.events.emit, "vicefix:casino_alarm_state", { active = false })
 		end
@@ -1056,28 +982,31 @@ local function despawn_security_world()
 	guards_hostile = false
 	cage_holdup_done = false
 	sec_focus_registered = false
-	vault_door_open = false
-	vault_door_anim = 0.0
 	safe_cracked = false
+	set_native_alarm_sirens(false)
 	floor_ready = false
 	floor_wait_t = 0.0
+	native_robbery_site_id = 0
 	active_work = nil
 	clear_all_loot()
 	Focus.unregister("heist_alarm_fuse")
 	Focus.unregister("heist_mgr_safe")
-	Focus.unregister("heist_vault_keypad")
 	for _, job in ipairs(sec_pending) do
 		ncall("VISE::_CREATE_RELEASE", "u32->b", job.req_id)
 		ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", job.spec.model)
 	end
 	table.clear(sec_pending)
 	for _, h in pairs(sec_handles) do
-		if exists(h) then ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", h) end
+		if exists(h) then
+			ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", h, 0.0, 0.0, -500.0, false, false, false, 0.0)
+			ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", h)
+		end
 	end
 	table.clear(sec_handles)
 	table.clear(sec_spawned_idx)
 	table.clear(sec_req_cd)
 	table.clear(guard_handles)
+	table.clear(GUARD_PATROLS)
 	for _, cam in ipairs(CAMERAS_RT) do cam.handle = nil; cam.destroyed = false end
 	pcall(function() guard_cast:cleanup() end)
 end
@@ -1086,6 +1015,8 @@ end
 -- Main Tick
 -- ============================================================================
 vise.on_tick(function(dt: number)
+	-- P0 FIX: Advance shared heist/security clock so fuse-box disables & cooldowns advance & expire!
+	State.tick_clock(dt)
 	guard_cast:tick(dt)
 	Focus.tick(dt, active_work ~= nil)
 
@@ -1094,7 +1025,7 @@ vise.on_tick(function(dt: number)
 		return
 	end
 
-	-- Advance any physical safe-crack / fuse-cut / vault-breach animation
+	-- Advance any physical safe-crack / fuse-cut / ATM-pry animation
 	if active_work ~= nil then
 		active_work.elapsed += dt
 		if active_work.elapsed >= active_work.duration then
@@ -1111,13 +1042,13 @@ vise.on_tick(function(dt: number)
 	local px, py, pz = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, true)
 	if not (px and py and pz) then return end
 
-	tick_armored_truck(dt, ped, px, py)
 	tick_loot_bundles()
 
 	local d_cas = dist2d(px, py, Cat.ANCHOR.ox + 22.0, Cat.ANCHOR.oy - 8.0)
 	if not sec_streamed and d_cas <= Cat.ANCHOR.STREAM_RADIUS then
 		sec_streamed = true
 		floor_wait_t = 0.0
+		probe_native_robbery_site()
 		register_heist_focus()
 	elseif sec_streamed and d_cas >= Cat.ANCHOR.DESPAWN_RADIUS then
 		despawn_security_world()
@@ -1132,10 +1063,10 @@ vise.on_tick(function(dt: number)
 		end
 	end
 	tick_security_props(dt)
+	tick_guard_patrols(dt)
 	tick_bank_security_ai(dt, ped, px, py, pz)
 end)
 
 vise.on_unload(function()
 	despawn_security_world()
-	despawn_armored_truck()
 end)

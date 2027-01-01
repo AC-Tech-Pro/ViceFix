@@ -78,8 +78,15 @@ local chars: { CharRec } = {
 local clock = 0
 local menu_sync_s = 0
 local want_status = false
+local online_mode = "story"
 
--- Live sync events from F11 In-Game Mod Manager & mod_manager_bridge.asi
+-- Live sync events from Pause > Mods & mod_manager_bridge.asi
+vise.events.on("vicefix:online_mode", function(p: any)
+	if type(p) == "table" and type(p.mode) == "string" then
+		online_mode = p.mode
+	end
+end)
+
 vise.events.on("freedom:sync", function(p: any)
 	if type(p) ~= "table" or type(p.key) ~= "string" or type(p.value) ~= "boolean" then return end
 	local k, v = p.key, p.value
@@ -87,7 +94,7 @@ vise.events.on("freedom:sync", function(p: any)
 	if st[k] ~= nil then
 		st[k] = v
 		save_bool(k, v)
-		log("F11 sync: " .. k .. " = " .. tostring(v))
+		log("Pause > Mods sync: " .. k .. " = " .. tostring(v))
 	end
 end)
 
@@ -276,7 +283,7 @@ vise.on_tick(function(dt: number)
 		want_status = false
 		show_status()
 	end
-	if state.lock_profile_professional then
+	if state.lock_profile_professional and online_mode == "story" then
 		for _, c in chars do
 			hold_professional(c)
 		end

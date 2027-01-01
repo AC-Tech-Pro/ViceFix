@@ -25,11 +25,45 @@ local G = require("leonida_ui")
 local ok_gui, GameUI = pcall(function()
 	return require("game_ui")
 end)
+-- Read-only highlight index observer for live-scroll 3D pet showcase swaps (never calls ListMenu.open!)
+local ok_lm, ListMenu = pcall(function()
+	return require("list_menu_helpers")
+end)
 
 local WALLET = 0x96F2DE61
 local BUCKME = 0x545AA73A
 local NO_ENTITY = string.rep("\0", 16)
 local PET_REL_HASH = vise.joaat("LEONIDA_COMPANION_PET")
+local LUCIA_HASH = "0x0D55AC9A19F4487A" -- vise-validate: model-hash
+local PAT_DICT_JASON = vise.joaat("gameplay@gestures@animal_interaction@jason@standing@patting@1h")
+local PAT_DICT_LUCIA = vise.joaat("gameplay@gestures@animal_interaction@lucia@standing@patting@1h")
+local PAT_CLIP_PLAYER = vise.joaat("pat_a")
+local PAT_CLIP_ANIMAL = vise.joaat("pat_a_animal")
+local FETCH_PROP = "0x8447BFD3E0C82445" -- vise-validate: model-hash (prop_am_bowl_01a / fetchable yard prop)
+
+-- Verified private-lawn `YARD_ANCHOR` coords for ALL 15 `has_yard` residences (inward on private house grounds, NEVER street curb!)
+local YARD_ANCHOR: { [string]: { x: number, y: number, z: number } } = {
+	["41b30a9c"] = { x = -927.5,  y = 4020.5,  z = 29.00 }, -- Waning Sands Trailer private desert yard
+	["d12694f8"] = { x = -2671.5, y = -3234.0, z = 6.50  }, -- Hamlet Cottage rear garden
+	["28f9b969"] = { x = -1870.0, y = -2073.5, z = 4.90  }, -- Southside House private back lot
+	["fdbe4eb2"] = { x = -776.5,  y = 1482.5,  z = 3.70  }, -- 9th Ave House enclosed backyard
+	["0ce641d5"] = { x = -1352.5, y = -732.0,  z = 3.60  }, -- Salton House side lawn
+	["7260b9a4"] = { x = -1950.5, y = 7045.0,  z = 44.20 }, -- Lake Tallaloko Cabin pine clearing
+	["73d16432"] = { x = -1448.5, y = 2991.0,  z = 15.10 }, -- Belville House rear lawn
+	["bf423ee1"] = { x = -2578.5, y = 4252.0,  z = 23.00 }, -- Kelly County House ranch paddock
+	["3bd46e8b"] = { x = -4585.5, y = -2934.0, z = 2.60  }, -- Watson Lake House lakefront grounds
+	["ffb7abc1"] = { x = -2355.5, y = -5518.0, z = 3.00  }, -- Key Lento Stilt House shoreline yard
+	["a3291a6f"] = { x = -8.5,    y = 3512.5,  z = 3.60  }, -- Lake Bonner House lakeside garden
+	["b577b050"] = { x = 532.0,   y = 2296.5,  z = 3.90  }, -- Leaf Links Mansion palm grounds
+	["7dbeff7e"] = { x = -6654.0, y = -256.5,  z = 5.40  }, -- Capri Mansion coastal terrace lawn
+	["7778f46e"] = { x = 474.5,   y = 1205.5,  z = 2.80  }, -- Vespucci Mansion bayfront grounds
+	["d320f240"] = { x = 608.0,   y = 408.0,   z = 4.56  }, -- Star Island Mansion private inner lawn
+}
+
+local PET_PATROL: { Talk.PatrolOffset } = {
+	{ fwd = 1.6, right = 1.2, dh = 0.4, scen = Talk.SCENARIOS.CLIPBOARD },
+	{ fwd = 1.2, right = -1.3, dh = -0.5, scen = Talk.SCENARIOS.TABLET },
+}
 
 export type PetSpec = {
 	id: string,
@@ -458,9 +492,86 @@ local function prop_by_id(pid: string): Catalog.PropertySpec?
 	return nil
 end
 
+local owned_homes_map: { [string]: boolean } = {}
+local main_safehouse_id: string = ""
+do
+	local oh = vise.storage.get("known_owned_homes")
+	if type(oh) == "table" then
+		for k, v in pairs(oh) do
+			if type(k) == "string" and v == true then owned_homes_map[k] = true end
+		end
+	end
+	local ms = vise.storage.get("known_main_safehouse")
+	if type(ms) == "string" and ms ~= "" then main_safehouse_id = ms end
+end
+
+local function persist_known_homes()
+	pcall(vise.storage.set, "known_owned_homes", owned_homes_map)
+	pcall(vise.storage.set, "known_main_safehouse", main_safehouse_id)
+end
+
+vise.events.on("leonida:homestead_owned", function(p: any)
+	if type(p) ~= "table" then return end
+	local ch = false
+	if type(p.ids) == "table" then
+		for _, id in ipairs(p.ids) do
+			if type(id) == "string" and not owned_homes_map[id] then
+				owned_homes_map[id] = true
+				ch = true
+			end
+		end
+	end
+	if type(p.sold) == "table" then
+		for _, id in ipairs(p.sold) do
+			if type(id) == "string" and owned_homes_map[id] then
+				owned_homes_map[id] = nil
+				ch = true
+			end
+		end
+	end
+	if ch then persist_known_homes() end
+end)
+
+vise.events.on("leonida:main_safehouse", function(p: any)
+	if type(p) == "table" and type(p.id) == "string" and p.id ~= "" then
+		main_safehouse_id = p.id
+		owned_homes_map[p.id] = true
+		persist_known_homes()
+	end
+end)
+
+local function owned_residences(): { Catalog.PropertySpec }
+	local out: { Catalog.PropertySpec } = {}
+	for _, p in ipairs(Catalog.PROPERTIES) do
+		if (p.cat == "homes" or p.cat == "mansions") and owned_homes_map[p.id] then
+			table.insert(out, p)
+		end
+	end
+	return out
+end
+
+local function owned_yard_residences(): { Catalog.PropertySpec }
+	local out: { Catalog.PropertySpec } = {}
+	for _, p in ipairs(Catalog.PROPERTIES) do
+		if p.has_yard and owned_homes_map[p.id] then
+			table.insert(out, p)
+		end
+	end
+	return out
+end
+
+local function default_pet_home_id(): string
+	if main_safehouse_id ~= "" and owned_homes_map[main_safehouse_id] then
+		return main_safehouse_id
+	end
+	local homes = owned_residences()
+	if #homes > 0 then return homes[1].id end
+	return "4c4e5260"
+end
+
 local function has_any_enclosure(enc_id: string): (boolean, string?)
 	for _, prop in ipairs(Catalog.PROPERTIES) do
-		if prop.has_yard and built_enclosures[prop.id .. ":" .. enc_id] then
+		if prop.has_yard and owned_homes_map[prop.id] and built_enclosures[prop.id .. ":" .. enc_id] then
 			return true, prop.id
 		end
 	end
@@ -468,11 +579,7 @@ local function has_any_enclosure(enc_id: string): (boolean, string?)
 end
 
 local function yard_residences(): { Catalog.PropertySpec }
-	local out: { Catalog.PropertySpec } = {}
-	for _, p in ipairs(Catalog.PROPERTIES) do
-		if p.has_yard then table.insert(out, p) end
-	end
-	return out
+	return owned_yard_residences()
 end
 
 -- Live Active Pet Companion Entity & AI
@@ -583,10 +690,144 @@ local function command_attack(h: string, spec: PetSpec, target: string)
 	ncall("TASK::TASK_COMBAT_PED", "h,h,u32,i32,i32,i32->", h, target, 0, 16, 0, 0)
 end
 
+local function play_scripted_anim_pet(ent: string, dict_hash: number, clip_hash: number, dur_ms: number)
+	if not exists(ent) then return end
+	local params = buffer.create(0x90)
+	buffer.writeu32(params, 0x08, dict_hash)
+	buffer.writeu32(params, 0x0C, clip_hash)
+	buffer.writef32(params, 0x10, 0.0)
+	buffer.writef32(params, 0x14, 1.0)
+	buffer.writef32(params, 0x18, 1.0)
+	buffer.writef32(params, 0x20, 0.22)
+	buffer.writef32(params, 0x24, 0.28)
+	buffer.writei32(params, 0x28, dur_ms)
+	buffer.writef32(params, 0x50, -1.0)
+	buffer.writeu8(params, 0x88, 0)
+	ncall("TASK::PLAY_ENTITY_SCRIPTED_ANIM", "h,sbuf->", ent, params)
+end
+
+local pending_pat: { dict: number, pet: string?, is_dom: boolean, t: number }? = nil
+
+local fetch_seq: {
+	phase: string, -- "spawn" | "to_ball" | "return"
+	req_id: number?,
+	ball: string?,
+	pet: string,
+	rec: OwnedPet,
+	sp: PetSpec,
+	bx: number, by: number, bz: number,
+	t: number,
+}? = nil
+
+local function stop_fetch_seq()
+	local f = fetch_seq
+	if f == nil then return end
+	fetch_seq = nil
+	if f.req_id ~= nil then
+		ncall("VISE::_CREATE_RELEASE", "u32->b", f.req_id)
+		ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", FETCH_PROP)
+	end
+	if f.ball ~= nil and exists(f.ball) then
+		ncall("ENTITY::SET_ENTITY_VISIBLE", "h,b->", f.ball, false)
+		ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", f.ball)
+	end
+end
+
+local function start_fetch_trick(rec: OwnedPet, sp: PetSpec, h: string)
+	stop_fetch_seq()
+	local pl = ncall("PLAYER::PLAYER_PED_ID", "->h")
+	if not (exists(pl) and exists(h)) then return end
+	local px, py, pz = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", pl, true)
+	local ph = tonumber(ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", pl)) or 0.0
+	if not (px and py and pz) then return end
+	local bx = px - math.sin(ph) * 10.5
+	local by = py + math.cos(ph) * 10.5
+	local bz = local_ground_z(bx, by, pz) or pz
+	ncall("STREAMING::REQUEST_MODEL", "u64->", FETCH_PROP)
+	local req = ncall("VISE::_CREATE_OBJECT_TRACKED", "u64,v3,b->u32", FETCH_PROP, bx, by, bz + 0.15, false)
+	ncall("PED::_PED_APPLY_SPEECH_GESTURES", "h,u32->", pl, vise.joaat("GENERIC_YES"))
+	fetch_seq = {
+		phase = if type(req) == "number" and req > 0 then "spawn" else "to_ball",
+		req_id = if type(req) == "number" and req > 0 then req else nil,
+		ball = nil,
+		pet = h,
+		rec = rec,
+		sp = sp,
+		bx = bx, by = by, bz = bz,
+		t = 0.0,
+	}
+	ncall("TASK::TASK_GO_TO_COORD_ANY_MEANS", "h,v3,f32,h,b,u32,f32->", h, bx, by, bz, 3.0, NO_ENTITY, false, 0, 0.0)
+	hint(pet_display_name(rec, sp), pet_display_name(rec, sp) .. " darts off to fetch!", 4)
+	play_snd("select")
+end
+
+local function do_pet_trick(rec: OwnedPet, sp: PetSpec, h: string?, trick: string)
+	if not exists(h) then return end
+	local ph = h :: string
+	local nm = pet_display_name(rec, sp)
+	Talk.face_player(ph)
+	local hdg = tonumber(ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", ph)) or 0.0
+	if trick == "sit" then
+		pet_mode = "stay"
+		local sc = if sp.id == "cat_shorthair" then Talk.SCENARIOS.CAT_SIT
+			elseif sp.id == "florida_panther" or sp.id == "black_panther" or sp.id == "bengal_tiger" then Talk.SCENARIOS.PANTHER_SIT
+			elseif sp.id == "black_bear" then Talk.SCENARIOS.BEAR_SIT
+			elseif sp.size == "small" then Talk.SCENARIOS.DOG_SMALL_SIT
+			else Talk.SCENARIOS.DOG_SIT
+		ncall("TASK::CLEAR_PED_TASKS", "h->", ph)
+		ncall("TASK::TASK_START_SCENARIO_IN_PLACE_HASH", "h,u32,i32,b,u32,f32,b->", ph, sc, -1, false, 0, hdg, false)
+		rec.bond = math.min(100, rec.bond + 3)
+		save_state()
+		hint(nm, nm .. " sits obediently.", 3)
+	elseif trick == "lie" then
+		pet_mode = "stay"
+		local sc = if sp.id == "cat_shorthair" then Talk.SCENARIOS.CAT_SIT
+			elseif sp.id == "florida_panther" or sp.id == "black_panther" or sp.id == "bengal_tiger" then Talk.SCENARIOS.PANTHER_SIT
+			elseif sp.id == "black_bear" then Talk.SCENARIOS.BEAR_SIT
+			elseif sp.size == "small" then Talk.SCENARIOS.DOG_SMALL_REST
+			else Talk.SCENARIOS.DOG_REST
+		ncall("TASK::CLEAR_PED_TASKS", "h->", ph)
+		ncall("TASK::TASK_START_SCENARIO_IN_PLACE_HASH", "h,u32,i32,b,u32,f32,b->", ph, sc, -1, false, 0, hdg, false)
+		rec.bond = math.min(100, rec.bond + 3)
+		save_state()
+		hint(nm, nm .. " settles down calmly at your feet.", 3)
+	elseif trick == "speak" then
+		local is_non_dog = (sp.id == "cat_shorthair" or sp.id == "florida_panther" or sp.id == "black_panther" or sp.id == "bengal_tiger" or sp.id == "black_bear")
+		local sc = if sp.id == "cat_shorthair" then Talk.SCENARIOS.CAT_SIT
+			elseif sp.id == "florida_panther" or sp.id == "black_panther" or sp.id == "bengal_tiger" then Talk.SCENARIOS.PANTHER_SIT
+			elseif sp.id == "black_bear" then Talk.SCENARIOS.BEAR_SIT
+			elseif sp.size == "small" then Talk.SCENARIOS.DOG_BARK
+			else Talk.SCENARIOS.DOG_HOWL
+		ncall("TASK::CLEAR_PED_TASKS", "h->", ph)
+		ncall("TASK::TASK_START_SCENARIO_IN_PLACE_HASH", "h,u32,i32,b,u32,f32,b->", ph, sc, 3200, false, 0, hdg, false)
+		rec.bond = math.min(100, rec.bond + 4)
+		save_state()
+		hint(nm, if is_non_dog then (nm .. " vocalizes & responds on cue!") else (nm .. " barks & howls on cue!"), 3)
+	elseif trick == "fetch" then
+		start_fetch_trick(rec, sp, ph)
+		return
+	end
+	play_snd("select")
+end
+
 local function do_pet_praise(rec: OwnedPet, sp: PetSpec, handle: string?)
 	rec.bond = math.min(100, rec.bond + 8)
 	save_state()
-	if exists(handle) then Talk.face_player(handle) end
+	if exists(handle) then
+		Talk.face_player(handle)
+		local pl = ncall("PLAYER::PLAYER_PED_ID", "->h")
+		if exists(pl) then
+			local pmod = string.upper(tostring(ncall("ENTITY::GET_ENTITY_MODEL", "h->u64", pl) or ""))
+			local dict = if pmod == string.upper(LUCIA_HASH) then PAT_DICT_LUCIA else PAT_DICT_JASON
+			ncall("STREAMING::REQUEST_ANIM_DICT", "u32->", dict)
+			pending_pat = {
+				dict = dict,
+				pet = handle,
+				is_dom = (NATIVE_PETTABLE_IDS[sp.id] == true),
+				t = 0.0,
+			}
+		end
+	end
 	play_snd("select")
 end
 
@@ -621,10 +862,11 @@ end
 
 local function register_active_pet_focus(rec: OwnedPet, sp: PetSpec, h: string)
 	local keep_native = (NATIVE_PETTABLE_IDS[sp.id] == true)
+	local nm = pet_display_name(rec, sp)
 	Focus.register({
 		id = "active_pet",
 		entity = h,
-		name = sp.name,
+		name = nm,
 		role = sp.species,
 		sub = string.format("Hunger %d%% · Bond %d%% · %s", math.floor(rec.hunger), math.floor(rec.bond), string.upper(pet_mode)),
 		max_dist = 4.2,
@@ -634,14 +876,11 @@ local function register_active_pet_focus(rec: OwnedPet, sp: PetSpec, h: string)
 		actions = function()
 			local have = if sp.food_kind == "meat" then food_meat else food_kibble
 			local fname = if sp.food_kind == "meat" then "Raw Meat" else "Kibble"
-			-- Domestic dogs & cats preserve ALL built-in GTA VI native slots (Space=Praise, E=Pet, F=Scold)!
-			-- Bind strictly "Companion Menu" onto the 100% free native slot Ctrl (B) -> ZERO collision & ZERO duplicate Pet!
 			if keep_native then
 				return {
 					{ label = "Companion Menu", on_press = function() open_pet_care() end },
 				}
 			end
-			-- Non-pettable exotics (Panther/Tiger/Bear/Gator/Horse/Bird) use all 4 native slots cleanly.
 			return {
 				{ label = "Praise & Bond", on_press = function() do_pet_praise(rec, sp, h) end },
 				{ label = string.format("Feed %s (%d)", fname, have), enabled = have > 0, on_press = function() do_pet_feed(rec, sp, h) end },
@@ -665,18 +904,33 @@ local function register_active_pet_focus(rec: OwnedPet, sp: PetSpec, h: string)
 	})
 end
 
--- Physical Big-Animal Yard Enclosures & Resting Home Pets (Streamed cleanly within 85m!)
-local spawned_enc_objs: { [string]: { { handle: string?, model: string, x: number, y: number, z: number, h: number, queued: boolean } } } = {}
+-- Physical Big-Animal Yard Enclosures (VISE::_CREATE_OBJECT_TRACKED + PLACE_OBJECT_ON_GROUND_PROPERLY + SET_MODEL_AS_NO_LONGER_NEEDED!)
+type EncEntry = {
+	handle: string?,
+	req_id: number?,
+	model: string,
+	x: number, y: number, z: number, h: number,
+	age: number,
+}
+local spawned_enc_objs: { [string]: { EncEntry } } = {}
 local home_pet_handles: { [string]: string } = {}
 local home_pet_cast = NpcDirector.Director.new({ auto_cleanup_on_unload = true, default_cleanup_mode = "delete" })
 local home_pet_spawning: { [string]: boolean } = {}
+local home_pet_fleeing: { [string]: boolean } = {}
 
 local function cleanup_enclosure_key(key: string)
 	local list = spawned_enc_objs[key]
 	if list == nil then return end
 	for _, entry in ipairs(list) do
+		if entry.req_id ~= nil then
+			ncall("VISE::_CREATE_RELEASE", "u32->b", entry.req_id)
+			ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", entry.model)
+			entry.req_id = nil
+		end
 		if entry.handle ~= nil and exists(entry.handle) then
-			ncall("OBJECT::DELETE_OBJECT", "buf->", buffer.fromstring(entry.handle))
+			ncall("ENTITY::SET_ENTITY_VISIBLE", "h,b->", entry.handle, false)
+			ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", entry.handle, 0.0, 0.0, -360.0, false, false, false, 0)
+			ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", entry.handle)
 		end
 	end
 	spawned_enc_objs[key] = nil
@@ -690,19 +944,39 @@ local function cleanup_all_enclosures()
 	end
 	table.clear(home_pet_handles)
 	table.clear(home_pet_spawning)
+	table.clear(home_pet_fleeing)
 end
 
 local enc_tick_t = 0.0
 local function tick_world_enclosures_and_home_pets(step: number, px: number, py: number)
+	for _, list in pairs(spawned_enc_objs) do
+		for _, entry in ipairs(list) do
+			if entry.req_id ~= nil then
+				entry.age += step
+				local ok, st_code, handle = pcall(vise.native.call, "VISE::_CREATE_RESULT", "u32->i32,h", entry.req_id)
+				if ok and st_code == 2 and exists(handle) then
+					local os = handle :: string
+					ncall("VISE::_CREATE_RELEASE", "u32->b", entry.req_id)
+					ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", entry.model)
+					entry.req_id = nil
+					entry.handle = os
+					ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", os, entry.h)
+					ncall("OBJECT::PLACE_OBJECT_ON_GROUND_PROPERLY", "h,b,b->b", os, false, false)
+					ncall("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", os, true)
+					ncall("ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", os, true)
+				elseif (ok and (st_code == 0 or st_code == 3)) or entry.age > 5.0 then
+					ncall("VISE::_CREATE_RELEASE", "u32->b", entry.req_id)
+					ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", entry.model)
+					entry.req_id = nil
+				end
+			end
+		end
+	end
+
 	enc_tick_t -= step
 	if enc_tick_t > 0 then return end
 	enc_tick_t = 0.75
 
-	-- Safe private lawn anchors for residences whose For Sale sign sits by the street curb
-	local YARD_ANCHOR: { [string]: { x: number, y: number, z: number } } = {
-		d320f240 = { x = 608.0, y = 408.0, z = 4.56 }, -- Star Island private mansion lawn inside walls & hedges (zero street props!)
-	}
-	-- 1. Stream physical enclosure props around built yard residences
 	for key, on in pairs(built_enclosures) do
 		if on then
 			local sep = string.find(key, ":", 1, true)
@@ -711,7 +985,7 @@ local function tick_world_enclosures_and_home_pets(step: number, px: number, py:
 				local eid = string.sub(key, sep + 1)
 				local prop = prop_by_id(pid)
 				local enc = ENC_BY_ID[eid]
-				if prop ~= nil and enc ~= nil then
+				if prop ~= nil and enc ~= nil and owned_homes_map[pid] then
 					local anchor = YARD_ANCHOR[pid] or prop
 					local d = dist2d(px, py, anchor.x, anchor.y)
 					if d < 85.0 then
@@ -722,27 +996,22 @@ local function tick_world_enclosures_and_home_pets(step: number, px: number, py:
 								local gx = anchor.x + pr.dx
 								local gy = anchor.y + pr.dy
 								local gz = ground_z(gx, gy, anchor.z)
-								table.insert(list, { model = pr.model, x = gx, y = gy, z = gz, h = pr.h, queued = false })
+								table.insert(list, { model = pr.model, x = gx, y = gy, z = gz, h = pr.h, age = 0.0 })
 							end
 							spawned_enc_objs[key] = list
 						end
 						for _, entry in ipairs(list) do
-							if entry.handle == nil or not exists(entry.handle) then
-								if not entry.queued then
-									ncall("STREAMING::REQUEST_MODEL", "u64->", entry.model)
-									if ncall("STREAMING::HAS_MODEL_LOADED", "u64->b", entry.model) == true then
-										if ncall("VISE::_CREATE_OBJECT", "u64,v3,b->i32", entry.model, entry.x, entry.y, entry.z, false) == 1 then
-											entry.queued = true
-										end
+							if (entry.handle == nil or not exists(entry.handle)) and entry.req_id == nil then
+								if ncall("STREAMING::HAS_MODEL_LOADED", "u64->b", entry.model) == true then
+									local req = ncall("VISE::_CREATE_OBJECT_TRACKED", "u64,v3,b->u32", entry.model, entry.x, entry.y, entry.z, false)
+									if type(req) == "number" and req > 0 then
+										entry.req_id = req
+										entry.age = 0.0
+									else
+										ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", entry.model)
 									end
 								else
-									local obj = ncall("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "v3,f32,u64,u64,b->h",
-										entry.x, entry.y, entry.z, 2.2, entry.model, 0, false)
-									if exists(obj) then
-										entry.handle = obj :: string
-										ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", obj, entry.h)
-										ncall("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", obj, true)
-									end
+									ncall("STREAMING::REQUEST_MODEL", "u64->", entry.model)
 								end
 							end
 						end
@@ -754,24 +1023,59 @@ local function tick_world_enclosures_and_home_pets(step: number, px: number, py:
 		end
 	end
 
-	-- 2. Stream resting owned pets in their residence yard when visiting home!
-	for idx, rec in ipairs(owned_pets) do
+	local player = ncall("PLAYER::PLAYER_PED_ID", "->h")
+	for idx = #owned_pets, 1, -1 do
+		local rec = owned_pets[idx]
 		local sp = PET_BY_ID[rec.spec_id]
 		local prop = prop_by_id(rec.home_prop_id)
 		if sp ~= nil and prop ~= nil then
+			local nm = pet_display_name(rec, sp)
 			local anchor = YARD_ANCHOR[prop.id] or prop
 			local is_active = (rec.uid == active_pet_uid)
 			local d = dist2d(px, py, anchor.x, anchor.y)
+			local hh = home_pet_handles[rec.uid]
 			if is_active or d > 105.0 then
-				if home_pet_handles[rec.uid] ~= nil then
+				if hh ~= nil then
 					Focus.unregister("home_pet_" .. rec.uid)
-					if exists(home_pet_handles[rec.uid]) then
-						ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", home_pet_handles[rec.uid])
-					end
+					if exists(hh) then ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", hh) end
 					home_pet_handles[rec.uid] = nil
 					home_pet_spawning[rec.uid] = nil
+					home_pet_fleeing[rec.uid] = nil
 				end
-			elseif d < 70.0 and home_pet_handles[rec.uid] == nil and not home_pet_spawning[rec.uid] then
+			elseif hh ~= nil then
+				if not exists(hh) or ncall("ENTITY::IS_ENTITY_DEAD", "h,b->b", hh, false) == true then
+					Focus.unregister("home_pet_" .. rec.uid)
+					home_pet_handles[rec.uid] = nil
+					home_pet_spawning[rec.uid] = nil
+					if cfg.hunger_enabled and rec.hunger <= 0.1 then
+						home_pet_fleeing[rec.uid] = nil
+						remove_owned_pet_by_uid(rec.uid)
+						hint(nm .. " Lost at Home", nm .. " starved while left unfed at home.", 7)
+					end
+				elseif cfg.hunger_enabled and rec.hunger <= 0 then
+					ncall("ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", hh, false)
+					local trapped = (prop.has_yard == false) or (sp.enclosure_req ~= nil)
+					if trapped then
+						local cur_hp = tonumber(ncall("ENTITY::GET_ENTITY_HEALTH", "h->i32", hh)) or 100
+						ncall("ENTITY::SET_ENTITY_HEALTH", "h,i32,h,b,b->", hh, math.max(0, cur_hp - 18), NO_ENTITY, false, false)
+					elseif not home_pet_fleeing[rec.uid] and exists(player) then
+						home_pet_fleeing[rec.uid] = true
+						ncall("FLOCK::_ALLOW_ANIMAL_WILD_BEHAVIOUR", "h,i32->", hh, 1)
+						ncall("TASK::TASK_FLEE_PED", "h,h,i32,u64->", hh, player, 0, 0)
+						hint(nm .. " is Running Away!", nm .. " was left unfed at home and is running off!", 7)
+					elseif home_pet_fleeing[rec.uid] then
+						local ax, ay = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", hh, true)
+						if ax and ay and dist2d(anchor.x, anchor.y, ax, ay) >= 75.0 then
+							Focus.unregister("home_pet_" .. rec.uid)
+							ncall("ENTITY::SET_ENTITY_AS_NO_LONGER_NEEDED", "buf->", buffer.fromstring(hh))
+							home_pet_handles[rec.uid] = nil
+							home_pet_fleeing[rec.uid] = nil
+							remove_owned_pet_by_uid(rec.uid)
+							hint(nm .. " Escaped!", nm .. " ran away from home looking for food.", 8)
+						end
+					end
+				end
+			elseif d < 70.0 and hh == nil and not home_pet_spawning[rec.uid] then
 				local angle = (idx - 1) * 1.15
 				local off_x = if sp.enclosure_req == "predator" then 8.2 elseif sp.enclosure_req == "lagoon" then -6.2 elseif sp.enclosure_req == "stable" then 6.2 else 2.5
 				local off_y = if sp.enclosure_req == "predator" then 3.8 elseif sp.enclosure_req == "lagoon" then 4.2 elseif sp.enclosure_req == "stable" then -6.4 else 3.2
@@ -782,18 +1086,21 @@ local function tick_world_enclosures_and_home_pets(step: number, px: number, py:
 					home_pet_spawning[rec.uid] = true
 					home_pet_cast:spawn_async({
 						model = sp.model, x = hx, y = hy, z = hz, heading = angle,
-						snap_ground = false, invincible = true, block_non_temp_events = true,
+						snap_ground = false, invincible = (rec.hunger > 0), block_non_temp_events = true,
 						mission_entity = true, behavior = "none", tag = "home_" .. rec.uid,
 					}, function(ped, _err)
 						if ped ~= nil and exists(ped) and rec.uid ~= active_pet_uid then
 							home_pet_handles[rec.uid] = ped
 							configure_loyal_pet(ped, sp, false)
+							if rec.coat_idx ~= nil then
+								ncall("PED::_SET_PRESET_OUTFIT_FOR_PED", "h,u32->b", ped, rec.coat_idx)
+							end
 							ncall("TASK::TASK_WANDER_IN_AREA", "h,v3,f32,f32,f32->", ped, hx, hy, hz, 3.2, 2.0, 5.0)
 							local keep_nat = (NATIVE_PETTABLE_IDS[sp.id] == true)
 							Focus.register({
 								id = "home_pet_" .. rec.uid,
 								entity = ped,
-								name = sp.name,
+								name = pet_display_name(rec, sp),
 								role = sp.species .. " (At Home)",
 								sub = string.format("Hunger %d%% · Bond %d%%", math.floor(rec.hunger), math.floor(rec.bond)),
 								max_dist = 4.5,
@@ -802,6 +1109,7 @@ local function tick_world_enclosures_and_home_pets(step: number, px: number, py:
 								actions = function()
 									local have = if sp.food_kind == "meat" then food_meat else food_kibble
 									local fname = if sp.food_kind == "meat" then "Raw Meat" else "Kibble"
+									local dname = pet_display_name(rec, sp)
 									if keep_nat then
 										return {
 											{
@@ -812,7 +1120,7 @@ local function tick_world_enclosures_and_home_pets(step: number, px: number, py:
 													home_pet_handles[rec.uid] = nil
 													home_pet_spawning[rec.uid] = nil
 													summon_pet(rec)
-													hint(sp.name, sp.name .. " is now following you!", 5)
+													hint(dname, dname .. " is now following you!", 5)
 												end,
 											},
 										}
@@ -826,7 +1134,7 @@ local function tick_world_enclosures_and_home_pets(step: number, px: number, py:
 												home_pet_handles[rec.uid] = nil
 												home_pet_spawning[rec.uid] = nil
 												summon_pet(rec)
-												hint(sp.name, sp.name .. " is now following you!", 5)
+												hint(dname, dname .. " is now following you!", 5)
 											end,
 										},
 										{ label = "Praise & Bond", on_press = function() do_pet_praise(rec, sp, ped) end },
@@ -916,19 +1224,22 @@ local function clear_blips()
 	clear_pet_blip()
 end
 
--- Native GTA VI Settings-Schema Menu State
+-- 100% Native GTA VI GameUI.menu + Live 3D Animal Showcase (ZERO G.submit_doc overlays / ZERO toasts!)
 local menu_mode = "" -- "" | "shop" | "pet_care"
 local cur_shop: PetShopDef? = nil
-local tab_idx = 1
-local sel_idx = 1
-local scroll_idx = 1
 local pay_buckme = true
-local open_anim = 0.0
-local toast_msg = ""
-local toast_ttl = 0.0
-local cached_bm, cached_wc = 0, 0
-local inp = G.new_input()
-local screen_obj: any = nil
+local pending_menu_open: (() -> ())? = nil
+local pet_disc_fired = false
+
+local function ensure_gameplay_cam()
+	if ncall("CAMERA::IS_CINEMATIC_IDLE_CAM_RENDERING", "->b") == true then
+		ncall("CAMERA::_TRIGGER_CINEMATIC_CAM_EXIT", "->")
+	end
+end
+
+local function is_list_open(): boolean
+	return ok_gui and type(GameUI) == "table" and type(GameUI.is_menu_open) == "function" and GameUI.is_menu_open() == true
+end
 
 local function clear_pet_preview()
 	if pet_prev_cam ~= nil then
@@ -947,14 +1258,14 @@ local function clear_pet_preview()
 	pcall(function() pet_prev_cast:cleanup("pet_preview") end)
 end
 
--- Live 3D Animal Showcase while browsing Pet Shop side menu (R3: spawns actual 3D animal right in front of you!)
+-- Live 3D Animal Showcase while browsing Pet Shop in native GameUI.menu (uses local_ground_z + snap_ground=false!)
 local function update_pet_preview(dt: number, sh: PetShopDef, spec: PetSpec?)
 	if spec == nil then clear_pet_preview(); return end
 	local fx, fy = -math.sin(sh.h), math.cos(sh.h)
 	local rx, ry = math.cos(sh.h), math.sin(sh.h)
 	local px = sh.x + fx * 3.4 + rx * 1.4
 	local py = sh.y + fy * 3.4 + ry * 1.4
-	local pz = ground_z(px, py, sh.z)
+	local pz = local_ground_z(px, py, sh.z) or sh.z
 	local hdg = sh.h + math.pi
 
 	if pet_prev_spec_id ~= spec.id then
@@ -969,7 +1280,7 @@ local function update_pet_preview(dt: number, sh: PetShopDef, spec: PetSpec?)
 		local target_id = spec.id
 		pet_prev_cast:spawn_async({
 			model = spec.model, x = px, y = py, z = pz, heading = hdg,
-			snap_ground = true, invincible = true, block_non_temp_events = true,
+			snap_ground = false, invincible = true, block_non_temp_events = true,
 			mission_entity = true, behavior = "none", tag = "pet_preview",
 		}, function(ent: string?)
 			if ent ~= nil and exists(ent) then
@@ -986,7 +1297,6 @@ local function update_pet_preview(dt: number, sh: PetShopDef, spec: PetSpec?)
 		end)
 	end
 
-	-- Orbit gentle low-angle showcase camera around the live 3D animal!
 	pet_prev_angle += dt * 0.28
 	local ax, ay, az = px, py, pz
 	if pet_prev_ent ~= nil and exists(pet_prev_ent) then
@@ -1018,418 +1328,466 @@ local function update_pet_preview(dt: number, sh: PetShopDef, spec: PetSpec?)
 end
 
 local function close_menu(say_bye: boolean?)
-	if menu_mode == "" then return end
 	local sh = cur_shop
 	local was_shop = (menu_mode == "shop")
 	menu_mode = ""
 	cur_shop = nil
+	pending_menu_open = nil
 	clear_pet_preview()
-	G.close_doc("leonida_pets")
-	G.set_pause_blur(false)
-	G.request_mouse("leonida_pets", false)
-	UI.unfocus(screen_obj)
+	if ok_gui and type(GameUI) == "table" and type(GameUI.close_menu) == "function" then
+		pcall(GameUI.close_menu)
+	end
+	G.ui_release("leonida_pets")
 	if say_bye and was_shop and sh ~= nil then
 		Talk.speak(npc_handles[sh.id], sh.npc_name, sh.voice_pack, "bye", "Take great care of your companions!", 2800)
 	end
-	play_snd("back")
 end
 
-type UiRow = {
-	label: string,
-	sub: string,
-	right: string?,
-	right_col: G.Color?,
-	desc: string,
-	extra_label: string?,
-	extra_text: string?,
-	pet_spec: PetSpec?,
-	action: () -> (),
-}
-
-local function build_shop_tabs(sh: PetShopDef): { { id: string, label: string } }
-	if sh.tier == "exotic" then
-		return {
-			{ id = "adopt", label = "BIG EXOTICS" },
-			{ id = "enclosures", label = "ENCLOSURES" },
-			{ id = "supplies", label = "FOOD & MY PETS" },
-		}
+local function show_native_menu(rows: { any }, acts: { () -> () }, on_cancel_fn: () -> ())
+	if not (ok_gui and type(GameUI) == "table" and type(GameUI.menu) == "function") then
+		close_menu(false)
+		return
 	end
-	return {
-		{ id = "adopt", label = "ADOPT PETS" },
-		{ id = "supplies", label = "FOOD & MY PETS" },
-	}
-end
-
-local function build_shop_rows(sh: PetShopDef, tid: string): { UiRow }
-	local rows: { UiRow } = {}
-	if tid == "adopt" then
-		for _, pt in ipairs(PET_CATALOG) do
-			if pt.tier == sh.tier then
-				local ok_enc = true
-				local enc_note = "Fits any apartment, condo, or house"
-				if pt.enclosure_req ~= nil then
-					local has_e = has_any_enclosure(pt.enclosure_req)
-					ok_enc = has_e
-					local ed = ENC_BY_ID[pt.enclosure_req]
-					enc_note = if has_e
-						then ("Habitat Ready (" .. (if ed then ed.name else pt.enclosure_req) .. ")")
-						else ("REQUIRES " .. (if ed then ed.name else pt.enclosure_req) .. " (Enclosures Tab)")
-				end
-				table.insert(rows, {
-					label = pt.name,
-					sub = pt.species .. "  ·  " .. (if pt.can_fight then "Fights & Defends" else "Friendly Companion"),
-					right = Catalog.fmt_money(pt.price),
-					right_col = if ok_enc then G.GTA.amber else G.GTA.red,
-					desc = pt.desc,
-					extra_label = string.upper(pt.species .. "  ·  HP " .. tostring(pt.hp) .. "  ·  DIET: " .. pt.food_kind),
-					extra_text = enc_note,
-					pet_spec = pt,
-					action = function()
-						if pt.enclosure_req ~= nil then
-							local has_e, home_id = has_any_enclosure(pt.enclosure_req)
-							if not has_e then
-								local ed = ENC_BY_ID[pt.enclosure_req]
-								toast_msg = "Build " .. (if ed then ed.name else "a habitat") .. " in the ENCLOSURES tab first!"
-								toast_ttl = 5.0
-								play_snd("back")
-								return
-							end
-							local bucket = if pay_buckme then BUCKME else WALLET
-							if charge_money(bucket, pt.price) then
-								local rec: OwnedPet = {
-									uid = "p" .. tostring(pet_seq), spec_id = pt.id,
-									home_prop_id = home_id or "d320f240", hunger = 100, bond = 25,
-								}
-								pet_seq += 1
-								table.insert(owned_pets, rec)
-								save_state()
-								Talk.speak(npc_handles[sh.id], sh.npc_name, sh.voice_pack, "adopt", "Respect the beast and keep 'em fed raw meat!", 4200)
-								adopt_cin_pending = { is_domestic = false, name = pt.name }
-								close_menu(false)
-								summon_pet(rec)
-								hint("Companion Adopted", pt.name .. " is now following you! Focus (LT / Right-Click) to interact.", 7)
-							else
-								toast_msg = "Need " .. Catalog.fmt_money(pt.price) .. " (" .. G.glyph("extra") .. " switches account)"
-								toast_ttl = 4.5
-								play_snd("back")
-							end
-						else
-							local bucket = if pay_buckme then BUCKME else WALLET
-							if charge_money(bucket, pt.price) then
-								local rec: OwnedPet = {
-									uid = "p" .. tostring(pet_seq), spec_id = pt.id,
-									home_prop_id = "d320f240", hunger = 100, bond = 30,
-								}
-								pet_seq += 1
-								table.insert(owned_pets, rec)
-								save_state()
-								Talk.speak(npc_handles[sh.id], sh.npc_name, sh.voice_pack, "adopt", "Take great care of your new companion!", 3200)
-								adopt_cin_pending = { is_domestic = (NATIVE_PETTABLE_IDS[pt.id] == true), name = pt.name }
-								close_menu(false)
-								summon_pet(rec)
-							else
-								toast_msg = "Need " .. Catalog.fmt_money(pt.price) .. " (" .. G.glyph("extra") .. " switches account)"
-								toast_ttl = 4.5
-								play_snd("back")
-							end
-						end
-					end,
-				})
-			end
-		end
-	elseif tid == "enclosures" then
-		local homes = yard_residences()
-		for _, enc in ipairs(ENCLOSURES) do
-			local has_e = has_any_enclosure(enc.id)
-			table.insert(rows, {
-				label = enc.name,
-				sub = if has_e then "Built physically in your residence yard" else "Physical yard habitat upgrade for big animals",
-				right = if has_e then "BUILT" else Catalog.fmt_money(enc.price),
-				right_col = if has_e then G.GTA.mint else G.GTA.amber,
-				desc = enc.desc,
-				extra_label = "PHYSICAL YARD STRUCTURE",
-				extra_text = if has_e then "Active at your residence — resting big companions appear inside your enclosure." else "Spawns real fencing, den/shelter & feed bowl in your yard.",
-				action = function()
-					if has_e then
-						toast_msg = enc.name .. " is already built at your residence!"
-						toast_ttl = 4.0
-						return
-					end
-					local bucket = if pay_buckme then BUCKME else WALLET
-					if charge_money(bucket, enc.price) then
-						local home_id = if #homes > 0 then homes[#homes].id else "d320f240"
-						built_enclosures[home_id .. ":" .. enc.id] = true
-						save_state()
-						toast_msg = "Built " .. enc.name .. "! Physical enclosure ready at your residence."
-						toast_ttl = 5.5
-						play_snd("select")
-					else
-						toast_msg = "Need " .. Catalog.fmt_money(enc.price) .. " (" .. G.glyph("extra") .. " switches account)"
-						toast_ttl = 4.5
-						play_snd("back")
-					end
-				end,
-			})
-		end
-	else
-		table.insert(rows, {
-			label = "Gourmet Pet Kibble (+5 Meals)",
-			sub = string.format("In Bag: %d  ·  For dogs, cats, birds & ranch pets", food_kibble),
-			right = "$120", right_col = G.GTA.amber,
-			desc = "Restores 100% hunger, heals injuries, and strengthens companion Bond.",
-			action = function()
-				local bucket = if pay_buckme then BUCKME else WALLET
-				if charge_money(bucket, 120) then
-					food_kibble += 5; save_state()
-					toast_msg = "Bought 5x Gourmet Kibble (Total: " .. tostring(food_kibble) .. ")"
-					toast_ttl = 4.0; play_snd("select")
-				else
-					toast_msg = "Need $120"; toast_ttl = 3.5; play_snd("back")
-				end
-			end,
-		})
-		table.insert(rows, {
-			label = "Prime Raw Meat (+5 Meals)",
-			sub = string.format("In Bag: %d  ·  For Panthers, Tigers, Bears & Gators", food_meat),
-			right = "$350", right_col = G.GTA.amber,
-			desc = "High-protein fresh cuts required to keep apex exotic companions strong and loyal.",
-			action = function()
-				local bucket = if pay_buckme then BUCKME else WALLET
-				if charge_money(bucket, 350) then
-					food_meat += 5; save_state()
-					toast_msg = "Bought 5x Prime Raw Meat (Total: " .. tostring(food_meat) .. ")"
-					toast_ttl = 4.0; play_snd("select")
-				else
-					toast_msg = "Need $350"; toast_ttl = 3.5; play_snd("back")
-				end
-			end,
-		})
-		for _, rec in ipairs(owned_pets) do
-			local sp = PET_BY_ID[rec.spec_id]
-			if sp ~= nil then
-				local is_act = (active_pet_uid == rec.uid and exists(pet_handle))
-				table.insert(rows, {
-					label = sp.name .. (if is_act then " (With You)" else " (At Home)"),
-					sub = string.format("Hunger %d%%  ·  Bond %d%%", math.floor(rec.hunger), math.floor(rec.bond)),
-					right = if is_act then "ACTIVE" else "CALL",
-					right_col = if is_act then G.GTA.mint else G.GTA.teal,
-					desc = sp.desc,
-					action = function()
-						close_menu(false)
-						summon_pet(rec)
-						hint("Companion Called", sp.name .. " is joining you!", 5)
-					end,
-				})
-			end
-		end
+	ensure_gameplay_cam()
+	if #rows == 0 or #rows > 12 then
+		close_menu(false)
+		return
 	end
-	return rows
-end
-
-local function build_pet_care_rows(): { UiRow }
-	local rec = find_pet_rec(active_pet_uid)
-	if rec == nil then return {} end
-	local sp = PET_BY_ID[rec.spec_id]
-	if sp == nil then return {} end
-	local food_have = if sp.food_kind == "meat" then food_meat else food_kibble
-	local food_name = if sp.food_kind == "meat" then "Prime Raw Meat" else "Gourmet Kibble"
-
-	local rows: { UiRow } = {
-		{
-			label = "Pet & Praise " .. pet_display_name(rec, sp),
-			sub = string.format("Bond: %d%%", math.floor(rec.bond)),
-			right = "+BOND", right_col = G.GTA.mint,
-			desc = "Spend a moment praising your companion to strengthen loyalty.",
-			action = function()
-				do_pet_praise(rec, sp, pet_handle)
-				toast_msg = pet_display_name(rec, sp) .. " loves the attention! (Bond: " .. tostring(math.floor(rec.bond)) .. "%)"
-				toast_ttl = 4.0
-			end,
-		},
-		{
-			label = "Feed " .. food_name .. " (" .. tostring(food_have) .. " left)",
-			sub = string.format("Hunger: %d%%  (Starving pets flee or die if unfed!)", math.floor(rec.hunger)),
-			right = if food_have > 0 then "FEED" else "EMPTY",
-			right_col = if food_have > 0 then G.GTA.amber else G.GTA.red,
-			desc = "Restores 100% hunger, heals injuries, and prevents starvation escape or death.",
-			action = function()
-				if do_pet_feed(rec, sp, pet_handle) then
-					toast_msg = "Fed " .. pet_display_name(rec, sp) .. "! Full hunger & health restored."
-					toast_ttl = 4.5
-				else
-					toast_msg = "Out of " .. food_name .. "!"
-					toast_ttl = 4.5
-				end
-			end,
-		},
-		{
-			label = "Behavior: " .. (if pet_mode == "follow" then "FOLLOWING ME" elseif pet_mode == "stay" then "STAYING HERE" else "GUARDING AREA"),
-			sub = "Cycle Follow / Stay / Guard",
-			right = "SWITCH", right_col = G.GTA.teal,
-			desc = "Control whether your companion heels beside you, holds position, or patrols this area.",
-			action = function()
-				pet_mode = if pet_mode == "follow" then "stay" elseif pet_mode == "stay" then "guard" else "follow"
-				if exists(pet_handle) then
-					if pet_mode == "stay" then
-						ncall("TASK::CLEAR_PED_TASKS", "h->", pet_handle)
-					elseif pet_mode == "follow" then
-						local p = ncall("PLAYER::PLAYER_PED_ID", "->h")
-						if exists(p) then command_follow(pet_handle :: string, p) end
-					end
-				end
-				toast_msg = pet_display_name(rec, sp) .. " mode: " .. string.upper(pet_mode)
-				toast_ttl = 3.5; play_snd("select")
-			end,
-		},
-		{
-			label = "Trick: Sit & Rest",
-			sub = "Commands companion to hold position calmly at your feet",
-			right = "SIT", right_col = G.GTA.teal,
-			desc = "Sets your companion to stay calmly seated beside you and strengthens Bond.",
-			action = function()
-				pet_mode = "stay"
-				if exists(pet_handle) then
-					ncall("TASK::CLEAR_PED_TASKS", "h->", pet_handle)
-					Talk.face_player(pet_handle)
-				end
-				rec.bond = math.min(100, rec.bond + 3)
-				save_state()
-				toast_msg = pet_display_name(rec, sp) .. " sits obediently."
-				toast_ttl = 3.2; play_snd("select")
-			end,
-		},
-		{
-			label = "Vehicle Ride-Along: " .. (if cfg.ride_in_vehicles then "ON" else "OFF"),
-			sub = "Small & medium pets hop into passenger seats when you drive",
-			right = if cfg.ride_in_vehicles then "ON" else "OFF",
-			right_col = if cfg.ride_in_vehicles then G.GTA.mint else G.GTA.off,
-			desc = "Automatically boards your car, SUV, truck, or RV passenger seat when you enter a vehicle.",
-			action = function()
-				cfg.ride_in_vehicles = not cfg.ride_in_vehicles
-				save_state()
-				toast_msg = "Vehicle Ride-Along: " .. (if cfg.ride_in_vehicles then "Enabled" else "Disabled")
-				toast_ttl = 3.2; play_snd("select")
-			end,
-		},
-		{
-			label = "Rename: " .. pet_display_name(rec, sp),
-			sub = "Cycle curated Leonida pet names",
-			right = "RENAME", right_col = G.GTA.amber,
-			desc = "Give your companion a custom name shown on Focus prompts, map blip, and menus.",
-			action = function()
-				local cur_i = 0
-				for i, nm in ipairs(PET_NAMES) do
-					if nm == rec.custom_name then cur_i = i; break end
-				end
-				rec.custom_name = PET_NAMES[(cur_i % #PET_NAMES) + 1]
-				save_state()
-				toast_msg = "Renamed companion to " .. tostring(rec.custom_name)
-				toast_ttl = 3.2; play_snd("select")
-			end,
-		},
-		{
-			label = "Cycle Coat / Appearance",
-			sub = "Switch coat & fur variation preset live",
-			right = "COAT", right_col = G.GTA.pink,
-			desc = "Cycles GTA VI's built-in animal coat & collar variation presets for this companion.",
-			action = function()
-				local next_c = ((rec.coat_idx or 0) + 1) % 6
-				rec.coat_idx = next_c
-				if exists(pet_handle) then
-					ncall("PED::_SET_PRESET_OUTFIT_FOR_PED", "h,u32->b", pet_handle, next_c)
-				end
-				save_state()
-				toast_msg = "Updated " .. pet_display_name(rec, sp) .. "'s coat preset."
-				toast_ttl = 3.0; play_snd("select")
-			end,
-		},
-	}
-	if sp.can_fight then
-		table.insert(rows, {
-			label = "Defend / Attack Nearest Threat",
-			sub = "Charges active hostiles within 28m",
-			right = "ATTACK", right_col = G.GTA.pink,
-			desc = "Commands " .. sp.name .. " to neutralize nearby hostile attackers.",
-			action = function()
-				local player = ncall("PLAYER::PLAYER_PED_ID", "->h")
-				if exists(player) and exists(pet_handle) then
-					local px, py, pz = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", player, true)
-					if px and py and pz then
-						local foe = find_nearest_hostile(px, py, pz, player)
-						if foe ~= nil then
-							command_attack(pet_handle :: string, sp, foe)
-							close_menu(false)
-							hint(sp.name, "Charging hostile target!", 4)
-						else
-							toast_msg = "No active hostile targets detected nearby."
-							toast_ttl = 3.5
-						end
-					end
-				end
-			end,
-		})
-	end
-	table.insert(rows, {
-		label = "Send Home to Residence",
-		sub = "Rests physically in your residence yard/enclosure",
-		right = "HOME", right_col = G.GTA.off,
-		desc = "Returns " .. sp.name .. " home where they will relax in your yard until you focus on them to bring them out again.",
-		action = function()
-			active_pet_uid = nil
-			despawn_active_pet()
-			save_state()
-			close_menu(false)
-			hint("Companion Returned", sp.name .. " is resting safely at your residence.", 5)
+	local okm = GameUI.menu(rows, {
+		highlight = 1,
+		stay_open = false,
+		on_select = function(idx: number)
+			local fn = acts[idx]
+			if fn ~= nil then fn() else close_menu(false) end
 		end,
+		on_cancel = on_cancel_fn,
 	})
-	return rows
+	if okm then play_snd("select") else close_menu(false) end
 end
 
-local hover_row_idx = -1
-local hover_tab_idx = -1
+local open_shop_root: (sh: PetShopDef) -> ()
+local open_shop_adopt: (sh: PetShopDef, page: number) -> ()
+local open_shop_enclosures: (sh: PetShopDef) -> ()
+local open_enclosure_pick_home: (sh: PetShopDef, enc: EnclosureDef, page: number?) -> ()
+local open_shop_supplies: (sh: PetShopDef) -> ()
+local open_pet_tricks_menu: () -> ()
+local open_pet_home_menu: (page: number?) -> ()
+local adopt_page_specs: { PetSpec }? = nil
 
-local function open_shop(sh: PetShopDef, start_tab: number?)
-	if menu_mode ~= "" or Cinematics.is_active() or G.is_other_ui_active("leonida_pets") then return end
-	if not G.ui_acquire("leonida_pets", "menu") then return end
+local function open_pet_confirm_adopt(sh: PetShopDef, pt: PetSpec)
+	adopt_page_specs = nil
+	pet_prev_want = pt
+	local labels: { any } = {
+		"Adopt " .. pt.name .. " — " .. Catalog.fmt_money(pt.price),
+		"Payment: " .. (if pay_buckme then "BuckMe Checking" else "Wallet Cash") .. " (Switch)",
+		"Back to Roster",
+	}
+	local acts: { () -> () } = {
+		function()
+			if pt.enclosure_req ~= nil then
+				local has_e, home_id = has_any_enclosure(pt.enclosure_req)
+				if not has_e then
+					local ed = ENC_BY_ID[pt.enclosure_req]
+					hint("Habitat Required", "Build " .. (if ed then ed.name else "a habitat") .. " on an owned yard home first!", 5)
+					play_snd("back")
+					pending_menu_open = function() open_shop_enclosures(sh) end
+					return
+				end
+				local bucket = if pay_buckme then BUCKME else WALLET
+				if charge_money(bucket, pt.price) then
+					local rec: OwnedPet = {
+						uid = "p" .. tostring(pet_seq), spec_id = pt.id,
+						home_prop_id = home_id or default_pet_home_id(), hunger = 100, bond = 25,
+					}
+					pet_seq += 1
+					table.insert(owned_pets, rec)
+					save_state()
+					Talk.speak(npc_handles[sh.id], sh.npc_name, sh.voice_pack, "adopt", "Respect the beast and keep 'em fed raw meat!", 4200)
+					adopt_cin_pending = { is_domestic = false, name = pt.name }
+					close_menu(false)
+					summon_pet(rec)
+				else
+					hint("Insufficient Funds", "Need " .. Catalog.fmt_money(pt.price) .. " in " .. (if pay_buckme then "BuckMe" else "Cash") .. ".", 5)
+					play_snd("back")
+					pending_menu_open = function() open_pet_confirm_adopt(sh, pt) end
+				end
+			else
+				local bucket = if pay_buckme then BUCKME else WALLET
+				if charge_money(bucket, pt.price) then
+					local rec: OwnedPet = {
+						uid = "p" .. tostring(pet_seq), spec_id = pt.id,
+						home_prop_id = default_pet_home_id(), hunger = 100, bond = 30,
+					}
+					pet_seq += 1
+					table.insert(owned_pets, rec)
+					save_state()
+					Talk.speak(npc_handles[sh.id], sh.npc_name, sh.voice_pack, "adopt", "Take great care of your new companion!", 3200)
+					adopt_cin_pending = { is_domestic = (NATIVE_PETTABLE_IDS[pt.id] == true), name = pt.name }
+					close_menu(false)
+					summon_pet(rec)
+				else
+					hint("Insufficient Funds", "Need " .. Catalog.fmt_money(pt.price) .. " in " .. (if pay_buckme then "BuckMe" else "Cash") .. ".", 5)
+					play_snd("back")
+					pending_menu_open = function() open_pet_confirm_adopt(sh, pt) end
+				end
+			end
+		end,
+		function()
+			pay_buckme = not pay_buckme
+			pending_menu_open = function() open_pet_confirm_adopt(sh, pt) end
+		end,
+		function()
+			pending_menu_open = function() open_shop_adopt(sh, 1) end
+		end,
+	}
+	show_native_menu(labels, acts, function() pending_menu_open = function() open_shop_adopt(sh, 1) end end)
+end
+
+open_shop_adopt = function(sh: PetShopDef, page: number)
+	local list: { PetSpec } = {}
+	for _, pt in ipairs(PET_CATALOG) do
+		if pt.tier == sh.tier then table.insert(list, pt) end
+	end
+	local per_page = 9
+	local total_pages = math.max(1, math.ceil(#list / per_page))
+	local pg = math.clamp(page, 1, total_pages)
+	local start_i = (pg - 1) * per_page + 1
+	local end_i = math.min(#list, start_i + per_page - 1)
+	if list[start_i] ~= nil then pet_prev_want = list[start_i] end
+
+	local labels: { any } = {}
+	local acts: { () -> () } = {}
+	local page_specs: { PetSpec } = {}
+	for i = start_i, end_i do
+		local pt = list[i]
+		table.insert(page_specs, pt)
+		local tag = ""
+		if pt.enclosure_req ~= nil and not has_any_enclosure(pt.enclosure_req) then tag = " [Needs Habitat]" end
+		table.insert(labels, string.format("%s — %s%s", pt.name, Catalog.fmt_money(pt.price), tag))
+		table.insert(acts, function()
+			pet_prev_want = pt
+			pending_menu_open = function() open_pet_confirm_adopt(sh, pt) end
+		end)
+	end
+	adopt_page_specs = page_specs
+	if total_pages > 1 then
+		local nxt = (pg % total_pages) + 1
+		table.insert(labels, string.format("Next Page (%d / %d)", nxt, total_pages))
+		table.insert(acts, function() pending_menu_open = function() open_shop_adopt(sh, nxt) end end)
+	end
+	table.insert(labels, "Back")
+	table.insert(acts, function() pending_menu_open = function() open_shop_root(sh) end end)
+	show_native_menu(labels, acts, function() pending_menu_open = function() open_shop_root(sh) end end)
+end
+
+open_enclosure_pick_home = function(sh: PetShopDef, enc: EnclosureDef, page: number?)
+	adopt_page_specs = nil
+	local homes = owned_yard_residences()
+	if #homes == 0 then
+		hint("Owned Yard Home Required", "Buy a residence with a yard (e.g. Hamlet Cottage, Belville House, or Mansion) before building " .. enc.name .. ".", 6)
+		play_snd("back")
+		pending_menu_open = function() open_shop_enclosures(sh) end
+		return
+	end
+	local per_page = 9
+	local total_pages = math.max(1, math.ceil(#homes / per_page))
+	local pg = math.clamp(page or 1, 1, total_pages)
+	local start_i = (pg - 1) * per_page + 1
+	local end_i = math.min(#homes, start_i + per_page - 1)
+	local labels: { any } = {}
+	local acts: { () -> () } = {}
+	for i = start_i, end_i do
+		local prop = homes[i]
+		local already = built_enclosures[prop.id .. ":" .. enc.id] == true
+		table.insert(labels, if already then (prop.name .. " [BUILT]") else (prop.name .. " — Build (" .. Catalog.fmt_money(enc.price) .. ")"))
+		table.insert(acts, function()
+			if already then
+				hint(enc.name, "Already built in the yard of " .. prop.name .. ".", 4)
+				pending_menu_open = function() open_shop_enclosures(sh) end
+				return
+			end
+			local bucket = if pay_buckme then BUCKME else WALLET
+			if charge_money(bucket, enc.price) then
+				built_enclosures[prop.id .. ":" .. enc.id] = true
+				save_state()
+				hint("Habitat Built", enc.name .. " constructed on the private yard of " .. prop.name .. "!", 6)
+				play_snd("select")
+				pending_menu_open = function() open_shop_enclosures(sh) end
+			else
+				hint("Insufficient Funds", "Need " .. Catalog.fmt_money(enc.price) .. ".", 5)
+				play_snd("back")
+				pending_menu_open = function() open_enclosure_pick_home(sh, enc, pg) end
+			end
+		end)
+	end
+	if total_pages > 1 then
+		local nxt = (pg % total_pages) + 1
+		table.insert(labels, string.format("Next Page (%d / %d)", nxt, total_pages))
+		table.insert(acts, function() pending_menu_open = function() open_enclosure_pick_home(sh, enc, nxt) end end)
+	end
+	table.insert(labels, "Back")
+	table.insert(acts, function() pending_menu_open = function() open_shop_enclosures(sh) end end)
+	show_native_menu(labels, acts, function() pending_menu_open = function() open_shop_enclosures(sh) end end)
+end
+
+open_shop_enclosures = function(sh: PetShopDef)
+	adopt_page_specs = nil
+	clear_pet_preview()
+	local homes = owned_yard_residences()
+	local labels: { any } = {}
+	local acts: { () -> () } = {}
+	for _, enc in ipairs(ENCLOSURES) do
+		local has_e = has_any_enclosure(enc.id)
+		local suffix = if has_e then " [BUILT]" elseif #homes == 0 then " [Buy Yard Home First]" else (" — " .. Catalog.fmt_money(enc.price))
+		table.insert(labels, enc.name .. suffix)
+		table.insert(acts, function()
+			pending_menu_open = function() open_enclosure_pick_home(sh, enc, 1) end
+		end)
+	end
+	table.insert(labels, "Back")
+	table.insert(acts, function() pending_menu_open = function() open_shop_root(sh) end end)
+	show_native_menu(labels, acts, function() pending_menu_open = function() open_shop_root(sh) end end)
+end
+
+open_shop_supplies = function(sh: PetShopDef)
+	adopt_page_specs = nil
+	clear_pet_preview()
+	local labels: { any } = {
+		string.format("Buy Gourmet Kibble (+5) — $120 [Have: %d]", food_kibble),
+		string.format("Buy Prime Raw Meat (+5) — $350 [Have: %d]", food_meat),
+	}
+	local acts: { () -> () } = {
+		function()
+			local bucket = if pay_buckme then BUCKME else WALLET
+			if charge_money(bucket, 120) then
+				food_kibble += 5; save_state()
+				hint("Supplies Bought", "Gourmet Kibble: " .. tostring(food_kibble) .. " meals.", 4)
+				play_snd("select")
+			else
+				hint("Insufficient Funds", "Need $120.", 4); play_snd("back")
+			end
+			pending_menu_open = function() open_shop_supplies(sh) end
+		end,
+		function()
+			local bucket = if pay_buckme then BUCKME else WALLET
+			if charge_money(bucket, 350) then
+				food_meat += 5; save_state()
+				hint("Supplies Bought", "Prime Raw Meat: " .. tostring(food_meat) .. " meals.", 4)
+				play_snd("select")
+			else
+				hint("Insufficient Funds", "Need $350.", 4); play_snd("back")
+			end
+			pending_menu_open = function() open_shop_supplies(sh) end
+		end,
+	}
+	local max_pets = math.min(#owned_pets, 8)
+	for i = 1, max_pets do
+		local rec = owned_pets[i]
+		local sp = PET_BY_ID[rec.spec_id]
+		if sp ~= nil then
+			local dname = pet_display_name(rec, sp)
+			local is_act = (active_pet_uid == rec.uid and exists(pet_handle))
+			table.insert(labels, string.format("Call %s (%d%% Hunger)%s", dname, math.floor(rec.hunger), if is_act then " [ACTIVE]" else ""))
+			table.insert(acts, function()
+				close_menu(false)
+				summon_pet(rec)
+				hint("Companion Called", dname .. " is joining you!", 5)
+			end)
+		end
+	end
+	table.insert(labels, "Back")
+	table.insert(acts, function() pending_menu_open = function() open_shop_root(sh) end end)
+	show_native_menu(labels, acts, function() pending_menu_open = function() open_shop_root(sh) end end)
+end
+
+open_shop_root = function(sh: PetShopDef)
+	adopt_page_specs = nil
+	clear_pet_preview()
+	local labels: { any } = {
+		if sh.tier == "exotic" then "Browse Big Exotics (Live 3D Showcase)" else "Adopt Companion (Live 3D Showcase)",
+	}
+	local acts: { () -> () } = {
+		function() pending_menu_open = function() open_shop_adopt(sh, 1) end end,
+	}
+	if sh.tier == "exotic" then
+		table.insert(labels, "Build Residence Enclosures (Owned Yards)")
+		table.insert(acts, function() pending_menu_open = function() open_shop_enclosures(sh) end end)
+	end
+	table.insert(labels, string.format("Pet Food & Call Owned Pets (%d)", #owned_pets))
+	table.insert(acts, function() pending_menu_open = function() open_shop_supplies(sh) end end)
+	table.insert(labels, "Payment Account: " .. (if pay_buckme then "BuckMe Checking" else "Wallet Cash"))
+	table.insert(acts, function()
+		pay_buckme = not pay_buckme
+		pending_menu_open = function() open_shop_root(sh) end
+	end)
+	show_native_menu(labels, acts, function() close_menu(true) end)
+end
+
+open_pet_tricks_menu = function()
+	local rec = find_pet_rec(active_pet_uid)
+	local sp = if rec then PET_BY_ID[rec.spec_id] else nil
+	if rec == nil or sp == nil then close_menu(false); return end
+	local labels: { any } = {
+		"Trick: Sit",
+		"Trick: Lie Down",
+		"Trick: Speak / Howl",
+		"Trick: Fetch",
+		"Back",
+	}
+	local acts: { () -> () } = {
+		function() close_menu(false); do_pet_trick(rec, sp, pet_handle, "sit") end,
+		function() close_menu(false); do_pet_trick(rec, sp, pet_handle, "lie") end,
+		function() close_menu(false); do_pet_trick(rec, sp, pet_handle, "speak") end,
+		function() close_menu(false); do_pet_trick(rec, sp, pet_handle, "fetch") end,
+		function() pending_menu_open = function() open_pet_care() end end,
+	}
+	show_native_menu(labels, acts, function() pending_menu_open = function() open_pet_care() end end)
+end
+
+open_pet_home_menu = function(page: number?)
+	local rec = find_pet_rec(active_pet_uid)
+	local sp = if rec then PET_BY_ID[rec.spec_id] else nil
+	if rec == nil or sp == nil then close_menu(false); return end
+	local homes = if sp.enclosure_req ~= nil then owned_yard_residences() else owned_residences()
+	if #homes == 0 then
+		hint("No Owned Residences", "Buy any house or mansion to assign " .. pet_display_name(rec, sp) .. " a permanent home.", 5)
+		close_menu(false)
+		return
+	end
+	local per_page = 9
+	local total_pages = math.max(1, math.ceil(#homes / per_page))
+	local pg = math.clamp(page or 1, 1, total_pages)
+	local start_i = (pg - 1) * per_page + 1
+	local end_i = math.min(#homes, start_i + per_page - 1)
+	local labels: { any } = {}
+	local acts: { () -> () } = {}
+	for i = start_i, end_i do
+		local hp = homes[i]
+		local cur = (rec.home_prop_id == hp.id)
+		table.insert(labels, hp.name .. (if cur then " [CURRENT HOME]" else ""))
+		table.insert(acts, function()
+			rec.home_prop_id = hp.id
+			save_state()
+			hint("Home Assigned", pet_display_name(rec, sp) .. " now lives at " .. hp.name .. ".", 5)
+			close_menu(false)
+		end)
+	end
+	if total_pages > 1 then
+		local nxt = (pg % total_pages) + 1
+		table.insert(labels, string.format("Next Page (%d / %d)", nxt, total_pages))
+		table.insert(acts, function() pending_menu_open = function() open_pet_home_menu(nxt) end end)
+	end
+	table.insert(labels, "Back")
+	table.insert(acts, function() pending_menu_open = function() open_pet_care() end end)
+	show_native_menu(labels, acts, function() pending_menu_open = function() open_pet_care() end end)
+end
+
+local function open_shop(sh: PetShopDef, _start_tab: number?)
+	if menu_mode ~= "" or is_list_open() or Cinematics.is_active() or G.is_other_ui_active("leonida_pets") then return end
+	if not G.ui_acquire("leonida_pets", "list") then return end
 	cur_shop = sh
 	menu_mode = "shop"
-	tab_idx = start_tab or 1
-	sel_idx, scroll_idx = 1, 1
-	hover_row_idx, hover_tab_idx = -1, -1
-	open_anim = 1.0
-	toast_msg = ""
-	toast_ttl = 0
-	cached_bm = get_balance(BUCKME)
-	cached_wc = get_balance(WALLET)
-	screen_obj.blur = false -- Live 3D Animal Showcase unobstructed on the right! (R3)
-	G.set_pause_blur(false)
-	G.request_mouse("leonida_pets", true)
-	G.settle_input(inp)
-	UI.focus(screen_obj)
 	Talk.speak(npc_handles[sh.id], sh.npc_name, sh.voice_pack, "greet", sh.greeting, 5200)
-	play_snd("select")
+	open_shop_root(sh)
 end
 
 open_pet_care = function()
-	if menu_mode ~= "" or Cinematics.is_active() or G.is_other_ui_active("leonida_pets") then return end
-	if not G.ui_acquire("leonida_pets", "menu") then return end
+	local rec = find_pet_rec(active_pet_uid)
+	local sp = if rec then PET_BY_ID[rec.spec_id] else nil
+	if rec == nil or sp == nil then return end
+	if is_list_open() or Cinematics.is_active() or (menu_mode == "" and G.is_other_ui_active("leonida_pets")) then return end
+	if menu_mode == "" and not G.ui_acquire("leonida_pets", "list") then return end
 	menu_mode = "pet_care"
-	sel_idx, scroll_idx = 1, 1
-	hover_row_idx, hover_tab_idx = -1, -1
-	open_anim = 1.0
-	toast_msg = ""
-	toast_ttl = 0
-	cached_bm = get_balance(BUCKME)
-	cached_wc = get_balance(WALLET)
-	screen_obj.blur = true
-	G.set_pause_blur(true)
-	G.request_mouse("leonida_pets", true)
-	G.settle_input(inp)
-	UI.focus(screen_obj)
-	play_snd("select")
+
+	local nm = pet_display_name(rec, sp)
+	local food_have = if sp.food_kind == "meat" then food_meat else food_kibble
+	local food_name = if sp.food_kind == "meat" then "Raw Meat" else "Kibble"
+
+	local labels: { any } = {
+		string.format("Pet & Praise %s (Bond %d%%)", nm, math.floor(rec.bond)),
+		string.format("Feed %s (%d left · Hunger %d%%)", food_name, food_have, math.floor(rec.hunger)),
+		"Mode: " .. string.upper(pet_mode) .. " (Switch)",
+		"Tricks: Sit / Lie Down / Speak / Fetch",
+		"Vehicle Ride-Along: " .. (if cfg.ride_in_vehicles then "ON" else "OFF"),
+		"Rename: " .. nm,
+		"Cycle Coat / Appearance",
+		"Assign Home Residence",
+	}
+	local acts: { () -> () } = {
+		function() close_menu(false); do_pet_praise(rec, sp, pet_handle) end,
+		function() close_menu(false); do_pet_feed(rec, sp, pet_handle) end,
+		function()
+			pet_mode = if pet_mode == "follow" then "stay" elseif pet_mode == "stay" then "guard" else "follow"
+			if exists(pet_handle) then
+				if pet_mode == "stay" then ncall("TASK::CLEAR_PED_TASKS", "h->", pet_handle)
+				elseif pet_mode == "follow" then
+					local p = ncall("PLAYER::PLAYER_PED_ID", "->h")
+					if exists(p) then command_follow(pet_handle :: string, p) end
+				end
+			end
+			hint(nm, "Behavior: " .. string.upper(pet_mode), 3)
+			close_menu(false)
+		end,
+		function() pending_menu_open = function() open_pet_tricks_menu() end end,
+		function()
+			cfg.ride_in_vehicles = not cfg.ride_in_vehicles
+			save_state()
+			hint("Ride-Along", if cfg.ride_in_vehicles then "Enabled" else "Disabled", 3)
+			close_menu(false)
+		end,
+		function()
+			local cur_i = 0
+			for i, pnm in ipairs(PET_NAMES) do
+				if pnm == rec.custom_name then cur_i = i; break end
+			end
+			rec.custom_name = PET_NAMES[(cur_i % #PET_NAMES) + 1]
+			save_state()
+			if exists(pet_handle) then register_active_pet_focus(rec, sp, pet_handle :: string) end
+			hint("Renamed Companion", "Now named " .. tostring(rec.custom_name), 4)
+			close_menu(false)
+		end,
+		function()
+			local next_c = ((rec.coat_idx or 0) + 1) % 6
+			rec.coat_idx = next_c
+			if exists(pet_handle) then
+				ncall("PED::_SET_PRESET_OUTFIT_FOR_PED", "h,u32->b", pet_handle, next_c)
+			end
+			save_state()
+			hint(nm, "Updated coat variation.", 3)
+			close_menu(false)
+		end,
+		function() pending_menu_open = function() open_pet_home_menu() end end,
+	}
+	if sp.can_fight then
+		table.insert(labels, "Defend / Attack Nearest Threat")
+		table.insert(acts, function()
+			close_menu(false)
+			local player = ncall("PLAYER::PLAYER_PED_ID", "->h")
+			if exists(player) and exists(pet_handle) then
+				local px, py, pz = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", player, true)
+				if px and py and pz then
+					local foe = find_nearest_hostile(px, py, pz, player)
+					if foe ~= nil then
+						command_attack(pet_handle :: string, sp, foe)
+						hint(nm, "Charging hostile target!", 4)
+					else
+						hint(nm, "No active hostile targets nearby.", 3)
+					end
+				end
+			end
+		end)
+	end
+	table.insert(labels, "Send Home to Residence")
+	table.insert(acts, function()
+		active_pet_uid = nil
+		despawn_active_pet()
+		save_state()
+		close_menu(false)
+		hint("Companion Returned", nm .. " is resting at your residence.", 5)
+	end)
+	show_native_menu(labels, acts, function() close_menu(false) end)
 end
 
--- Register Pet Shop / Exotic Sanctuary Handler with Single Native Focus UI (R1 + R2)
 local function register_pet_shop_focus(s: PetShopDef, ped: string)
 	Focus.register({
 		id = "petshop_" .. s.id,
@@ -1438,7 +1796,6 @@ local function register_pet_shop_focus(s: PetShopDef, ped: string)
 		role = s.short,
 		max_dist = 4.5,
 		is_animal = false,
-		-- R1: Strictly 1 primary action + 1 rich rotating storytelling conversation!
 		actions = function()
 			return {
 				{
@@ -1456,7 +1813,7 @@ local function register_pet_shop_focus(s: PetShopDef, ped: string)
 							protagonist = Talk.get_protagonist(),
 							hour = ch, raining = rain,
 							owned_pets = #owned_pets,
-							active_pet_name = if active_sp then active_sp.name else nil,
+							active_pet_name = if (active_rec and active_sp) then pet_display_name(active_rec, active_sp) else nil,
 						})
 						Talk.play_conversation(npc_handles[s.id], s.npc_name, s.voice_pack, story)
 					end,
@@ -1465,211 +1822,6 @@ local function register_pet_shop_focus(s: PetShopDef, ped: string)
 		end,
 	})
 end
-
-local function submit_pets_doc(rows: { UiRow }, tabs: { { id: string, label: string } }, sel: number, sc: number)
-	local title = "COMPANION CARE"
-	local sec_head = "INTERACT & COMMAND"
-	local tnames: { string } = {}
-	if menu_mode == "shop" and cur_shop ~= nil then
-		local sh = cur_shop :: PetShopDef
-		title = sh.name
-		sec_head = "HANDLER · " .. sh.npc_name .. "   —   " .. tabs[tab_idx].label
-		for _, t in ipairs(tabs) do table.insert(tnames, t.label) end
-	else
-		local rec = find_pet_rec(active_pet_uid)
-		local sp = if rec then PET_BY_ID[rec.spec_id] else nil
-		if sp ~= nil and rec ~= nil then
-			title = sp.name
-			sec_head = string.upper(sp.species) .. "  ·  MODE: " .. string.upper(pet_mode)
-		end
-		tnames = { "COMPANION CARE" }
-	end
-
-	local doc_rows: { { [string]: any } } = {}
-	for _, r in ipairs(rows) do
-		table.insert(doc_rows, {
-			kind = "item",
-			label = r.label,
-			sub = r.sub,
-			val_text = r.right or "",
-			val_col = if r.right_col ~= nil then G.rgb_hex(r.right_col) else G.rgb_hex(G.GTA.pink),
-		})
-	end
-
-	local cur = rows[sel]
-	local is_3d_shop = (menu_mode == "shop" and cur ~= nil and cur.pet_spec ~= nil)
-	local detail: { [string]: any } = {}
-	if cur ~= nil then
-		if is_3d_shop and cur.pet_spec ~= nil then
-			local pt = cur.pet_spec :: PetSpec
-			local pet_img = if NATIVE_PETTABLE_IDS[pt.id] then ("leonida_icons/pets/" .. pt.id .. ".jpg") else "leonida_icons/card_realty.png"
-			detail = {
-				title = pt.name,
-				price_text = cur.right or Catalog.fmt_money(pt.price),
-				maker_line = pt.species .. "  ·  DIET: " .. string.upper(pt.food_kind),
-				box_image = pet_img,
-				spec_line1 = cur.extra_text or pt.desc,
-				spec_line2 = if pt.can_fight then "COMBAT GUARDIAN · DEFENDS OWNER" else "LOYAL COMPANION · FITS ANY HOME",
-				spec_line2_col = if pt.can_fight then G.rgb_hex(G.GTA.pink) else G.rgb_hex(G.GTA.mint),
-				bars = {
-					{ label = "VITALITY", value = math.clamp(pt.hp / 7.6, 20, 100), text = tostring(pt.hp) .. " HP", color = G.rgb_hex(G.GTA.mint) },
-					{ label = "DEFENSE", value = if pt.can_fight then (if pt.size == "big" then 95 else 78) else 25, text = if pt.can_fight then "GUARD" else "CALM", color = G.rgb_hex(G.GTA.pink) },
-				},
-			}
-		else
-			detail = {
-				title = cur.label,
-				body = cur.desc,
-				extra_label = cur.extra_label or "",
-				extra_text = cur.extra_text or "",
-			}
-			if menu_mode == "shop" then
-				detail.box_image = "leonida_icons/card_realty.png"
-				detail.box_heading = string.format("OWNED PETS: %d   ·   KIBBLE: %d   ·   RAW MEAT: %d", #owned_pets, food_kibble, food_meat)
-				detail.box_text = "Big animals live physically inside built residence enclosures; domestic companions fit any home."
-			else
-				local rec = find_pet_rec(active_pet_uid)
-				if rec ~= nil then
-					detail.bars = {
-						{ label = "HUNGER / NUTRITION", value = rec.hunger, text = string.format("%d%%", math.floor(rec.hunger)), color = G.rgb_hex(G.GTA.pink) },
-						{ label = "LOYALTY & BOND", value = rec.bond, text = string.format("%d%%", math.floor(rec.bond)), color = G.rgb_hex(G.GTA.mint) },
-					}
-				end
-			end
-		end
-	end
-
-	local hints: { { action: string, label: string, disabled: boolean? } } = {
-		{ action = "accept", label = "Select" },
-	}
-	if menu_mode == "shop" then
-		table.insert(hints, { action = "extra", label = if pay_buckme then "Pay Cash" else "Pay BuckMe" })
-	end
-	table.insert(hints, { action = "back", label = "Back" })
-
-	G.submit_doc("leonida_pets", {
-		mode = if is_3d_shop then "showroom" else "settings",
-		opaque = false,
-		alpha = 1.0,
-		title = title,
-		tabs = tnames,
-		tab_idx = if menu_mode == "shop" then (tab_idx - 1) else 0,
-		tab_hover = hover_tab_idx,
-		section_head = sec_head,
-		rows = doc_rows,
-		sel_idx = math.max(0, sel - 1),
-		scroll_idx = math.max(0, sc - 1),
-		hover_idx = if hover_row_idx >= 1 then (hover_row_idx - 1) else -1,
-		sel_num = if #rows > 0 then sel else 0,
-		total_items = #rows,
-		has_balance = true,
-		buckme_str = Catalog.fmt_money(cached_bm),
-		cash_str = Catalog.fmt_money(cached_wc),
-		pay_buckme = pay_buckme,
-		toast = if toast_ttl > 0 then toast_msg else "",
-		toast_col = G.rgb_hex(G.GTA.mint),
-		detail = detail,
-		hints = hints,
-	})
-end
-
-screen_obj = {
-	blur = true,
-	_closed = function()
-		if menu_mode ~= "" then close_menu(false) end
-	end,
-	update = function(_self: any, dt: number): boolean
-		if menu_mode == "" then return false end
-		open_anim = math.min(1.0, open_anim + dt * 5.8)
-		G.poll_input(inp, dt)
-		local p = inp.pressed
-		if toast_ttl > 0 then toast_ttl = math.max(0, toast_ttl - dt) end
-		cached_bm = get_balance(BUCKME)
-		cached_wc = get_balance(WALLET)
-		if p.back then close_menu(true); return false end
-
-		local sw, shh = G.viewport()
-		local rows: { UiRow } = {}
-		local tabs: { { id: string, label: string } } = {}
-		if menu_mode == "shop" and cur_shop ~= nil then
-			local sh = cur_shop :: PetShopDef
-			tabs = build_shop_tabs(sh)
-			rows = build_shop_rows(sh, tabs[tab_idx].id)
-		else
-			rows = build_pet_care_rows()
-		end
-		local is_3d_shop = (menu_mode == "shop" and rows[math.clamp(sel_idx, 1, math.max(1, #rows))] ~= nil and rows[math.clamp(sel_idx, 1, math.max(1, #rows))].pet_spec ~= nil)
-		local L = G.layout(sw, shh, is_3d_shop, true)
-
-		if menu_mode == "shop" and cur_shop ~= nil then
-			local sh = cur_shop :: PetShopDef
-			local tnames: { string } = {}
-			for _, t in ipairs(tabs) do table.insert(tnames, t.label) end
-			local htab, clk_tab = G.hit_tabs(L, tnames)
-			hover_tab_idx = htab
-			if clk_tab ~= nil and clk_tab ~= tab_idx then
-				tab_idx = clk_tab; sel_idx, scroll_idx = 1, 1; play_snd("tab")
-			elseif p.tab_left then tab_idx = ((tab_idx - 2) % #tabs) + 1; sel_idx, scroll_idx = 1, 1; play_snd("tab")
-			elseif p.tab_right then tab_idx = (tab_idx % #tabs) + 1; sel_idx, scroll_idx = 1, 1; play_snd("tab") end
-			if p.extra or G.hit_balance(L) then
-				pay_buckme = not pay_buckme
-				toast_msg = "Payment Account: " .. (if pay_buckme then "BuckMe Checking" else "Wallet Cash")
-				toast_ttl = 3.5; play_snd("nav")
-			end
-			rows = build_shop_rows(sh, tabs[tab_idx].id)
-		else
-			hover_tab_idx = -1
-		end
-
-		local n = #rows
-		sel_idx = math.clamp(sel_idx, 1, math.max(1, n))
-
-		if p.up and n > 0 then sel_idx = if sel_idx > 1 then sel_idx - 1 else n; play_snd("nav") end
-		if p.down and n > 0 then sel_idx = if sel_idx < n then sel_idx + 1 else 1; play_snd("nav") end
-		if G.mouse.wheel ~= 0 and n > 0 then sel_idx = math.clamp(sel_idx - G.mouse.wheel, 1, n); play_snd("nav") end
-		if sel_idx < scroll_idx then scroll_idx = sel_idx end
-		if sel_idx > scroll_idx + L.max_rows - 1 then scroll_idx = sel_idx - L.max_rows + 1 end
-		scroll_idx = math.clamp(scroll_idx, 1, math.max(1, n - L.max_rows + 1))
-
-		hover_row_idx = -1
-		local shown = math.min(L.max_rows, n - scroll_idx + 1)
-		for i = 0, shown - 1 do
-			local ridx = scroll_idx + i
-			local ry = L.list_y + i * L.row_h
-			local hov, clk = G.hit(L.list_x, ry, L.list_w, L.row_h)
-			if hov then
-				hover_row_idx = ridx
-				if G.mouse.moved then sel_idx = ridx end
-			end
-			if clk and rows[ridx] ~= nil then
-				rows[ridx].action()
-				if menu_mode == "" then return false end
-				rows = if menu_mode == "shop" and cur_shop ~= nil then build_shop_rows(cur_shop, tabs[tab_idx].id) else build_pet_care_rows()
-				break
-			end
-		end
-		if p.accept and rows[sel_idx] ~= nil then
-			rows[sel_idx].action()
-			if menu_mode == "" then return false end
-			rows = if menu_mode == "shop" and cur_shop ~= nil then build_shop_rows(cur_shop, tabs[tab_idx].id) else build_pet_care_rows()
-		end
-
-		if menu_mode ~= "" then
-			sel_idx = math.clamp(sel_idx, 1, math.max(1, #rows))
-			local cur_r = rows[sel_idx]
-			if menu_mode == "shop" and cur_shop ~= nil and cur_r ~= nil and cur_r.pet_spec ~= nil then
-				G.set_pause_blur(false)
-				update_pet_preview(dt, cur_shop :: PetShopDef, cur_r.pet_spec)
-			else
-				clear_pet_preview()
-				G.set_pause_blur(true)
-			end
-			submit_pets_doc(rows, tabs, sel_idx, scroll_idx)
-		end
-		return menu_mode ~= ""
-	end,
-	draw = function(_self: any, _dt: number) end,
-}
 
 -- External Events (Phone Realty App enclosure building + Pause/F11 settings!)
 vise.events.on("leonida_pets:config_set", function(p: any)
@@ -1682,15 +1834,25 @@ vise.events.on("leonida:build_enclosure_remote", function(p: any)
 	if type(p) ~= "table" or type(p.enc_id) ~= "string" then return end
 	local enc = ENC_BY_ID[p.enc_id]
 	if enc == nil then return end
-	if has_any_enclosure(enc.id) then
-		hint("Enclosure Ready", enc.name .. " is already built at your residence.", 5)
+	local owned_yards = owned_yard_residences()
+	if #owned_yards == 0 then
+		hint("Owned Yard Home Required", "Buy a residence with a yard first before building " .. enc.name .. ".", 6)
+		return
+	end
+	local hid = if type(p.prop_id) == "string" and owned_homes_map[p.prop_id] then p.prop_id else owned_yards[1].id
+	local target_prop = prop_by_id(hid)
+	if target_prop == nil or not target_prop.has_yard then
+		hid = owned_yards[1].id
+		target_prop = owned_yards[1]
+	end
+	if built_enclosures[hid .. ":" .. enc.id] then
+		hint("Enclosure Ready", enc.name .. " is already built at " .. (if target_prop then target_prop.name else hid) .. ".", 5)
 		return
 	end
 	if charge_money(BUCKME, enc.price) then
-		local hid = tostring(p.prop_id or "d320f240")
 		built_enclosures[hid .. ":" .. enc.id] = true
 		save_state()
-		hint("Residence Upgraded", "Built " .. enc.name .. "! Physical enclosure placed in your yard.", 6)
+		hint("Residence Upgraded", "Built " .. enc.name .. " on the private yard of " .. (if target_prop then target_prop.name else hid) .. "!", 6)
 	else
 		hint("Insufficient Funds", "Need " .. Catalog.fmt_money(enc.price) .. " in BuckMe Checking.", 5)
 	end
@@ -1705,14 +1867,15 @@ vise.events.on("leonida:slept", function(p: any)
 	for i = #owned_pets, 1, -1 do
 		local rec = owned_pets[i]
 		local sp = PET_BY_ID[rec.spec_id]
+		local prop = prop_by_id(rec.home_prop_id)
 		rec.hunger = math.max(0, rec.hunger - drop)
 		if rec.hunger <= 0 then
 			rec.starve_s = (rec.starve_s or 0) + hrs * 18.0
-			-- If a home pet is left completely unfed for > 16h of sleep, trapped enclosed animals die & free pets run away!
 			if rec.uid ~= active_pet_uid and (rec.starve_s or 0) >= 180.0 then
 				if sp ~= nil then
 					local nm = pet_display_name(rec, sp)
-					local reason = if sp.enclosure_req ~= nil then (nm .. " starved in its enclosure") else (nm .. " ran away looking for food")
+					local trapped = (prop == nil) or (prop.has_yard == false) or (sp.enclosure_req ~= nil)
+					local reason = if trapped then (nm .. " starved indoors/in its enclosure") else (nm .. " ran away looking for food")
 					table.insert(lost_names, reason)
 				end
 				table.remove(owned_pets, i)
@@ -1751,6 +1914,93 @@ vise.on_tick(function(dt: number)
 	Cinematics.tick(step)
 	local do_tether = (math.floor(boot_s * 0.4) ~= math.floor((boot_s - step) * 0.4))
 
+	-- Advance pending native GameUI.menu submenu transitions & live-scroll 3D pet showcase swap!
+	if pending_menu_open ~= nil and not is_list_open() then
+		local fn = pending_menu_open
+		pending_menu_open = nil
+		fn()
+	end
+	if menu_mode == "shop" and cur_shop ~= nil then
+		if adopt_page_specs ~= nil and is_list_open() and ok_lm and type(ListMenu) == "table" and type(ListMenu.highlighted) == "function" then
+			local hi = ListMenu.highlighted()
+			local h_spec = adopt_page_specs[hi]
+			if h_spec ~= nil and h_spec ~= pet_prev_want then
+				pet_prev_want = h_spec
+			end
+		end
+		if pet_prev_want ~= nil then
+			update_pet_preview(step, cur_shop :: PetShopDef, pet_prev_want)
+		end
+	else
+		adopt_page_specs = nil
+	end
+
+	-- Advance pending patting animation (and cleanly release anim dict after playback!)
+	if pending_pat ~= nil then
+		local pp = pending_pat
+		pp.t += step
+		if ncall("STREAMING::HAS_ANIM_DICT_LOADED", "u32->b", pp.dict) == true then
+			local pl = ncall("PLAYER::PLAYER_PED_ID", "->h")
+			if exists(pl) then play_scripted_anim_pet(pl :: string, pp.dict, PAT_CLIP_PLAYER, 2200) end
+			if pp.is_dom and exists(pp.pet) then play_scripted_anim_pet(pp.pet :: string, pp.dict, PAT_CLIP_ANIMAL, 2200) end
+			ncall("STREAMING::REMOVE_ANIM_DICT", "u32->", pp.dict)
+			pending_pat = nil
+		elseif pp.t >= 0.9 then
+			ncall("STREAMING::REMOVE_ANIM_DICT", "u32->", pp.dict)
+			pending_pat = nil
+		end
+	end
+
+	-- Advance active Fetch trick state machine
+	if fetch_seq ~= nil then
+		local f = fetch_seq
+		f.t += step
+		if not exists(f.pet) or f.t >= 18.0 then
+			stop_fetch_seq()
+		else
+			if f.phase == "spawn" and f.req_id ~= nil then
+				local ok, st_code, handle = pcall(vise.native.call, "VISE::_CREATE_RESULT", "u32->i32,h", f.req_id)
+				if ok and st_code == 2 and exists(handle) then
+					f.ball = handle :: string
+					ncall("VISE::_CREATE_RELEASE", "u32->b", f.req_id)
+					ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", FETCH_PROP)
+					f.req_id = nil
+					ncall("OBJECT::PLACE_OBJECT_ON_GROUND_PROPERLY", "h,b,b->b", f.ball, false, false)
+					f.phase = "to_ball"
+				elseif (ok and (st_code == 0 or st_code == 3)) or f.t > 2.5 then
+					ncall("VISE::_CREATE_RELEASE", "u32->b", f.req_id)
+					ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", FETCH_PROP)
+					f.req_id = nil
+					f.phase = "to_ball"
+				end
+			elseif f.phase == "to_ball" then
+				local ax, ay = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", f.pet, true)
+				if (ax and ay and dist2d(ax, ay, f.bx, f.by) < 1.9) or f.t >= 7.5 then
+					if f.ball ~= nil and exists(f.ball) then
+						ncall("ENTITY::SET_ENTITY_VISIBLE", "h,b->", f.ball, false)
+						ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", f.ball)
+						f.ball = nil
+					end
+					f.phase = "return"
+					f.t = 0.0
+					local pl = ncall("PLAYER::PLAYER_PED_ID", "->h")
+					if exists(pl) then command_follow(f.pet, pl :: string) end
+				end
+			elseif f.phase == "return" then
+				local pl = ncall("PLAYER::PLAYER_PED_ID", "->h")
+				local ax, ay = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", f.pet, true)
+				local px0, py0 = if exists(pl) then ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", pl, true) else nil, nil
+				if (ax and ay and px0 and py0 and dist2d(ax, ay, px0, py0) < 2.8) or f.t >= 7.5 then
+					f.rec.bond = math.min(100, f.rec.bond + 6)
+					save_state()
+					hint(pet_display_name(f.rec, f.sp), pet_display_name(f.rec, f.sp) .. " brought it right back! (+Bond)", 4)
+					play_snd("select")
+					stop_fetch_seq()
+				end
+			end
+		end
+	end
+
 	-- 1. Handle active pet spawn job
 	if pet_spawn_job ~= nil then
 		local j = pet_spawn_job
@@ -1787,16 +2037,18 @@ vise.on_tick(function(dt: number)
 			if found ~= nil then
 				pet_handle = found
 				configure_loyal_pet(found, j.spec, true)
+				if j.rec.coat_idx ~= nil then
+					ncall("PED::_SET_PRESET_OUTFIT_FOR_PED", "h,u32->b", found, j.rec.coat_idx)
+				end
 				register_active_pet_focus(j.rec, j.spec, found)
 				local player = ncall("PLAYER::PLAYER_PED_ID", "->h")
 				if adopt_cin_pending ~= nil then
 					local cin = adopt_cin_pending
 					adopt_cin_pending = nil
-					-- R13: Play unobstructed Jason/Lucia petting cinematic, then show confirmation banner cleanly on_done!
 					Cinematics.play_pet_adoption(found, cin.is_domestic, function()
 						local p2 = ncall("PLAYER::PLAYER_PED_ID", "->h")
 						if exists(p2) and exists(found) then command_follow(found, p2) end
-						hint("Companion Adopted", (cin.name or j.spec.name) .. " is now at your side! Focus (LT / Right-Click) to pet, feed, or command.", 6)
+						hint("Companion Adopted", (cin.name or pet_display_name(j.rec, j.spec)) .. " is now at your side! Focus (LT / Right-Click) to pet, feed, or command.", 6)
 					end)
 				elseif exists(player) then
 					command_follow(found, player)
@@ -1810,7 +2062,16 @@ vise.on_tick(function(dt: number)
 		end
 	end
 
-	-- 2. Active Companion AI, Hunger, Combat Defense & Live Map Blip
+	-- 2. Passive Hunger Decay across ALL Home Pets (even when NO active pet is currently spawned!)
+	if cfg.hunger_enabled and #owned_pets > 0 then
+		for _, other in ipairs(owned_pets) do
+			if other.uid ~= active_pet_uid then
+				other.hunger = math.max(0, other.hunger - step * 0.010)
+			end
+		end
+	end
+
+	-- 2a. Active Companion AI, Hunger, Combat Defense & Live Map Blip
 	local player = ncall("PLAYER::PLAYER_PED_ID", "->h")
 	local px, py, pz = nil, nil, nil
 	if exists(player) then px, py, pz = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", player, true) end
@@ -1860,14 +2121,9 @@ vise.on_tick(function(dt: number)
 			local sp = if rec then PET_BY_ID[rec.spec_id] else nil
 			if rec ~= nil and sp ~= nil then
 				local nm = pet_display_name(rec, sp)
-				-- Passive hunger decay across active + home pets
+				-- Passive hunger decay for active companion
 				if cfg.hunger_enabled then
 					rec.hunger = math.max(0, rec.hunger - step * 0.025)
-					for _, other in ipairs(owned_pets) do
-						if other.uid ~= rec.uid then
-							other.hunger = math.max(0, other.hunger - step * 0.010)
-						end
-					end
 					if rec.hunger < 25 and not hunger_warned then
 						hunger_warned = true
 						hint(nm .. " is Hungry", "Focus on " .. nm .. " (LT / Right-Click) to feed before it starves!", 6)
@@ -1949,13 +2205,10 @@ vise.on_tick(function(dt: number)
 							end
 						end
 					elseif pet_riding_veh ~= nil then
-						-- Player exited vehicle -> hop pet out beside player smoothly!
+						-- Player exited vehicle -> animated vehicle exit via binary-verified 6-arg TASK_LEAVE_VEHICLE (zero teleport!)
 						local pet_in = ncall("PED::IS_PED_IN_ANY_VEHICLE", "h,b->b", pet_handle, false) == true
-						if pet_in then
-							local ph = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", player) or 0.0
-							ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->",
-								pet_handle, px - math.sin(ph) * 1.8, py + math.cos(ph) * 1.8, pz + 0.15, false, false, false, 0)
-							command_follow(pet_handle :: string, player)
+						if pet_in and exists(pet_riding_veh) then
+							ncall("TASK::TASK_LEAVE_VEHICLE", "h,h,i32,h,u64,i32->", pet_handle, pet_riding_veh, 0, NO_ENTITY, 0, 0)
 						end
 						pet_riding_veh = nil
 					end
@@ -2065,7 +2318,7 @@ vise.on_tick(function(dt: number)
 									local rec: OwnedPet = {
 										uid = "p" .. tostring(pet_seq),
 										spec_id = stray_sp.id,
-										home_prop_id = "d320f240",
+										home_prop_id = default_pet_home_id(),
 										hunger = 100,
 										bond = 35,
 										custom_name = PET_NAMES[(pet_seq % #PET_NAMES) + 1],
@@ -2096,57 +2349,79 @@ vise.on_tick(function(dt: number)
 		end
 	end
 
-	-- 3. Pet Shop NPCs + Contextual Booth Props + Physical Yard Enclosures & Resting Home Pets
+	-- 3. Pet Shop NPCs (with adopt_existing probe + living multi-step routines!) + Discovery + Yard Enclosures
 	if menu_mode == "" and px and py and pz then
 		for _, s in ipairs(PET_SHOPS) do
 			local d = dist2d(px, py, s.x, s.y)
+			if d < 22.0 and not pet_disc_fired then
+				pet_disc_fired = true
+				pcall(vise.events.emit, "vicefix:discovery", {
+					id = "vicefix_pets_sanctuary",
+					kicker = "FIRST DISCOVERY  ·  COMPANIONS",
+					title = "PETS & EXOTIC SANCTUARY",
+					body = "Focus on handlers with LT / RMB to adopt domestic companions or exotic guardians (panthers, tigers, bears & gators). Build reinforced habitats on owned yard homes, teach 4 animated tricks, and keep pets fed!",
+					footer = "19 SPECIES  ·  OWNED YARD ENCLOSURES  ·  LIVE 3D SHOWCASE",
+					look_at = { x = s.x, y = s.y, z = s.z },
+				})
+			end
 			if d < 65.0 then
 				Talk.ensure_venue_props("petshop_" .. s.id, PET_SHOP_KITS[s.id], s.x, s.y, s.z, s.h)
 			elseif d > 105.0 then
 				Talk.release_venue_props("petshop_" .. s.id)
 			end
 			if d < 65.0 and not npc_spawned[s.id] then
-				npc_wait_t[s.id] = (npc_wait_t[s.id] or 0.0) + step
-				local gz = local_ground_z(s.x, s.y, s.z)
-				if gz ~= nil or (d < 40.0 and npc_wait_t[s.id] >= 1.2) then
-					local spawn_z = gz or s.z
+				local existing = Talk.find_existing_venue_npc("petshop_" .. s.id, s.x, s.y, s.z, 6.0, npc_handles)
+				if existing ~= nil then
 					npc_spawned[s.id] = true
-					npc_cast:spawn_async({
-						model = s.npc_model, x = s.x, y = s.y, z = spawn_z, heading = s.h,
-						snap_ground = false, invincible = true, block_non_temp_events = true,
-						mission_entity = true, behavior = "none", tag = s.id,
-					}, function(p2, _err)
-						if p2 ~= nil and exists(p2) then
-							npc_handles[s.id] = p2
-							Talk.setup_living_npc(p2, s.npc_scenario, s.h)
-							register_pet_shop_focus(s, p2)
-						else
-							npc_spawned[s.id] = false
-						end
-					end)
+					npc_handles[s.id] = existing
+					register_pet_shop_focus(s, existing)
+				else
+					npc_wait_t[s.id] = (npc_wait_t[s.id] or 0.0) + step
+					local gz = local_ground_z(s.x, s.y, s.z)
+					if (gz ~= nil and npc_wait_t[s.id] >= 1.5) or (d < 40.0 and npc_wait_t[s.id] >= 2.0) then
+						local spawn_z = gz or s.z
+						npc_spawned[s.id] = true
+						npc_cast:spawn_async({
+							model = s.npc_model, x = s.x, y = s.y, z = spawn_z, heading = s.h,
+							snap_ground = false, invincible = true, block_non_temp_events = true,
+							mission_entity = true, behavior = "none", tag = s.id,
+						}, function(p2, _err)
+							if p2 ~= nil and exists(p2) then
+								npc_handles[s.id] = p2
+								Talk.setup_living_npc(p2, s.npc_scenario, s.h)
+								register_pet_shop_focus(s, p2)
+							else
+								npc_spawned[s.id] = false
+							end
+						end)
+					end
 				end
 			elseif d >= 85.0 then
 				npc_wait_t[s.id] = 0.0
 			elseif do_tether and d < 60.0 and npc_handles[s.id] ~= nil then
 				local gz = local_ground_z(s.x, s.y, s.z) or s.z
-				Talk.maintain_living_npc(npc_handles[s.id], s.x, s.y, gz, s.h, s.npc_scenario)
+				Talk.maintain_living_npc(npc_handles[s.id], s.x, s.y, gz, s.h, s.npc_scenario, PET_PATROL)
 				register_pet_shop_focus(s, npc_handles[s.id])
 			end
 		end
 		tick_world_enclosures_and_home_pets(step, px, py)
 	end
 
-	Focus.tick(step, menu_mode ~= "" or Cinematics.is_active())
+	Focus.tick(step, menu_mode ~= "" or is_list_open() or Cinematics.is_active())
 	UI.tick(step)
 end)
 
 vise.on_unload(function(reason: string)
 	if reason == "shutdown" then return end
+	pcall(stop_fetch_seq)
 	pcall(Focus.clear_all)
 	pcall(Cinematics.stop)
 	pcall(close_menu, false)
 	pcall(clear_pet_preview)
-	for _, s in ipairs(PET_SHOPS) do pcall(Talk.release_venue_props, "petshop_" .. s.id) end
+	for _, s in ipairs(PET_SHOPS) do
+		pcall(Talk.release_adopted_npc, "petshop_" .. s.id, npc_handles[s.id])
+		pcall(Talk.release_venue_props, "petshop_" .. s.id)
+	end
 	pcall(despawn_active_pet)
 	pcall(cleanup_all_enclosures)
 	pcall(clear_blips)

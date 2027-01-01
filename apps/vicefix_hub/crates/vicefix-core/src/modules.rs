@@ -69,9 +69,9 @@ pub fn catalog() -> Vec<ModuleSpec> {
         },
         ModuleSpec {
             id: "horses_derby".into(),
-            name: "Horses, Stables & Leonida Grand Derby".into(),
+            name: "Horses, Stables & Vice City Grandstand Derby".into(),
             category: "World & Immersion".into(),
-            description: "RDR2-inspired bonding, grooming, saddle customization, whistling, dynamic hoof physics, and parimutuel wagering + competitive races at Leonida Downs.".into(),
+            description: "RDR2-inspired bonding, grooming, saddle customization, whistling, dynamic hoof physics, and parimutuel wagering + competitive races at Vice City Grandstand.".into(),
             required: false,
             default_enabled: true,
             paths: vec!["scripts/leonida_horses.luau".into()],
@@ -98,7 +98,7 @@ pub fn catalog() -> Vec<ModuleSpec> {
             id: "interactive_jobs".into(),
             name: "10 Interactive Leonida Jobs".into(),
             category: "World & Immersion".into(),
-            description: "Ten living in-world careers (Paramedic, Firefighter, Taxi/Rideshare, Valet, Tow Truck, Marine Salvage, Air Charter, Security Detail, Delivery Courier & Bartender) with physical shift gameplay.".into(),
+            description: "Ten living in-world careers (Taxi, RydeMe, Food Delivery, Cashier, Doctor, EMS Paramedic, Cop, Ocean Rescue, Air Charter & Armored Convoy) with physical shift gameplay.".into(),
             required: false,
             default_enabled: true,
             paths: vec!["scripts/leonida_jobs.luau".into()],
@@ -143,6 +143,7 @@ pub fn catalog() -> Vec<ModuleSpec> {
                 "plugins/NativeFirstPerson.asi".into(),
                 "plugins/NativeFirstPerson.ini".into(),
                 "plugins/NativeQuit.asi".into(),
+                "plugins/NativeQuit.ini".into(),
                 "scripts/freedom_control.luau".into(),
             ],
         },
@@ -160,6 +161,10 @@ pub fn default_enabled_ids() -> Vec<String> {
 /// Checks whether a relative path inside `engine/` belongs to any enabled module.
 pub fn is_path_enabled(rel_path: &str, enabled_ids: &[String]) -> bool {
     let norm = rel_path.replace('\\', "/");
+    // Internal coexistence templates are deployed selectively by installer.rs, never copied verbatim
+    if norm.starts_with("_coexistence/") {
+        return false;
+    }
     let mods = catalog();
     let mut matched_any_module = false;
 

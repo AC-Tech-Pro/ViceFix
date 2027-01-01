@@ -9,13 +9,20 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use walkdir::WalkDir;
 use windows::core::PCWSTR;
+use windows::Win32::Foundation::CloseHandle;
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+};
 use windows::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
     KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ,
 };
 use zip::write::SimpleFileOptions;
 
-use crate::config::{apply_plugin_configs, compute_settings_ini_overrides, patch_ini_preserving_comments, save_profile, UserProfile};
+use crate::config::{
+    apply_plugin_configs, compute_settings_ini_overrides, mirror_port_settings_baseline,
+    patch_ini_preserving_comments, save_profile, GraphicsPreset, UserProfile,
+};
 use crate::deps::ensure_vise_cached;
 use crate::error::{io_err, Result, ViceFixError};
 use crate::game::{sha256_file, DLSS5_FP16_SHA256};
@@ -25,6 +32,18 @@ use crate::ports::{inspect_port, DiscoveredPort, ModifiedEntry, PortReceipt, Rec
 
 pub const VICEFIX_VERSION: &str = env!("CARGO_PKG_VERSION");
 const UNINSTALL_REG_SUBKEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\ViceFix";
+const COEXISTENCE_SUNSHINE_PATCH_REL: &str = "_coexistence/sunshine-patch.html";
+
+/// Running game/port processes that lock `.asi`/`.exe` files inside `<port>\bin\` and `engine/`.
+pub const GAME_LOCK_PROCESSES: &[&str] = &[
+    "larp.exe",
+    "larp-znver5.exe",
+    "larp-more-better.exe",
+    "vodka.exe",
+    "victory.exe",
+    "vicefix_phone_host.exe",
+    "game_scarlett_master.exe",
+];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HubPaths {
@@ -117,6 +136,77 @@ pub struct SaveSyncSummary {
     pub backups_created: Vec<PathBuf>,
 }
 
+/// Checks a list of running process image names against `GAME_LOCK_PROCESSES`, returning a clear
+/// user-friendly `ViceFixError::GameRunning` error if any GTA VI / PC port process is active.
+pub fn check_process_names_locked(running_names: &[String]) -> Result<()> {
+    let mut found: Vec<String> = Vec::new();
+    for name in running_names {
+        let lo = name.to_lowercase();
+        if GAME_LOCK_PROCESSES.iter().any(|&p| p == lo) && !found.iter().any(|f| f.eq_ignore_ascii_case(name)) {
+            found.push(name.clone());
+        }
+    }
+    if !found.is_empty() {
+        found.sort();
+        return Err(ViceFixError::GameRunning(found.join(", ")));
+    }
+    Ok(())
+}
+
+/// Enumerates currently running Windows processes and returns any active GTA VI / port lock holders.
+pub fn find_running_game_processes() -> Vec<String> {
+    let mut running = Vec::new();
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return running;
+        };
+        let mut pe = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        if Process32FirstW(snap, &mut pe).is_ok() {
+            loop {
+                let end = pe
+                    .szExeFile
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(pe.szExeFile.len());
+                let name = String::from_utf16_lossy(&pe.szExeFile[..end]);
+                if GAME_LOCK_PROCESSES.iter().any(|&p| p.eq_ignore_ascii_case(&name))
+                    && !running.iter().any(|r: &String| r.eq_ignore_ascii_case(&name))
+                {
+                    running.push(name);
+                }
+                if Process32NextW(snap, &mut pe).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snap);
+    }
+    running
+}
+
+/// Refuses file mutations when GTA VI or any PC port runner is active (`PH-25`).
+pub fn ensure_no_game_processes_running() -> Result<()> {
+    let running = find_running_game_processes();
+    check_process_names_locked(&running)
+}
+
+/// Self-copies `ViceFixHub.exe` into `%LOCALAPPDATA%\ViceFix\ViceFixHub.exe` so Windows
+/// `HKCU\...\Uninstall\ViceFix` remains valid even after deleting the installer from `Downloads\`.
+pub fn install_canonical_hub_exe(hub: &HubPaths, current_exe: &Path) -> Result<PathBuf> {
+    hub.ensure_dirs()?;
+    let canonical = hub.root.join("ViceFixHub.exe");
+    let same = current_exe
+        .to_string_lossy()
+        .eq_ignore_ascii_case(&canonical.to_string_lossy());
+    if !same && current_exe.is_file() {
+        fs::copy(current_exe, &canonical).map_err(|e| io_err(&canonical, e))?;
+    }
+    Ok(canonical)
+}
+
 /// Hardlinks `src -> dst` (zero disk duplication, instant sync, no UAC on same NTFS volume),
 /// automatically falling back to byte-copy across different volumes or filesystems.
 /// Returns `Ok(true)` if hardlinked, `Ok(false)` if copied.
@@ -136,15 +226,17 @@ pub fn link_or_copy(src: &Path, dst: &Path) -> Result<bool> {
 
 /// Stages a ViceFix engine payload into `%LOCALAPPDATA%\ViceFix\engine\` from either:
 ///   - A local ViceFix repository checkout (`build/plugins/`, `src/scripts/`, `src/phone/apps/`, `src/assets/`, `src/configs/`, optional `build/casino_stream/`)
-///   - Or a pre-structured release directory (`plugins/`, `scripts/`, `mods/`).
+///   - Or a pre-structured release directory (`plugins/`, `scripts/`, `mods/`, `_coexistence/`).
 pub fn stage_engine_from_source(hub: &HubPaths, source_dir: &Path, version: &str) -> Result<EngineManifest> {
+    ensure_no_game_processes_running()?;
     hub.ensure_dirs()?;
 
-    // Clean old engine contents cleanly before restaging
-    if hub.engine_dir.exists() {
-        fs::remove_dir_all(&hub.engine_dir).map_err(|e| io_err(&hub.engine_dir, e))?;
+    // Stage into a fresh temp folder first so an I/O error never leaves engine/ half-deleted
+    let tmp_stage = hub.root.join("_engine_staging_tmp");
+    if tmp_stage.exists() {
+        fs::remove_dir_all(&tmp_stage).map_err(|e| io_err(&tmp_stage, e))?;
     }
-    fs::create_dir_all(&hub.engine_dir).map_err(|e| io_err(&hub.engine_dir, e))?;
+    fs::create_dir_all(&tmp_stage).map_err(|e| io_err(&tmp_stage, e))?;
 
     let is_repo_layout = source_dir.join("src").join("scripts").is_dir();
     if is_repo_layout {
@@ -156,7 +248,7 @@ pub fn stage_engine_from_source(hub: &HubPaths, source_dir: &Path, version: &str
                 let p = ent.path();
                 let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
                 if p.is_file() && (ext == "asi" || ext == "exe") {
-                    let dst = hub.engine_dir.join("plugins").join(ent.file_name());
+                    let dst = tmp_stage.join("plugins").join(ent.file_name());
                     copy_file_mkparent(&p, &dst)?;
                 }
             }
@@ -170,7 +262,7 @@ pub fn stage_engine_from_source(hub: &HubPaths, source_dir: &Path, version: &str
                 let p = ent.path();
                 let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
                 if p.is_file() && (ext == "ini" || ext == "json") {
-                    let dst = hub.engine_dir.join("plugins").join(ent.file_name());
+                    let dst = tmp_stage.join("plugins").join(ent.file_name());
                     copy_file_mkparent(&p, &dst)?;
                 }
             }
@@ -179,26 +271,25 @@ pub fn stage_engine_from_source(hub: &HubPaths, source_dir: &Path, version: &str
         // 3. Luau scripts & shared libs
         copy_tree_filtered(
             &source_dir.join("src").join("scripts"),
-            &hub.engine_dir.join("scripts"),
+            &tmp_stage.join("scripts"),
             &|p| p.extension().and_then(|s| s.to_str()) == Some("luau"),
         )?;
 
         // 4. Custom icons & studio voices
         let icons_src = source_dir.join("src").join("assets").join("icons");
         if icons_src.is_dir() {
-            copy_tree_filtered(&icons_src, &hub.engine_dir.join("scripts").join("leonida_icons"), &|_| true)?;
+            copy_tree_filtered(&icons_src, &tmp_stage.join("scripts").join("leonida_icons"), &|_| true)?;
         }
         let voices_src = source_dir.join("src").join("assets").join("voices");
         if voices_src.is_dir() {
-            copy_tree_filtered(&voices_src, &hub.engine_dir.join("scripts").join("leonida_voices"), &|_| true)?;
+            copy_tree_filtered(&voices_src, &tmp_stage.join("scripts").join("leonida_voices"), &|_| true)?;
         }
 
         // 5. Exact 4 standalone 3D Phone Apps (`sunshine`, `leonida-motors`, `leonida-marine`, `leonida-aviation`)
         for app in ["sunshine", "leonida-motors", "leonida-marine", "leonida-aviation"] {
             let src_app = source_dir.join("src").join("phone").join("apps").join(app);
             if src_app.is_dir() {
-                let dst_app = hub
-                    .engine_dir
+                let dst_app = tmp_stage
                     .join("scripts")
                     .join("real_garages_phone")
                     .join("apps")
@@ -207,19 +298,38 @@ pub fn stage_engine_from_source(hub: &HubPaths, source_dir: &Path, version: &str
             }
         }
 
+        // 5b. Stage Real Garages VI coexistence Sunshine patch (`_coexistence/sunshine-patch.html`) (`PH-08`)
+        let patch_html = source_dir
+            .join("src")
+            .join("phone")
+            .join("apps")
+            .join("sunshine-patch")
+            .join("index.html");
+        if patch_html.is_file() {
+            let dst_patch = tmp_stage.join(COEXISTENCE_SUNSHINE_PATCH_REL.replace('/', "\\"));
+            copy_file_mkparent(&patch_html, &dst_patch)?;
+        }
+
         // 6. Optional compiled Vice City Casino 3D stream assets
         let cas_src = source_dir.join("build").join("casino_stream");
         if cas_src.join("stream").is_dir() {
-            copy_tree_filtered(&cas_src, &hub.engine_dir.join("mods"), &|_| true)?;
+            copy_tree_filtered(&cas_src, &tmp_stage.join("mods"), &|_| true)?;
         }
     } else {
-        // Pre-structured engine bundle directory (`plugins/`, `scripts/`, `mods/`)
-        copy_tree_filtered(source_dir, &hub.engine_dir, &|p| {
+        // Pre-structured engine bundle directory (`plugins/`, `scripts/`, `mods/`, `_coexistence/`)
+        copy_tree_filtered(source_dir, &tmp_stage, &|p| {
             p.file_name().and_then(|s| s.to_str()) != Some("manifest.json")
         })?;
     }
 
-    build_and_write_engine_manifest(&hub.engine_dir, version)
+    let manifest = build_and_write_engine_manifest(&tmp_stage, version)?;
+
+    if hub.engine_dir.exists() {
+        fs::remove_dir_all(&hub.engine_dir).map_err(|e| io_err(&hub.engine_dir, e))?;
+    }
+    fs::rename(&tmp_stage, &hub.engine_dir).map_err(|e| io_err(&hub.engine_dir, e))?;
+
+    Ok(manifest)
 }
 
 pub fn build_and_write_engine_manifest(engine_dir: &Path, version: &str) -> Result<EngineManifest> {
@@ -308,17 +418,43 @@ pub fn backup_port_saves(hub: &HubPaths, port: &DiscoveredPort) -> Result<Option
     Ok(Some(zip_path))
 }
 
+/// Cleans retired/duplicate phone tiles & scripts inside a port (`PH-09`).
+fn cleanup_legacy_duplicates(bin_dir: &Path) {
+    let apps_dir = bin_dir
+        .join("scripts")
+        .join("real_garages_phone")
+        .join("apps");
+    for stale in ["leonida-realty", "vicegarageboats_hoes", "vicegarageboats_shop"] {
+        let p = apps_dir.join(stale);
+        if p.is_dir() {
+            let _ = fs::remove_dir_all(&p);
+        }
+    }
+    let scripts_dir = bin_dir.join("scripts");
+    let disabled_dir = scripts_dir.join(".disabled");
+    for dup in ["vicegarageboats_hoes.luau", "vicegarageboats_shop.luau"] {
+        let p = scripts_dir.join(dup);
+        if p.is_file() {
+            let _ = fs::create_dir_all(&disabled_dir);
+            let _ = fs::rename(&p, disabled_dir.join(dup));
+        }
+    }
+}
+
 /// Transactionally attaches ViceFix (+ VISE if missing) into a port's `bin\` directory.
-/// Preserves existing receipts' original `modified` backups on re-attach/repair so uninstall
-/// ALWAYS restores the exact pre-ViceFix vanilla state!
-pub fn attach_port(
+/// When `apply_graphics_preset` is `true`, applies explicit presets (or mirrors settings read-only
+/// when `GraphicsPreset::KeepExisting`). `repair_port()` passes `false` so Repair NEVER overwrites
+/// graphics edits made inside GTA VI!
+pub fn attach_port_with_options(
     hub: &HubPaths,
     port: &DiscoveredPort,
     profile: &UserProfile,
     hw: &HardwareProfile,
     dlss5_verified_src: Option<&Path>,
     all_ports_for_vise_harvest: &[DiscoveredPort],
+    apply_graphics_preset: bool,
 ) -> Result<AttachSummary> {
+    ensure_no_game_processes_running()?;
     hub.ensure_dirs()?;
 
     let manifest = read_engine_manifest(hub).ok_or_else(|| {
@@ -439,7 +575,7 @@ pub fn attach_port(
         }
     }
 
-    // 3. Remove any previously-created ViceFix files that belong to now-disabled modules!
+    // 3. Remove any previously-created ViceFix files that belong to now-disabled modules + clean legacy duplicates!
     if let Some(ref pr) = prior_receipt {
         for old in &pr.created {
             if old.is_vise_dep {
@@ -453,26 +589,39 @@ pub fn attach_port(
             }
         }
     }
+    cleanup_legacy_duplicates(&port.bin_dir);
 
     // 4. Hardlink (or copy) all enabled ViceFix engine files into `<port>\bin\`
-    let has_rgvi = port.has_rgvi_phone;
+    let rgvi_coexist = port.has_rgvi_phone
+        && port
+            .bin_dir
+            .join("scripts\\real_garages_phone\\apps\\sunshine\\marv.png")
+            .is_file();
+    let rgvi_patch_src = hub
+        .engine_dir
+        .join(COEXISTENCE_SUNSHINE_PATCH_REL.replace('/', "\\"));
+
     for (rel, mf) in &manifest.files {
         if !is_path_enabled(rel, &profile.enabled_modules) {
             continue;
         }
-        // Coexistence guard: if Real Garages VI owns `sunshine/` with `marv.png`, don't overwrite its `icon.png`/`app.json`
-        if has_rgvi
-            && rel.starts_with("scripts/real_garages_phone/apps/sunshine/")
-            && port
-                .bin_dir
-                .join("scripts\\real_garages_phone\\apps\\sunshine\\marv.png")
-                .is_file()
-            && (rel.ends_with("icon.png") || rel.ends_with("app.json"))
-        {
-            continue;
+        // Coexistence guard (`PH-08`): when Real Garages VI owns `sunshine/` with `marv.png`,
+        // preserve RGVI's `icon.png` & `app.json`, and apply `sunshine-patch/index.html` instead of standalone!
+        if rgvi_coexist && rel.starts_with("scripts/real_garages_phone/apps/sunshine/") {
+            if rel.ends_with("/icon.png") || rel.ends_with("/app.json") {
+                continue;
+            }
         }
 
-        let src = hub.engine_dir.join(rel.replace('/', "\\"));
+        let use_rgvi_patch = rgvi_coexist
+            && rel.eq_ignore_ascii_case("scripts/real_garages_phone/apps/sunshine/index.html")
+            && rgvi_patch_src.is_file();
+
+        let src = if use_rgvi_patch {
+            rgvi_patch_src.clone()
+        } else {
+            hub.engine_dir.join(rel.replace('/', "\\"))
+        };
         if !src.is_file() {
             continue;
         }
@@ -497,9 +646,14 @@ pub fn attach_port(
         }
 
         if !existed_before && created_keys.insert(rel.to_lowercase()) {
+            let entry_sha = if use_rgvi_patch {
+                sha256_file(&src)?
+            } else {
+                mf.sha256.clone()
+            };
             created_entries.push(ReceiptEntry {
                 rel_path: rel.clone(),
-                sha256: mf.sha256.clone(),
+                sha256: entry_sha,
                 is_vise_dep: false,
             });
         }
@@ -542,11 +696,20 @@ pub fn attach_port(
     // 6. Apply ViceFix plugin INI configs (preserving comments)
     apply_plugin_configs(&port.bin_dir.join("plugins"), profile)?;
 
-    // 7. Apply GraphicsPreset to `<port>\data\7952987A\settings.ini` (backing up original byte-for-byte first!)
-    let gfx_overrides = compute_settings_ini_overrides(&profile.graphics_preset, hw);
-    if !gfx_overrides.is_empty() {
-        record_existing_file_backup(&port.settings_ini)?;
-        patch_ini_preserving_comments(&port.settings_ini, &gfx_overrides)?;
+    // 7. UI-18 Graphics Preset handling:
+    //    - First install with KeepExisting mirrors settings.ini read-only into graphics_baseline.ini without touching settings.ini!
+    //    - Explicit presets back up original settings.ini byte-for-byte first, then patch ONLY real LMB/Vodka keys.
+    //    - Repair (`apply_graphics_preset == false`) NEVER overwrites in-game settings.ini edits!
+    if apply_graphics_preset {
+        if profile.graphics_preset == GraphicsPreset::KeepExisting {
+            let _ = mirror_port_settings_baseline(&hub.root, &port.settings_ini);
+        } else {
+            let gfx_overrides = compute_settings_ini_overrides(&profile.graphics_preset, hw);
+            if !gfx_overrides.is_empty() {
+                record_existing_file_backup(&port.settings_ini)?;
+                patch_ini_preserving_comments(&port.settings_ini, &gfx_overrides)?;
+            }
+        }
     }
 
     // 8. Write transactional receipt `<port>\bin\.vicefix-attached.json`
@@ -578,7 +741,28 @@ pub fn attach_port(
     })
 }
 
+/// Convenience wrapper for normal install/attach (applies profile's graphics_preset, which defaults to KeepExisting per UI-18).
+pub fn attach_port(
+    hub: &HubPaths,
+    port: &DiscoveredPort,
+    profile: &UserProfile,
+    hw: &HardwareProfile,
+    dlss5_verified_src: Option<&Path>,
+    all_ports_for_vise_harvest: &[DiscoveredPort],
+) -> Result<AttachSummary> {
+    attach_port_with_options(
+        hub,
+        port,
+        profile,
+        hw,
+        dlss5_verified_src,
+        all_ports_for_vise_harvest,
+        true,
+    )
+}
+
 /// Repairs an attached port after a port update wipes or drifts files.
+/// Passes `apply_graphics_preset = false` so Repair NEVER overwrites in-game `settings.ini` edits (`PH-27`)!
 pub fn repair_port(
     hub: &HubPaths,
     port: &DiscoveredPort,
@@ -587,7 +771,7 @@ pub fn repair_port(
     dlss5_verified_src: Option<&Path>,
     all_ports: &[DiscoveredPort],
 ) -> Result<AttachSummary> {
-    attach_port(hub, port, profile, hw, dlss5_verified_src, all_ports)
+    attach_port_with_options(hub, port, profile, hw, dlss5_verified_src, all_ports, false)
 }
 
 /// Safely mirrors GTA VI story saves from `source_port` into selected `target_ports`,
@@ -647,6 +831,7 @@ pub fn sync_saves(
 ///   - Restores every file in `receipt.modified` byte-for-byte from `backups/ports/<port_id>/`
 ///   - NEVER touches `<port>\data\7952987A\saves\`!
 pub fn uninstall_port(hub: &HubPaths, port: &DiscoveredPort) -> Result<(usize, usize)> {
+    ensure_no_game_processes_running()?;
     let receipt_path = port.bin_dir.join(".vicefix-attached.json");
     let Ok(txt) = fs::read_to_string(&receipt_path) else {
         return Ok((0, 0));
@@ -708,6 +893,7 @@ pub fn uninstall_all(
     keep_user_data: bool,
     unregister_windows_entry: bool,
 ) -> Result<UninstallSummary> {
+    ensure_no_game_processes_running()?;
     let mut ports_cleaned = Vec::new();
     let mut removed_files = 0usize;
     let mut restored_files = 0usize;
@@ -729,8 +915,16 @@ pub fn uninstall_all(
             let _ = fs::remove_dir_all(dir);
         }
     }
-    if !keep_user_data && hub.user_dir.is_dir() {
-        let _ = fs::remove_dir_all(&hub.user_dir);
+    if !keep_user_data {
+        if hub.user_dir.is_dir() {
+            let _ = fs::remove_dir_all(&hub.user_dir);
+        }
+        let deps_root = hub.root.join("deps");
+        if deps_root.is_dir() {
+            let _ = fs::remove_dir_all(&deps_root);
+        }
+        let baseline = hub.root.join("graphics_baseline.ini");
+        let _ = fs::remove_file(baseline);
     }
     if unregister_windows_entry {
         let _ = unregister_windows_uninstall();
@@ -768,6 +962,7 @@ pub fn register_windows_uninstall(hub_exe_path: &Path, version: &str) -> Result<
         }
         let exe_str = hub_exe_path.to_string_lossy().to_string();
         let uninstall_cmd = format!("\"{exe_str}\" --uninstall");
+        let quiet_uninstall_cmd = format!("\"{exe_str}\" --uninstall --quiet");
         let install_loc = hub_exe_path
             .parent()
             .map(|p| p.to_string_lossy().to_string())
@@ -780,7 +975,7 @@ pub fn register_windows_uninstall(hub_exe_path: &Path, version: &str) -> Result<
         set_reg_sz(hkey, "DisplayIcon", &exe_str);
         set_reg_sz(hkey, "InstallLocation", &install_loc);
         set_reg_sz(hkey, "UninstallString", &uninstall_cmd);
-        set_reg_sz(hkey, "QuietUninstallString", &format!("\"{exe_str}\" --uninstall --keep-user"));
+        set_reg_sz(hkey, "QuietUninstallString", &quiet_uninstall_cmd);
         set_reg_dword(hkey, "NoModify", 0);
         set_reg_dword(hkey, "NoRepair", 0);
 

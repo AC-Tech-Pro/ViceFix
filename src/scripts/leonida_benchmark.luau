@@ -181,7 +181,7 @@ local function clear_scene_spawned(st: any)
 				ncall("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", h, true, true)
 				ncall("ENTITY::SET_ENTITY_VISIBLE", "h,b->", h, false)
 				ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", h, 0.0, 0.0, -400.0, false, false, false, 0)
-				ncall("VEHICLE::DELETE_VEHICLE", "h*->", h)
+				ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", h)
 			end
 		end
 	end
@@ -474,7 +474,6 @@ vise.on_tick(function(dt: number)
 		local cancel_down = false
 		if vise.input and vise.input.is_down then
 			if pcall(vise.input.is_down, "ESCAPE") and vise.input.is_down("ESCAPE") then cancel_down = true end
-			if pcall(vise.input.is_down, "CONTROL") and vise.input.is_down("CONTROL") then cancel_down = true end
 		end
 		if not cancel_down and vise.input and vise.input.pad_is_down then
 			local okb, vb = pcall(vise.input.pad_is_down, "B")

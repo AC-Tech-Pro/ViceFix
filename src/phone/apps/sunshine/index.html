@@ -135,6 +135,9 @@
   <section class="screen" id="s-home" hidden>
     <div class="section">Real Estate &amp; Storage</div>
     <div class="stack">
+      <button class="row" id="to-fleet"><span class="ic navy" data-svg="car"></span>
+        <div class="tx"><div class="t">My Stored Vehicles</div><div class="d" id="fleet-d">Manage stored cars, boats &amp; aircraft</div></div>
+        <span class="chev" data-svg="chev"></span></button>
       <button class="row" id="to-homes"><span class="ic sun" data-svg="home"></span>
         <div class="tx"><div class="t">Homes &amp; Mansions</div><div class="d" id="homes-d">Walk-in residences with multi-bay garages</div></div>
         <span class="chev" data-svg="chev"></span></button>
@@ -193,6 +196,9 @@
 
 <script>
   const SVG = {
+    car: '<svg viewBox="0 0 24 24" class="i"><path d="M6.6 5.2A2.5 2.5 0 0 1 8.9 3.7h6.2a2.5 2.5 0 0 1 2.3 1.5L19 9h.6a1.4 1.4 0 0 1 0 2.8H21v6.2a1 1 0 0 1-1 1h-1.6a1 1 0 0 1-1-1V17H6.6v1a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-6.2h1.4a1.4 1.4 0 0 1 0-2.8H5zM8.6 6l-1.3 3.4h9.4L15.4 6zM6.8 12.3a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm10.4 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z"/></svg>',
+    boat: '<svg viewBox="0 0 24 24" class="i"><path d="M11 2.5h1.6l6.2 9.3H12.6v1.4H11zM9.6 6.4v5.4H5.3zM2.5 14.6h19l-2.6 4.2a2 2 0 0 1-1.7.9H6.8a2 2 0 0 1-1.7-.9z"/></svg>',
+    plane: '<svg viewBox="0 0 24 24" class="i"><path d="M12 2c.9 0 1.5 1 1.5 2.2v5.2l8 4.6v2.1l-8-2.4v4.4l2.2 1.7v1.7L12 20.6l-3.7.9v-1.7l2.2-1.7v-4.4l-8 2.4V14l8-4.6V4.2C10.5 3 11.1 2 12 2z"/></svg>',
     home: '<svg viewBox="0 0 24 24" class="i"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>',
     garage: '<svg viewBox="0 0 24 24" class="i"><path d="M22 9V20H20V11H4V20H2V9L12 5L22 9M19 12H5V14H19V12M19 15H5V17H19V15M19 18H5V20H19V18Z"/></svg>',
     bed: '<svg viewBox="0 0 24 24" class="i"><path d="M7 13c1.66 0 3-1.34 3-3S8.66 7 7 7s-3 1.34-3 3 1.34 3 3 3zm12-6h-8v7H3V5H1v15h2v-3h18v3h2v-9c0-2.21-1.79-4-4-4z"/></svg>',
@@ -263,7 +269,7 @@
   function unpack(s) {
     if (!s) return null;
     if (s.packed) {
-      for (const k of ['props', 'facilities', 'hotels', 'enclosures']) {
+      for (const k of ['props', 'facilities', 'hotels', 'enclosures', 'fleet']) {
         const v = s[k];
         if (typeof v === 'string') s[k] = JSON.parse(v);
         else if (v && typeof v === 'object') s[k] = JSON.parse(list(v).join(''));
@@ -271,6 +277,7 @@
     }
     s.props = list(s.props); s.facilities = list(s.facilities);
     s.hotels = list(s.hotels); s.enclosures = list(s.enclosures);
+    s.fleet = list(s.fleet);
     return s;
   }
 
@@ -292,7 +299,7 @@
     const s = last;
     const r = route();
     const vgCount = list(vgData && vgData.sections).length;
-    const sig = !s ? 'closed' : `${r.name}/${r.id}|${s.bank}|${s.props.filter(x=>x.owned).length}|${s.facilities.filter(f=>f.owned).length}|${s.hotels.map(h=>h.nights).join(',')}|${s.enclosures.filter(e=>e.built).length}|${vgCount}|${vgActiveMod}`;
+    const sig = !s ? 'closed' : `${r.name}/${r.id}|${s.bank}|${s.props.filter(x=>x.owned).length}|${s.facilities.filter(f=>f.owned).length}|${s.hotels.map(h=>h.nights).join(',')}|${s.enclosures.filter(e=>e.built).length}|${s.fleet.map(v=>v.uid+':'+v.fac_id).join(',')}|${vgCount}|${vgActiveMod}`;
     if (!force && sig === lastSig) return;
     lastSig = sig;
 
@@ -313,7 +320,8 @@
       const ownedFacs = s.facilities.filter((f) => f.owned);
       const activeHots = s.hotels.filter((h) => (h.nights || 0) > 0);
       const builtEncs = s.enclosures.filter((e) => e.built).length;
-      setText($('homes-d'), `${s.props.length} residences (${ownedHomes} owned) · 1 to 8 garage bays`);
+      setText($('fleet-d'), s.fleet.length ? `${s.fleet.length} stored vehicle${s.fleet.length === 1 ? '' : 's'} across owned bays` : 'No vehicles stored yet · Buy in Motors, Marine or Aviation');
+      setText($('homes-d'), `${s.props.length} residences (${ownedHomes} owned) · 1 to 7 garage bays`);
       setText($('storage-d'), `${ownedFacs.length} of ${s.facilities.length} owned · garages, marinas & hangars`);
       setText($('hotels-d'), activeHots.length ? `${activeHots.length} active stay · ${s.hotels.length} locations` : `${s.hotels.length} walk-in hotels & motels`);
       setText($('enc-d'), `${builtEncs} of ${s.enclosures.length} yard habitats built`);
@@ -346,13 +354,30 @@
       return;
     }
 
-    if (r.name === 'homes' || r.name === 'storage' || r.name === 'hotels' || r.name === 'enc' || r.name === 'vg') {
+    if (r.name === 'fleet' || r.name === 'homes' || r.name === 'storage' || r.name === 'hotels' || r.name === 'enc' || r.name === 'vg') {
       show($('s-list'), true);
-      const TITLES = { homes: 'Homes & Mansions', storage: 'Garages, Marinas & Hangars', hotels: 'Hotels & Motels', enc: 'Yard Enclosures', vg: 'Mega-Lots & Add-Ons' };
+      const TITLES = { fleet: 'My Stored Vehicles', homes: 'Homes & Mansions', storage: 'Garages, Marinas & Hangars', hotels: 'Hotels & Motels', enc: 'Yard Enclosures', vg: 'Mega-Lots & Add-Ons' };
       setText($('bar-title'), TITLES[r.name]);
       const box = $('list-box'); box.textContent = '';
 
-      if (r.name === 'homes') {
+      if (r.name === 'fleet') {
+        if (!s.fleet.length) {
+          const empty = document.createElement('div'); empty.className = 'row static';
+          empty.innerHTML = '<span class="ic" data-svg="car"></span><div class="tx"><div class="t">No stored vehicles yet</div><div class="d">Buy cars, boats, or aircraft in Motors, Marine, or Aviation.</div></div>';
+          hydrate(empty); box.append(empty);
+        } else {
+          for (const v of s.fleet) {
+            const ic = v.kind === 'boat' ? 'boat' : (v.kind === 'plane' || v.kind === 'heli') ? 'plane' : 'car';
+            const el = document.createElement('button'); el.className = 'row';
+            el.innerHTML = `<span class="ic teal" data-svg="${ic}"></span><div class="tx"><div class="t"></div><div class="d"></div></div><span class="chip owned"></span>`;
+            setText(el.querySelector('.t'), v.name);
+            setText(el.querySelector('.d'), `${v.fac_name} · ${v.slot_label}`);
+            setText(el.querySelector('.chip'), distStr(s, v.x, v.y));
+            el.addEventListener('click', () => go('veh/' + v.uid));
+            hydrate(el); box.append(el);
+          }
+        }
+      } else if (r.name === 'homes') {
         for (const p of s.props) {
           const card = document.createElement('button'); card.className = 'listing';
           const badge = p.is_main ? 'Main Safehouse' : (p.owned ? 'Owned' : p.kind_label);
@@ -438,7 +463,29 @@
     const facts = $('det-facts'); facts.textContent = '';
     const acts = $('det-actions'); acts.textContent = '';
 
-    if (r.name === 'prop') {
+    if (r.name === 'veh') {
+      const v = s.fleet.find((x) => x.uid === r.id);
+      if (!v) { go('fleet'); return; }
+      setText($('bar-title'), v.name); show($('det-img'), false);
+      setText($('det-title'), v.name); setText($('det-sub'), `${v.maker || 'Leonida'} · ${v.class_label || v.kind}`);
+      addFact(facts, 'Stored at', v.fac_name);
+      addFact(facts, 'Bay / Slip', v.slot_label);
+      addFact(facts, 'Distance', distStr(s, v.x, v.y));
+      addFact(facts, 'Resale value', dollars(Math.round((v.paid || 0) * 0.60)));
+      setText($('det-desc'), 'Your vehicle is physically parked in its assigned bay. Pin GPS to drive or walk straight to it, relocate to another owned slot, or sell for 60% BuckMe credit.');
+      acts.append(makeBtn('Set GPS to Vehicle', '', async () => {
+        try { last = unpack(await call('realty.gps_vehicle', v.uid)); toast(`GPS pinned to ${v.name}.`); } catch (e) { toast(String(e), true); }
+      }));
+      acts.append(makeBtn('Relocate to Another Slot', 'ghost', async () => {
+        try { last = unpack(await call('realty.move_vehicle', v.uid)); toast(`Relocated ${v.name}.`); render(true); } catch (e) { toast(String(e), true); }
+      }));
+      const refund = Math.round((v.paid || 0) * 0.60);
+      acts.append(makeBtn(`Sell Vehicle · +${dollars(refund)}`, 'danger', async () => {
+        const ok = await confirmSheet({ k: 'Sunshine Registry', t: `Sell ${v.name}?`, d: `Credits ${dollars(refund)} directly to BuckMe Checking.`, yes: 'Sell Vehicle', danger: true });
+        if (!ok) return;
+        try { last = unpack(await call('realty.sell_vehicle', v.uid)); toast(`Sold ${v.name} for ${dollars(refund)}.`); go('fleet'); } catch (e) { toast(String(e), true); }
+      }));
+    } else if (r.name === 'prop') {
       const p = s.props.find((x) => x.id === r.id);
       if (!p) { go('homes'); return; }
       setText($('bar-title'), p.name);
@@ -519,6 +566,7 @@
     }
   }
 
+  $('to-fleet').addEventListener('click', () => go('fleet'));
   $('to-homes').addEventListener('click', () => go('homes'));
   $('to-storage').addEventListener('click', () => go('storage'));
   $('to-hotels').addEventListener('click', () => go('hotels'));

@@ -28,6 +28,10 @@ local G = require("leonida_ui")
 local ok_gui, GameUI = pcall(function()
 	return require("game_ui")
 end)
+-- Read-only highlight observer for live-scroll 3D vehicle & property showcase swaps (never calls ListMenu.open!)
+local ok_lm, ListMenu = pcall(function()
+	return require("list_menu_helpers")
+end)
 
 Input.bind("back", { "CONTROL", "LCONTROL", "RCONTROL" }, { "B" }, "Ctrl", "B")
 Input.bind("up", { "UP", "W" }, { "DPAD_UP" }, "W/Up", "D-Pad")
@@ -574,72 +578,66 @@ local function ensure_preview(dt: number, sr: Catalog.ShowroomSpec, spec: Catalo
 	end, function(_why: string) end)
 end
 
--- Showroom State
+-- 100% Native GTA VI GameUI.menu Showroom State + Live 3D Rotating Vehicle & Property Showcase!
 local tab_idx = 1
-local sel_idx = 1
-local scroll_idx = 1
 local pay_buckme = true
 local confirm_sell_uid: string? = nil
-local toast_msg = ""
-local toast_ttl = 0.0
-local cached_bm, cached_wc = 0, 0
+local active_preview_spec: Catalog.VehicleSpec? = nil
+local active_preview_prop: Catalog.PropertySpec? = nil
+local pending_dealer_menu: (() -> ())? = nil
+local dealer_disc_fired = false
 
-local function set_toast(msg: string)
-	toast_msg = msg
-	toast_ttl = 5.5
+local DEALER_PATROL: { Talk.PatrolOffset } = {
+	{ fwd = 2.4, right = 1.4, dh = 0.55, scen = Talk.SCENARIOS.CLIPBOARD },
+	{ fwd = 1.8, right = -1.6, dh = -0.45, scen = Talk.SCENARIOS.TABLET },
+}
+
+local function ensure_gameplay_cam()
+	if ncall("CAMERA::IS_CINEMATIC_IDLE_CAM_RENDERING", "->b") == true then
+		ncall("CAMERA::_TRIGGER_CINEMATIC_CAM_EXIT", "->")
+	end
 end
 
-local inp = G.new_input()
-local screen_obj: any = nil
-
-local hover_row_idx = -1
-local hover_tab_idx = -1
+local function is_list_open(): boolean
+	return ok_gui and type(GameUI) == "table" and type(GameUI.is_menu_open) == "function" and GameUI.is_menu_open() == true
+end
 
 local function close_shop(speak_bye: boolean?)
-	if not is_open then return end
 	local sr = cur_sr
+	local was_open = is_open
 	is_open = false
-	G.close_doc("leonida_dealers")
-	G.set_pause_blur(false)
-	G.request_mouse("leonida_dealers", false)
+	pending_dealer_menu = nil
+	active_preview_spec = nil
+	active_preview_prop = nil
+	if ok_gui and type(GameUI) == "table" and type(GameUI.close_menu) == "function" then
+		pcall(GameUI.close_menu)
+	end
+	G.ui_release("leonida_dealers")
 	clear_preview()
 	close_cam()
 	set_game_hud(true)
-	if screen_obj then UI.unfocus(screen_obj) end
-	if speak_bye and sr ~= nil then
+	if speak_bye and was_open and sr ~= nil then
 		Talk.speak(npc_handles[sr.id], sr.npc_name, sr.voice_pack, "bye", "Stop by anytime.", 2400)
 	end
 	cur_sr = nil
 	confirm_sell_uid = nil
-	play_snd("back")
 end
 
+local open_showroom_root: (sr: Catalog.ShowroomSpec) -> ()
+local open_showroom_tab_list: (sr: Catalog.ShowroomSpec, tidx: number, page: number) -> ()
+
 local function enter_showroom(sr: Catalog.ShowroomSpec, start_tab: number?, speak_greet: boolean?)
-	if is_open or Cinematics.is_active() or G.is_other_ui_active("leonida_dealers") then return end
-	if not G.ui_acquire("leonida_dealers", "menu") then return end
+	if is_open or is_list_open() or Cinematics.is_active() or G.is_other_ui_active("leonida_dealers") then return end
+	if not G.ui_acquire("leonida_dealers", "list") then return end
 	clear_display_veh()
 	cur_sr = sr
 	tab_idx = start_tab or 1
-	sel_idx, scroll_idx = 1, 1
-	hover_row_idx, hover_tab_idx = -1, -1
 	confirm_sell_uid = nil
-	open_anim = 1.0
-	toast_msg = ""
-	toast_ttl = 0.0
-	cached_bm = get_balance(BUCKME)
-	cached_wc = get_balance(WALLET)
 	is_open = true
-	if screen_obj ~= nil then
-		screen_obj.blur = false -- Live 3D camera renders unobstructed for Vehicles AND Properties (R3)!
-	end
-	G.request_mouse("leonida_dealers", true)
-	G.settle_input(inp)
-	set_game_hud(false)
-	UI.focus(screen_obj)
 	if speak_greet ~= false then
 		Talk.speak(npc_handles[sr.id], sr.npc_name, sr.voice_pack, "greet", sr.greeting, 4800)
 	end
-	play_snd("select")
+	open_showroom_root(sr)
 end
 
 -- Register Dealership / Brokerage NPC with Single Native GTA VI Focus UI (R1 + R2)
@@ -686,7 +684,18 @@ local function tick_showroom_npcs(step: number, px: number, py: number)
 	if do_tether then npc_tether_t = 2.5 end
 	for _, sr in ipairs(Catalog.SHOWROOMS) do
 		local d = dist2d(px, py, sr.seller.x, sr.seller.y)
-		-- R8: Build grounded contextual booth/desk/pavilion props around every outdoor dealer/broker!
+		if d < 22.0 and not dealer_disc_fired then
+			dealer_disc_fired = true
+			pcall(vise.events.emit, "vicefix:discovery", {
+				id = "vicefix_dealerships",
+				kicker = "FIRST DISCOVERY  ·  DEALERSHIPS & REALTY",
+				title = "LEONIDA SHOWROOMS & BROKERAGES",
+				body = "Focus on sales brokers with LT / RMB across 9 class-tiered showrooms (Cars, Boats, Yachts, Aircraft & Real Estate) for live 3D showcases, test drives, and physical storage across 35+ garages, marinas & hangars.",
+				footer = "LIVE 3D SHOWCASE  ·  PHYSICAL VEHICLE STORAGE",
+				look_at = { x = sr.seller.x, y = sr.seller.y, z = sr.seller.z },
+			})
+		end
+
 		if d < 68.0 then
 			Talk.ensure_venue_props("sr_" .. sr.id, SHOWROOM_KITS[sr.id], sr.seller.x, sr.seller.y, sr.seller.z, sr.seller.h)
 		elseif d > 110.0 then
@@ -694,52 +703,62 @@ local function tick_showroom_npcs(step: number, px: number, py: number)
 		end
 
 		if d < 65.0 and not npc_spawned[sr.id] then
-			npc_wait_t[sr.id] = (npc_wait_t[sr.id] or 0.0) + step
-			local gz = local_ground_z(sr.seller.x, sr.seller.y, sr.seller.z)
-			if gz ~= nil or (d < 40.0 and npc_wait_t[sr.id] >= 1.2) then
-				local spawn_z = gz or sr.seller.z
+			-- Adopt existing ambient dealership/broker staff first before spawning fallback clerk!
+			local existing = Talk.find_existing_venue_npc("sr_" .. sr.id, sr.seller.x, sr.seller.y, sr.seller.z, 6.0, npc_handles)
+			if existing ~= nil then
 				npc_spawned[sr.id] = true
-				npc_cast:spawn_async({
-					model = sr.npc_model, x = sr.seller.x, y = sr.seller.y, z = spawn_z,
-					heading = sr.seller.h, snap_ground = false, invincible = true,
-					block_non_temp_events = true, mission_entity = true, behavior = "none", tag = sr.id,
-				}, function(ped, _err)
-					if ped ~= nil and exists(ped) then
-						npc_handles[sr.id] = ped
-						Talk.setup_living_npc(ped, sr.npc_scenario, sr.seller.h)
-						ncall("PED::SET_PED_CAN_PLAY_AMBIENT_ANIMS", "h,b->", ped, true)
-						ncall("PED::SET_PED_CAN_PLAY_GESTURE_ANIMS", "h,b,i32->", ped, true, 0)
-						register_dealer_focus(sr, ped)
-					else
-						npc_spawned[sr.id] = false
-					end
-				end)
+				npc_handles[sr.id] = existing
+				register_dealer_focus(sr, existing)
+			else
+				npc_wait_t[sr.id] = (npc_wait_t[sr.id] or 0.0) + step
+				local gz = local_ground_z(sr.seller.x, sr.seller.y, sr.seller.z)
+				if (gz ~= nil and npc_wait_t[sr.id] >= 1.5) or (d < 40.0 and npc_wait_t[sr.id] >= 2.0) then
+					local spawn_z = gz or sr.seller.z
+					npc_spawned[sr.id] = true
+					npc_cast:spawn_async({
+						model = sr.npc_model, x = sr.seller.x, y = sr.seller.y, z = spawn_z,
+						heading = sr.seller.h, snap_ground = false, invincible = true,
+						block_non_temp_events = true, mission_entity = true, behavior = "none", tag = sr.id,
+					}, function(ped, _err)
+						if ped ~= nil and exists(ped) then
+							npc_handles[sr.id] = ped
+							Talk.setup_living_npc(ped, sr.npc_scenario, sr.seller.h)
+							ncall("PED::SET_PED_CAN_PLAY_AMBIENT_ANIMS", "h,b->", ped, true)
+							ncall("PED::SET_PED_CAN_PLAY_GESTURE_ANIMS", "h,b,i32->", ped, true, 0)
+							register_dealer_focus(sr, ped)
+						else
+							npc_spawned[sr.id] = false
+						end
+					end)
+				end
 			end
 		elseif d >= 85.0 then
 			npc_wait_t[sr.id] = 0.0
 		elseif do_tether and d < 60.0 and npc_handles[sr.id] ~= nil then
 			local gz = local_ground_z(sr.seller.x, sr.seller.y, sr.seller.z) or sr.seller.z
-			Talk.maintain_living_npc(npc_handles[sr.id], sr.seller.x, sr.seller.y, gz, sr.seller.h, sr.npc_scenario)
+			Talk.maintain_living_npc(npc_handles[sr.id], sr.seller.x, sr.seller.y, gz, sr.seller.h, sr.npc_scenario, DEALER_PATROL)
 			register_dealer_focus(sr, npc_handles[sr.id])
 		end
 	end
 end
 
+-- Zero-Teleport Test Drive: spawns demo vehicle on showroom apron & walks player naturally into the driver's seat!
 local function start_test_drive(spec: Catalog.VehicleSpec, sr: Catalog.ShowroomSpec)
-	local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
-	local rx, ry, rz = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, true)
-	test_return = { x = rx or sr.seller.x, y = ry or sr.seller.y, z = rz or sr.seller.z }
 	local sp = if spec.kind == "heli" and sr.deliver_heli ~= nil then sr.deliver_heli else sr.deliver
-	Talk.speak(npc_handles[sr.id], sr.npc_name, sr.voice_pack, "test", "Take her out for two minutes - keys are in it!", 3500)
+	Talk.speak(npc_handles[sr.id], sr.npc_name, sr.voice_pack, "test", "Keys are in it right outside — take her for a spin!", 3500)
 	close_shop(false)
-	hint("Test Drive", "Launching 2-minute free test drive: " .. spec.name, 5)
 	start_spawn(spec, sp.x, sp.y, sp.z, sp.h, function(veh: string)
 		if test_veh ~= nil then banish_and_delete(test_veh) end
 		test_veh = veh
 		test_timer = 120.0
 		local p = ncall("PLAYER::PLAYER_PED_ID", "->h")
-		if exists(p) then ncall("PED::SET_PED_INTO_VEHICLE", "h,h,i32->", p, veh, -1) end
-		hint("Test Drive Active", spec.name .. " - 2 minutes free!", 6)
+		if exists(p) and spec.kind ~= "boat" then
+			local px, py = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", p, true)
+			if px and py and dist2d(px, py, sp.x, sp.y) <= 22.0 then
+				ncall("TASK::TASK_ENTER_VEHICLE", "h,h,i32,i32,f32,i32->", p, veh, -1, -1, 1.35, 1)
+			end
+		end
+		hint("Test Drive Ready", spec.name .. " is staged outside for a 2-minute free run!", 6)
 	end, function(why: string)
 		hint("Test Drive Failed", why, 5)
 	end)
@@ -787,11 +806,18 @@ local function current_list(): ({ any }, string)
 	return Catalog.vehicles_for_showroom(sr, tid), "shop"
 end
 
-local function item_photo_path(cur: any, mode: string): string
+local browse_page_items: { any }? = nil
+local browse_page_mode: string = ""
+
+local function apply_preview_item(item: any, mode: string)
+	if item == nil then return end
 	if mode == "realty" then
-		return string.format("real_garages_phone/apps/leonida-realty/pics/realty_%d.jpg", tonumber(cur.tile) or 0)
+		active_preview_spec = nil
+		active_preview_prop = item :: Catalog.PropertySpec
+	else
+		active_preview_prop = nil
+		active_preview_spec = if mode == "storage" then item.spec else (item :: Catalog.VehicleSpec)
 	end
-	return string.format("real_garages_phone/apps/leonida-motors/pics/%s_%d.jpg", tostring(cur.atlas or "cars"), tonumber(cur.tile) or 0)
 end
 
 local function handle_primary_action(cur: any, mode: string, sr: Catalog.ShowroomSpec)
@@ -804,21 +830,23 @@ local function handle_primary_action(cur: any, mode: string, sr: Catalog.Showroo
 			if charge_money(bucket, price) then
 				Storage.unlock_facility(fac.id)
 				refresh_facility_blips()
-				Talk.speak(npc_handles[sr.id], sr.npc_name, sr.voice_pack, "buy", "Deed recorded! " .. fac.name .. " is now active in your storage network.", 4200)
+				ncall("HUD::_SET_NEW_WAYPOINT_AT_COORD", "f32,f32->", fac.x, fac.y)
+				Talk.speak(npc_handles[sr.id], sr.npc_name, sr.voice_pack, "buy", "Deed recorded! " .. fac.name .. " is now active in your storage network — GPS pinned.", 4200)
 				close_shop(false)
-				-- R13: Architectural arrival cinematic leaving player physically at their new facility!
-				Cinematics.play_property_purchase(fac.x, fac.y, fac.z, 0.0, true, function()
-					hint("Facility Purchased", fac.name .. " is now yours — new physical storage slots ready!", 6)
+				-- Zero cross-map teleport (`arrive_there = false`): crane preview then returns cleanly to player on-site!
+				Cinematics.play_property_purchase(fac.x, fac.y, fac.z, 0.0, false, function()
+					hint("Facility Purchased", fac.name .. " is now yours — GPS route set to your new storage slots!", 6)
 				end)
 				play_snd("select")
 			else
-				set_toast("Need " .. Catalog.fmt_price(price) .. " (" .. G.glyph("extra") .. " switches BuckMe/Cash)")
+				hint("Insufficient Funds", "Need " .. Catalog.fmt_price(price) .. " in " .. (if pay_buckme then "BuckMe" else "Cash") .. ".", 5)
 				play_snd("back")
 			end
 		else
 			ncall("HUD::_SET_NEW_WAYPOINT_AT_COORD", "f32,f32->", prop.x, prop.y)
-			Talk.speak(npc_handles[sr.id], sr.npc_name, sr.voice_pack, "gps", "Pinned " .. prop.name .. " on your GPS. Drive out to purchase at the For Sale sign.", 3600)
-			set_toast("GPS route set to " .. prop.name .. " (" .. prop.area .. ")")
+			Talk.speak(npc_handles[sr.id], sr.npc_name, sr.voice_pack, "gps", "Pinned " .. prop.name .. " on your GPS. Drive out to inspect and purchase on-site.", 3600)
+			hint("GPS Route Set", prop.name .. " (" .. prop.area .. ")", 5)
+			close_shop(false)
 			play_snd("select")
 		end
 		return
@@ -828,7 +856,7 @@ local function handle_primary_action(cur: any, mode: string, sr: Catalog.Showroo
 		local spec = cur :: Catalog.VehicleSpec
 		local free_slots = Storage.find_free_slots(spec)
 		if #free_slots == 0 then
-			set_toast(Storage.recommended_facility_hint(spec))
+			hint("Storage Full", Storage.recommended_facility_hint(spec), 6)
 			play_snd("back")
 			return
 		end
@@ -841,7 +869,6 @@ local function handle_primary_action(cur: any, mode: string, sr: Catalog.Showroo
 				local sp = if spec.kind == "heli" and sr.deliver_heli ~= nil then sr.deliver_heli else sr.deliver
 				Talk.speak(npc_handles[sr.id], sr.npc_name, sr.voice_pack, "buy", "Keys are yours! Enjoy your new " .. spec.name .. " — registered to " .. chosen.facility.name .. ".", 4800)
 				close_shop(false)
-				-- R13: Spawn delivered vehicle & play smooth climbing-in cinematic leaving player physically driving it!
 				start_spawn(spec, sp.x, sp.y, sp.z, sp.h, function(veh: string)
 					Cinematics.play_vehicle_purchase(veh, spec.kind, function()
 						hint("Vehicle Purchased", spec.name .. " registered to " .. chosen.facility.name .. " (" .. chosen.slot.label .. ").", 6)
@@ -852,7 +879,7 @@ local function handle_primary_action(cur: any, mode: string, sr: Catalog.Showroo
 				end)
 			end
 		else
-			set_toast("Insufficient funds — need " .. Catalog.fmt_price(price) .. " (" .. G.glyph("extra") .. " switches account)")
+			hint("Insufficient Funds", "Need " .. Catalog.fmt_price(price) .. " in " .. (if pay_buckme then "BuckMe" else "Cash") .. ".", 5)
 			play_snd("back")
 		end
 	else
@@ -861,7 +888,8 @@ local function handle_primary_action(cur: any, mode: string, sr: Catalog.Showroo
 		local sl = if fac then fac.slots[rec.slot_idx] else nil
 		if sl ~= nil then
 			ncall("HUD::_SET_NEW_WAYPOINT_AT_COORD", "f32,f32->", sl.x, sl.y)
-			set_toast("GPS set to " .. cur.name .. " at " .. cur.maker .. " (" .. cur.class_label .. ")")
+			hint("GPS Set", cur.name .. " at " .. cur.maker .. " (" .. cur.class_label .. ")", 5)
+			close_shop(false)
 			play_snd("select")
 		end
 	end
@@ -869,340 +897,175 @@ end
 
 local function handle_sell_stored(cur: any)
 	local rec: Storage.StoredVehicle = cur.rec
-	if confirm_sell_uid ~= rec.uid then
-		confirm_sell_uid = rec.uid
-		local refund = math.floor(cur.price * 0.60)
-		set_toast("Press " .. G.glyph("extra") .. " again to sell " .. cur.name .. " for " .. Catalog.fmt_money(refund))
-		play_snd("nav")
-		return
-	end
 	local refund = math.floor(cur.price * 0.60)
 	credit_money(BUCKME, refund)
 	Storage.despawn_uid(rec.uid)
 	Storage.remove_vehicle(rec.uid)
 	confirm_sell_uid = nil
-	set_toast("Sold " .. cur.name .. " — credited " .. Catalog.fmt_money(refund) .. " to BuckMe Checking")
+	hint("Vehicle Sold", "Sold " .. cur.name .. " — credited " .. Catalog.fmt_money(refund) .. " to BuckMe Checking.", 6)
 	play_snd("select")
 end
 
--- Native GTA VI TxdStore Submission (Realty Settings Mode & Vehicle Showroom Mode — ZERO ImGui!)
-local function submit_dealer_doc(sr: Catalog.ShowroomSpec, list: { any }, mode: string, sel: number, sc: number)
-	local is_realty = (sr.kind == "realty")
-	local tab_names: { string } = {}
-	for _, t in ipairs(sr.tabs) do table.insert(tab_names, t.label) end
+-- 100% Native GTA VI GameUI.menu Showroom & Realty Navigation (<= 12 rows per screen + Live 3D Showcase!)
+local function show_dealer_menu(rows: { any }, acts: { () -> () }, on_cancel_fn: () -> ())
+	if not (ok_gui and type(GameUI) == "table" and type(GameUI.menu) == "function") then
+		close_shop(false)
+		return
+	end
+	ensure_gameplay_cam()
+	if #rows == 0 or #rows > 12 then
+		close_shop(false)
+		return
+	end
+	local okm = GameUI.menu(rows, {
+		highlight = 1,
+		stay_open = false,
+		on_select = function(idx: number)
+			local fn = acts[idx]
+			if fn ~= nil then fn() else close_shop(false) end
+		end,
+		on_cancel = on_cancel_fn,
+	})
+	if okm then play_snd("select") else close_shop(false) end
+end
 
-	local sec_head = ""
-	local sub_banner = ""
-	if is_realty then
-		sec_head = "BROKER · " .. sr.npc_name .. "   —   " .. sr.tabs[tab_idx].label
+local function open_item_detail_menu(sr: Catalog.ShowroomSpec, cur: any, mode: string, back_tidx: number, back_page: number)
+	browse_page_items = nil
+	browse_page_mode = ""
+	apply_preview_item(cur, mode)
+
+	local labels: { any } = {}
+	local acts: { () -> () } = {}
+
+	if mode == "realty" then
+		local prop = cur :: Catalog.PropertySpec
+		local fac = Storage.facility_by_id(prop.id)
+		local own_f = fac ~= nil and Storage.owns_facility(prop.id)
+		if fac ~= nil and not own_f then
+			table.insert(labels, "Buy " .. prop.name .. " — " .. Catalog.fmt_price(eff_price(fac.price)))
+			table.insert(acts, function() handle_primary_action(cur, mode, sr) end)
+		end
+		table.insert(labels, "Set GPS Route to " .. prop.name)
+		table.insert(acts, function()
+			ncall("HUD::_SET_NEW_WAYPOINT_AT_COORD", "f32,f32->", prop.x, prop.y)
+			Talk.speak(npc_handles[sr.id], sr.npc_name, sr.voice_pack, "gps", "GPS pinned to " .. prop.name .. ".", 3000)
+			hint("GPS Route Set", prop.name .. " (" .. prop.area .. ")", 5)
+			close_shop(false)
+		end)
+		table.insert(labels, "Payment: " .. (if pay_buckme then "BuckMe Checking" else "Wallet Cash") .. " (Switch)")
+		table.insert(acts, function()
+			pay_buckme = not pay_buckme
+			pending_dealer_menu = function() open_item_detail_menu(sr, cur, mode, back_tidx, back_page) end
+		end)
+	elseif mode == "shop" then
+		local spec = cur :: Catalog.VehicleSpec
+		local free = Storage.find_free_slots(spec)
+		local buy_lbl = if #free > 0
+			then ("Buy & Store — " .. Catalog.fmt_price(eff_price(spec.price)) .. " (" .. free[1].facility.name .. ")")
+			else "Buy (Need Compatible Storage Slot)"
+		table.insert(labels, buy_lbl)
+		table.insert(acts, function()
+			if #free == 0 then
+				hint("Storage Needed", Storage.recommended_facility_hint(spec), 6)
+				pending_dealer_menu = function() open_item_detail_menu(sr, cur, mode, back_tidx, back_page) end
+			else
+				handle_primary_action(cur, mode, sr)
+			end
+		end)
+		table.insert(labels, "Free 2-Minute Test Drive")
+		table.insert(acts, function() start_test_drive(spec, sr) end)
+		table.insert(labels, "Payment: " .. (if pay_buckme then "BuckMe Checking" else "Wallet Cash") .. " (Switch)")
+		table.insert(acts, function()
+			pay_buckme = not pay_buckme
+			pending_dealer_menu = function() open_item_detail_menu(sr, cur, mode, back_tidx, back_page) end
+		end)
 	else
-		local used_s, tot_s = Storage.capacity_summary(if sr.kind == "boats" then "boat" elseif sr.kind == "aircraft" then "aircraft" else "car")
-		sub_banner = string.format("STORAGE CAPACITY  %d / %d SLOTS", used_s, tot_s)
+		table.insert(labels, "Set GPS to Physical Storage Slot")
+		table.insert(acts, function() handle_primary_action(cur, mode, sr) end)
+		table.insert(labels, "Sell Vehicle — Refund " .. Catalog.fmt_money(math.floor(cur.price * 0.60)))
+		table.insert(acts, function()
+			handle_sell_stored(cur)
+			pending_dealer_menu = function() open_showroom_tab_list(sr, back_tidx, 1) end
+		end)
 	end
 
-	local doc_rows: { { [string]: any } } = {}
-	for _, item in ipairs(list) do
-		local owned_here = false
+	table.insert(labels, "Back to List")
+	table.insert(acts, function() pending_dealer_menu = function() open_showroom_tab_list(sr, back_tidx, back_page) end end)
+	show_dealer_menu(labels, acts, function() pending_dealer_menu = function() open_showroom_tab_list(sr, back_tidx, back_page) end end)
+end
+
+open_showroom_tab_list = function(sr: Catalog.ShowroomSpec, tidx: number, page: number)
+	tab_idx = tidx
+	local list, mode = current_list()
+	if #list == 0 then
+		hint(sr.short, "No listings currently in " .. sr.tabs[tab_idx].label .. ".", 4)
+		pending_dealer_menu = function() open_showroom_root(sr) end
+		return
+	end
+	local per_page = 9
+	local total_pages = math.max(1, math.ceil(#list / per_page))
+	local pg = math.clamp(page, 1, total_pages)
+	local start_i = (pg - 1) * per_page + 1
+	local end_i = math.min(#list, start_i + per_page - 1)
+
+	-- Stream first item on this page into the live 3D showcase immediately & track page items for live scroll swap!
+	apply_preview_item(list[start_i], mode)
+
+	local labels: { any } = {}
+	local acts: { () -> () } = {}
+	local page_items: { any } = {}
+	for i = start_i, end_i do
+		local item = list[i]
+		table.insert(page_items, item)
 		local p_txt = ""
-		local p_col = 0
 		if mode == "realty" then
-			if Storage.owns_facility(item.id) then
-				owned_here = true; p_txt = "OWNED"; p_col = G.rgb_hex(G.GTA.mint)
-			else
-				p_txt = Catalog.fmt_price(item.price)
-			end
+			p_txt = if Storage.owns_facility(item.id) then "OWNED" else Catalog.fmt_price(eff_price(item.price))
 		elseif mode == "storage" then
-			owned_here = true; p_txt = "STORED"; p_col = G.rgb_hex(G.GTA.mint)
+			p_txt = item.maker
 		elseif Storage.owns_model(item.id) then
-			owned_here = true; p_txt = "OWNED"; p_col = G.rgb_hex(G.GTA.mint)
+			p_txt = "OWNED"
 		else
 			p_txt = Catalog.fmt_price(eff_price(item.price))
 		end
-		local sub_line = if mode == "realty" then (item.area .. " · " .. item.kind_label) else (item.maker .. " · " .. item.class_label)
-		table.insert(doc_rows, {
-			kind = "item",
-			label = item.name,
-			sub = sub_line,
-			val_text = p_txt,
-			val_col = p_col,
-			accent = if owned_here then G.rgb_hex(G.GTA.pink) else 0,
-		})
+		table.insert(labels, string.format("%s — %s", item.name, p_txt))
+		table.insert(acts, function()
+			pending_dealer_menu = function() open_item_detail_menu(sr, item, mode, tidx, pg) end
+		end)
 	end
-
-	local cur = list[sel]
-	local detail: { [string]: any } = {}
-	if cur ~= nil then
-		local pic_path = item_photo_path(cur, mode)
-		if is_realty then
-			local fac = Storage.facility_by_id(cur.id)
-			local own_f = fac ~= nil and Storage.owns_facility(cur.id)
-			local p_disp = if own_f then "OWNED" elseif fac ~= nil then Catalog.fmt_price(eff_price(fac.price)) else Catalog.fmt_price(cur.price)
-			local st = cur.stats
-			detail = {
-				title = cur.name,
-				price_text = p_disp,
-				maker_line = cur.area .. "  ·  " .. cur.kind_label,
-				box_image = pic_path,
-				spec_line1 = cur.specs,
-				spec_line2 = if own_f then "OWNED IN YOUR PORTFOLIO" elseif fac ~= nil then "CLOSE DEED DIRECTLY AT DESK" else "LIVE 3D TOUR · SET GPS TO BUY AT FOR SALE SIGN",
-				spec_line2_col = if own_f then G.rgb_hex(G.GTA.mint) else G.rgb_hex(G.GTA.pink),
-				bars = {
-					{ label = "LUXURY", value = st[1], text = tostring(st[1]), color = G.rgb_hex(G.GTA.pink) },
-					{ label = "SPACE", value = st[2], text = tostring(st[2]), color = G.rgb_hex(G.GTA.pink) },
-					{ label = "LOCATION", value = st[3], text = tostring(st[3]), color = G.rgb_hex(G.GTA.teal) },
-					{ label = "SECURITY", value = st[4], text = tostring(st[4]), color = G.rgb_hex(G.GTA.amber) },
-				},
-			}
-		else
-			local price_disp = if mode == "storage"
-				then ("SELL " .. Catalog.fmt_money(math.floor(cur.price * 0.60)))
-				else Catalog.fmt_price(eff_price(cur.price))
-			local st = cur.stats
-			local l2 = if cur.kind == "plane" or cur.kind == "heli" then "CLIMB" else "ACCEL"
-			local l3 = if cur.kind == "plane" or cur.kind == "heli" then "AGILITY" else "HANDLING"
-			local l4 = if cur.kind == "boat" then "HULL" else "ARMOR"
-			local spec1 = if cur.span_ft ~= nil
-				then string.format("SEATS: %d   ·   LEN: %d FT   ·   SPAN: %d FT", cur.seats, cur.len_ft, cur.span_ft)
-				else string.format("SEATS: %d   ·   LEN: %d FT   ·   TOP: %s", cur.seats, cur.len_ft, cur.top_str)
-			local spec2 = ""
-			local spec2_col = G.rgb_hex(G.GTA.mint)
-			if mode == "shop" then
-				local free = Storage.find_free_slots(cur :: Catalog.VehicleSpec)
-				if #free > 0 then
-					spec2 = "STORES IN: " .. free[1].facility.name .. " (" .. free[1].slot.label .. ")"
-				else
-					spec2 = "NO COMPATIBLE FREE SLOT — BUY LARGER STORAGE"
-					spec2_col = G.rgb_hex(G.GTA.red)
-				end
-			else
-				spec2 = "LOCATION: " .. cur.maker .. " (" .. cur.class_label .. ")"
-			end
-			detail = {
-				title = cur.name,
-				price_text = price_disp,
-				maker_line = cur.maker .. "  ·  " .. cur.class_label,
-				box_image = pic_path,
-				spec_line1 = spec1,
-				spec_line2 = spec2,
-				spec_line2_col = spec2_col,
-				bars = {
-					{ label = "SPEED", value = st[1], text = cur.top_str or "", color = G.rgb_hex(G.GTA.pink) },
-					{ label = l2, value = st[2], text = tostring(st[2]), color = G.rgb_hex(G.GTA.pink) },
-					{ label = l3, value = st[3], text = tostring(st[3]), color = G.rgb_hex(G.GTA.teal) },
-					{ label = l4, value = st[4], text = tostring(st[4]), color = G.rgb_hex(G.GTA.amber) },
-				},
-			}
-		end
+	browse_page_items = page_items
+	browse_page_mode = mode
+	if total_pages > 1 then
+		local nxt = (pg % total_pages) + 1
+		table.insert(labels, string.format("Next Page (%d / %d)", nxt, total_pages))
+		table.insert(acts, function() pending_dealer_menu = function() open_showroom_tab_list(sr, tidx, nxt) end end)
 	end
-
-	local foot_txt = if mode == "realty"
-		then "Visit residential For Sale signs or purchase storage facilities directly here."
-		elseif mode == "storage" then "Press " .. G.glyph("accept") .. " to pin GPS to the vehicle's physical storage bay."
-		else "Purchased vehicles physically park inside your chosen storage bay, slip, or hangar."
-
-	local hints: { { action: string, label: string, disabled: boolean? } } = {}
-	if cur ~= nil then
-		if mode == "realty" then
-			local fac = Storage.facility_by_id(cur.id)
-			local own_f = fac ~= nil and Storage.owns_facility(cur.id)
-			if fac ~= nil and not own_f then
-				table.insert(hints, { action = "accept", label = "Buy Facility" })
-				table.insert(hints, { action = "alt", label = "Set GPS" })
-				table.insert(hints, { action = "extra", label = if pay_buckme then "Pay Cash" else "Pay BuckMe" })
-			else
-				table.insert(hints, { action = "accept", label = "Set GPS Route" })
-			end
-		elseif mode == "shop" then
-			local free = Storage.find_free_slots(cur :: Catalog.VehicleSpec)
-			table.insert(hints, { action = "accept", label = if #free > 0 then "Buy & Store" else "Need Storage", disabled = (#free == 0) })
-			table.insert(hints, { action = "alt", label = "Test Drive" })
-			table.insert(hints, { action = "extra", label = if pay_buckme then "Pay Cash" else "Pay BuckMe" })
-		else
-			table.insert(hints, { action = "accept", label = "GPS to Slot" })
-			table.insert(hints, { action = "extra", label = if confirm_sell_uid == cur.rec.uid then "Confirm Sell" else "Sell (60%)" })
-		end
-	end
-	table.insert(hints, { action = "back", label = "Back" })
-
-	G.submit_doc("leonida_dealers", {
-		mode = "showroom", -- Always clean Pay 'n' Spray side-menu leaving 70%+ open for live 3D Vehicles & Properties (R3)!
-		opaque = false,
-		alpha = 1.0,
-		title = sr.name,
-		tabs = tab_names,
-		tab_idx = tab_idx - 1,
-		tab_hover = hover_tab_idx,
-		section_head = sec_head,
-		sub_banner = sub_banner,
-		rows = doc_rows,
-		sel_idx = math.max(0, sel - 1),
-		scroll_idx = math.max(0, sc - 1),
-		hover_idx = if hover_row_idx >= 1 then (hover_row_idx - 1) else -1,
-		sel_num = if #list > 0 then sel else 0,
-		total_items = #list,
-		has_balance = true,
-		buckme_str = Catalog.fmt_money(cached_bm),
-		cash_str = Catalog.fmt_money(cached_wc),
-		pay_buckme = pay_buckme,
-		toast = if toast_ttl > 0 then toast_msg else "",
-		toast_col = G.rgb_hex(G.GTA.mint),
-		footnote = foot_txt,
-		detail = detail,
-		hints = hints,
-	})
+	table.insert(labels, "Back")
+	table.insert(acts, function() pending_dealer_menu = function() open_showroom_root(sr) end end)
+	show_dealer_menu(labels, acts, function() pending_dealer_menu = function() open_showroom_root(sr) end end)
 end
 
-screen_obj = {
-	blur = false,
-	_closed = function()
-		if is_open then close_shop(false) end
-	end,
-	update = function(_self: any, dt: number): boolean
-		if not is_open or cur_sr == nil then return false end
-		open_anim = math.min(1.0, open_anim + dt * 5.8)
-		G.poll_input(inp, dt)
-		local p = inp.pressed
-		if toast_ttl > 0 then toast_ttl = math.max(0, toast_ttl - dt) end
-
-		local sr = cur_sr :: Catalog.ShowroomSpec
-		local is_realty = (sr.kind == "realty")
-		set_game_hud(false)
-		ncall("PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, INPUT_REVEAL_HUD, false)
-		ncall("PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, INPUT_EXPAND_RADAR, false)
-		cached_bm = get_balance(BUCKME)
-		cached_wc = get_balance(WALLET)
-
-		if p.back then close_shop(true); return false end
-
-		local sw, sh = G.viewport()
-		local L = G.layout(sw, sh, true, true)
-
-		local tab_names: { string } = {}
-		for _, t in ipairs(sr.tabs) do table.insert(tab_names, t.label) end
-		local htab, clk_tab = G.hit_tabs(L, tab_names)
-		hover_tab_idx = htab
-		if clk_tab ~= nil and clk_tab ~= tab_idx then
-			tab_idx = clk_tab
-			sel_idx, scroll_idx, confirm_sell_uid = 1, 1, nil
-			play_snd("tab")
-		elseif p.tab_left then
-			tab_idx = ((tab_idx - 2) % #sr.tabs) + 1
-			sel_idx, scroll_idx, confirm_sell_uid = 1, 1, nil
-			play_snd("tab")
-		elseif p.tab_right then
-			tab_idx = (tab_idx % #sr.tabs) + 1
-			sel_idx, scroll_idx, confirm_sell_uid = 1, 1, nil
-			play_snd("tab")
-		end
-
-		if G.hit_balance(L) then
-			pay_buckme = not pay_buckme
-			set_toast("Payment Account: " .. (if pay_buckme then "BuckMe Checking" else "Wallet Cash"))
-			play_snd("nav")
-		end
-
-		local list, mode = current_list()
-		local n = #list
-		sel_idx = math.clamp(sel_idx, 1, math.max(1, n))
-
-		if G.mouse.wheel ~= 0 and n > 0 then
-			sel_idx = math.clamp(sel_idx - G.mouse.wheel, 1, n)
-			confirm_sell_uid = nil
-			play_snd("nav")
-		end
-
-		if p.up and n > 0 then
-			sel_idx = if sel_idx > 1 then sel_idx - 1 else n
-			confirm_sell_uid = nil
-			play_snd("nav")
-		elseif p.down and n > 0 then
-			sel_idx = if sel_idx < n then sel_idx + 1 else 1
-			confirm_sell_uid = nil
-			play_snd("nav")
-		end
-
-		if sel_idx < scroll_idx then scroll_idx = sel_idx end
-		if sel_idx > scroll_idx + L.max_rows - 1 then scroll_idx = sel_idx - L.max_rows + 1 end
-		scroll_idx = math.clamp(scroll_idx, 1, math.max(1, n - L.max_rows + 1))
-
-		hover_row_idx = -1
-		local shown = math.min(L.max_rows, n - scroll_idx + 1)
-		for i = 0, shown - 1 do
-			local ridx = scroll_idx + i
-			local ry = L.list_y + i * L.row_h
-			local hov, clk = G.hit(L.list_x, ry, L.list_w, L.row_h)
-			if hov then
-				hover_row_idx = ridx
-				if G.mouse.moved and sel_idx ~= ridx then
-					sel_idx = ridx
-					confirm_sell_uid = nil
-				end
-			end
-			if clk then
-				if sel_idx == ridx and list[ridx] ~= nil then
-					handle_primary_action(list[ridx], mode, sr)
-					if not is_open then return false end
-					list, mode = current_list()
-					break
-				else
-					sel_idx = ridx
-					confirm_sell_uid = nil
-					play_snd("nav")
-				end
-			end
-		end
-
-		local cur = list[sel_idx]
-		if mode ~= "realty" then
-			clear_property_stream()
-			local vspec: Catalog.VehicleSpec? = if mode == "storage" and cur ~= nil then cur.spec else cur
-			ensure_preview(dt, sr, vspec)
-			update_showcase_cam(dt, sr, vspec)
-		else
-			clear_preview()
-			update_property_showcase_cam(dt, cur :: Catalog.PropertySpec?)
-		end
-
-		if cur ~= nil then
-			if p.extra then
-				if mode == "storage" then
-					handle_sell_stored(cur)
-					list, mode = current_list()
-				else
-					pay_buckme = not pay_buckme
-					set_toast("Payment Account: " .. (if pay_buckme then "BuckMe Checking" else "Wallet Cash"))
-					play_snd("nav")
-				end
-			elseif p.accept then
-				handle_primary_action(cur, mode, sr)
-				if not is_open then return false end
-				list, mode = current_list()
-			elseif p.alt then
-				if mode == "shop" then
-					start_test_drive(cur :: Catalog.VehicleSpec, sr)
-					return false
-				elseif mode == "storage" then
-					handle_sell_stored(cur)
-					list, mode = current_list()
-				elseif mode == "realty" then
-					local prop = cur :: Catalog.PropertySpec
-					ncall("HUD::_SET_NEW_WAYPOINT_AT_COORD", "f32,f32->", prop.x, prop.y)
-					Talk.speak(npc_handles[sr.id], sr.npc_name, sr.voice_pack, "gps", "GPS set to " .. prop.name .. ".", 3000)
-					set_toast("GPS waypoint pinned to " .. prop.name .. " (" .. prop.area .. ")")
-					play_snd("select")
-				end
-			end
-		end
-
-		if is_open then
-			sel_idx = math.clamp(sel_idx, 1, math.max(1, #list))
-			scroll_idx = math.clamp(scroll_idx, 1, math.max(1, #list - L.max_rows + 1))
-			submit_dealer_doc(sr, list, mode, sel_idx, scroll_idx)
-		end
-		return is_open
-	end,
-	draw = function(_self: any, _dt: number) end,
-}
+open_showroom_root = function(sr: Catalog.ShowroomSpec)
+	browse_page_items = nil
+	browse_page_mode = ""
+	active_preview_spec = nil
+	active_preview_prop = nil
+	clear_preview()
+	close_cam()
+	local labels: { any } = {}
+	local acts: { () -> () } = {}
+	for i, t in ipairs(sr.tabs) do
+		table.insert(labels, t.label)
+		table.insert(acts, function() pending_dealer_menu = function() open_showroom_tab_list(sr, i, 1) end end)
+	end
+	local bm = Catalog.fmt_money(get_balance(BUCKME))
+	local wc = Catalog.fmt_money(get_balance(WALLET))
+	table.insert(labels, "Account: " .. (if pay_buckme then ("BuckMe (" .. bm .. ")") else ("Cash (" .. wc .. ")")) .. " (Switch)")
+	table.insert(acts, function()
+		pay_buckme = not pay_buckme
+		pending_dealer_menu = function() open_showroom_root(sr) end
+	end)
+	show_dealer_menu(labels, acts, function() close_shop(true) end)
+end
 
 -- Sync config events from Pause > Mods & F11
 vise.events.on("leonida:config_set", function(p: any)
@@ -1268,19 +1131,50 @@ vise.on_tick(function(dt: number)
 		Cinematics.tick(step)
 		Talk.update_listener()
 
+		-- Advance deferred submenu transition & live 3D showcase camera while browsing showroom!
+		if pending_dealer_menu ~= nil and not is_list_open() then
+			local fn = pending_dealer_menu
+			pending_dealer_menu = nil
+			fn()
+		end
+		if is_open and cur_sr ~= nil then
+			local sr = cur_sr :: Catalog.ShowroomSpec
+			-- Live-scroll 3D vehicle & property showcase swap as player scrolls Up/Down in GameUI.menu!
+			if browse_page_items ~= nil and is_list_open() and ok_lm and type(ListMenu) == "table" and type(ListMenu.highlighted) == "function" then
+				local hi = ListMenu.highlighted()
+				local h_item = browse_page_items[hi]
+				if h_item ~= nil then
+					apply_preview_item(h_item, browse_page_mode)
+				end
+			end
+			if active_preview_spec ~= nil then
+				clear_property_stream()
+				ensure_preview(step, sr, active_preview_spec)
+				update_showcase_cam(step, sr, active_preview_spec)
+			elseif active_preview_prop ~= nil then
+				clear_preview()
+				update_property_showcase_cam(step, active_preview_prop)
+			end
+		else
+			browse_page_items = nil
+			browse_page_mode = ""
+		end
+
 		if test_veh ~= nil then
 			test_timer -= step
+			local ped_td = ncall("PLAYER::PLAYER_PED_ID", "->h")
+			local in_td = exists(ped_td) and ncall("PED::IS_PED_IN_VEHICLE", "h,h,b->b", ped_td, test_veh, false) == true
 			if test_timer <= 0 or not exists(test_veh) then
-				banish_and_delete(test_veh)
-				test_veh = nil
-				if test_return ~= nil then
-					local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
-					if exists(ped) then
-						ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", ped, test_return.x, test_return.y, test_return.z + 0.5, false, false, false, 0)
-					end
+				-- Zero player teleportation: reclaim demo vehicle cleanly once player steps out or timer finishes!
+				if in_td and exists(ped_td) then
+					ncall("TASK::TASK_LEAVE_VEHICLE", "h,h,i32,h,u64,i32->", ped_td, test_veh, 0, NO_ENTITY, 0, 0)
+					test_timer = 2.0
+				else
+					banish_and_delete(test_veh)
+					test_veh = nil
 					test_return = nil
+					hint("Test Drive Ended", "Demo vehicle reclaimed. Focus on the salesperson anytime to purchase!", 5)
 				end
-				hint("Test Drive Ended", "Returned to showroom. Focus on the salesperson to purchase!", 5)
 			end
 		end
 
@@ -1344,7 +1238,10 @@ vise.on_unload(function(reason: string)
 	pcall(Cinematics.stop)
 	pcall(cancel_spawn)
 	pcall(close_shop, false)
-	for _, sr in ipairs(Catalog.SHOWROOMS) do pcall(Talk.release_venue_props, "sr_" .. sr.id) end
+	for _, sr in ipairs(Catalog.SHOWROOMS) do
+		pcall(Talk.release_adopted_npc, "sr_" .. sr.id, npc_handles[sr.id])
+		pcall(Talk.release_venue_props, "sr_" .. sr.id)
+	end
 	pcall(clear_display_veh)
 	pcall(Storage.cleanup_world)
 	pcall(set_game_hud, true)

@@ -296,6 +296,33 @@ public:
         return !out_title.empty();
     }
 
+    // UI-38: Spawns the verified pre-launch PowerShell applier cleanly on game exit (zero locked-DLL errors!)
+    void launch_staged_applier_on_exit() {
+        if (state.load(std::memory_order_acquire) != static_cast<int>(UpdateState::StagedForRestart)) return;
+        std::error_code ec;
+        fs::path applier;
+        {
+            std::lock_guard<std::mutex> lk(mtx_);
+            applier = stage_dir_ / "apply_update.ps1";
+        }
+        if (!fs::is_regular_file(applier, ec)) return;
+        DWORD pid = GetCurrentProcessId();
+        std::wstring cmd = L"powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" +
+                           applier.wstring() + L"\" -WaitPid " + std::to_wstring(pid);
+        std::vector<wchar_t> cmd_mut(cmd.begin(), cmd.end());
+        cmd_mut.push_back(L'\0');
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        si.dwFlags = STARTF_USESHOWWINDOW;
+        si.wShowWindow = SW_HIDE;
+        PROCESS_INFORMATION pi{};
+        if (CreateProcessW(nullptr, cmd_mut.data(), nullptr, nullptr, FALSE,
+                           CREATE_NO_WINDOW | DETACHED_PROCESS, nullptr, nullptr, &si, &pi)) {
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+        }
+    }
+
 private:
     void run_check_worker(bool force_manual) {
         std::vector<uint8_t> body;
@@ -364,7 +391,15 @@ private:
             return;
         }
 
-        // Download release package and verify SHA-256 if published
+        // UI-38: Fail-closed SHA-256 verification — NEVER stage an update without a valid matching .sha256 sidecar!
+        if (sha_url.empty()) {
+            std::lock_guard<std::mutex> lk(mtx_);
+            state.store(static_cast<int>(UpdateState::Error), std::memory_order_relaxed);
+            status_text_ = "Rejected " + tag + " (release missing .sha256 checksum)";
+            return;
+        }
+
+        // Download release package and verify SHA-256 (strict fail-closed)
         state.store(static_cast<int>(UpdateState::Downloading), std::memory_order_relaxed);
         std::vector<uint8_t> zip_bytes;
         DWORD dl_code = 0;
@@ -385,30 +420,34 @@ private:
         }
 
         std::string actual_sha;
-        sha256_file_hex(zip_path, actual_sha);
+        bool sha_ok = sha256_file_hex(zip_path, actual_sha);
 
         bool verified_sha = false;
-        if (!sha_url.empty()) {
-            std::vector<uint8_t> sha_bytes;
-            DWORD sha_code = 0;
-            if (winhttp_get_bytes(utf8_to_wide(sha_url), sha_bytes, sha_code, 4096) && sha_code == 200) {
-                std::string expected(sha_bytes.begin(), sha_bytes.end());
-                std::string tok;
-                std::istringstream iss(expected);
-                iss >> tok;
-                for (auto& c : tok) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                if (tok.size() == 64 && tok != actual_sha) {
-                    fs::remove(zip_path, ec);
-                    std::lock_guard<std::mutex> lk(mtx_);
-                    state.store(static_cast<int>(UpdateState::Error), std::memory_order_relaxed);
-                    status_text_ = "Rejected " + tag + " (SHA-256 mismatch)";
-                    return;
-                }
-                if (tok.size() == 64 && tok == actual_sha) verified_sha = true;
+        std::vector<uint8_t> sha_bytes;
+        DWORD sha_code = 0;
+        if (sha_ok && winhttp_get_bytes(utf8_to_wide(sha_url), sha_bytes, sha_code, 4096) && sha_code == 200) {
+            std::string expected(sha_bytes.begin(), sha_bytes.end());
+            std::string tok;
+            std::istringstream iss(expected);
+            iss >> tok;
+            for (auto& c : tok) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            bool all_hex = (tok.size() == 64);
+            for (char c : tok) {
+                if (!std::isxdigit(static_cast<unsigned char>(c))) { all_hex = false; break; }
+            }
+            if (all_hex && tok == actual_sha) {
+                verified_sha = true;
             }
         }
+        if (!verified_sha) {
+            fs::remove(zip_path, ec);
+            std::lock_guard<std::mutex> lk(mtx_);
+            state.store(static_cast<int>(UpdateState::Error), std::memory_order_relaxed);
+            status_text_ = "Rejected " + tag + " (SHA-256 verification failed)";
+            return;
+        }
 
-        // Write pending_manifest.json + safe PowerShell apply script (invoked cleanly on exit/next boot)
+        // Write pending_manifest.json + real post-exit applier script (hands off to vicefix-ctl.exe or extracts safely)
         {
             std::ofstream mf(stage_dir_ / "pending_manifest.json", std::ios::binary | std::ios::trunc);
             mf << "{\n"
@@ -416,17 +455,42 @@ private:
                << "  \"current\": \"" << kCurrentVersion << "\",\n"
                << "  \"zip\": \"" << zip_path.filename().string() << "\",\n"
                << "  \"sha256\": \"" << actual_sha << "\",\n"
-               << "  \"sha256_verified\": " << (verified_sha ? "true" : "false") << "\n"
+               << "  \"sha256_verified\": true\n"
                << "}\n";
+        }
+        {
+            std::ofstream ps(stage_dir_ / "apply_update.ps1", std::ios::binary | std::ios::trunc);
+            ps << "param([int]$WaitPid = 0)\r\n"
+               << "$ErrorActionPreference = 'SilentlyContinue'\r\n"
+               << "if ($WaitPid -gt 0) { Wait-Process -Id $WaitPid -Timeout 30 }\r\n"
+               << "$stage = Split-Path -Parent $MyInvocation.MyCommand.Path\r\n"
+               << "$zip = Join-Path $stage '" << zip_path.filename().string() << "'\r\n"
+               << "$expected = '" << actual_sha << "'\r\n"
+               << "if (-not (Test-Path $zip)) { exit 0 }\r\n"
+               << "$actual = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLowerInvariant()\r\n"
+               << "if ($actual -ne $expected) { Remove-Item $zip -Force; exit 1 }\r\n"
+               << "$ctl = Join-Path (Split-Path -Parent $stage) 'vicefix-ctl.exe'\r\n"
+               << "if (Test-Path $ctl) {\r\n"
+               << "  & $ctl apply-update --zip $zip\r\n"
+               << "} else {\r\n"
+               << "  $dst = '" << runner_bin_.string() << "'\r\n"
+               << "  if ($dst -and (Test-Path $dst)) {\r\n"
+               << "    $tmp = Join-Path $stage 'extract'\r\n"
+               << "    Remove-Item $tmp -Recurse -Force\r\n"
+               << "    Expand-Archive -Path $zip -DestinationPath $tmp -Force\r\n"
+               << "    Copy-Item -Path (Join-Path $tmp '*') -Destination $dst -Recurse -Force\r\n"
+               << "    Remove-Item $tmp -Recurse -Force\r\n"
+               << "  }\r\n"
+               << "}\r\n"
+               << "Remove-Item (Join-Path $stage 'pending_manifest.json') -Force\r\n";
         }
 
         {
             std::lock_guard<std::mutex> lk(mtx_);
             state.store(static_cast<int>(UpdateState::StagedForRestart), std::memory_order_relaxed);
-            status_text_ = "ViceFix " + tag + " verified & staged (restart to apply)";
+            status_text_ = "ViceFix " + tag + " verified & ready (applies cleanly on exit)";
             pending_title_ = "ViceFix Update Ready";
-            pending_body_ = "Version " + tag + " downloaded from AC-Tech-Pro/ViceFix" +
-                            (verified_sha ? " (SHA-256 verified)" : "") + ". Restart the game to apply.";
+            pending_body_ = "Version " + tag + " verified and staged. It will apply automatically when you exit GTA VI.";
             notify_ready.store(true);
         }
     }

@@ -33,6 +33,7 @@ enum class Lang : uint8_t {
 };
 
 inline std::atomic<uint8_t> g_lang{static_cast<uint8_t>(Lang::En)};
+inline std::atomic<bool>    g_lang_override{false};
 
 inline constexpr uint32_t joaat_lower(std::string_view s) {
     uint32_t h = 0;
@@ -62,11 +63,11 @@ inline const char* code(Lang l) {
 }
 
 inline Lang from_native_id(uint32_t raw) {
-    static constexpr Lang kLegacy[13] = {
+    static constexpr Lang kLegacy[14] = {
         Lang::En, Lang::Fr, Lang::De, Lang::It, Lang::Es, Lang::Pt, Lang::Pl,
-        Lang::Ru, Lang::Ko, Lang::Zh, Lang::Ja, Lang::Es, Lang::Zh
+        Lang::Ru, Lang::Ko, Lang::Zh, Lang::Ja, Lang::Es, Lang::Zh, Lang::Tr
     };
-    if (raw < 13u) return kLegacy[raw];
+    if (raw < 14u) return kLegacy[raw];
 
     struct CodeMap { Lang l; const char* c; };
     static constexpr CodeMap kMap[] = {
@@ -89,7 +90,20 @@ inline Lang from_native_id(uint32_t raw) {
     return Lang::En;
 }
 
+inline bool set_override_code(std::string_view lang_code) {
+    if (lang_code.empty() || lang_code == "auto" || lang_code == "AUTO") {
+        g_lang_override.store(false, std::memory_order_release);
+        return false;
+    }
+    uint32_t h = joaat_lower(lang_code);
+    Lang nl = from_native_id(h);
+    g_lang.store(static_cast<uint8_t>(nl), std::memory_order_release);
+    g_lang_override.store(true, std::memory_order_release);
+    return true;
+}
+
 inline bool set_from_native_id(uint32_t raw) {
+    if (g_lang_override.load(std::memory_order_acquire)) return false;
     Lang nl = from_native_id(raw);
     uint8_t prev = g_lang.exchange(static_cast<uint8_t>(nl), std::memory_order_acq_rel);
     return prev != static_cast<uint8_t>(nl);
@@ -197,6 +211,29 @@ enum class Key : uint16_t {
     TabModBrowser,
     TabFirstPersonConfigs,
     TabGameplay,
+    // Expanded 12-language Settings, Mods & Hints (UI-07, UI-08)
+    TitleSettings,
+    TabControls,
+    TabAudio,
+    TabGame,
+    HintChangeSelect,
+    HintHoldBench,
+    HintPreviewPopup,
+    HintSyncPorts,
+    HintSearch,
+    HintRestoreDefaults,
+    HintRefreshCatalog,
+    SecControlsKbm,
+    SecControlsPad,
+    SecControlsKbmBinds,
+    SecControlsPadBinds,
+    SecAudioLevels,
+    SecAudioBehavior,
+    SecGameGeneral,
+    SecGameOnline,
+    SecGameUpdates,
+    RowOpenRockstarSaveLoad,
+    RowOpenRockstarSettings,
     Count
 };
 
@@ -519,6 +556,50 @@ inline const char* tr(Key k, Lang l) {
         {{"FIRST PERSON & OPTIONS", "PREMIÈRE PERSONNE", "EGO-PERSPEKTIVE", "PRIMA PERSONA", "PRIMERA PERSONA", "PRIMEIRA PESSOA", "PIERWSZA OSOBA", "ОТ 1-ГО ЛИЦА", "1인칭 및 설정", "一人称と設定", "第一人称与选项", "BİRİNCİ ŞAHIS"}},
         /* TabGameplay */
         {{"GAMEPLAY", "JOUABILITÉ", "GAMEPLAY", "GAMEPLAY", "JUGABILIDAD", "JOGABILIDADE", "ROZGRYWKA", "ГЕЙМПЛЕЙ", "게임플레이", "ゲームプレイ", "游戏玩法", "OYNANIŞ"}},
+        /* TitleSettings */
+        {{"SETTINGS", "PARAMÈTRES", "EINSTELLUNGEN", "IMPOSTAZIONI", "AJUSTES", "CONFIGURAÇÕES", "USTAWIENIA", "НАСТРОЙКИ", "설정", "設定", "设置", "AYARLAR"}},
+        /* TabControls */
+        {{"CONTROLS", "COMMANDES", "STEUERUNG", "COMANDI", "CONTROLES", "CONTROLES", "STEROWANIE", "УПРАВЛЕНИЕ", "조작", "操作", "控制", "KONTROLLER"}},
+        /* TabAudio */
+        {{"AUDIO", "AUDIO", "AUDIO", "AUDIO", "AUDIO", "ÁUDIO", "DŹWIĘK", "ЗВУК", "오디오", "オーディオ", "音频", "SES"}},
+        /* TabGame */
+        {{"GAME", "JEU", "SPIEL", "GIOCO", "JUEGO", "JOGO", "GRA", "ИГРА", "게임", "ゲーム", "游戏", "OYUN"}},
+        /* HintChangeSelect */
+        {{"Change / Select", "Modifier / Choisir", "Ändern / Auswählen", "Cambia / Seleziona", "Cambiar / Elegir", "Alterar / Selecionar", "Zmień / Wybierz", "Изменить / Выбрать", "변경 / 선택", "変更 / 決定", "更改 / 选择", "Değiştir / Seç"}},
+        /* HintHoldBench */
+        {{"Hold to Run Benchmark", "Maintenir : Benchmark", "Halten: Benchmark", "Tieni: Benchmark", "Mantener: Benchmark", "Segurar: Benchmark", "Przytrzymaj: Benchmark", "Удерж.: Бенчмарк", "길게 눌러 벤치마크", "長押しでベンチマーク", "长按运行性能测试", "Basılı Tut: Test"}},
+        /* HintPreviewPopup */
+        {{"Preview Popup", "Aperçu notification", "Vorschau-Popup", "Anteprima notifica", "Vista previa", "Prévia da Notificação", "Podgląd powiadomienia", "Предпросмотр", "알림 미리보기", "通知プレビュー", "预览弹窗", "Bildirim Önizleme"}},
+        /* HintSyncPorts */
+        {{"Sync Installs", "Synchroniser", "Synchronisieren", "Sincronizza", "Sincronizar", "Sincronizar", "Synchronizuj", "Синхронизация", "동기화", "同期", "同步安装", "Eşitle"}},
+        /* HintSearch */
+        {{"Filter / Search", "Filtrer / Chercher", "Filtern / Suchen", "Filtra / Cerca", "Filtrar / Buscar", "Filtrar / Buscar", "Filtruj / Szukaj", "Фильтр / Поиск", "필터 / 검색", "絞り込み / 検索", "筛选 / 搜索", "Filtrele / Ara"}},
+        /* HintRestoreDefaults */
+        {{"Restore Defaults", "Réinitialiser", "Zurücksetzen", "Ripristina", "Restaurar", "Restaurar Padrões", "Domyślne", "По умолчанию", "기본값 복원", "初期設定に戻す", "恢复默认", "Varsayılanlar"}},
+        /* HintRefreshCatalog */
+        {{"Refresh Catalog", "Actualiser", "Aktualisieren", "Aggiorna", "Actualizar", "Atualizar Catálogo", "Odśwież katalog", "Обновить каталог", "목록 새로고침", "カタログ更新", "刷新目录", "Kataloğu Yenile"}},
+        /* SecControlsKbm */
+        {{"MOUSE & KEYBOARD", "SOURIS ET CLAVIER", "MAUS & TASTATUR", "MOUSE E TASTIERA", "RATÓN Y TECLADO", "MOUSE E TECLADO", "MYSZ I KLAWIATURA", "МЫШЬ И КЛАВИАТУРА", "마우스 및 키보드", "マウスとキーボード", "鼠标与键盘", "FARE VE KLAVYE"}},
+        /* SecControlsPad */
+        {{"CONTROLLER & HAPTICS", "MANETTE ET HAPTIQUE", "CONTROLLER & HAPTIK", "CONTROLLER E FEEDBACK", "MANDO Y HÁPTICA", "CONTROLE E TÁTIL", "KONTROLER I HAPTYKA", "ГЕЙМПАД И ВИБРАЦИЯ", "컨트롤러 및 햅틱", "コントローラーとハプティクス", "手柄与触觉反馈", "KONTROLCÜ VE TİTREŞİM"}},
+        /* SecControlsKbmBinds */
+        {{"KEYBOARD & MOUSE BINDINGS", "RACCOURCIS CLAVIER/SOURIS", "TASTENBELEGUNG (PC)", "COMANDI TASTIERA/MOUSE", "TECLAS DE TECLADO Y RATÓN", "ATALHOS DE TECLADO E MOUSE", "KLAWISZE (KLAWIATURA)", "НАЗНАЧЕНИЕ КЛАВИШ", "키보드 및 마우스 단축키", "キー割り当て (PC)", "键鼠按键绑定", "KLAVYE VE FARE TUŞLARI"}},
+        /* SecControlsPadBinds */
+        {{"CONTROLLER BINDINGS", "RACCOURCIS MANETTE", "CONTROLLER-BELEGUNG", "COMANDI CONTROLLER", "BOTONES DEL MANDO", "BOTÕES DO CONTROLE", "PRZYCISKI KONTROLERA", "КНОПКИ ГЕЙМПАДА", "컨트롤러 버튼 배치", "コントローラー割り当て", "手柄按键绑定", "KONTROLCÜ TUŞLARI"}},
+        /* SecAudioLevels */
+        {{"OUTPUT & LEVELS", "SORTIE ET VOLUMES", "AUSGABE & LAUTSTÄRKE", "USCITA E VOLUMI", "SALIDA Y VOLUMEN", "SAÍDA E VOLUMES", "WYJŚCIE I GŁOŚNOŚĆ", "ВЫВОД И ГРОМКОСТЬ", "출력 및 음량", "出力と音量", "输出与音量", "ÇIKIŞ VE SES DÜZEYLERİ"}},
+        /* SecAudioBehavior */
+        {{"IN-GAME AUDIO OPTIONS", "OPTIONS AUDIO EN JEU", "SPIEL-AUDIO-OPTIONEN", "OPZIONI AUDIO DI GIOCO", "OPCIONES DE AUDIO", "OPÇÕES DE ÁUDIO DO JOGO", "OPCJE DŹWIĘKU W GRZE", "ПАРАМЕТРЫ ЗВУКА В ИГРЕ", "게임 내 오디오 설정", "ゲーム内オーディオ設定", "游戏内音频选项", "OYUN İÇİ SES AYARLARI"}},
+        /* SecGameGeneral */
+        {{"GAMEPLAY & INTERFACE", "JEU ET INTERFACE", "SPIEL & OBERFLÄCHE", "GIOCO E INTERFACCIA", "JUEGO E INTERFAZ", "JOGO E INTERFACE", "ROZGRYWKA I INTERFEJS", "ИГРА И ИНТЕРФЕЙС", "게임플레이 및 인터페이스", "ゲームとインターフェース", "游戏与界面", "OYUN VE ARAYÜZ"}},
+        /* SecGameOnline */
+        {{"ONLINE COMPATIBILITY", "COMPATIBILITÉ EN LIGNE", "ONLINE-KOMPATIBILITÄT", "COMPATIBILITÀ ONLINE", "COMPATIBILIDAD ONLINE", "COMPATIBILIDADE ONLINE", "ZGODNOŚĆ ONLINE", "СОВМЕСТИМОСТЬ С ОНЛАЙН", "온라인 호환성", "オンライン互換性", "线上模式兼容性", "ÇEVRİMİÇİ UYUMLULUK"}},
+        /* SecGameUpdates */
+        {{"UPDATES & SYSTEM", "MISES À JOUR", "UPDATES & SYSTEM", "AGGIORNAMENTI", "ACTUALIZACIONES", "ATUALIZAÇÕES", "AKTUALIZACJE", "ОБНОВЛЕНИЯ", "업데이트 및 시스템", "アップデート", "更新与系统", "GÜNCELLEMELER"}},
+        /* RowOpenRockstarSaveLoad */
+        {{"Rockstar Save / Load Menu", "Menu Sauvegarde Rockstar", "Rockstar Speichern/Laden", "Menu Salvataggi Rockstar", "Menú Guardar/Cargar", "Menu Salvar / Carregar", "Menu zapisu Rockstar", "Меню сохранений игры", "Rockstar 저장 / 불러오기", "Rockstar セーブ/ロード", "Rockstar 存档/读档菜单", "Rockstar Kaydet / Yükle"}},
+        /* RowOpenRockstarSettings */
+        {{"Rockstar Console Settings", "Paramètres console Rockstar", "Rockstar-Konsoleneinstellungen", "Impostazioni console Rockstar", "Ajustes de consola Rockstar", "Ajustes de Console Rockstar", "Ustawienia konsoli Rockstar", "Консольные настройки игры", "Rockstar 콘솔 설정", "Rockstar コンソール設定", "Rockstar 主机原生设置", "Rockstar Konsol Ayarları"}},
     };
 
     size_t idx = static_cast<size_t>(k);

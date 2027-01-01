@@ -255,8 +255,8 @@ fn init_thread() {
         return;
     };
 
-    // Wait briefly so early synchronous hooks settle on slower shader-compile runners
-    thread::sleep(Duration::from_millis(1200));
+    // Wait briefly so early synchronous hooks (e.g. rgvi-jammer.asi) settle cleanly before chaining
+    thread::sleep(Duration::from_millis(2500));
 
     let mut active_cfg = cfg;
     let mut last_online_safe = is_online_passthrough_requested();

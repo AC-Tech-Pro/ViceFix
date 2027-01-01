@@ -265,7 +265,7 @@ function Discovery.tick(dt: number)
 	else
 		local dismiss = false
 		if vise and vise.input and vise.input.is_down then
-			for _, k in ipairs({ "RETURN", "SPACE", "ESCAPE", "BACK" }) do
+			for _, k in ipairs({ "RETURN", "SPACE", "ESCAPE" }) do
 				local ok, v = pcall(vise.input.is_down, k)
 				if ok and v == true then dismiss = true; break end
 			end

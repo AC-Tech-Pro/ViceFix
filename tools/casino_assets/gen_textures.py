@@ -300,27 +300,48 @@ def gen_ceiling_gold(out_dir: str) -> str:
     return path
 
 
-# 7. Vault, Security Control & Cashier Cage: Brushed Armored Steel + Reinforced Concrete
+# 7. Back-of-House Architectural Slate & Brushed Antique-Brass Paneling (Luxury, ZERO Hazard Stripes!)
 def gen_vault_steel(out_dir: str) -> str:
-    img = Image.new("RGB", (SZ, SZ), (78, 84, 92))
+    img = Image.new("RGB", (SZ, SZ), (44, 48, 56))
     dr = ImageDraw.Draw(img)
-    # Brushed steel plates
+    brass = (182, 148, 76)
+    brass_dk = (118, 94, 46)
+    # Sleek charcoal architectural slate & satin bronze-framed panels
     for y in range(0, SZ, 256):
         for x in range(0, SZ, 256):
-            dr.rectangle((x + 4, y + 4, x + 252, y + 252), fill=(92, 98, 108), outline=(44, 48, 56), width=4)
-            dr.rectangle((x + 12, y + 12, x + 244, y + 244), outline=(126, 134, 144), width=2)
-            # Heavy vault rivets
-            for rx in (x + 24, x + 128, x + 232):
-                for ry in (y + 24, y + 232):
-                    dr.ellipse((rx - 6, ry - 6, rx + 6, ry + 6), fill=(62, 68, 76), outline=(145, 152, 162), width=1)
-    # Yellow/black security hazard stripe along bottom 64px
-    dr.rectangle((0, SZ - 64, SZ, SZ), fill=(214, 168, 34))
-    for sx in range(-64, SZ + 64, 48):
-        dr.polygon([(sx, SZ), (sx + 24, SZ), (sx + 56, SZ - 64), (sx + 32, SZ - 64)], fill=(26, 26, 30))
-    dr.rectangle((0, SZ - 68, SZ, SZ - 62), fill=(32, 34, 40))
-
+            dr.rectangle((x + 3, y + 3, x + 253, y + 253), fill=(52, 56, 66), outline=(30, 34, 42), width=4)
+            dr.rectangle((x + 12, y + 12, x + 244, y + 244), outline=(70, 76, 88), width=2)
+            dr.rectangle((x + 18, y + 18, x + 238, y + 238), outline=brass_dk, width=1)
+    # Subtle brushed antique-brass plinth trim along bottom 28px (no yellow/black caution stripes!)
+    dr.rectangle((0, SZ - 28, SZ, SZ), fill=(34, 36, 44))
+    dr.rectangle((0, SZ - 32, SZ, SZ - 26), fill=brass)
+    dr.rectangle((0, SZ - 6, SZ, SZ), fill=brass_dk)
     path = os.path.join(out_dir, "vf_cas_tex_vault_steel.png")
-    add_subtle_grain(img, 6, 107).save(path)
+    add_subtle_grain(img, 5, 107).save(path)
+    return path
+
+
+# 14..16. Neutral Flat PBR Auxiliary Maps (128x128) — eliminates donor `prop_am_sign_no_smoking_01a`
+# SpecularTex / BumpTex / DetailTex ghosting across all 86 custom visual `.zdr` drawables!
+def gen_pbr_flat_normal(out_dir: str) -> str:
+    img = Image.new("RGB", (128, 128), (128, 128, 255))
+    path = os.path.join(out_dir, "vf_cas_pbr_flat_normal.png")
+    img.save(path)
+    return path
+
+
+def gen_pbr_satin_spec(out_dir: str) -> str:
+    # Neutral matte-satin non-metallic dielectric specular/roughness (zero embossed donor graphics!)
+    img = Image.new("RGB", (128, 128), (44, 188, 24))
+    path = os.path.join(out_dir, "vf_cas_pbr_satin_spec.png")
+    img.save(path)
+    return path
+
+
+def gen_pbr_flat_detail(out_dir: str) -> str:
+    img = Image.new("RGB", (128, 128), (128, 128, 128))
+    path = os.path.join(out_dir, "vf_cas_pbr_flat_detail.png")
+    img.save(path)
     return path
 
 
@@ -533,15 +554,17 @@ def gen_wheel_slot_chips_atlas(out_dir: str) -> str:
     dr.text((640, 428), "INSERT CHIPS", fill=gold, font=load_font(24, True), anchor="mm")
 
     # 8-Symbol Vertical Reel Drum Strip (x=768..1024, y=0..512 -> 8 bands of 64px height!)
+    # EXACT 1:1 ORDER WITH `SlotsEngine` in `vicefix_casino_games.hpp`:
+    #   0=CHERRY, 1=PALM, 2=BAR, 3=BELL, 4=DIAMOND, 5=CROWN, 6=777 (Jackpot), 7=WILD!
     syms = [
-        ("7", (220, 24, 34), (255, 248, 228)),
-        ("BAR", (30, 30, 36), (242, 208, 92)),
-        ("DIA", (36, 172, 236), (242, 250, 255)),
-        ("CHERRY", (196, 22, 48), (255, 245, 232)),
-        ("BELL", (212, 164, 36), (255, 248, 228)),
-        ("CROWN", (156, 36, 196), (252, 242, 255)),
-        ("PALM", (24, 152, 74), (242, 255, 244)),
-        ("WILD", (236, 118, 26), (255, 250, 224)),
+        ("CHERRY", (196, 22, 48),  (255, 245, 232)),
+        ("PALM",   (24, 152, 74),  (242, 255, 244)),
+        ("BAR",    (30, 30, 36),   (242, 208, 92)),
+        ("BELL",   (212, 164, 36), (255, 248, 228)),
+        ("DIA",    (36, 172, 236), (242, 250, 255)),
+        ("CROWN",  (156, 36, 196), (252, 242, 255)),
+        ("777",    (220, 24, 34),  (255, 248, 228)),
+        ("WILD",   (236, 118, 26), (255, 250, 224)),
     ]
     for i, (txt, fg, bgc) in enumerate(syms):
         y0 = i * 64
@@ -601,8 +624,17 @@ def gen_wheel_slot_chips_atlas(out_dir: str) -> str:
             cxp = x0 + int(px * 164)
             cyp = y0 + int(py * 164)
             dr.ellipse((cxp - 16, cyp - 16, cxp + 16, cyp + 16), fill=(252, 250, 244))
-    # Pure pearl ivory swatch for Roulette Ball (y=860..1024, x=512..1024)
-    dr.rectangle((512, 860, 1024, 1024), fill=(248, 244, 232))
+    # Bottom strip (y=860..1024, x=512..1024): Craps ON/OFF Point Puck faces + Pearl Ivory Roulette Ball!
+    # Left (516..676): White "ON" puck disc
+    dr.rectangle((512, 860, 680, 1024), fill=(246, 244, 236))
+    dr.ellipse((522, 868, 670, 1016), fill=(248, 246, 238), outline=(28, 28, 34), width=6)
+    dr.text((596, 942), "ON", fill=(20, 20, 26), font=load_font(46, True), anchor="mm")
+    # Middle (680..848): Obsidian "OFF" puck disc
+    dr.rectangle((680, 860, 848, 1024), fill=(22, 22, 28))
+    dr.ellipse((690, 868, 838, 1016), fill=(24, 24, 30), outline=(238, 234, 224), width=6)
+    dr.text((764, 942), "OFF", fill=(248, 246, 238), font=load_font(42, True), anchor="mm")
+    # Right (848..1024): Pure pearl ivory swatch for Roulette Ball
+    dr.rectangle((848, 860, 1024, 1024), fill=(248, 244, 232))
 
     path = os.path.join(out_dir, "vf_cas_tex_wheel_slot_chips.png")
     add_subtle_grain(img, 3, 111).save(path)
@@ -690,6 +722,103 @@ def gen_cards_atlas(out_dir: str) -> str:
     return path
 
 
+# 13. American 38-Pocket Roulette (`0`/`00`) Wheel & Felt + Leonida Gold 5-Reel & Billionaire Diamond Vault Slot Skins!
+def gen_roulette_us_and_slots(out_dir: str) -> str:
+    img = Image.new("RGB", (SZ, SZ), (28, 24, 36))
+    dr = ImageDraw.Draw(img)
+    gold = (250, 214, 108)
+    cream = (252, 248, 232)
+    red = (224, 34, 44)
+    black = (30, 30, 36)
+    green = (34, 174, 82)
+
+    # --- Q1 TOP-LEFT (0..512, 0..512): AMERICAN 38-POCKET ROULETTE ROTOR (0 & 00!) ---
+    cx, cy = 256, 256
+    dr.ellipse((12, 12, 500, 500), fill=(126, 68, 34), outline=gold, width=6)
+    # Exact Las Vegas American Roulette order matching RouletteEngine::kAmerOrder (37 == "00")!
+    amer = [
+        0, 28, 9, 26, 30, 11, 7, 20, 32, 17, 5, 22, 34, 15, 3, 24, 36, 13, 1,
+        37, 27, 10, 25, 29, 12, 8, 19, 31, 18, 6, 21, 33, 16, 4, 23, 35, 14, 2,
+    ]
+    reds = {1,3,5,7,9,12,14,16,18,19,21,23,25,27,30,32,34,36}
+    step = 360.0 / 38.0
+    for i, num in enumerate(amer):
+        a0 = i * step - 90.0
+        a1 = (i + 1) * step - 90.0
+        col = green if (num == 0 or num == 37) else (red if num in reds else black)
+        dr.pieslice((36, 36, 476, 476), a0, a1, fill=col, outline=gold, width=2)
+        am = math.radians(0.5 * (a0 + a1))
+        tx = cx + math.cos(am) * 188
+        ty = cy + math.sin(am) * 188
+        lbl = "00" if num == 37 else str(num)
+        dr.text((tx, ty), lbl, fill=cream, font=load_font(14, True), anchor="mm")
+    dr.ellipse((136, 136, 376, 376), fill=(110, 62, 32), outline=gold, width=5)
+    dr.ellipse((196, 196, 316, 316), fill=(228, 186, 82), outline=(255, 240, 178), width=4)
+    for k in range(4):
+        a = k * math.pi / 2.0
+        dr.line([(cx - math.cos(a) * 58, cy - math.sin(a) * 58), (cx + math.cos(a) * 58, cy + math.sin(a) * 58)],
+                fill=(252, 232, 150), width=8)
+    dr.ellipse((238, 238, 274, 274), fill=(246, 218, 128), outline=(120, 88, 26), width=3)
+
+    # --- Q2 TOP-RIGHT (512..1024, 0..512): AMERICAN ROULETTE FELT (SPLIT 0 & 00!) ---
+    dr.rectangle((512, 0, 1024, 512), fill=(28, 144, 76))
+    gx0, gy0 = 558, 68
+    cw, ch = 32, 64
+    # Split 0 (top half) and 00 (bottom half) green boxes!
+    dr.rectangle((gx0 - 40, gy0, gx0, gy0 + 96), fill=green, outline=gold, width=3)
+    dr.text((gx0 - 20, gy0 + 48), "0", fill=cream, font=load_font(24, True), anchor="mm")
+    dr.rectangle((gx0 - 40, gy0 + 96, gx0, gy0 + 192), fill=green, outline=gold, width=3)
+    dr.text((gx0 - 20, gy0 + 144), "00", fill=cream, font=load_font(22, True), anchor="mm")
+    f_num = load_font(16, True)
+    for col in range(12):
+        for row in range(3):
+            num = col * 3 + (3 - row)
+            x0 = gx0 + col * cw
+            y0 = gy0 + row * ch
+            dr.rectangle((x0, y0, x0 + cw, y0 + ch), outline=gold, width=2)
+            bgc = red if num in reds else black
+            dr.ellipse((x0 + 3, y0 + 10, x0 + cw - 3, y0 + ch - 10), fill=bgc)
+            dr.text((x0 + cw // 2, y0 + ch // 2), str(num), fill=cream, font=f_num, anchor="mm")
+    oy = gy0 + 3 * ch
+    for i, lbl in enumerate(["1st 12", "2nd 12", "3rd 12"]):
+        dr.rectangle((gx0 + i * 128, oy, gx0 + (i + 1) * 128, oy + 46), outline=gold, width=2)
+        dr.text((gx0 + i * 128 + 64, oy + 23), lbl, fill=cream, font=load_font(18, True), anchor="mm")
+    oy2 = oy + 46
+    for i, (lbl, fc) in enumerate([("1-18", None), ("EVEN", None), ("RED", red), ("BLK", black), ("ODD", None), ("19-36", None)]):
+        dr.rectangle((gx0 + i * 64, oy2, gx0 + (i + 1) * 64, oy2 + 52), fill=fc, outline=gold, width=2)
+        dr.text((gx0 + i * 64 + 32, oy2 + 26), lbl, fill=cream, font=load_font(14, True), anchor="mm")
+    dr.rectangle((512, 464, 1024, 512), fill=(58, 30, 18))
+    dr.line([(512, 464), (1024, 464)], fill=gold, width=3)
+
+    # --- Q3 BOTTOM-LEFT (0..512, 512..1024): LEONIDA GOLD MEGAWAYS 5-REEL SLOT CABINET SKIN ---
+    dr.rectangle((0, 512, 512, 1024), fill=(38, 26, 12))
+    dr.rectangle((14, 522, 498, 662), fill=(116, 74, 14), outline=gold, width=6)
+    dr.text((256, 566), "LEONIDA GOLD", fill=(255, 236, 132), font=load_font(38, True), anchor="mm")
+    dr.text((256, 618), "5-REEL MEGAWAYS", fill=cream, font=load_font(26, True), anchor="mm")
+    dr.rectangle((14, 678, 498, 852), fill=(48, 34, 16), outline=gold, width=4)
+    dr.text((256, 722), "4x 777  •  MEGA JACKPOT", fill=(255, 224, 96), font=load_font(24, True), anchor="mm")
+    dr.text((256, 766), "3x CROWN  •  +3 FREE SPINS", fill=(238, 174, 255), font=load_font(22, True), anchor="mm")
+    dr.text((256, 810), "WILD SUBSTITUTES ALL LINES", fill=cream, font=load_font(20, True), anchor="mm")
+    dr.rectangle((14, 864, 498, 1014), fill=(66, 44, 14), outline=gold, width=4)
+    dr.text((256, 938), "5-REEL PROGRESSIVE", fill=gold, font=load_font(28, True), anchor="mm")
+
+    # --- Q4 BOTTOM-RIGHT (512..1024, 512..1024): BILLIONAIRE DIAMOND VAULT VIP SLOT CABINET SKIN ---
+    dr.rectangle((512, 512, 1024, 1024), fill=(12, 22, 42))
+    dr.rectangle((526, 522, 1010, 662), fill=(16, 48, 92), outline=(146, 226, 255), width=6)
+    dr.text((768, 566), "DIAMOND VAULT", fill=(186, 242, 255), font=load_font(36, True), anchor="mm")
+    dr.text((768, 618), "SOVEREIGN HIGH LIMIT", fill=gold, font=load_font(24, True), anchor="mm")
+    dr.rectangle((526, 678, 1010, 852), fill=(18, 32, 58), outline=gold, width=4)
+    dr.text((768, 722), "TRIPLE 777  •  MEGA JACKPOT", fill=gold, font=load_font(22, True), anchor="mm")
+    dr.text((768, 766), "TRIPLE WILD  •  250x", fill=(146, 226, 255), font=load_font(22, True), anchor="mm")
+    dr.text((768, 810), "STAKES UP TO $1,000,000", fill=cream, font=load_font(20, True), anchor="mm")
+    dr.rectangle((526, 864, 1010, 1014), fill=(22, 40, 74), outline=(146, 226, 255), width=4)
+    dr.text((768, 938), "VIP SOVEREIGN CLUB", fill=(186, 242, 255), font=load_font(26, True), anchor="mm")
+
+    path = os.path.join(out_dir, "vf_cas_tex_roulette_us.png")
+    add_subtle_grain(img, 3, 113).save(path)
+    return path
+
+
 def generate_all_textures(out_dir: str) -> dict[str, str]:
     os.makedirs(out_dir, exist_ok=True)
     return {
@@ -705,6 +834,10 @@ def generate_all_textures(out_dir: str) -> dict[str, str]:
         "vf_cas_tex_felt_tables":      gen_felt_tables_atlas(out_dir),
         "vf_cas_tex_wheel_slot_chips": gen_wheel_slot_chips_atlas(out_dir),
         "vf_cas_tex_cards_atlas":      gen_cards_atlas(out_dir),
+        "vf_cas_tex_roulette_us":      gen_roulette_us_and_slots(out_dir),
+        "vf_cas_pbr_flat_normal":      gen_pbr_flat_normal(out_dir),
+        "vf_cas_pbr_satin_spec":       gen_pbr_satin_spec(out_dir),
+        "vf_cas_pbr_flat_detail":      gen_pbr_flat_detail(out_dir),
     }
 
 

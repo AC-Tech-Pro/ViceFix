@@ -10,6 +10,7 @@
 --       - Lowlands Auction Stables (`lo_spl_08`: -841.4, 2664.6, 13.4)
 --       - Port Gellhorn Country Racetrack (`lo_lr4_01`: -3691.7, 5132.7, 43.3)
 --       - Foothills Highland Ranch Stables (`fh_shl_06`: -3379.9, 7573.3, 48.4)
+--   * Physical paddock stall coordinates per stable so stabled horses visibly reside in their stalls.
 
 local M = {}
 
@@ -19,6 +20,21 @@ M.MODEL_HORSE_GENERIC = "0x3221ACA0CDC1F58D" -- vise-validate: model-hash (crm_h
 M.PROP_SADDLE         = "0x9C8840F875FD8CDC" -- vise-validate: model-hash (crm_horse_generic_m_00_saddle_00)
 M.PROP_BLANKET        = "0xF10BF8B3ACB760C0" -- vise-validate: model-hash (crm_horse_generic_m_00_blanket_00)
 
+-- Verified GTA VI 1.0.2.1 paddock & race starting-gate scenery props
+M.PROP_HAYBALE_1      = "0x94A3F84147AE8483" -- vise-validate: model-hash (prop_am_haybale_01a)
+M.PROP_HAYBALE_2      = "0x55BC8C6F52ED91CC" -- vise-validate: model-hash (prop_am_haybale_02a)
+M.PROP_FENCE_1        = "0x6AB7A2B58F06DC47" -- vise-validate: model-hash (prop_am_fence_rail_01a)
+M.PROP_FENCE_2        = "0xD7B7F2CBBEB3F80E" -- vise-validate: model-hash (prop_am_fence_rail_02a)
+M.PROP_TROUGH         = "0xCA2AECA3A57C8C7D" -- vise-validate: model-hash (prop_am_livestock_trough_01a)
+
+-- Verified GTA VI 1.0.2.1 equestrian & athletic rival jockey ped models (zero gym-tights XXL!)
+M.JOCKEY_MODELS = {
+	"0x78B6B933319EC8CA", -- vise-validate: model-hash (s_m_x_aa_equestrianstaff_00)
+	"0xCC87C943C6407B98", -- vise-validate: model-hash (s_f_x_aa_equestrianstaff_00)
+	"0x84A9F662ACAE3344", -- vise-validate: model-hash (a_m_x_aa_golfer_sport_mixed_mid_00)
+	"0x71458D0B04B43BE6", -- vise-validate: model-hash (a_f_x_aa_activewear_sport_mixed_mid_00)
+}
+
 export type HorseBreed = {
 	id: string,
 	name: string,
@@ -26,10 +42,10 @@ export type HorseBreed = {
 	tier: number, -- 1..4 (tier >= 3 eligible for Grand Derby without extra training!)
 	price: number,
 	model: string,
-	base_speed: number,   -- 1..10
-	base_stamina: number, -- 1..10
-	base_accel: number,   -- 1..10
-	base_handling: number,-- 1..10
+	base_speed: number,    -- 1..10
+	base_stamina: number,  -- 1..10
+	base_accel: number,    -- 1..10
+	base_handling: number, -- 1..10
 	desc: string,
 }
 
@@ -93,6 +109,9 @@ export type SaddleDef = {
 	accel_bonus: number,
 	handling_bonus: number,
 	stamina_drain_mult: number,
+	tint_index: number,
+	blanket_z: number,
+	saddle_z: number,
 	desc: string,
 }
 
@@ -100,31 +119,37 @@ M.SADDLES = {
 	{
 		id = "ranch_stock", name = "Ranch Leather Saddle", price = 0,
 		speed_bonus = 0, stamina_bonus = 0, accel_bonus = 0, handling_bonus = 0, stamina_drain_mult = 1.00,
+		tint_index = 0, blanket_z = 0.24, saddle_z = 0.27,
 		desc = "Standard broken-in working leather saddle.",
 	},
 	{
 		id = "glades_trail", name = "Glades Trail Saddle", price = 3200,
 		speed_bonus = 0, stamina_bonus = 1, accel_bonus = 0, handling_bonus = 1, stamina_drain_mult = 0.88,
+		tint_index = 1, blanket_z = 0.245, saddle_z = 0.275,
 		desc = "Balanced padded tree that eases fatigue on long cross-county rides.",
 	},
 	{
 		id = "gellhorn_endurance", name = "Gellhorn Endurance Tack", price = 7800,
 		speed_bonus = 1, stamina_bonus = 2, accel_bonus = 0, handling_bonus = 1, stamina_drain_mult = 0.78,
+		tint_index = 2, blanket_z = 0.25, saddle_z = 0.28,
 		desc = "Ventilated endurance rig built for multi-lap dirt and turf stamina management.",
 	},
 	{
 		id = "vice_racing_lite", name = "Vice Racing Ultralight", price = 16500,
 		speed_bonus = 2, stamina_bonus = 0, accel_bonus = 2, handling_bonus = 1, stamina_drain_mult = 0.85,
+		tint_index = 3, blanket_z = 0.235, saddle_z = 0.265,
 		desc = "Featherweight jockey saddle trimmed for explosive gate launches and straight-line pace.",
 	},
 	{
 		id = "cuban_silver", name = "Little Cuba Silver-Studded", price = 28000,
 		speed_bonus = 1, stamina_bonus = 2, accel_bonus = 1, handling_bonus = 2, stamina_drain_mult = 0.72,
+		tint_index = 4, blanket_z = 0.255, saddle_z = 0.285,
 		desc = "Hand-tooled championship leather with sterling stirrups and balanced grip.",
 	},
 	{
 		id = "sovereign_derby", name = "Sovereign Derby Carbon-Leather", price = 62000,
 		speed_bonus = 3, stamina_bonus = 2, accel_bonus = 3, handling_bonus = 2, stamina_drain_mult = 0.62,
+		tint_index = 5, blanket_z = 0.25, saddle_z = 0.28,
 		desc = "Bespoke carbon-tree Grand Derby tack — peak speed, burst acceleration, and stamina efficiency.",
 	},
 } :: { SaddleDef }
@@ -140,11 +165,13 @@ export type FeedDef = {
 }
 
 M.FEEDS = {
-	{ id = "hay_oats",     name = "Sweet Oats & Hay",          price = 45,  hunger_restore = 35, stamina_restore = 30, stat_xp = 12, bond_gain = 4 },
-	{ id = "fresh_carrot", name = "Fresh Leonida Carrots",     price = 75,  hunger_restore = 45, stamina_restore = 45, stat_xp = 18, bond_gain = 7 },
-	{ id = "orchard_apple",name = "Ambrosia Orchard Apples",   price = 110, hunger_restore = 55, stamina_restore = 60, stat_xp = 26, bond_gain = 10 },
-	{ id = "electrolytes", name = "Turf Pro Electrolyte Mash", price = 240, hunger_restore = 80, stamina_restore = 100,stat_xp = 42, bond_gain = 12 },
+	{ id = "hay_oats",      name = "Sweet Oats & Hay",          price = 45,  hunger_restore = 35, stamina_restore = 30, stat_xp = 12, bond_gain = 4 },
+	{ id = "fresh_carrot",  name = "Fresh Leonida Carrots",     price = 75,  hunger_restore = 45, stamina_restore = 45, stat_xp = 18, bond_gain = 7 },
+	{ id = "orchard_apple", name = "Ambrosia Orchard Apples",   price = 110, hunger_restore = 55, stamina_restore = 60, stat_xp = 26, bond_gain = 10 },
+	{ id = "electrolytes",  name = "Turf Pro Electrolyte Mash", price = 240, hunger_restore = 80, stamina_restore = 100, stat_xp = 42, bond_gain = 12 },
 } :: { FeedDef }
+
+export type PaddockStall = { x: number, y: number, z: number, h: number }
 
 export type StableSite = {
 	id: string,
@@ -154,6 +181,7 @@ export type StableSite = {
 	x: number, y: number, z: number, h: number,
 	horse_x: number, horse_y: number, horse_z: number, horse_h: number,
 	is_racing_hq: boolean,
+	stalls: { PaddockStall },
 }
 
 M.STABLES = {
@@ -161,28 +189,52 @@ M.STABLES = {
 		id = "stable_auction_lowlands",
 		name = "Lowlands Auction Stables",
 		keeper = "Arthur Vance",
-		model = "0x522BD429401B50A5", -- vise-validate: model-hash
+		model = "0x78B6B933319EC8CA", -- vise-validate: model-hash (s_m_x_aa_equestrianstaff_00)
 		x = -841.40, y = 2664.65, z = 13.38, h = 1.60,
 		horse_x = -834.80, horse_y = 2662.20, horse_z = 13.38, horse_h = 2.40,
 		is_racing_hq = false,
+		stalls = {
+			{ x = -831.5, y = 2669.0, z = 13.38, h = 2.40 },
+			{ x = -828.0, y = 2666.2, z = 13.38, h = 2.40 },
+			{ x = -824.5, y = 2663.4, z = 13.38, h = 2.40 },
+			{ x = -830.0, y = 2656.5, z = 13.38, h = 1.20 },
+			{ x = -826.5, y = 2653.8, z = 13.38, h = 1.20 },
+			{ x = -823.0, y = 2651.0, z = 13.38, h = 1.20 },
+		},
 	},
 	{
 		id = "stable_casino_paddock",
 		name = "Vice City Grandstand Paddock",
 		keeper = "Elena Morales",
-		model = "0x0D4889A68A1D79FB", -- vise-validate: model-hash
+		model = "0xCC87C943C6407B98", -- vise-validate: model-hash (s_f_x_aa_equestrianstaff_00)
 		x = -168.50, y = 2992.40, z = 2.65, h = 4.70,
 		horse_x = -156.00, horse_y = 2995.00, horse_z = 2.65, horse_h = 0.0,
 		is_racing_hq = true,
+		stalls = {
+			{ x = -162.5, y = 2985.5, z = 2.65, h = 0.0 },
+			{ x = -159.0, y = 2985.5, z = 2.65, h = 0.0 },
+			{ x = -155.5, y = 2985.5, z = 2.65, h = 0.0 },
+			{ x = -162.5, y = 3001.5, z = 2.65, h = 3.14 },
+			{ x = -159.0, y = 3001.5, z = 2.65, h = 3.14 },
+			{ x = -155.5, y = 3001.5, z = 2.65, h = 3.14 },
+		},
 	},
 	{
 		id = "stable_foothills_ranch",
 		name = "Highland Ranch Stables",
 		keeper = "Boone Mercer",
-		model = "0x89CE90F5A669ABBC", -- vise-validate: model-hash
+		model = "0xA9CD27A78698DC42", -- vise-validate: model-hash (s_m_x_aa_cattlerancher_00)
 		x = -3379.90, y = 7573.28, z = 48.36, h = 2.80,
 		horse_x = -3372.50, horse_y = 7569.40, horse_z = 48.36, horse_h = 1.10,
 		is_racing_hq = false,
+		stalls = {
+			{ x = -3369.0, y = 7577.5, z = 48.36, h = 2.20 },
+			{ x = -3365.2, y = 7574.8, z = 48.36, h = 2.20 },
+			{ x = -3361.4, y = 7572.1, z = 48.36, h = 2.20 },
+			{ x = -3368.0, y = 7563.5, z = 48.36, h = 0.80 },
+			{ x = -3364.2, y = 7560.8, z = 48.36, h = 0.80 },
+			{ x = -3360.4, y = 7558.1, z = 48.36, h = 0.80 },
+		},
 	},
 } :: { StableSite }
 
@@ -275,6 +327,67 @@ M.RACES = {
 	},
 } :: { RaceCourse }
 
+-- Multi-beat protagonist-aware stories for Elena Morales (Leonida Turf Club Steward)
+M.ELENA_STORIES = {
+	{
+		{
+			line_id = "greet", speaker = "npc",
+			text = "Every thoroughbred in Leonida passes through this paddock before they ever smell Grandstand turf.",
+			dur_ms = 4200,
+		},
+		{
+			line_id = "reply", speaker = "player",
+			text = "Sounds like serious money on the rail.",
+			jason_text = "Saw the crowd pouring into the grandstand. Serious money riding on these rails.",
+			lucia_text = "I grew up watching the grandstand odds boards. Who's running the book these days?",
+			dur_ms = 3600,
+		},
+		{
+			line_id = "greet", speaker = "npc",
+			text = "Sweep all four qualifiers — Foothills, Lowlands, Gellhorn, and our Oval — and I'll sign your badge for the Weekly Grand Derby. Unlimited bets, zero ceiling.",
+			dur_ms = 5200,
+		},
+	},
+	{
+		{
+			line_id = "greet", speaker = "npc",
+			text = "Don't starve your mount or overfeed them in five minutes. Real champions eat steady meals every six hours and put miles on their legs.",
+			dur_ms = 4600,
+		},
+		{
+			line_id = "reply", speaker = "player",
+			text = "Good to know — we'll treat them right.",
+			jason_text = "Got it. Steady feed, clean coat, and hard miles out on the trail.",
+			lucia_text = "Same discipline as the gym — consistent routine beats shortcuts every time.",
+			dur_ms = 3600,
+		},
+		{
+			line_id = "greet", speaker = "npc",
+			text = "And upgrade to a carbon-leather derby saddle once your bankroll grows. Cuts stamina drain right down the backstretch.",
+			dur_ms = 4400,
+		},
+	},
+	{
+		{
+			line_id = "greet", speaker = "npc",
+			text = "Lord Alistair flew his Akhal-Teke straight onto Star Island last Tuesday. Already bragging on the Leonida Turf Club feed.",
+			dur_ms = 4500,
+		},
+		{
+			line_id = "reply", speaker = "player",
+			text = "Let him talk — we'll settle it on the dirt.",
+			jason_text = "Let him talk on the feed. We'll see who crosses the wire first.",
+			lucia_text = "Nothing sweeter than taking a billionaire's money in front of the whole stadium.",
+			dur_ms = 3800,
+		},
+		{
+			line_id = "greet", speaker = "npc",
+			text = "Even if your horse is resting, you can always book a Grandstand rail seat and back a champion mount for 3.5-to-1.",
+			dur_ms = 4400,
+		},
+	},
+}
+
 M.BREED_BY_ID = {} :: { [string]: HorseBreed }
 for _, b in ipairs(M.BREEDS) do M.BREED_BY_ID[b.id] = b end
 
@@ -286,5 +399,8 @@ for _, f in ipairs(M.FEEDS) do M.FEED_BY_ID[f.id] = f end
 
 M.RACE_BY_ID = {} :: { [string]: RaceCourse }
 for _, r in ipairs(M.RACES) do M.RACE_BY_ID[r.id] = r end
+
+M.STABLE_BY_ID = {} :: { [string]: StableSite }
+for _, st in ipairs(M.STABLES) do M.STABLE_BY_ID[st.id] = st end
 
 return M

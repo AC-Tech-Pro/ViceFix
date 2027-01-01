@@ -178,7 +178,7 @@ int main(int argc, char** argv) {
                       "devices=" + std::to_string(audio_devs.size()) + " first=" + (audio_devs.empty() ? "none" : audio_devs[0].name)});
     checks.push_back({"monitors_enumerated", !monitors.empty(), "monitors=" + std::to_string(monitors.size())});
     const auto& ach_cat = vicefix_ach::catalog();
-    checks.push_back({"achievements_catalog_complete", ach_cat.size() >= 63,
+    checks.push_back({"achievements_catalog_complete", ach_cat.size() >= 65,
                       "total=" + std::to_string(ach_cat.size()) + " (expected 55 official + 10 ViceFix)"});
     checks.push_back({"trusted_sources_mainstream", mods_inst.trusted_sources.size() >= 5,
                       "trusted_sources=" + std::to_string(mods_inst.trusted_sources.size()) + " catalog_mods=" + std::to_string(mods_inst.catalog.size())});
@@ -228,6 +228,7 @@ int main(int argc, char** argv) {
             doc.rows.push_back(mk_row("choice", "Ray Traced Global Illumination", "Ultra", false, 4, 4));
             doc.rows.push_back(mk_row("toggle", "DLSS 5 Ultra-Realistic Rendering", "Off", false));
             doc.rows.push_back(mk_row("choice", "Upscaler Quality Mode", "Ultra Quality", false, 5, 6));
+            doc.sel_num = 3; doc.total_items = 5;
             doc.detail.title = "Ray Traced Global Illumination";
             doc.detail.body = "Controls multi-bounce ray-traced diffuse sky and neon illumination across Vice City & Leonida.";
             doc.detail.extra_label = "STATUS & CONTROLS";
@@ -253,6 +254,7 @@ int main(int argc, char** argv) {
             for (size_t i = 0; i < std::min<size_t>(4, ctrl_cfg.kbm_binds.size()); ++i) {
                 doc.rows.push_back(mk_row("action", ctrl_cfg.kbm_binds[i].label, ctrl_cfg.kbm_binds[i].value));
             }
+            doc.sel_num = 1; doc.total_items = 7;
             doc.detail.title = "Calibrate Mouse to Desktop PPI";
             doc.detail.body = "Matches default mouse sensitivity to your Windows desktop pixels-per-inch at your current DPI. Measured: " + ppi.summary;
             doc.hints.push_back({"accept", "Change / Select", false});
@@ -261,20 +263,21 @@ int main(int argc, char** argv) {
                               "render_settings_controls_" + tag, checks, saved_files);
         }
 
-        // C. Settings > AUDIO (live WASAPI devices, Spatial/5.1/7.1, 48/96kHz, 8 channels)
+        // C. Settings > AUDIO (100% live-working WASAPI master/focus-mute + Rockstar Console Audio Mix passthrough)
         if (rw == 2560u) {
             gta6ui::UiDoc doc;
             doc.mode = "settings"; doc.opaque_backdrop = true; doc.title = "SETTINGS";
             doc.tabs = SETTINGS_TABS; doc.tab_idx = 3; doc.sel_idx = 1; doc.input_mode = input_mode;
-            doc.rows.push_back(mk_row("header", "OUTPUT & SPATIAL FORMAT"));
-            doc.rows.push_back(mk_row("choice", "Audio Output Device", audio_devs.empty() ? "Default" : audio_devs[0].name, false, 1, static_cast<int>(std::max<size_t>(1, audio_devs.size()))));
-            doc.rows.push_back(mk_row("choice", "Speaker / Output Format", "Surround 7.1", false, 4, 5));
-            doc.rows.push_back(mk_row("choice", "Audio Sample Quality", "Studio (96 kHz)", false, 3, 3));
-            doc.rows.push_back(mk_row("header", "INDIVIDUAL CHANNEL VOLUMES"));
-            doc.rows.push_back(mk_row("slider", "Master Volume", "100%", false, 0, 0, 1.0f));
-            doc.rows.push_back(mk_row("slider", "Dialogue & Speech", "100%", false, 0, 0, 1.0f));
-            doc.detail.title = "Audio Output Device";
-            doc.detail.body = "Live enumerated Windows WASAPI playback devices (" + std::to_string(audio_devs.size()) + " detected).";
+            doc.rows.push_back(mk_row("header", "VOLUME & OUTPUT"));
+            doc.rows.push_back(mk_row("slider", "Master Game Volume", "100%", false, 0, 0, 1.0f));
+            doc.rows.push_back(mk_row("slider", "ViceFix Voice Volume", "100%", false, 0, 0, 1.0f));
+            doc.rows.push_back(mk_row("toggle", "Mute Audio When Unfocused", "On", true));
+            doc.rows.push_back(mk_row("choice", "Detected Playback Devices", audio_devs.empty() ? "System Default" : audio_devs[0].name, false, 1, static_cast<int>(std::max<size_t>(1, audio_devs.size()))));
+            doc.rows.push_back(mk_row("header", "IN-GAME AUDIO BEHAVIOR"));
+            doc.rows.push_back(mk_row("action", "Rockstar Console Audio Mix (SFX / Music / Radio / Dialogue)", "OPEN"));
+            doc.sel_num = 1; doc.total_items = 5;
+            doc.detail.title = "Master Game Volume";
+            doc.detail.body = "Controls the live Windows volume session for GTA VI across all active playback devices (" + std::to_string(audio_devs.size()) + " detected).";
             doc.hints.push_back({"accept", "Change / Select", false});
             doc.hints.push_back({"back", "Back", false});
             render_and_record(comp, doc, rw, rh, out_dir / ("settings_audio_" + tag + ".png"),
@@ -321,6 +324,9 @@ int main(int argc, char** argv) {
             doc.ach_stats.gold_got = gold; doc.ach_stats.gold_tot = gold_t;
             doc.ach_stats.silver_got = silv; doc.ach_stats.silver_tot = silv_t;
             doc.ach_stats.bronze_got = bron; doc.ach_stats.bronze_tot = bron_t;
+            doc.ach_stats.vf_tot = 10;
+            doc.sel_num = doc.rows.empty() ? 0 : 1;
+            doc.total_items = static_cast<int>(doc.rows.size());
             if (!doc.rows.empty()) {
                 doc.detail.title = doc.rows[0].label;
                 doc.detail.body = doc.rows[0].sub;
@@ -328,7 +334,13 @@ int main(int argc, char** argv) {
                 doc.ach_stats.sel_unlocked = doc.rows[0].unlocked;
                 doc.ach_stats.sel_progress = doc.rows[0].progress;
                 doc.ach_stats.sel_status = doc.rows[0].unlocked ? "UNLOCKED" : "IN PROGRESS";
-                doc.ach_stats.sel_grade_label = "BRONZE";
+                switch (static_cast<vicefix_ach::TrophyGrade>(doc.rows[0].grade)) {
+                case vicefix_ach::TrophyGrade::Platinum: doc.ach_stats.sel_grade_label = "PLATINUM"; break;
+                case vicefix_ach::TrophyGrade::Gold:     doc.ach_stats.sel_grade_label = "GOLD"; break;
+                case vicefix_ach::TrophyGrade::Silver:   doc.ach_stats.sel_grade_label = "SILVER"; break;
+                case vicefix_ach::TrophyGrade::ViceFix:  doc.ach_stats.sel_grade_label = "VICEFIX"; break;
+                default:                                 doc.ach_stats.sel_grade_label = "BRONZE"; break;
+                }
             }
             doc.hints.push_back({"accept", "Preview Popup", false});
             doc.hints.push_back({"back", "Back", false});
@@ -349,6 +361,8 @@ int main(int argc, char** argv) {
                 const auto& cm = mods_inst.catalog[i];
                 doc.rows.push_back(mk_row("action", cm.name + "  (v" + cm.version + ")", "INSTALL"));
             }
+            doc.sel_num = mods_inst.catalog.empty() ? 0 : 1;
+            doc.total_items = static_cast<int>(std::min<size_t>(8, mods_inst.catalog.size()));
             if (!mods_inst.catalog.empty()) {
                 doc.detail.title = mods_inst.catalog[0].name;
                 doc.detail.body = mods_inst.catalog[0].description;
@@ -383,7 +397,7 @@ int main(int argc, char** argv) {
         std::vector<uint8_t> trgba;
         bool ok_t = comp.render_achievement_toast(
             "ACHIEVEMENT UNLOCKED", "YOU GOTTA KNOW WHEN TO GET OFF",
-            "Complete the final mission.", 50, 2, "GOLD", tw, th, trgba);
+            "Complete the final mission.", 50, static_cast<int>(vicefix_ach::TrophyGrade::Gold), "GOLD", tw, th, trgba);
         double luma = 0.0;
         bool px_ok = ok_t && pixel_non_blank_check(trgba, tw, th, luma);
         fs::path tp = out_dir / "achievement_toast.png";

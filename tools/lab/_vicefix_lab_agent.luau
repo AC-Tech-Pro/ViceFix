@@ -62,7 +62,7 @@ local function cleanup_all()
 	for _, vh in ipairs(lab_vehicles) do
 		if exists(vh) then
 			ncall("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", vh, true, true)
-			ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b->", vh, 0.0, 0.0, -450.0, false, false, false)
+			ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", vh, 0.0, 0.0, -450.0, false, false, false, 0.0)
 			ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", vh)
 		end
 	end
@@ -88,9 +88,9 @@ local function handle_action(p: any)
 		local faded_in = ncall("CAMERA::IS_SCREEN_FADED_IN", "->b") == true
 		local gameplay_cam = ncall("CAMERA::IS_GAMEPLAY_CAM_RENDERING", "->b") == true
 		local free_roam = (not loading_scr) and faded_in and gameplay_cam
-		local str_v = ncall("PED::_GET_PED_ATTRIBUTE_VALUE", "h,i32->f32", ped, 19) or 0
-		local res_v = ncall("PED::_GET_PED_ATTRIBUTE_VALUE", "h,i32->f32", ped, 20) or 0
-		local foc_v = ncall("PED::_GET_PED_ATTRIBUTE_VALUE", "h,i32->f32", ped, 21) or 0
+		local str_v = ncall("ATTRIBUTE::GET_ATTRIBUTE_RANK", "h,i32->i32", ped, 19) or 0
+		local res_v = ncall("ATTRIBUTE::GET_ATTRIBUTE_RANK", "h,i32->i32", ped, 20) or 0
+		local foc_v = ncall("ATTRIBUTE::GET_ATTRIBUTE_RANK", "h,i32->i32", ped, 21) or 0
 		local g = (vise :: any).gameui
 		local phone_open = false
 		if type(g) == "table" and type(g.phone) == "table" and type(g.phone.is_open) == "function" then
@@ -115,7 +115,7 @@ local function handle_action(p: any)
 		local h = tonumber(p.heading)
 		if exists(ped) then
 			ncall("STREAMING::REQUEST_COLLISION_AT_COORD", "v3->", x, y, z)
-			ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b->", ped, x, y, z, false, false, false)
+			ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", ped, x, y, z, false, false, false, 0.0)
 			if h ~= nil then ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", ped, h) end
 			ncall("TASK::CLEAR_PED_TASKS", "h->", ped)
 		end
@@ -129,7 +129,8 @@ local function handle_action(p: any)
 			ncall("CLOCK::PAUSE_CLOCK", "b->", p.pause_clock == true)
 		end
 		if type(p.weather) == "string" and p.weather ~= "" then
-			ncall("MISC::SET_WEATHER_TYPE_NOW_PERSIST", "s->", p.weather)
+			local wh = vise.joaat(p.weather)
+			ncall("MISC::SET_WEATHER_TYPE", "u32,b,b,b,f32,b,b->", wh, true, true, false, 0.0, false, false)
 		end
 		reply(req_id, { ok = true, hour = hr, minute = mn })
 	elseif op == "camera" then
@@ -166,9 +167,9 @@ local function handle_action(p: any)
 		end
 	elseif op == "set_stats" then
 		if exists(ped) then
-			if type(p.strength) == "number" then ncall("PED::_SET_PED_ATTRIBUTE_VALUE", "h,i32,f32->", ped, 19, p.strength) end
-			if type(p.resistance) == "number" then ncall("PED::_SET_PED_ATTRIBUTE_VALUE", "h,i32,f32->", ped, 20, p.resistance) end
-			if type(p.focus) == "number" then ncall("PED::_SET_PED_ATTRIBUTE_VALUE", "h,i32,f32->", ped, 21, p.focus) end
+			if type(p.strength) == "number" then ncall("ATTRIBUTE::SET_ATTRIBUTE_BASE_RANK", "h,i32,i32->", ped, 19, math.floor(p.strength)) end
+			if type(p.resistance) == "number" then ncall("ATTRIBUTE::SET_ATTRIBUTE_BASE_RANK", "h,i32,i32->", ped, 20, math.floor(p.resistance)) end
+			if type(p.focus) == "number" then ncall("ATTRIBUTE::SET_ATTRIBUTE_BASE_RANK", "h,i32,i32->", ped, 21, math.floor(p.focus)) end
 		end
 		reply(req_id, { ok = true })
 	elseif op == "story_progress" then
@@ -184,7 +185,7 @@ local function handle_action(p: any)
 			reply(req_id, { ok = false, error = "missing_event" })
 		end
 	elseif op == "spawn_vehicle" then
-		local mdl = tostring(p.model or "0x006FB8715D528CAE") -- '19 Bravado Buffalo 4-seat sedan
+		local mdl = tostring(p.model or "0x006FB8715D528CAE") -- vise-validate: model-hash ('19 Bravado Buffalo 4-seat sedan)
 		local px, py, pz = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, true)
 		local ph = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", ped) or 0
 		local sx = tonumber(p.x) or (px or 0)
