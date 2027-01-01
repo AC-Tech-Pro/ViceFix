@@ -29,6 +29,7 @@ import os
 import pathlib
 import shutil
 import struct
+import subprocess
 import sys
 import time
 import numpy as np
@@ -451,6 +452,143 @@ def patch_casino_doorways(shell_dir: pathlib.Path, out_stream_cas: pathlib.Path)
 
 
 # ---------------------------------------------------------------------------
+# 4. Deterministic RPF9 .zmap / .zbn Static World Overrides (`CA-01`, `LW-19`)
+#    * Removes baked Casino foyer fake-int reception booth & hotel diorama from
+#      `nm_38_hd_6_45_63.zmap` without touching any other Leonida entity.
+#    * Removes Starlet Motel's boarded plywood windows, yellow police tape &
+#      broken-glass debris (`lo_int1_01_lo_int1_01_boarded_windows*.zmap` +
+#      `_0.zbn`) so all 4 Starlet rooms are authentically open & unboarded!
+#    Zero proprietary assets in git: extracted on-demand from the user's game
+#    files via `vicerpf cat`, patched in-place (<3f z -> -250.0 / zero flags),
+#    re-wrapped as RSC8 (nibble 0x2F), and verified with `zmap_inspect`.
+# ---------------------------------------------------------------------------
+def _find_vicerpf() -> pathlib.Path | None:
+    cand = WORKBENCH_DIR / "bin" / "vicerpf.exe"
+    if cand.is_file():
+        return cand
+    found = shutil.which("vicerpf")
+    return pathlib.Path(found) if found else None
+
+
+def _shift_zmap_entities_z(raw: bytes, targets: list[tuple[str, float, float, float]], new_z: float = -250.0) -> tuple[bytes, int]:
+    buf = bytearray(raw)
+    patched = 0
+    for label, tx, ty, tz in targets:
+        hits: list[int] = []
+        for off in range(0, len(buf) - 12, 4):
+            x, y, z = struct.unpack_from("<3f", buf, off)
+            if abs(x - tx) < 1e-3 and abs(y - ty) < 1e-3 and abs(z - tz) < 1e-3:
+                hits.append(off)
+        if not hits:
+            raise RuntimeError(f"Expected entity {label} at ({tx:.4f}, {ty:.4f}, {tz:.4f}) not found in .zmap")
+        for off in hits:
+            struct.pack_into("<f", buf, off + 8, new_z)
+            patched += 1
+    return bytes(buf), patched
+
+
+def patch_world_zmap_overrides(game_dir: pathlib.Path, out_stream_cas: pathlib.Path) -> None:
+    """Compile surgical `.zmap` / `.zbn` overrides for Casino Foyer & Starlet Motel."""
+    vicerpf = _find_vicerpf()
+    if vicerpf is None or not (game_dir / "levels.rpf").is_file():
+        print("  [World ZMAP]     SKIPPED (vicerpf.exe or levels.rpf not found)")
+        return
+
+    # Tuple: (rpf_relative_path, expected_virtual_sys_bytes_or_0_for_all_sys, [(label, x, y, z), ...])
+    zmap_jobs: list[tuple[str, int, list[tuple[str, float, float, float]]]] = [
+        (
+            "levels.rpf/levels/americas/map/environment/island_01/city/nm1/nm1_metadata.rpf/nm_38_hd_6_45_63.zmap",
+            0,
+            [
+                ("prefab_am_fakeint_hotel_high_10m", -157.07271, 3104.31030, 1.93858),
+                ("prefab_am_fakeint_reception_5m",   -153.52637, 3107.06670, 1.91477),
+                ("prop_am_bench_11a",                -154.64575, 3105.56710, 1.94675),
+            ],
+        ),
+        (
+            "levels.rpf/levels/americas/map/environment/island_01/lo_lowlands/lo_int1/lo_int1_metadata.rpf/lo_int1_01_lo_int1_01_boarded_windows.zmap",
+            0,
+            [
+                ("prop_am_rub_glass_01a",           -5343.55370, 3449.11820, 65.76825),
+                ("prop_am_rub_litter_22a",          -5342.31250, 3447.02120, 65.80254),
+                ("prop_am_rub_litter_event_01d",    -5340.62800, 3443.43550, 65.80469),
+                ("prop_am_rub_litter_strip_2m_01a", -5341.29250, 3444.76170, 65.80730),
+                ("prop_am_tool_drill_01a",          -5355.61130, 3498.60720, 65.97572),
+                ("lo_int1_01_boarded_windows",      -5346.63770, 3477.94340, 66.87814),
+                ("prefab_am_policetape_end_left2",  -5331.50240, 3505.67160, 66.88694),
+                ("prefab_am_policetape_end_left4",  -5365.59470, 3491.89140, 66.66984),
+                ("prefab_am_policetape_end_right2a",-5342.26000, 3449.89450, 66.92394),
+                ("prefab_am_policetape_end_right2b",-5352.77540, 3468.86670, 66.86520),
+                ("prefab_am_policetape_end_right3a",-5365.57960, 3492.10380, 66.63728),
+                ("prefab_am_policetape_end_right3b",-5357.98400, 3478.19820, 66.89286),
+                ("prop_am_toolbox_02a",             -5355.78470, 3499.15260, 65.93467),
+            ],
+        ),
+        (
+            "levels.rpf/levels/americas/map/environment/island_01/lo_lowlands/lo_int1/lo_int1_metadata.rpf/lo_int1_01_lo_int1_01_boarded_windows_lod.zmap",
+            8576,  # Exact stock RPF9 split: virtual=8576 (0x2180), gfx=448 (0x1C0)
+            [
+                ("boarded_windows_lod",                  -5346.08060, 3477.89300, 66.94431),
+                ("prefab_am_policetape_end_left2_lod",   -5331.50240, 3505.67160, 66.88694),
+                ("prefab_am_policetape_end_left4_lod",   -5365.59470, 3491.89140, 66.66984),
+                ("prefab_am_policetape_end_right2_lod",  -5347.51760, 3459.38060, 66.89456),
+                ("prefab_am_policetape_end_right3_lod",  -5361.78170, 3485.15100, 66.76508),
+                ("prop_am_toolbox_02a_batchlod",         -5355.78470, 3499.15260, 65.93467),
+            ],
+        ),
+        (
+            "levels.rpf/levels/americas/map/environment/island_01/lo_lowlands/lo_int1/lo_int1_metadata.rpf/lo_int1_01_lo_int1_01_boarded_windows_slod.zmap",
+            0,
+            [
+                ("lo_int1_01_boarded_windows_slod", -5346.08060, 3477.89300, 66.94431),
+            ],
+        ),
+        (
+            "levels.rpf/levels/americas/map/environment/island_01/lo_lowlands/lo_int1/lo_int1_metadata.rpf/lo_int1_01_lo_int1_01_boarded_windows_instances_0.zmap",
+            7712,  # Exact stock RPF9 split: virtual=7712 (0x1E20), gfx=96 (0x60)
+            [
+                ("prop_am_rub_glass_03a",            -5339.84570, 3442.20120, 65.80273),
+                ("veg_debris_cypress_needle_01_pm",  -5339.21440, 3444.87620, 65.79996),
+                ("veg_debris_litter_edge_01",        -5340.13900, 3444.42070, 65.79955),
+            ],
+        ),
+    ]
+
+    for rel, virt_sz, targets in zmap_jobs:
+        fn = rel.rsplit("/", 1)[-1]
+        full = str(game_dir / rel.replace("/", os.sep))
+        raw = subprocess.check_output([str(vicerpf), "cat", full])
+        patched_raw, cnt = _shift_zmap_entities_z(raw, targets, new_z=-250.0)
+        if 0 < virt_sz < len(patched_raw):
+            sys_part, gfx_part = patched_raw[:virt_sz], patched_raw[virt_sz:]
+        else:
+            sys_part, gfx_part = patched_raw, b""
+        # Stock CMapDataStore (.zmap, type 0x49) uses RSC8 version nibble 0x03 (sys_low=0x0, gfx_low=0x3)!
+        res = rsc8.resource(sys_part, gfx_part, 0x0, 0x3)
+        dst = out_stream_cas / fn
+        dst.write_bytes(res)
+        magic, ver, sf, gf = struct.unpack_from("<4I", res, 0)
+        nib = ((sf & 0xF) << 4) | (gf & 0xF)
+        assert magic == 0x38435352 and nib == 0x03, f"bad .zmap header for {fn}: nib=0x{nib:02X}"
+        print(f"  [World ZMAP]     OK {fn} ({cnt} entities buried, sys={len(sys_part)}B gfx={len(gfx_part)}B, hash=0x{mm3_64(dst.stem):016X}, nibble=0x{nib:02X})")
+
+    # Disable Starlet Motel boarded-window static collision composite (`lo_int1_01_lo_int1_01_boarded_windows_0.zbn`)
+    zbn_rel = "levels.rpf/levels/americas/map/environment/island_01/lo_lowlands/lo_int1/lo_int1_merged.rpf/lo_int1_01_lo_int1_01_boarded_windows_0.zbn"
+    zbn_fn = zbn_rel.rsplit("/", 1)[-1]
+    zbn_buf = bytearray(subprocess.check_output([str(vicerpf), "cat", str(game_dir / zbn_rel.replace("/", os.sep))]))
+    if zbn_buf[0x10] != 5:
+        n_parts = struct.unpack_from("<H", zbn_buf, 0x98)[0]
+        flags_ptr = struct.unpack_from("<I", zbn_buf, 0x88)[0] & 0x0FFFFFFF
+        if flags_ptr + 16 * n_parts <= len(zbn_buf):
+            zbn_buf[flags_ptr : flags_ptr + 16 * n_parts] = bytes(16 * n_parts)
+    zbn_res = rsc8.resource(bytes(zbn_buf), b"", 0x2, 0xF)
+    zbn_dst = out_stream_cas / zbn_fn
+    zbn_dst.write_bytes(zbn_res)
+    zbn_rep = zmap_inspect.inspect_path(zbn_dst)
+    print(f"  [World ZBN]      OK {zbn_fn} (collision disabled, {len(zbn_res)}B, hash={zbn_rep['hash64']}, nibble=0x{zbn_rep['version_nibble']:02X})")
+
+
+# ---------------------------------------------------------------------------
 # Main Build Entrypoint
 # ---------------------------------------------------------------------------
 def main() -> int:
@@ -597,9 +735,10 @@ def main() -> int:
     (out_addon / "vf_cas_col_types.ztyp").write_bytes(col_ztyp)
     print(f"  Compiled {len(col_entries)} solid box collision .zdr files + vf_cas_col_types.ztyp ({len(col_ztyp)//1024}KB)")
 
-    # 5. Patch nm_38_casino.zdr + doorway .zbn collision overrides
-    print("=== [5/5] Patching Vice City Casino West Entrance Doorways ===")
+    # 5. Patch nm_38_casino.zdr + doorway .zbn collision overrides + Casino Foyer & Starlet Motel .zmap/.zbn overrides
+    print("=== [5/5] Patching Vice City Casino Doorways & Static World .zmap/.zbn Overrides ===")
     patch_casino_doorways(args.shell, out_cas)
+    patch_world_zmap_overrides(args.game, out_cas)
 
     manifest = {
         "schema": "vicefix.casino_assets.v1",

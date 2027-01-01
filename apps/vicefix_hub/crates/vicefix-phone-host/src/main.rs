@@ -11,9 +11,8 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::env;
 use std::ffi::OsStr;
-use std::io::{BufRead, BufReader, Cursor, Write};
+use std::io::Cursor;
 use std::os::windows::ffi::OsStrExt;
-use std::os::windows::io::{FromRawHandle, RawHandle};
 use std::path::PathBuf;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -31,10 +30,10 @@ use webview2_com::{
     CreateCoreWebView2EnvironmentCompletedHandler, WebMessageReceivedEventHandler,
 };
 use windows::core::{w, HSTRING, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, COLORREF, HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Storage::FileSystem::{
-    CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_SHARE_NONE,
-    OPEN_EXISTING,
+    CreateFileW, ReadFile, WriteFile, FILE_ATTRIBUTE_NORMAL, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
+    FILE_SHARE_NONE, OPEN_EXISTING,
 };
 use windows::Win32::System::Com::StructuredStorage::CreateStreamOnHGlobal;
 use windows::Win32::System::Com::{
@@ -46,15 +45,17 @@ use windows::Win32::System::Memory::{
     MapViewOfFile, OpenFileMappingW, UnmapViewOfFile, FILE_MAP_ALL_ACCESS,
     MEMORY_MAPPED_VIEW_ADDRESS,
 };
+use windows::Win32::System::Pipes::PeekNamedPipe;
 use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, KillTimer, PostMessageW,
-    PostQuitMessage, RegisterClassW, SetTimer, ShowWindow, TranslateMessage, CW_USEDEFAULT, MSG,
-    SW_SHOWNOACTIVATE, WM_APP, WM_DESTROY, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_POPUP,
+    PostQuitMessage, RegisterClassW, SetLayeredWindowAttributes, SetTimer, ShowWindow,
+    TranslateMessage, CW_USEDEFAULT, LWA_ALPHA, MSG, SW_SHOWNOACTIVATE, WM_APP, WM_DESTROY,
+    WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+    WS_POPUP,
 };
 
 const FB_MAGIC: u32 = 0x5646_5048; // "VFPH"
@@ -314,27 +315,12 @@ const PRELOAD_JS: &str = r#"
 })();
 "#;
 
-struct PipeWriter {
-    file: std::fs::File,
-}
-
-impl PipeWriter {
-    fn send_json(&mut self, val: &Value) {
-        if let Ok(mut s) = serde_json::to_string(val) {
-            s.push('\n');
-            let _ = self.file.write_all(s.as_bytes());
-            let _ = self.file.flush();
-        }
-    }
-}
-
 struct AppState {
     hwnd: HWND,
     width: u32,
     height: u32,
     fb: Option<Arc<SharedFb>>,
-    writer: Arc<Mutex<Option<PipeWriter>>>,
-    pending_out: Arc<Mutex<Vec<Value>>>,
+    out_queue: Arc<Mutex<VecDeque<Value>>>,
     cmd_queue: Arc<Mutex<VecDeque<Value>>>,
     webview: Option<ICoreWebView2>,
     controller: Option<ICoreWebView2Controller>,
@@ -349,16 +335,11 @@ thread_local! {
 }
 
 fn send_event_to_pipe(val: Value) {
+    // Non-blocking enqueue to the single dedicated pipe I/O thread (NEVER blocks Win32 UI thread!).
     STATE.with(|cell| {
         if let Some(st) = cell.borrow().as_ref() {
-            if let Ok(mut guard) = st.writer.lock() {
-                if let Some(w) = guard.as_mut() {
-                    w.send_json(&val);
-                    return;
-                }
-            }
-            if let Ok(mut q) = st.pending_out.lock() {
-                q.push(val);
+            if let Ok(mut q) = st.out_queue.lock() {
+                q.push_back(val);
             }
         }
     });
@@ -771,10 +752,8 @@ fn init_webview(hwnd: HWND, width: u32, height: u32) {
                                                         );
                                                     }
                                                 }
-                                                if let Ok(mut guard) = st.writer.lock() {
-                                                    if let Some(w) = guard.as_mut() {
-                                                        w.send_json(&val);
-                                                    }
+                                                if let Ok(mut q) = st.out_queue.lock() {
+                                                    q.push_back(val);
                                                 }
                                             }
                                         });
@@ -860,9 +839,8 @@ unsafe extern "system" fn wnd_proc(
 fn spawn_pipe_client(
     pipe_name: String,
     hwnd_raw: usize,
-    queue: Arc<Mutex<VecDeque<Value>>>,
-    writer_slot: Arc<Mutex<Option<PipeWriter>>>,
-    pending_out: Arc<Mutex<Vec<Value>>>,
+    in_queue: Arc<Mutex<VecDeque<Value>>>,
+    out_queue: Arc<Mutex<VecDeque<Value>>>,
 ) {
     thread::spawn(move || {
         let wide: Vec<u16> = OsStr::new(&pipe_name)
@@ -895,37 +873,76 @@ fn spawn_pipe_client(
             return;
         };
 
-        let read_file = unsafe { std::fs::File::from_raw_handle(h.0 as RawHandle) };
-        if let Ok(write_file) = read_file.try_clone() {
-            let mut pw = PipeWriter { file: write_file };
-            if let Ok(mut pq) = pending_out.lock() {
-                for ev in pq.drain(..) {
-                    pw.send_json(&ev);
-                }
-            }
-            if let Ok(mut g) = writer_slot.lock() {
-                *g = Some(pw);
-            }
-        }
+        // Single-threaded non-blocking PeekNamedPipe + ReadFile + WriteFile pump:
+        // Eliminates the Windows synchronous-pipe ReadFile/WriteFile deadlock completely!
+        let mut accum = String::new();
+        let mut rbuf = [0u8; 4096];
+        loop {
+            let mut did_work = false;
 
-        let reader = BufReader::new(read_file);
-        for line in reader.lines().map_while(Result::ok) {
-            if let Ok(val) = serde_json::from_str::<Value>(&line) {
-                if let Ok(mut q) = queue.lock() {
-                    q.push_back(val);
+            // 1. Drain all queued outgoing events cleanly
+            loop {
+                let next_out = out_queue.lock().ok().and_then(|mut q| q.pop_front());
+                let Some(val) = next_out else { break };
+                if let Ok(mut s) = serde_json::to_string(&val) {
+                    s.push('\n');
+                    let mut written = 0u32;
+                    let ok = unsafe { WriteFile(h, Some(s.as_bytes()), Some(&mut written), None).is_ok() };
+                    if !ok {
+                        unsafe {
+                            let _ = CloseHandle(h);
+                            let _ = PostMessageW(Some(HWND(hwnd_raw as *mut _)), WM_DESTROY, WPARAM(0), LPARAM(0));
+                        }
+                        return;
+                    }
+                    did_work = true;
                 }
-                unsafe {
-                    let _ = PostMessageW(
-                        Some(HWND(hwnd_raw as *mut _)),
-                        WM_PIPE_CMD,
-                        WPARAM(0),
-                        LPARAM(0),
-                    );
+            }
+
+            // 2. Peek incoming pipe bytes without blocking!
+            let mut avail = 0u32;
+            let peek_ok = unsafe { PeekNamedPipe(h, None, 0, None, Some(&mut avail), None).is_ok() };
+            if !peek_ok {
+                break;
+            }
+            if avail > 0 {
+                let to_read = (avail as usize).min(rbuf.len());
+                let mut got = 0u32;
+                let read_ok = unsafe { ReadFile(h, Some(&mut rbuf[..to_read]), Some(&mut got), None).is_ok() };
+                if !read_ok || got == 0 {
+                    break;
                 }
+                accum.push_str(&String::from_utf8_lossy(&rbuf[..got as usize]));
+                while let Some(nl) = accum.find('\n') {
+                    let mut line = accum[..nl].to_string();
+                    if line.ends_with('\r') {
+                        line.pop();
+                    }
+                    accum.drain(..=nl);
+                    if let Ok(val) = serde_json::from_str::<Value>(&line) {
+                        if let Ok(mut q) = in_queue.lock() {
+                            q.push_back(val);
+                        }
+                        unsafe {
+                            let _ = PostMessageW(
+                                Some(HWND(hwnd_raw as *mut _)),
+                                WM_PIPE_CMD,
+                                WPARAM(0),
+                                LPARAM(0),
+                            );
+                        }
+                    }
+                }
+                did_work = true;
+            }
+
+            if !did_work {
+                thread::sleep(Duration::from_millis(4));
             }
         }
 
         unsafe {
+            let _ = CloseHandle(h);
             let _ = PostMessageW(Some(HWND(hwnd_raw as *mut _)), WM_DESTROY, WPARAM(0), LPARAM(0));
         }
     });
@@ -964,13 +981,15 @@ fn main() {
         };
         RegisterClassW(&wc);
 
+        // Invisible click-through on-screen DWM-composited tool window (alpha=1/255):
+        // Keeps Edge WebView2 compositor 100% live for CapturePreview with zero visual/focus/taskbar footprint!
         let hwnd = CreateWindowExW(
-            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT,
             cls_name,
             w!("ViceFixPhoneHost"),
             WS_POPUP,
-            -32000,
-            -32000,
+            0,
+            0,
             width as i32,
             height as i32,
             None,
@@ -985,13 +1004,13 @@ fn main() {
             return;
         }
 
+        let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 1, LWA_ALPHA);
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
 
         let fb = SharedFb::open(&shm, width, height).map(Arc::new);
         let fb_missing = fb.is_none();
-        let queue = Arc::new(Mutex::new(VecDeque::new()));
-        let writer = Arc::new(Mutex::new(None));
-        let pending_out = Arc::new(Mutex::new(Vec::new()));
+        let in_queue = Arc::new(Mutex::new(VecDeque::new()));
+        let out_queue = Arc::new(Mutex::new(VecDeque::new()));
 
         STATE.with(|cell| {
             *cell.borrow_mut() = Some(AppState {
@@ -999,9 +1018,8 @@ fn main() {
                 width,
                 height,
                 fb,
-                writer: writer.clone(),
-                pending_out: pending_out.clone(),
-                cmd_queue: queue.clone(),
+                out_queue: out_queue.clone(),
+                cmd_queue: in_queue.clone(),
                 webview: None,
                 controller: None,
                 current_app: String::new(),
@@ -1011,7 +1029,7 @@ fn main() {
             });
         });
 
-        spawn_pipe_client(pipe, hwnd.0 as usize, queue, writer, pending_out);
+        spawn_pipe_client(pipe, hwnd.0 as usize, in_queue, out_queue);
         spawn_parent_watchdog(pid, hwnd.0 as usize);
         if fb_missing {
             send_error_to_pipe("Failed to open shared framebuffer mapping");

@@ -37,6 +37,15 @@ constexpr std::array<uint8_t, 15> register_code{0x41, 0x57, 0x41, 0x56, 0x56, 0x
                                                 0x48, 0x83, 0xEC, 0x38, 0x48, 0x85, 0xC9};
 using RegisterFn = void (*)(void* entity, uint32_t, uint32_t, uint64_t, void* handler, uint8_t);
 
+// Inner CObject deletion body of OBJECT::DELETE_OBJECT (checks CScriptEntityExtension flag
+// and deletes CObject cleanly regardless of which script thread created it — prevents
+// CScriptEntityExtension pool exhaustion across Casino/Heist/Prop despawns!).
+constexpr uint64_t del_obj_rva = 0x019BB030u;
+constexpr std::array<uint8_t, 19> del_obj_code{0x56, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x89, 0xCE,
+                                               0xE8, 0x63, 0x0F, 0x48, 0x03, 0x8B, 0x15, 0xF9,
+                                               0x87, 0x12, 0x09};
+using DelObjFn = void (*)(void* entity);
+
 constexpr std::size_t entity_type_offset = 0x30u;
 constexpr uint8_t type_vehicle = 2u;
 constexpr uint8_t type_object = 4u;
@@ -47,6 +56,7 @@ struct State {
     vise_handle_t on_hello{};
     ResolveFn resolve = nullptr;
     RegisterFn reg = nullptr;
+    DelObjFn del_obj = nullptr;
     bool looked = false;
 };
 State g{};
@@ -79,6 +89,9 @@ bool ready() noexcept
     }
     g.resolve = reinterpret_cast<ResolveFn>(static_cast<uintptr_t>(image.base_address + resolve_rva));
     g.reg = reinterpret_cast<RegisterFn>(static_cast<uintptr_t>(image.base_address + register_rva));
+    if (image.image_size > del_obj_rva + 0x40u && code_is(image.base_address + del_obj_rva, del_obj_code)) {
+        g.del_obj = reinterpret_cast<DelObjFn>(static_cast<uintptr_t>(image.base_address + del_obj_rva));
+    }
     log(VISE_LOG_INFO, "boat-dealer-helper: ready");
     return true;
 }
@@ -119,6 +132,13 @@ void VISE_CALL on_delete(void*, vise_str_view_t, vise_str_view_t payload)
     const uint8_t type = entity[entity_type_offset];
     if (type != type_vehicle && type != type_object)
         return; // never a person
+    if (type == type_object && g.del_obj != nullptr) {
+        // Delete CObject directly if it already holds a CScriptEntityExtension (even from another script tick!),
+        // returning its CScriptEntityExtension slot immediately without allocating a temporary one!
+        g.del_obj(entity);
+        if (g.resolve(handle.data()) == nullptr)
+            return;
+    }
     g.reg(entity, 0u, 0u, 0u, nullptr, 0u);
     vise::NativeCall call{};
     call.push_u64(reinterpret_cast<uintptr_t>(handle.data()));

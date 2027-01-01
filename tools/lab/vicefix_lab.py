@@ -359,10 +359,13 @@ def run_all_suite(suite_name: str = "list4", background: bool = True, mute: bool
         stop_background_game()
 
 
-def _is_settings_tile(app: dict[str, Any]) -> bool:
+def _is_settings_tile(app: dict[str, Any], clone_id: int = 0) -> bool:
     aid = str(app.get("id") or "").upper()
     name = str(app.get("name") or "").lower()
     icon = str(app.get("icon") or "").upper()
+    tid = int(app.get("tile_id") or 0)
+    if clone_id > 0 and (tid == clone_id or aid == f"0X{clone_id:08X}"):
+        return True
     return aid == "0XA4FEB6F7" or name == "settings" or icon == "0X6FC7906F07CE87BA"
 
 
@@ -435,19 +438,13 @@ def run_suite_list4() -> dict[str, Any]:
     ph_list_p2 = ph_list
     if ph_open_ok and ph_list.get("page_count", 1) > 1:
         # GTA VI 3D Phone home grid flips Page 1 -> Page 2 by stepping RIGHT past column 4!
-        nav_steps = [
-            ("page_next", None), ("page_next", None), ("page_next", None),
-            ("page_next", None), ("page_next", None), ("page_next", None),
-            ("page_down", None), ("page_next", None), ("page_next", None),
-        ]
-        for idx, (kind, act) in enumerate(nav_steps):
-            pipe_rpc({"cmd": "phone", "op": kind})
+        for _step in range(14):
+            pipe_rpc({"cmd": "phone", "op": "page_next"})
             time.sleep(0.32)
-            if idx >= 3:
-                probe = pipe_rpc({"cmd": "phone", "op": "list"})
-                if probe.get("page_index", 0) > 0:
-                    ph_list_p2 = probe
-                    break
+            probe = pipe_rpc({"cmd": "phone", "op": "list"})
+            if probe.get("page_index", 0) > 0:
+                ph_list_p2 = probe
+                break
         time.sleep(0.45)
         if ph_list_p2 is ph_list:
             ph_list_p2 = pipe_rpc({"cmd": "phone", "op": "list"})
@@ -460,7 +457,8 @@ def run_suite_list4() -> dict[str, Any]:
     has_boathoes = any("boat hoes" in n or "boathoes" in n for n in names_lo)
     has_realty = any(n == "realty" for n in names_lo)
     last_page_apps = apps_p2 if (ph_list_p2.get("page_index", 0) > 0 and len(apps_p2) > 0) else apps
-    settings_at_final_slot = bool(last_page_apps) and _is_settings_tile(last_page_apps[-1])
+    clone_id = int(ph_list_p2.get("clone_id", ph_list.get("clone_id", 0)) or 0)
+    settings_at_final_slot = bool(last_page_apps) and _is_settings_tile(last_page_apps[-1], clone_id)
     phone_reorders = int(ph_list_p2.get("phone_reorders_done", ph_list.get("phone_reorders_done", 0)) or 0)
 
     rec("phone_no_duplicate_boathoes_or_realty", ph_open_ok and (not has_boathoes) and (not has_realty) and len(apps) > 0 and bool(ph_cap), {
@@ -468,14 +466,18 @@ def run_suite_list4() -> dict[str, Any]:
         "p1_page": f"{ph_list.get('page_index', 0)+1}/{ph_list.get('page_count', 1)}",
         "p2_page": f"{ph_list_p2.get('page_index', 0)+1}/{ph_list_p2.get('page_count', 1)}",
         "phone_reorders_done": phone_reorders,
+        "clone_id": clone_id,
         "settings_at_final_slot": settings_at_final_slot,
         "p1_count": len(apps),
         "p2_count": len(apps_p2),
         "p1_names": [a.get("name") for a in apps],
         "p2_names": [a.get("name") for a in apps_p2],
     })
-    rec("phone_settings_always_last", ph_open_ok and (phone_reorders > 0 or settings_at_final_slot), {
+    reached_last_page = (ph_list.get("page_count", 1) <= 1) or (ph_list_p2.get("page_index", 0) > 0)
+    rec("phone_settings_always_last", ph_open_ok and ((reached_last_page and settings_at_final_slot) or (not reached_last_page and phone_reorders > 0 and clone_id > 0)), {
+        "reached_last_page": reached_last_page,
         "phone_reorders_done": phone_reorders,
+        "clone_id": clone_id,
         "settings_at_final_slot": settings_at_final_slot,
         "final_slot_tile": last_page_apps[-1] if last_page_apps else None,
     })
@@ -677,12 +679,29 @@ def run_suite_list5() -> dict[str, Any]:
     if _check_active_proc_dead() is not None:
         return finalize()
 
-    # 7. Surfing & Skateboarding Shop Hub (Ocean Beach Surf & Wax)
+    # 7. Surfing & Skateboarding Shop Hub (Ocean Beach Surf & Wax) + Live 3D Custom Wheeled Skateboard render!
     pipe_rpc({"cmd": "world", "op": "teleport", "x": 1994.50, "y": 443.20, "z": 4.45, "heading": 0.0})
     board_targets = wait_focus(lambda t: "board_" in str(t.get("id", "")).lower() or "surf" in str(t.get("id", "")).lower(), 8.5)
     board_cap = snap("06_surf_and_skate_shop.png")
     pipe_rpc({"cmd": "discovery", "op": "hide"})
     rec("surf_skate_shop_focusable", len(board_targets) > 0 and bool(board_cap), board_targets[:4])
+
+    # Stage & visually verify compiled custom 3D wheeled single-deck skateboard (`vf_board_skate_pro.zdr`) on the boardwalk!
+    sk_res = pipe_rpc({
+        "cmd": "world", "op": "spawn_prop",
+        "model": "0x0E1B825320D38032",
+        "x": 1994.50, "y": 445.00, "z": 4.35, "heading": 0.65,
+    })
+    pipe_rpc({
+        "cmd": "world", "op": "camera",
+        "cam_x": 1993.45, "cam_y": 443.95, "cam_z": 4.88,
+        "look_x": 1994.50, "look_y": 445.00, "look_z": 4.40,
+        "fov": 42.0,
+    })
+    time.sleep(0.7)
+    skate_cap = snap("07_custom_wheeled_skateboard.png")
+    pipe_rpc({"cmd": "world", "op": "camera", "reset": True})
+    rec("custom_wheeled_skateboard_live_render", sk_res.get("ok") is True and bool(skate_cap), sk_res)
 
     pipe_rpc({"cmd": "world", "op": "cleanup"})
     return finalize()
@@ -799,7 +818,67 @@ def run_suite_casino() -> dict[str, Any]:
     if _check_active_proc_dead() is not None:
         return finalize()
 
-    # 5. Room 6A/6B: Back-of-House Security Ops & Manager's Executive Office Reinforced Safe (EX-12 compliant!)
+    # 5. Interactive Live Poker Hand (3D Cards & Chips on Felt + Clean Exit + UI Lock Release!)
+    pk_x, pk_y, pk_z = _casino_local_to_world(36.2, -0.85, 0.25)
+    pipe_rpc({"cmd": "world", "op": "teleport", "x": pk_x, "y": pk_y, "z": pk_z, "heading": 4.38})
+    time.sleep(1.2)
+    pk_targets = wait_focus(lambda t: "poker_public" in str(t.get("id", "")).lower(), 6.0)
+    pk_open_ok = False
+    pk_cap = ""
+    if pk_targets:
+        pipe_rpc({"cmd": "focus", "op": "trigger", "id": pk_targets[0]["id"], "slot": 1})
+        for _ in range(14):
+            time.sleep(0.35)
+            cst = pipe_rpc({"cmd": "casino", "op": "state"})
+            if cst.get("active") is True:
+                pk_open_ok = True
+                break
+        if pk_open_ok:
+            time.sleep(1.4)
+            pk_cap = snap("06_casino_poker_live_table.png")
+            pipe_rpc({"cmd": "casino", "op": "close"})
+            time.sleep(0.9)
+    pk_after = pipe_rpc({"cmd": "world", "op": "inspect"})
+    rec("casino_live_poker_hand_and_clean_exit", pk_open_ok and bool(pk_cap) and (pk_after.get("ui_locked") is False), {
+        "opened": pk_open_ok, "capture": pk_cap, "ui_locked_after": pk_after.get("ui_locked"),
+    })
+    if _check_active_proc_dead() is not None:
+        return finalize()
+
+    # 6. Interactive Live 8-Ball Pool Match (16 Racked 3D Balls, Diegetic 3D Felt Sightline & Native Shot Coupling!)
+    pl_x, pl_y, pl_z = _casino_local_to_world(32.5, 6.45, 0.25)
+    pipe_rpc({"cmd": "world", "op": "teleport", "x": pl_x, "y": pl_y, "z": pl_z, "heading": 4.38})
+    time.sleep(1.2)
+    pl_targets = wait_focus(lambda t: "pool_wager" in str(t.get("id", "")).lower(), 6.0)
+    pl_open_ok = False
+    pl_cap = ""
+    if pl_targets:
+        pipe_rpc({"cmd": "focus", "op": "trigger", "id": pl_targets[0]["id"], "slot": 1})
+        for _ in range(14):
+            time.sleep(0.35)
+            cst = pipe_rpc({"cmd": "casino", "op": "state"})
+            if cst.get("active") is True:
+                pl_open_ok = True
+                break
+        if pl_open_ok:
+            time.sleep(0.8)
+            # Confirm wager -> enter aiming mode with 3D ghost-ball felt sightline & power pips!
+            pipe_rpc({"cmd": "casino", "op": "action", "button": "a"})
+            time.sleep(0.9)
+            pl_cap = snap("07_casino_pool_live_rack.png")
+            # Execute break shot (tests MISC::_HIT_POOL_CUE_BALL live native coupling!)
+            pipe_rpc({"cmd": "casino", "op": "action", "button": "a"})
+            time.sleep(0.9)
+            pipe_rpc({"cmd": "casino", "op": "close"})
+            time.sleep(0.9)
+    pl_after = pipe_rpc({"cmd": "world", "op": "inspect"})
+    rec("casino_live_pool_rack_shot_and_exit", pl_open_ok and bool(pl_cap) and (pl_after.get("ui_locked") is False), {
+        "opened": pl_open_ok, "capture": pl_cap, "ui_locked_after": pl_after.get("ui_locked"),
+    })
+    if _check_active_proc_dead() is not None:
+        return finalize()
+
+    # 7. Room 6A/6B: Back-of-House Security Ops & Manager's Executive Office Reinforced Safe (EX-12 compliant!)
     hx, hy, hz = _casino_local_to_world(20.5, -15.6, 0.25)
     pipe_rpc({"cmd": "world", "op": "teleport", "x": hx, "y": hy, "z": hz, "heading": 3.14})
     time.sleep(2.0)
@@ -879,15 +958,105 @@ def run_suite_world() -> dict[str, Any]:
     if _check_active_proc_dead() is not None:
         return finalize()
 
-    # 3. Tallaloko Lakeside Resort VIP Booth ($100k Lifetime Membership + Guard Pacification — clear open deck angle!)
-    pipe_rpc({"cmd": "world", "op": "teleport", "x": -1944.0, "y": 7040.5, "z": 45.8, "heading": 0.2})
-    time.sleep(2.5)
+    # 3. Tallaloko Lakeside Resort VIP Booth ($100k Lifetime Membership + Guard Pacification — clear unobstructed shot of Claire Bennett & gazebo!)
+    pipe_rpc({"cmd": "world", "op": "teleport", "x": -1937.5, "y": 7050.8, "z": 44.8, "heading": 2.35})
+    time.sleep(2.8)
     tk_targets = wait_focus(lambda t: "tallaloko" in str(t.get("id", "")).lower() or "resort" in str(t.get("id", "")).lower(), 8.5)
+    pipe_rpc({
+        "cmd": "world", "op": "camera",
+        "cam_x": -1937.2, "cam_y": 7051.2, "cam_z": 46.2,
+        "look_x": -1940.8, "look_y": 7047.5, "look_z": 45.4,
+        "fov": 48.0,
+    })
+    time.sleep(0.7)
     tk_cap = snap("03_world_tallaloko_vip.png")
+    pipe_rpc({"cmd": "world", "op": "camera", "reset": True})
     rec("tallaloko_vip_membership_focusable", bool(tk_cap) and len(tk_targets) > 0, tk_targets[:3])
 
     pipe_rpc({"cmd": "world", "op": "cleanup"})
     return finalize()
+
+
+def run_suite_standalone_phone(background: bool = True, mute: bool = True, wait_s: float = 120.0) -> dict[str, Any]:
+    """Isolated Tier 2 verification of 100% standalone `vicefix_phone.asi` + `vicefix_phone_host.exe` (`PH-06`, `PH-07`)
+    with `rgvi-phone.asi` temporarily stashed and GUARANTEED restored in `finally:`."""
+    cap_dir = WORKBENCH / "captures" / "lab_standalone_phone"
+    cap_dir.mkdir(parents=True, exist_ok=True)
+    plugins_dir = RUNNER_DIR / "plugins"
+    stash_dir = WORKBENCH / "lab_stash_rgvi"
+    stash_dir.mkdir(parents=True, exist_ok=True)
+    rgvi_candidates = [plugins_dir / "rgvi-phone.asi", plugins_dir / "rgvi-phone" / "rgvi-phone.asi"]
+    moved: list[tuple[pathlib.Path, pathlib.Path]] = []
+    sun_idx = RUNNER_DIR / "scripts" / "real_garages_phone" / "apps" / "sunshine" / "index.html"
+    sun_bak = stash_dir / "sunshine_index.html.bak"
+    sun_standalone = REPO_ROOT / "src" / "phone" / "apps" / "sunshine" / "index.html"
+
+    try:
+        for cand in rgvi_candidates:
+            if cand.is_file():
+                dst = stash_dir / cand.name
+                shutil.move(str(cand), str(dst))
+                moved.append((cand, dst))
+        if sun_idx.is_file() and sun_standalone.is_file():
+            shutil.copy2(sun_idx, sun_bak)
+            shutil.copy2(sun_standalone, sun_idx)
+
+        boot = start_background_game(background=background, mute=mute, wait_s=wait_s)
+        if not boot.get("ok"):
+            return {"ok": False, "stage": "boot", "boot": boot}
+
+        checks: list[dict[str, Any]] = []
+        captures: list[str] = []
+        def rec(name: str, passed: bool, detail: Any):
+            checks.append({"name": name, "passed": bool(passed), "detail": detail})
+        def snap(fname: str) -> str:
+            out = str(cap_dir / fname)
+            r = pipe_rpc({"cmd": "capture", "path": out}, timeout_s=6.0)
+            if r.get("ok"):
+                captures.append(out)
+            return out if r.get("ok") else ""
+
+        pipe_rpc({"cmd": "world", "op": "set_env", "hour": 13, "minute": 30, "weather": "EXTRASUNNY"})
+        ph_list: dict[str, Any] = {}
+        for attempt in range(5):
+            if attempt == 0 or ph_list.get("phone_open") is not True:
+                pipe_rpc({"cmd": "phone", "op": "open"})
+                time.sleep(1.5)
+            else:
+                time.sleep(0.6)
+            ph_list = pipe_rpc({"cmd": "phone", "op": "list"})
+            if ph_list.get("phone_open") is True and len(ph_list.get("apps") or []) > 0:
+                break
+        home_cap = snap("01_standalone_phone_home.png")
+        open_res = pipe_rpc({"cmd": "phone", "op": "open_app", "app": "sunshine"})
+        # Wait for live WebView2 540x960 frame to render onto the 3D physical phone handset glass
+        time.sleep(3.5)
+        sun_cap = snap("02_standalone_phone_sunshine.png")
+
+        # Verify vicefix_phone_host.exe WebView2 process is alive!
+        ps_out = subprocess.run(
+            ["pwsh", "-NoProfile", "-Command", "(Get-Process -Name vicefix_phone_host -ErrorAction SilentlyContinue).Count"],
+            capture_output=True, text=True, timeout=5,
+        ).stdout.strip()
+        host_alive = ps_out.isdigit() and int(ps_out) >= 1
+        vis_diff = _images_meaningfully_differ(home_cap, sun_cap)
+        rec("standalone_phone_host_process_running", host_alive, {"vicefix_phone_host_count": ps_out, "stashed_rgvi": len(moved)})
+        rec("standalone_phone_sunshine_render", bool(sun_cap) and open_res.get("ok") is True and vis_diff, {
+            "open_res": open_res, "visual_diff": vis_diff, "capture": sun_cap,
+        })
+        passed = sum(1 for c in checks if c["passed"])
+        report = {"ok": passed == len(checks), "passed": passed, "failed": len(checks) - passed, "checks": checks, "captures": captures}
+        (cap_dir / "suite_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        return {"ok": report["ok"], "boot": boot, "suite": report}
+    finally:
+        stop_background_game()
+        for orig, stashed in moved:
+            if stashed.is_file():
+                orig.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(stashed), str(orig))
+        if sun_bak.is_file():
+            shutil.copy2(sun_bak, sun_idx)
+            sun_bak.unlink()
 
 
 def main() -> int:
@@ -911,7 +1080,7 @@ def main() -> int:
     p_u.add_argument("name", choices=["list4", "list5", "casino", "world"])
 
     p_a = sub.add_parser("run-all", help="Unattended single-process silent boot -> suite -> guaranteed clean stop")
-    p_a.add_argument("--suite", default="list4", choices=["list4", "list5", "casino", "world", "all"])
+    p_a.add_argument("--suite", default="list4", choices=["list4", "list5", "casino", "world", "all", "standalone_phone"])
     p_a.add_argument("--visible", action="store_true")
     p_a.add_argument("--audio", action="store_true")
     p_a.add_argument("--wait", type=float, default=120.0)
@@ -935,7 +1104,10 @@ def main() -> int:
         else:
             res = run_suite_casino()
     elif args.cmd == "run-all":
-        res = run_all_suite(suite_name=args.suite, background=not args.visible, mute=not args.audio, wait_s=args.wait)
+        if args.suite == "standalone_phone":
+            res = run_suite_standalone_phone(background=not args.visible, mute=not args.audio, wait_s=args.wait)
+        else:
+            res = run_all_suite(suite_name=args.suite, background=not args.visible, mute=not args.audio, wait_s=args.wait)
     else:
         res = stop_background_game()
 

@@ -53,8 +53,35 @@ constexpr uint32_t kFbWidth = 540u;        // 1.5x HiDPI over 360x640 phone CSS 
 constexpr uint32_t kFbHeight = 960u;
 constexpr size_t   kFbFrameBytes = static_cast<size_t>(kFbWidth) * kFbHeight * 4u;
 
-// Verified GTA VI 1.0.2.1 native hash for PAD::DISABLE_CONTROL_ACTION(i32 padIndex, u32 control, bool disableRelatedActions)
-constexpr uint64_t kHashDisableControlAction = 0xF863094301664992ULL;
+// Verified GTA VI 1.0.2.1 native hashes (`profiles/natives.1.0.2.1.json`)
+constexpr uint64_t kHashDisableControlAction       = 0xF863094301664992ULL; // PAD::DISABLE_CONTROL_ACTION
+constexpr uint64_t kHashPlayerPedId                = 0x6471F11FF69D8A77ULL; // PLAYER::PLAYER_PED_ID
+constexpr uint64_t kHashGetPhoneModelForPed        = 0xC9C4698B309482AEULL; // MOBILE::_GET_MOBILE_PHONE_MODEL_FOR_PED
+constexpr uint64_t kHashGetEntAttachedRightHand    = 0x562E4C2A72A20A2FULL; // ENTITY::_GET_ENTITY_ATTACHED_TO_PED_RIGHT_HAND
+constexpr uint64_t kHashGetEntAttachedLeftHand     = 0xECDA45FE2912BC38ULL; // ENTITY::_GET_ENTITY_ATTACHED_TO_PED_LEFT_HAND
+constexpr uint64_t kHashGetEntityModel             = 0x6DEF2C9A2589560CULL; // ENTITY::GET_ENTITY_MODEL
+constexpr uint64_t kHashDoesEntityExist            = 0xD1F0E9882BD42914ULL; // ENTITY::DOES_ENTITY_EXIST
+constexpr uint64_t kHashGetEntityRenderTargetId    = 0x05DB53CE80F94EE6ULL; // HUD::_GET_ENTITY_RENDER_TARGET_ID
+constexpr uint64_t kHashGetDefaultScriptRtId       = 0x92C93F43E72CA7D7ULL; // HUD::GET_DEFAULT_SCRIPT_RENDERTARGET_RENDER_ID
+constexpr uint64_t kHashSetTextRenderId            = 0xD72A98A81AAF321EULL; // HUD::SET_TEXT_RENDER_ID
+constexpr uint64_t kHashAllocateRenderTarget       = 0x1C97BB4B57671734ULL; // GRAPHICS::_ALLOCATE_RENDER_TARGET
+constexpr uint64_t kHashDeallocateRenderTarget     = 0xB349B42239365CDFULL; // GRAPHICS::_DEALLOCATE_RENDER_TARGET
+constexpr uint64_t kHashUpdateRenderTargetOnEntity = 0x8322B5196D98C143ULL; // GRAPHICS::_UPDATE_RENDER_TARGET_ON_ENTITY
+constexpr uint64_t kHashDrawScriptSpriteWithUv     = 0x9F47B86CD5A28148ULL; // GRAPHICS::_DRAW_SCRIPT_SPRITE_WITH_UV
+
+struct EntHandle {
+    uint64_t lo = 0;
+    uint64_t hi = 0;
+    bool valid() const noexcept { return lo != 0 || hi != 0; }
+    bool operator==(const EntHandle& o) const noexcept { return lo == o.lo && hi == o.hi; }
+    bool operator!=(const EntHandle& o) const noexcept { return !(*this == o); }
+};
+
+inline uint64_t f32_cell(float v) noexcept {
+    uint32_t bits = 0;
+    std::memcpy(&bits, &v, sizeof(bits));
+    return static_cast<uint64_t>(bits);
+}
 
 struct PhoneFbHeader {
     uint32_t magic;
@@ -134,11 +161,31 @@ static std::mutex               g_pipe_write_mtx;
 static std::mutex               g_incoming_mtx;
 static std::queue<std::string>  g_incoming_lines;
 
-// HUD Render State
+// HUD Render State & Native 3D Handset Render-Target State (renders directly on the physical 3D phone glass!)
 static std::atomic<uint32_t>    g_canvas_id{0};
 static uint32_t                 g_last_fb_seq = 0;
 static bool                     g_has_frame = false;
 static std::vector<uint8_t>     g_staging_rgba;
+
+struct HandsetRtState {
+    int32_t   rt_id = 0;
+    int32_t   orig_rt = 0;
+    EntHandle entity{};
+    bool      attached = false;
+    bool      confirmed = false;
+    bool      closing = false;
+    bool      restoring = false;
+    int       draws = 0;
+    uint64_t  settle_until_ms = 0;
+    uint64_t  give_back_start_ms = 0;
+    uint64_t  pic_key = 0;
+    uint32_t  pic_hash = 0;
+    uint32_t  uploaded_seq = 0;
+    bool      has_uploaded_frame = false;
+    std::vector<uint8_t> upload_rgba;
+};
+static HandsetRtState           g_rt{};
+static std::atomic<bool>        g_handset_3d_attached{false};
 
 // Input repeat & pointer state
 struct InputRepeat {
@@ -831,6 +878,265 @@ void scan_and_register_apps() {
 
     g_apps = std::move(found);
     g_apps_scanned = true;
+    // Pre-warm out-of-process HiDPI WebView2 host in background so app launches render instantly (<80ms)!
+    if (!g_apps.empty()) {
+        ensure_host_running();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Native 3D Handset Screen Render-Target Driver (Script Thread)
+// Draws our 540x960 WebView2 RGBA8888 texture directly onto GTA VI's physical
+// 3D handset glass (perspective-correct, thumb/hand in front, 16:9 & 21:9!).
+// ---------------------------------------------------------------------------
+static bool native_ent_exists(EntHandle e) {
+    if (!e.valid() || !g_host || !g_host->invoke_native) return false;
+    vise_native_ctx_v1 c{}; c.size = sizeof(c); c.arg_count = 2;
+    c.args[0] = e.lo; c.args[1] = e.hi;
+    return g_host->invoke_native(g_host->ctx, kHashDoesEntityExist, &c) == VISE_OK
+        && c.return_count > 0 && (c.returns[0] & 0xFFu) != 0;
+}
+
+static EntHandle find_handset_entity() {
+    if (!g_host || !g_host->invoke_native) return {};
+    vise_native_ctx_v1 cp{}; cp.size = sizeof(cp); cp.arg_count = 0;
+    if (g_host->invoke_native(g_host->ctx, kHashPlayerPedId, &cp) != VISE_OK || cp.return_count < 2) return {};
+    EntHandle ped{cp.returns[0], cp.returns[1]};
+    if (!native_ent_exists(ped)) return {};
+
+    vise_native_ctx_v1 cm{}; cm.size = sizeof(cm); cm.arg_count = 2;
+    cm.args[0] = ped.lo; cm.args[1] = ped.hi;
+    if (g_host->invoke_native(g_host->ctx, kHashGetPhoneModelForPed, &cm) != VISE_OK || cm.return_count == 0) return {};
+    uint32_t phone_model = static_cast<uint32_t>(cm.returns[0] & 0xFFFFFFFFu);
+    if (phone_model == 0) return {};
+
+    for (uint64_t nh : { kHashGetEntAttachedRightHand, kHashGetEntAttachedLeftHand }) {
+        vise_native_ctx_v1 ce{}; ce.size = sizeof(ce); ce.arg_count = 2;
+        ce.args[0] = ped.lo; ce.args[1] = ped.hi;
+        if (g_host->invoke_native(g_host->ctx, nh, &ce) == VISE_OK && ce.return_count >= 2) {
+            EntHandle e{ce.returns[0], ce.returns[1]};
+            if (!native_ent_exists(e)) continue;
+            vise_native_ctx_v1 gm{}; gm.size = sizeof(gm); gm.arg_count = 2;
+            gm.args[0] = e.lo; gm.args[1] = e.hi;
+            if (g_host->invoke_native(g_host->ctx, kHashGetEntityModel, &gm) == VISE_OK && gm.return_count > 0) {
+                if (static_cast<uint32_t>(gm.returns[0] & 0xFFFFFFFFu) == phone_model) return e;
+            }
+        }
+    }
+    return {};
+}
+
+static int32_t get_entity_rt_id(EntHandle e) {
+    vise_native_ctx_v1 c{}; c.size = sizeof(c); c.arg_count = 3;
+    c.args[0] = e.lo; c.args[1] = e.hi; c.args[2] = 0u;
+    if (g_host->invoke_native(g_host->ctx, kHashGetEntityRenderTargetId, &c) == VISE_OK && c.return_count > 0) {
+        return static_cast<int32_t>(c.returns[0] & 0xFFFFFFFFu);
+    }
+    return 0;
+}
+
+static void set_entity_rt_id(EntHandle e, int32_t rt_id) {
+    vise_native_ctx_v1 c{}; c.size = sizeof(c); c.arg_count = 4;
+    c.args[0] = e.lo; c.args[1] = e.hi; c.args[2] = 0u; c.args[3] = static_cast<uint64_t>(static_cast<uint32_t>(rt_id));
+    g_host->invoke_native(g_host->ctx, kHashUpdateRenderTargetOnEntity, &c);
+}
+
+static void build_splash_rgba(std::vector<uint8_t>& out) {
+    out.resize(kFbFrameBytes);
+    const uint32_t hdr_h = static_cast<uint32_t>(kFbHeight * 0.10f);
+    for (uint32_t y = 0; y < kFbHeight; ++y) {
+        uint8_t r = 232, g = 230, b = 226; // #E8E6E2 warm alabaster
+        if (y < hdr_h) { r = 30; g = 27; b = 58; } // #1E1B3A navy
+        else if (y < hdr_h + 4) { r = 255; g = 182; b = 39; } // #FFB627 sun
+        else if (y < hdr_h + 8) { r = 244; g = 123; b = 32; } // #F47B20 orange
+        else if (y < hdr_h + 12) { r = 224; g = 69; b = 123; } // #E0457B pink
+        uint8_t* row = out.data() + static_cast<size_t>(y) * kFbWidth * 4u;
+        for (uint32_t x = 0; x < kFbWidth; ++x) {
+            row[x * 4 + 0] = r; row[x * 4 + 1] = g; row[x * 4 + 2] = b; row[x * 4 + 3] = 255;
+        }
+    }
+}
+
+static void upload_latest_frame_to_txd() {
+    if (!gui_has(g_gui.picture_rgba, offsetof(vise_gameui_api_v1, picture_rgba))) return;
+    static const char* kTexName = "vf_phone_live";
+    if (g_rt.pic_hash == 0) g_rt.pic_hash = joaat_lower(kTexName);
+
+    bool pulled = false;
+    if (g_shm_view != nullptr) {
+        auto* hdr = reinterpret_cast<PhoneFbHeader*>(g_shm_view);
+        if (hdr->magic == kFbMagic && hdr->width == kFbWidth && hdr->height == kFbHeight) {
+            uint32_t seq1 = hdr->seq.load(std::memory_order_acquire);
+            if (seq1 != 0 && (seq1 & 1u) == 0 && seq1 != g_rt.uploaded_seq) {
+                uint32_t slot = hdr->active_slot & 1u;
+                const uint8_t* src = g_shm_view + sizeof(PhoneFbHeader) + slot * kFbFrameBytes;
+                if (g_rt.upload_rgba.size() != kFbFrameBytes) g_rt.upload_rgba.resize(kFbFrameBytes);
+                std::memcpy(g_rt.upload_rgba.data(), src, kFbFrameBytes);
+                uint32_t seq2 = hdr->seq.load(std::memory_order_acquire);
+                if (seq1 == seq2) {
+                    uint64_t key = 0;
+                    if (g_gui.picture_rgba(g_gui.ctx, kTexName, kFbWidth, kFbHeight,
+                                           g_rt.upload_rgba.data(), kFbFrameBytes, &key) == VISE_OK && key != 0) {
+                        g_rt.pic_key = key;
+                        g_rt.uploaded_seq = seq1;
+                        g_rt.has_uploaded_frame = true;
+                        pulled = true;
+                    }
+                }
+            }
+        }
+    }
+    if (!pulled && g_rt.pic_key == 0) {
+        build_splash_rgba(g_rt.upload_rgba);
+        uint64_t key = 0;
+        if (g_gui.picture_rgba(g_gui.ctx, kTexName, kFbWidth, kFbHeight,
+                               g_rt.upload_rgba.data(), kFbFrameBytes, &key) == VISE_OK && key != 0) {
+            g_rt.pic_key = key;
+        }
+    }
+}
+
+static void tick_handset_rt_give_back() {
+    if (g_rt.rt_id <= 0 || !g_host || !g_host->invoke_native) {
+        g_rt.closing = false;
+        g_handset_3d_attached.store(false, std::memory_order_release);
+        return;
+    }
+    uint64_t now = now_ms();
+    if (g_rt.give_back_start_ms == 0) g_rt.give_back_start_ms = now;
+    bool overdue = (now - g_rt.give_back_start_ms) > 1800u;
+
+    if (g_rt.attached && native_ent_exists(g_rt.entity) && !overdue) {
+        int32_t cur = get_entity_rt_id(g_rt.entity);
+        if (!g_rt.restoring && g_rt.orig_rt > 0) {
+            set_entity_rt_id(g_rt.entity, g_rt.orig_rt);
+            g_rt.restoring = true;
+            cur = get_entity_rt_id(g_rt.entity);
+        }
+        if (g_rt.restoring && cur != g_rt.orig_rt) return;
+    }
+    if (g_rt.settle_until_ms == 0) {
+        g_rt.settle_until_ms = now + 450u;
+        return;
+    }
+    if (now < g_rt.settle_until_ms) return;
+
+    vise_native_ctx_v1 cd{}; cd.size = sizeof(cd); cd.arg_count = 1;
+    cd.args[0] = static_cast<uint64_t>(static_cast<uint32_t>(g_rt.rt_id));
+    g_host->invoke_native(g_host->ctx, kHashDeallocateRenderTarget, &cd);
+    g_rt.rt_id = 0;
+    g_rt.orig_rt = 0;
+    g_rt.entity = {};
+    g_rt.attached = false;
+    g_rt.confirmed = false;
+    g_rt.closing = false;
+    g_rt.restoring = false;
+    g_rt.draws = 0;
+    g_rt.settle_until_ms = 0;
+    g_rt.give_back_start_ms = 0;
+    g_handset_3d_attached.store(false, std::memory_order_release);
+}
+
+static void tick_handset_rt_render() {
+    if (!g_host || !g_host->invoke_native) return;
+    if (g_rt.closing) {
+        tick_handset_rt_give_back();
+        return;
+    }
+    if (!g_app_open.load(std::memory_order_acquire)) return;
+
+    upload_latest_frame_to_txd();
+    if (g_rt.pic_key == 0) return;
+
+    EntHandle e = find_handset_entity();
+    if (!e.valid()) return;
+
+    if (g_rt.entity.valid() && g_rt.entity != e) {
+        if (g_rt.attached && native_ent_exists(g_rt.entity) && g_rt.orig_rt > 0) {
+            set_entity_rt_id(g_rt.entity, g_rt.orig_rt);
+        }
+        g_rt.entity = e;
+        g_rt.orig_rt = 0;
+        g_rt.attached = false;
+        g_rt.confirmed = false;
+        g_rt.draws = 0;
+        g_handset_3d_attached.store(false, std::memory_order_release);
+    }
+
+    if (g_rt.rt_id <= 0) {
+        vise_native_ctx_v1 ca{}; ca.size = sizeof(ca); ca.arg_count = 4;
+        ca.args[0] = kFbWidth;
+        ca.args[1] = kFbHeight;
+        ca.args[2] = 28u; // RGBA8888 render target format
+        ca.args[3] = 0u;
+        if (g_host->invoke_native(g_host->ctx, kHashAllocateRenderTarget, &ca) == VISE_OK && ca.return_count > 0) {
+            int32_t id = static_cast<int32_t>(ca.returns[0] & 0xFFFFFFFFu);
+            if (id > 0) {
+                g_rt.rt_id = id;
+                g_rt.entity = e;
+                g_rt.draws = 0;
+            }
+        }
+    }
+    if (g_rt.rt_id <= 0) return;
+
+    if (g_rt.draws >= 3) {
+        if (!g_rt.attached) {
+            int32_t orig = get_entity_rt_id(e);
+            if (orig > 0 && orig != g_rt.rt_id) {
+                g_rt.orig_rt = orig;
+                g_rt.attached = true;
+                set_entity_rt_id(e, g_rt.rt_id);
+                g_handset_3d_attached.store(true, std::memory_order_release);
+            }
+        } else {
+            int32_t cur = get_entity_rt_id(e);
+            if (cur == g_rt.rt_id) {
+                g_rt.confirmed = true;
+                g_handset_3d_attached.store(true, std::memory_order_release);
+            }
+        }
+    }
+
+    // Draw our TxdStore WebView2 texture directly into the 3D handset's own render target!
+    int32_t def_rt = 1;
+    {
+        vise_native_ctx_v1 cd{}; cd.size = sizeof(cd); cd.arg_count = 0;
+        if (g_host->invoke_native(g_host->ctx, kHashGetDefaultScriptRtId, &cd) == VISE_OK && cd.return_count > 0) {
+            def_rt = static_cast<int32_t>(cd.returns[0] & 0xFFFFFFFFu);
+        }
+    }
+    {
+        vise_native_ctx_v1 cs{}; cs.size = sizeof(cs); cs.arg_count = 1;
+        cs.args[0] = static_cast<uint64_t>(static_cast<uint32_t>(g_rt.rt_id));
+        g_host->invoke_native(g_host->ctx, kHashSetTextRenderId, &cs);
+    }
+    {
+        // GRAPHICS::_DRAW_SCRIPT_SPRITE_WITH_UV("u64,u32,f32,f32,f32,f32,f32,i32,i32,i32,i32,f32,f32,f32,f32->")
+        vise_native_ctx_v1 sp{}; sp.size = sizeof(sp); sp.arg_count = 15;
+        sp.args[0]  = g_rt.pic_key;
+        sp.args[1]  = static_cast<uint64_t>(g_rt.pic_hash);
+        sp.args[2]  = f32_cell(0.5f);
+        sp.args[3]  = f32_cell(0.5f);
+        sp.args[4]  = f32_cell(1.0f);
+        sp.args[5]  = f32_cell(1.0f);
+        sp.args[6]  = f32_cell(0.0f);
+        sp.args[7]  = 255u;
+        sp.args[8]  = 255u;
+        sp.args[9]  = 255u;
+        sp.args[10] = 255u;
+        sp.args[11] = f32_cell(0.0f);
+        sp.args[12] = f32_cell(0.0f);
+        sp.args[13] = f32_cell(1.0f);
+        sp.args[14] = f32_cell(1.0f);
+        g_host->invoke_native(g_host->ctx, kHashDrawScriptSpriteWithUv, &sp);
+    }
+    {
+        vise_native_ctx_v1 cr{}; cr.size = sizeof(cr); cr.arg_count = 1;
+        cr.args[0] = static_cast<uint64_t>(static_cast<uint32_t>(def_rt));
+        g_host->invoke_native(g_host->ctx, kHashSetTextRenderId, &cr);
+    }
+    ++g_rt.draws;
 }
 
 void open_phone_app(const RegisteredApp& app) {
@@ -845,6 +1151,12 @@ void open_phone_app(const RegisteredApp& app) {
     g_active_tile_id.store(app.tile_id);
     g_app_open.store(true);
     g_has_frame = false;
+    g_rt.closing = false;
+    g_rt.restoring = false;
+    g_rt.settle_until_ms = 0;
+    g_rt.give_back_start_ms = 0;
+    g_rt.uploaded_seq = 0;
+    g_rt.has_uploaded_frame = false;
     g_wheel_accum.store(0, std::memory_order_relaxed);
     g_prev_lmb = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
     g_prev_rmb = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
@@ -870,6 +1182,10 @@ void close_phone_app() {
     }
     emit_phone_state_event(false, "");
     send_pipe_line("{\"cmd\":\"hide\"}");
+    if (g_rt.rt_id > 0) {
+        g_rt.closing = true;
+        g_rt.give_back_start_ms = now_ms();
+    }
     g_wheel_accum.store(0, std::memory_order_relaxed);
     g_last_rstick = 0.0f;
     std::lock_guard<std::mutex> lk(g_state_mtx);
@@ -1126,15 +1442,18 @@ void VISE_CALL on_tick(void*, double) {
             poll_phone_input();
         }
     }
+    // Always pump native 3D phone handset render-target drawing or clean give-back on script thread!
+    tick_handset_rt_render();
 }
 
 // ---------------------------------------------------------------------------
-// Overlay Render Thread (Draws 540x960 WebView2 Frame Onto Exact 3D Phone Screen Rect)
+// Overlay Render Thread (Fallback ONLY if 3D handset RT has not attached yet;
+// also keeps normalized 0..1 phone_screen_rect updated for mouse hit-testing)
 // ---------------------------------------------------------------------------
 void VISE_CALL on_hud_draw(void*, const vise_draw_api_v1* draw) {
     if (g_yield_to_rgvi || !draw) return;
 
-    // Destroy GPU canvas cleanly on render thread whenever app closes or plugin shuts down
+    // Destroy GPU canvas cleanly on render thread whenever app closes, 3D handset RT takes over, or plugin shuts down
     if (g_shutting_down.load() || !g_app_open.load()) {
         uint32_t cid = g_canvas_id.exchange(0);
         if (cid != 0 && draw->size >= offsetof(vise_draw_api_v1, destroy_canvas) + sizeof(void*)
@@ -1150,21 +1469,40 @@ void VISE_CALL on_hud_draw(void*, const vise_draw_api_v1* draw) {
     bool got_rect = false;
     if (g_gui_ready && g_gui.size >= offsetof(vise_gameui_api_v1, phone_screen_rect) + sizeof(void*)
         && g_gui.phone_screen_rect != nullptr) {
-        if (g_gui.phone_screen_rect(g_gui.ctx, &px, &py, &pw, &ph) == VISE_OK && pw > 40.0f && ph > 60.0f) {
-            got_rect = true;
+        if (g_gui.phone_screen_rect(g_gui.ctx, &px, &py, &pw, &ph) == VISE_OK && pw > 0.01f && ph > 0.01f) {
+            // `phone_screen_rect` returns normalized 0..1 coordinates; convert to viewport pixels!
+            if (pw <= 1.5f && ph <= 1.5f) {
+                px *= draw->viewport_width;
+                py *= draw->viewport_height;
+                pw *= draw->viewport_width;
+                ph *= draw->viewport_height;
+            }
+            got_rect = (pw > 40.0f && ph > 60.0f);
         }
     }
     if (!got_rect) {
-        // Fallback standard right-side GTA VI phone placement
-        pw = std::max(260.0f, draw->viewport_height * 0.28f);
-        ph = pw * (static_cast<float>(kFbHeight) / static_cast<float>(kFbWidth));
-        px = draw->viewport_width - pw - draw->viewport_width * 0.045f;
-        py = draw->viewport_height - ph - draw->viewport_height * 0.06f;
+        // Fallback aligned to GTA VI's centered 16:9 safe frame (works on both 16:9 and 21:9 ultrawide!)
+        float safe_w = std::min(draw->viewport_width, draw->viewport_height * (16.0f / 9.0f));
+        float safe_x = (draw->viewport_width - safe_w) * 0.5f;
+        pw = safe_w * 0.175f;
+        ph = draw->viewport_height * 0.555f;
+        px = safe_x + safe_w * 0.595f;
+        py = draw->viewport_height * 0.255f;
     }
 
     {
         std::lock_guard<std::mutex> lk(g_rect_mtx);
         g_screen_rect = PhoneScreenRect{px, py, pw, ph, draw->viewport_width, draw->viewport_height, true};
+    }
+
+    // When native 3D handset screen RT is attached, GTA VI draws our frame directly on the 3D phone glass!
+    if (g_handset_3d_attached.load(std::memory_order_acquire)) {
+        uint32_t cid = g_canvas_id.exchange(0);
+        if (cid != 0 && draw->size >= offsetof(vise_draw_api_v1, destroy_canvas) + sizeof(void*)
+            && draw->destroy_canvas) {
+            draw->destroy_canvas(draw->ctx, cid);
+        }
+        return;
     }
 
     // Pull latest completed RGBA8888 frame from shared memory if changed

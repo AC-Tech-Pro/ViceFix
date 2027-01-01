@@ -34,7 +34,7 @@ local RESORT = {
 	npc_model = "0x1822623CB24EA25D", -- vise-validate: model-hash (s_f_x_aa_shopkeeperjewelryhigh_00)
 	npc_scenario = 0x671519D0, -- stand_tablet
 	voice_pack = "luxury_realty",
-	x = -1944.50, y = 7043.20, z = 44.30, h = 2.65,
+	x = -1940.80, y = 7047.50, z = 44.60, h = 2.65,
 }
 
 local function ncall(name: string, sig: string, ...: any): any

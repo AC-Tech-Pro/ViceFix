@@ -350,6 +350,26 @@ type LootBundle = {
 }
 local loot_bundles: { [string]: LootBundle } = {}
 
+local function hex_handle(h: string): string
+	local parts = table.create(16)
+	for i = 1, 16 do
+		parts[i] = string.format("%02x", string.byte(h, i))
+	end
+	return table.concat(parts)
+end
+
+local function delete_object_clean(h: string?)
+	if not exists(h) then return end
+	local hs = h :: string
+	ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", hs, 0.0, 0.0, -500.0, false, false, false, 0.0)
+	local b = buffer.create(16)
+	buffer.writestring(b, 0, hs, 16)
+	ncall("OBJECT::DELETE_OBJECT", "buf->", b)
+	if exists(hs) then
+		pcall(vise.events.emit, "boat_dealer:delete", hex_handle(hs))
+	end
+end
+
 local function despawn_loot_bundle(lb: LootBundle)
 	Focus.unregister("heist_loot_" .. lb.id)
 	if lb.req_id > 0 then
@@ -357,10 +377,7 @@ local function despawn_loot_bundle(lb: LootBundle)
 		ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", lb.model)
 		lb.req_id = 0
 	end
-	if exists(lb.handle) then
-		ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", lb.handle, 0.0, 0.0, -500.0, false, false, false, 0.0)
-		ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", lb.handle)
-	end
+	delete_object_clean(lb.handle)
 	lb.handle = nil
 end
 
@@ -410,8 +427,7 @@ local function grab_loot_bundle(lb: LootBundle)
 		pcall(vise.events.emit, "vicefix:ach_unlock", { id = 110 })
 	end
 	if exists(lb.handle) then
-		ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", lb.handle, 0.0, 0.0, -500.0, false, false, false, 0.0)
-		ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", lb.handle)
+		delete_object_clean(lb.handle)
 		lb.handle = nil
 	end
 end
@@ -1246,10 +1262,7 @@ local function despawn_security_world()
 	end
 	table.clear(sec_pending)
 	for _, h in pairs(sec_handles) do
-		if exists(h) then
-			ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", h, 0.0, 0.0, -500.0, false, false, false, 0.0)
-			ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", h)
-		end
+		delete_object_clean(h)
 	end
 	table.clear(sec_handles)
 	table.clear(sec_spawned_idx)

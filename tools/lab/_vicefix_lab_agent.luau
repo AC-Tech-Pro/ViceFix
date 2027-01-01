@@ -15,7 +15,15 @@ local ROT_ZYX = 2
 
 local lab_cam: number? = nil
 local lab_vehicles: { string } = {}
+local lab_props: { string } = {}
 local pending_actions: { any } = {}
+local pending_prop_job: {
+	req_id: string,
+	model: any,
+	x: number, y: number, z: number, h: number,
+	t: number,
+	req_handle: number?,
+}? = nil
 local pending_veh_job: {
 	req_id: string,
 	model: any,
@@ -58,7 +66,19 @@ local function point_rot(cx: number, cy: number, cz: number, tx: number, ty: num
 	return math.atan2(dz, horiz), math.atan2(-dx, dy)
 end
 
+local function hex_handle(h: string): string
+	local parts = table.create(16)
+	for i = 1, 16 do
+		parts[i] = string.format("%02x", string.byte(h, i))
+	end
+	return table.concat(parts)
+end
+
 local function cleanup_all()
+	local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
+	if exists(ped) then
+		ncall("PLAYER::CLEAR_PLAYER_WANTED_LEVEL", "h->", ped)
+	end
 	if lab_cam ~= nil then
 		ncall("CAMERA::RENDER_SCRIPT_CAMS", "b,b,i32,b,b,i32->", false, false, 0, true, false, 0)
 		ncall("CAMERA::DESTROY_CAM", "i32,b->", lab_cam, false)
@@ -66,12 +86,23 @@ local function cleanup_all()
 	end
 	for _, vh in ipairs(lab_vehicles) do
 		if exists(vh) then
-			ncall("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", vh, true, true)
 			ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", vh, 0.0, 0.0, -450.0, false, false, false, 0.0)
-			ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", vh)
+			pcall(vise.events.emit, "boat_dealer:delete", hex_handle(vh))
 		end
 	end
 	table.clear(lab_vehicles)
+	for _, ph in ipairs(lab_props) do
+		if exists(ph) then
+			ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", ph, 0.0, 0.0, -450.0, false, false, false, 0.0)
+			local b = buffer.create(16)
+			buffer.writestring(b, 0, ph, 16)
+			ncall("OBJECT::DELETE_OBJECT", "buf->", b)
+			if exists(ph) then
+				pcall(vise.events.emit, "boat_dealer:delete", hex_handle(ph))
+			end
+		end
+	end
+	table.clear(lab_props)
 end
 
 local function handle_action(p: any)
@@ -110,6 +141,7 @@ local function handle_action(p: any)
 			loading_screen = loading_scr, faded_in = faded_in,
 			gameplay_cam = gameplay_cam, free_roam = free_roam,
 			phone_open = phone_open,
+			ui_locked = G.is_other_ui_active("__lab_probe__"),
 			strength = str_v, resistance = res_v, focus = foc_v,
 			story_mode = G.is_story_mode(),
 		})
@@ -129,6 +161,9 @@ local function handle_action(p: any)
 			reply(req_id, { ok = false, error = "no_ped" })
 		end
 	elseif op == "set_env" then
+		if exists(ped) then
+			ncall("PLAYER::CLEAR_PLAYER_WANTED_LEVEL", "h->", ped)
+		end
 		local hr = math.clamp(math.floor(tonumber(p.hour) or 13), 0, 23)
 		local mn = math.clamp(math.floor(tonumber(p.minute) or 0), 0, 59)
 		ncall("CLOCK::SET_CLOCK_TIME", "i32,i32,i32->", hr, mn, 0)
@@ -204,6 +239,20 @@ local function handle_action(p: any)
 			req_id = req_id, model = mdl, x = sx, y = sy, z = sz, h = sh,
 			seat_player = (p.seat_player ~= false), t = 0.0, req_handle = nil,
 		}
+	elseif op == "spawn_prop" then
+		local mdl = tostring(p.model or "")
+		local px, py, pz = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, true)
+		local ph = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", ped) or 0
+		local sx = tonumber(p.x) or (px or 0)
+		local sy = tonumber(p.y) or (py or 0)
+		local sz = tonumber(p.z) or (pz or 5)
+		local sh = tonumber(p.heading) or ph
+		if mdl == "" then
+			reply(req_id, { ok = false, error = "missing_model" })
+		else
+			ncall("STREAMING::REQUEST_MODEL", "u64,b->", mdl, false)
+			pending_prop_job = { req_id = req_id, model = mdl, x = sx, y = sy, z = sz, h = sh, t = 0.0, req_handle = nil }
+		end
 	elseif op == "coop_selftest" then
 		pending_coop_req_id = req_id
 		pcall(vise.events.emit, "vicefix_coop:cmd", { op = "loopback_selftest" })
@@ -326,6 +375,41 @@ vise.on_tick(function(dt: number)
 				ncall("VISE::_CREATE_RELEASE", "u32->", j.req_handle)
 				pending_veh_job = nil
 				reply(j.req_id, { ok = false, error = "vehicle_spawn_timeout" })
+			end
+		end
+	end
+
+	if pending_prop_job ~= nil then
+		local j = pending_prop_job
+		j.t += step
+		if j.req_handle == nil then
+			if ncall("STREAMING::HAS_MODEL_LOADED", "u64->b", j.model) == true then
+				local req = ncall("VISE::_CREATE_OBJECT_TRACKED", "u64,v3,b->u32", j.model, j.x, j.y, j.z, false)
+				ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", j.model)
+				if type(req) == "number" and req ~= 0 then
+					j.req_handle = req
+				else
+					pending_prop_job = nil
+					reply(j.req_id, { ok = false, error = "create_object_tracked_failed" })
+				end
+			elseif j.t >= 4.0 then
+				pending_prop_job = nil
+				reply(j.req_id, { ok = false, error = "prop_model_timeout" })
+			end
+		else
+			local ok_r, res_code, obj = pcall(vise.native.call, "VISE::_CREATE_RESULT", "u32->i32,h", j.req_handle)
+			if ok_r and res_code == 2 and exists(obj) then
+				ncall("VISE::_CREATE_RELEASE", "u32->b", j.req_handle)
+				pending_prop_job = nil
+				table.insert(lab_props, obj :: string)
+				ncall("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", obj, true)
+				ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", obj, j.x, j.y, j.z, false, false, false, 0.0)
+				ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", obj, j.h)
+				reply(j.req_id, { ok = true, model = j.model, x = j.x, y = j.y, z = j.z })
+			elseif j.t >= 4.5 then
+				ncall("VISE::_CREATE_RELEASE", "u32->", j.req_handle)
+				pending_prop_job = nil
+				reply(j.req_id, { ok = false, error = "prop_spawn_timeout" })
 			end
 		end
 	end

@@ -624,16 +624,35 @@ type ActivePiece = {
 }
 local active_pieces: { [string]: ActivePiece } = {}
 
+local function hex_handle(h: string): string
+	local parts = table.create(16)
+	for i = 1, 16 do
+		parts[i] = string.format("%02x", string.byte(h, i))
+	end
+	return table.concat(parts)
+end
+
+-- Real RAGE9 object deletion + CScriptEntityExtension pool reclamation (`OBJECT::DELETE_OBJECT` + `boat_dealer:delete`).
+-- Note: `ENTITY::_DELETE_ENTITY_DEFERRED` checks a Rockstar internal script allowlist (`0x2F5AB40`) and no-ops from VISE!
+local function delete_object_clean(h: string?)
+	if not exists(h) then return end
+	local hs = h :: string
+	ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", hs, 0.0, 0.0, -500.0, false, false, false, 0.0)
+	local b = buffer.create(16)
+	buffer.writestring(b, 0, hs, 16)
+	ncall("OBJECT::DELETE_OBJECT", "buf->", b)
+	if exists(hs) then
+		pcall(vise.events.emit, "boat_dealer:delete", hex_handle(hs))
+	end
+end
+
 local function release_piece(p: ActivePiece)
 	if p.req_id > 0 then
 		ncall("VISE::_CREATE_RELEASE", "u32->b", p.req_id)
 		ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", p.model)
 		p.req_id = 0
 	end
-	if exists(p.handle) then
-		ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", p.handle, 0.0, 0.0, -500.0, false, false, false, 0.0)
-		ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", p.handle)
-	end
+	delete_object_clean(p.handle)
 	p.handle = nil
 end
 
@@ -739,6 +758,7 @@ type ActiveSession = {
 	pool_cue_y: number,
 	pool_bih: boolean,
 	pool_sim_id: number,
+	pool_strike_sent: boolean,
 	pool_half_x: number,
 	pool_half_y: number,
 	pool_opp_id: string,
@@ -1290,9 +1310,22 @@ vise.events.on("vicefix:casino_scene", function(sc: any)
 
 		if s.pool_sim_id > 0 then
 			local aiming_now = (phase == 1 and sc.turn == true and not s.pool_bih)
+			local world_ang = (tr.h + ang) % (math.pi * 2.0)
 			ncall("MISC::_SET_POOL_TABLE_CUE_ACTIVE", "u32,b->", s.pool_sim_id, aiming_now)
 			ncall("MISC::_SET_POOL_AIMING_ENABLED", "u32,b->", s.pool_sim_id, aiming_now)
-			ncall("MISC::_SET_POOL_CUE_HEADING", "u32,f32->", s.pool_sim_id, (tr.h + ang) % (math.pi * 2.0))
+			ncall("MISC::_SET_POOL_CUE_HEADING", "u32,f32->", s.pool_sim_id, world_ang)
+			if aiming_now then
+				s.pool_strike_sent = false
+				ncall("MISC::_SET_POOL_CUE_STRIKE_OFFSET", "i32,v2->", s.pool_sim_id, 0.0, spin_y * 0.65)
+			elseif phase == 2 and strike > 0.70 and not s.pool_strike_sent then
+				-- Couple shot strike directly into GTA VI's native Pool Table Physics Simulation (`CA-08`)!
+				s.pool_strike_sent = true
+				local wdx = math.cos(world_ang)
+				local wdy = math.sin(world_ang)
+				ncall("MISC::_HIT_POOL_CUE_BALL", "i32,f32,f32,v2,v3->", s.pool_sim_id, pwr, 0.0, 0.0, spin_y * 0.65, wdx, wdy, 0.0)
+			elseif phase ~= 2 then
+				s.pool_strike_sent = false
+			end
 		end
 
 		local now_t = State.now()
@@ -1572,6 +1605,7 @@ local function launch_seated_game(tr: TableRuntime)
 		pool_cue_y = 0.50,
 		pool_bih = false,
 		pool_sim_id = pool_sim_id,
+		pool_strike_sent = false,
 		pool_half_x = pool_hx,
 		pool_half_y = pool_hy,
 		pool_opp_id = pool_opp_id,
@@ -2207,9 +2241,9 @@ local function queue_all_casino_npcs()
 			end
 			local elena = Cat.get_opponent("shark_elena")
 			if elena ~= nil then
-				local ex, ey, ez = Cat.table_local_to_world(tr.x, tr.y, tr.z, tr.h, 2.35, -1.20, 0.0)
+				local ex, ey, ez = Cat.table_local_to_world(tr.x, tr.y, tr.z, tr.h, 1.75, 1.35, 0.0)
 				table.insert(npc_queue, {
-					model = elena.ped_model, x = ex, y = ey, z = ez, h = (tr.h + 1.20) % (math.pi * 2.0),
+					model = elena.ped_model, x = ex, y = ey, z = ez, h = (tr.h + 2.25) % (math.pi * 2.0),
 					scen = SCEN_WAIT, tag = "cas_pool_elena",
 					on_ready = function(ped)
 						tr.rival_peds["shark_elena"] = ped
@@ -2516,10 +2550,7 @@ local function despawn_casino_world()
 	end
 	table.clear(pending_props)
 	for _, h in ipairs(spawned_props) do
-		if exists(h) then
-			ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", h, 0.0, 0.0, -500.0, false, false, false, 0.0)
-			ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", h)
-		end
+		delete_object_clean(h)
 	end
 	table.clear(spawned_props)
 	table.clear(prop_by_tag)
@@ -2534,10 +2565,7 @@ local function despawn_casino_world()
 	if exists(valet_veh) then
 		local vs = valet_veh :: string
 		ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", vs, 0.0, 0.0, -500.0, false, false, false, 0.0)
-		local vb = buffer.create(16)
-		buffer.writestring(vb, 0, vs, 16)
-		ncall("ENTITY::SET_VEHICLE_AS_NO_LONGER_NEEDED", "buf->", vb)
-		ncall("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", vs)
+		pcall(vise.events.emit, "boat_dealer:delete", hex_handle(vs))
 	end
 	valet_veh = nil
 	for _, tr in ipairs(TABLES_RT) do

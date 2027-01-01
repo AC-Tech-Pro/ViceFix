@@ -2832,6 +2832,7 @@ static void tick_phone_settings_order() {
                 uint32_t cid = 0;
                 if (g_gui.phone_app_add_clone(g_gui.ctx, "vf_settings_last", lbl, icon_key, stock_tid, &cid) == VISE_OK && cid != 0u) {
                     g_phone_settings_clone_id = cid;
+                    vicefix_pm::g_st.phone_settings_clone_id.store(cid, std::memory_order_release);
                     restore_guard.discard(); // VISE synchronously synced multipage on this live open!
                     if (g_host && g_host->log) {
                         char buf[220];
@@ -2849,6 +2850,7 @@ static void tick_phone_settings_order() {
                        gui_has(g_gui.phone_app_remove, offsetof(vise_gameui_api_v1, phone_app_remove))) {
                 g_gui.phone_app_remove(g_gui.ctx, g_phone_settings_clone_id);
                 g_phone_settings_clone_id = 0u;
+                vicefix_pm::g_st.phone_settings_clone_id.store(0u, std::memory_order_release);
                 restore_guard.discard();
             }
         }
@@ -2944,14 +2946,15 @@ static void tick_vicefix_lab() {
                 g_lab.enqueue_control(0x308588E6u, 3, 1.0f); // INPUT_GAME_MENU_CANCEL
                 out << "{\"ok\":true,\"op\":\"close\"}";
             } else if (op == "page_down") {
+                g_lab.enqueue_control(joaat_lower("INPUT_PHONE_DOWN"), 3, 1.0f);
+                g_lab.enqueue_control(joaat_lower("INPUT_CELLPHONE_DOWN"), 3, 1.0f);
                 g_lab.enqueue_control(0x05CA7C52u, 3, 1.0f); // INPUT_FRONTEND_DOWN
                 g_lab.enqueue_control(0x4403F97Fu, 3, 1.0f); // INPUT_GAME_MENU_DOWN
                 out << "{\"ok\":true,\"op\":\"page_down\"}";
             } else if (op == "page_next") {
-                // GTA VI 3D Phone home grid flips pages on RIGHT past column 4 (verified in real_garages_buttons.luau)
-                g_lab.enqueue_control(0x65F9EC5Bu, 3, 1.0f); // INPUT_GAME_MENU_RIGHT
-                g_lab.enqueue_control(0x82A9B758u, 3, 1.0f); // INPUT_SCRIPT_PAD_RIGHT
-                g_lab.enqueue_control(0xDEB34313u, 3, 1.0f); // INPUT_FRONTEND_RIGHT
+                // GTA VI 3D Phone home grid flips pages on RIGHT past column 4 (single clean 2-frame pulse)
+                g_lab.enqueue_control(0x65F9EC5Bu, 2, 1.0f); // INPUT_GAME_MENU_RIGHT
+                g_lab.enqueue_control(0xDEB34313u, 2, 1.0f); // INPUT_FRONTEND_RIGHT
                 out << "{\"ok\":true,\"op\":\"page_next\"}";
             } else if (op == "open_app") {
                 bool ok = false;
@@ -3036,6 +3039,7 @@ static void tick_vicefix_lab() {
                     << ",\"h_ok\":" << (h_ok ? "true" : "false")
                     << ",\"page_index\":" << (h_ok ? home.page_index : g_phone_last_page_index)
                     << ",\"page_count\":" << (h_ok ? home.page_count : g_phone_last_page_count)
+                    << ",\"focused_index\":" << (g_ok ? grid.focused_index : -1)
                     << ",\"phone_reorders_done\":" << vicefix_pm::g_st.phone_reorders_done
                     << ",\"clone_id\":" << g_phone_settings_clone_id
                     << ",\"apps\":[";
@@ -3117,7 +3121,7 @@ static void tick_vicefix_lab() {
                 if (!tid.empty() && g_host && g_host->emit_event) {
                     std::ostringstream ev;
                     ev << "{\"id\":\"" << vicefix_lab::json_esc(tid) << "\",\"slot\":" << slot << "}";
-                    g_host->emit_event(g_host->ctx, sv("leonida_focus:act"), sv(ev.str()), VISE_EVENT_EMIT_NONE);
+                    g_host->emit_event(g_host->ctx, sv("leonida_focus:pressed"), sv(ev.str()), VISE_EVENT_EMIT_NONE);
                     out << "{\"ok\":true,\"triggered\":\"" << vicefix_lab::json_esc(tid) << "\",\"slot\":" << slot << "}";
                 } else {
                     out << "{\"ok\":false,\"error\":\"missing_id\"}";
@@ -3150,6 +3154,40 @@ static void tick_vicefix_lab() {
                     out << "]}";
                 }
                 out << "]}";
+            }
+        } else if (cmd == "casino") {
+            std::string sc_out;
+            {
+                std::lock_guard<std::mutex> lk(g_casino_mtx);
+                if (op == "close") {
+                    if (g_casino_ui.active != vicefix_casino::ActiveGame::None) {
+                        sc_out = g_casino_ui.build_scene_json();
+                        g_casino_ui.close_and_commit();
+                    }
+                    out << "{\"ok\":true,\"op\":\"close\"}";
+                } else if (op == "action") {
+                    std::string btn = to_lower(gs("button", "a"));
+                    uint32_t act_h = vicefix_casino::CasinoUiController::kActA;
+                    if (btn == "x") act_h = vicefix_casino::CasinoUiController::kActX;
+                    else if (btn == "y") act_h = vicefix_casino::CasinoUiController::kActY;
+                    else if (btn == "b") act_h = vicefix_casino::CasinoUiController::kActB;
+                    bool ok_act = (g_casino_ui.active != vicefix_casino::ActiveGame::None);
+                    if (ok_act) {
+                        g_casino_ui.trigger_prompt_action(act_h);
+                        sc_out = g_casino_ui.build_scene_json();
+                    }
+                    out << "{\"ok\":" << (ok_act ? "true" : "false") << ",\"button\":\"" << vicefix_lab::json_esc(btn) << "\"}";
+                } else { // state
+                    bool is_act = (g_casino_ui.active != vicefix_casino::ActiveGame::None);
+                    std::string tid = g_casino_ui.active_table_id();
+                    int gcode = static_cast<int>(g_casino_ui.active);
+                    out << "{\"ok\":true,\"active\":" << (is_act ? "true" : "false")
+                        << ",\"game_code\":" << gcode
+                        << ",\"table_id\":\"" << vicefix_lab::json_esc(tid) << "\"}";
+                }
+            }
+            if (!sc_out.empty() && g_host && g_host->emit_event) {
+                g_host->emit_event(g_host->ctx, sv("vicefix:casino_scene"), sv(sc_out), VISE_EVENT_EMIT_NONE);
             }
         } else {
             out << "{\"ok\":false,\"error\":\"unsupported_cmd:" << vicefix_lab::json_esc(cmd) << "\"}";

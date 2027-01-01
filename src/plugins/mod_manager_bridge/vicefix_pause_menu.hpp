@@ -149,6 +149,7 @@ struct State {
     // PH-04: Phone Home Screen Settings-Always-Last state (Databinding + VISE-compatible restore)
     std::atomic<uint64_t> phone_settings_icon_key{0};
     std::atomic<uint32_t> phone_settings_app_id{0xA4FEB6F7u};
+    std::atomic<uint32_t> phone_settings_clone_id{0};
     std::atomic<void*>    last_wpan_app_list{nullptr};
     std::atomic<void*>    phone_home_obj{nullptr};
     PhoneTileSnapshot     saved_settings_tile{};
@@ -901,6 +902,7 @@ inline bool tick_phone_settings_order_seh(uint32_t page_index, uint32_t page_cou
         int settings_idx = -1;
         int last_vis = -1;
         int vis_count = 0;
+        const uint32_t clone_id = g_st.phone_settings_clone_id.load(std::memory_order_acquire);
 
         for (uint32_t i = 0; i < count; ++i) {
             void* tb = resolve_phone_tile_base(tiles_ptrs[i]);
@@ -913,7 +915,8 @@ inline bool tick_phone_settings_order_seh(uint32_t page_index, uint32_t page_cou
             }
             if (snaps[i].visible != 0 &&
                 (snaps[i].app_id == STOCK_PHONE_SETTINGS_TILE_ID ||
-                 snaps[i].label_hash == STOCK_PHONE_SETTINGS_LBL_HASH)) {
+                 snaps[i].label_hash == STOCK_PHONE_SETTINGS_LBL_HASH ||
+                 (clone_id != 0u && snaps[i].app_id == clone_id))) {
                 settings_idx = static_cast<int>(i);
                 if (!g_st.saved_settings_tile.valid) {
                     g_st.saved_settings_tile = snaps[i];
