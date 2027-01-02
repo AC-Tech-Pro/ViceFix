@@ -252,19 +252,175 @@ inline void prune_vicefix_backups(const fs::path& title_data_dir, size_t keep_ma
     }
 }
 
-inline bool backup_port_saves(const fs::path& title_data_dir, std::string& out_backup_path) {
+inline fs::path port_saves_root(const fs::path& title_data_dir, bool is_cnf) {
+    return is_cnf ? (title_data_dir / "GameSave") : (title_data_dir / "saves");
+}
+
+inline uint64_t save_fnv1a64(const std::string& s) {
+    uint64_t h = 14695981039346656037ULL;
+    for (unsigned char c : s) { h ^= c; h *= 10995981039346656037ULL ? 1099511628211ULL : 1099511628211ULL; }
+    return h;
+}
+
+inline std::string save_fnv1a64_hex(const std::string& s) {
+    char buf[20]{};
+    std::snprintf(buf, sizeof(buf), "%016llx", static_cast<unsigned long long>(save_fnv1a64(s)));
+    return buf;
+}
+
+struct ParsedManifestBin {
+    std::string name;
+    std::string display_name;
+    std::vector<std::string> blobs;
+};
+
+inline bool parse_manifest_bin(const fs::path& p, bool is_cnf, ParsedManifestBin& out) {
+    std::ifstream in(p, std::ios::binary);
+    if (!in) return false;
+    std::vector<uint8_t> data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    size_t off = 0;
+    auto read_u32 = [&](uint32_t& v) -> bool {
+        if (off + 4 > data.size()) return false;
+        v = static_cast<uint32_t>(data[off]) | (static_cast<uint32_t>(data[off + 1]) << 8) |
+            (static_cast<uint32_t>(data[off + 2]) << 16) | (static_cast<uint32_t>(data[off + 3]) << 24);
+        off += 4;
+        return true;
+    };
+    auto read_str = [&](std::string& s) -> bool {
+        uint32_t n = 0;
+        if (!read_u32(n) || off + n > data.size()) return false;
+        s.assign(reinterpret_cast<const char*>(data.data() + off), n);
+        off += n;
+        return true;
+    };
+    out = {};
+    if (!read_str(out.name) || !read_str(out.display_name)) return false;
+    if (is_cnf) {
+        uint32_t cnt = 0;
+        if (!read_u32(cnt) || cnt > 256) return false;
+        for (uint32_t i = 0; i < cnt; ++i) {
+            std::string b;
+            if (!read_str(b)) return false;
+            out.blobs.push_back(std::move(b));
+        }
+        return off == data.size();
+    }
+    while (off < data.size()) {
+        std::string b;
+        if (!read_str(b)) return false;
+        out.blobs.push_back(std::move(b));
+    }
+    return true;
+}
+
+inline bool write_manifest_bin(const fs::path& p, const ParsedManifestBin& m, bool is_cnf) {
+    std::vector<uint8_t> out;
+    auto push_u32 = [&](uint32_t v) {
+        out.push_back(static_cast<uint8_t>(v & 0xFF));
+        out.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
+        out.push_back(static_cast<uint8_t>((v >> 16) & 0xFF));
+        out.push_back(static_cast<uint8_t>((v >> 24) & 0xFF));
+    };
+    auto push_str = [&](const std::string& s) {
+        push_u32(static_cast<uint32_t>(s.size()));
+        out.insert(out.end(), s.begin(), s.end());
+    };
+    push_str(m.name);
+    push_str(m.display_name);
+    if (is_cnf) push_u32(static_cast<uint32_t>(m.blobs.size()));
+    for (const auto& b : m.blobs) push_str(b);
+    std::ofstream f(p, std::ios::binary | std::ios::trunc);
+    if (!f) return false;
+    f.write(reinterpret_cast<const char*>(out.data()), static_cast<std::streamsize>(out.size()));
+    return f.good();
+}
+
+inline fs::path find_scid_for_layout(const fs::path& saves_root, bool is_cnf) {
     std::error_code ec;
-    fs::path saves_dir = title_data_dir / "saves";
+    if (fs::is_directory(saves_root, ec)) {
+        for (const auto& u : fs::directory_iterator(saves_root, ec)) {
+            if (!u.is_directory(ec)) continue;
+            for (const auto& s : fs::directory_iterator(u.path(), ec)) {
+                if (!s.is_directory(ec)) continue;
+                std::string sn = vicefix_gfx::lo_str(s.path().filename().string());
+                if (is_cnf == (sn.rfind("scid-", 0) == 0)) return s.path();
+            }
+        }
+    }
+    return is_cnf
+        ? (saves_root / "000900002C4E0001" / "scid-0")
+        : (saves_root / kSaveUser / "00000000-0000-0000-0000-00007952987a");
+}
+
+inline bool backup_port_saves(const fs::path& title_data_dir, std::string& out_backup_path, bool is_cnf = false) {
+    std::error_code ec;
+    fs::path saves_dir = port_saves_root(title_data_dir, is_cnf);
     if (!fs::is_directory(saves_dir, ec)) return true; // nothing to back up yet
     fs::path bdir = title_data_dir / "save-backups" / ("vicefix_" + make_backup_stamp());
     fs::create_directories(bdir, ec);
     if (ec) return false;
-    bool ok = copy_tree_overwrite(saves_dir, bdir / "saves");
+    bool ok = copy_tree_overwrite(saves_dir, bdir / (is_cnf ? "GameSave" : "saves"));
     if (ok) {
         out_backup_path = bdir.string();
         prune_vicefix_backups(title_data_dir, 5);
     }
     return ok;
+}
+
+inline bool sync_saves_cross_layout(const fs::path& src_title_dir, bool src_is_cnf,
+                                    const fs::path& dst_title_dir, bool dst_is_cnf,
+                                    int& out_copied, bool create_backup = true) {
+    out_copied = 0;
+    std::error_code ec;
+    if (GetEnvironmentVariableW(L"VICEFIX_LAB_SESSION", nullptr, 0) != 0) return false;
+    fs::path src_scid = find_scid_for_layout(port_saves_root(src_title_dir, src_is_cnf), src_is_cnf);
+    if (!fs::is_directory(src_scid, ec)) return false;
+
+    if (create_backup) {
+        std::string bpath;
+        if (!backup_port_saves(dst_title_dir, bpath, dst_is_cnf)) return false;
+    }
+
+    fs::path dst_scid = find_scid_for_layout(port_saves_root(dst_title_dir, dst_is_cnf), dst_is_cnf);
+    fs::create_directories(dst_scid, ec);
+    if (ec) return false;
+
+    for (const auto& c : fs::directory_iterator(src_scid, ec)) {
+        if (!c.is_directory(ec)) continue;
+        // Find highest v<N> subdir with manifest
+        uint64_t best_v = 0;
+        fs::path best_vdir;
+        for (const auto& v : fs::directory_iterator(c.path(), ec)) {
+            if (!v.is_directory(ec)) continue;
+            std::string vn = v.path().filename().string();
+            if (vn.size() >= 2 && (vn[0] == 'v' || vn[0] == 'V') && fs::is_regular_file(v.path() / "manifest", ec)) {
+                uint64_t num = std::strtoull(vn.c_str() + 1, nullptr, 10);
+                if (best_vdir.empty() || num >= best_v) { best_v = num; best_vdir = v.path(); }
+            }
+        }
+        if (best_vdir.empty()) continue;
+        ParsedManifestBin m;
+        if (!parse_manifest_bin(best_vdir / "manifest", src_is_cnf, m)) continue;
+
+        std::string hex = save_fnv1a64_hex(m.name);
+        std::string dst_cname = dst_is_cnf ? hex : (m.name + "~" + hex);
+        fs::path dst_cdir = dst_scid / dst_cname;
+        if (is_settings_container(m.name) && fs::is_directory(dst_cdir, ec)) continue;
+
+        fs::remove_all(dst_cdir, ec);
+        fs::path dst_vdir = dst_cdir / ("v" + std::to_string(best_v));
+        fs::create_directories(dst_vdir, ec);
+        if (!write_manifest_bin(dst_vdir / "manifest", m, dst_is_cnf)) continue;
+
+        for (size_t i = 0; i < m.blobs.size(); ++i) {
+            fs::path sb = best_vdir / std::to_string(i);
+            if (fs::is_regular_file(sb, ec)) {
+                fs::copy_file(sb, dst_vdir / std::to_string(i), fs::copy_options::overwrite_existing, ec);
+            }
+        }
+        out_copied++;
+    }
+    return out_copied > 0;
 }
 
 // Mirror all gameplay save containers (SARC* + Player~*) from `src` to `dst`,
@@ -387,14 +543,9 @@ struct Manager {
                 if (!k.empty()) enabled_targets.insert(k);
             }
         } else {
-            // Default: auto-select every other discovered port with compatible save layout!
-            // CNF 2.0 uses an incompatible GameSave\ layout and must never be cross-synced with LMB/Vodka.
-            bool cur_is_cnf = false;
+            // Default: auto-select every other discovered port (cross-layout LMB/Vodka <-> CNF 2.0 is fully converted!)
             for (const auto& p : ports) {
-                if (p.is_current) { cur_is_cnf = p.is_cnf; break; }
-            }
-            for (const auto& p : ports) {
-                if (!p.is_current && p.is_cnf == cur_is_cnf) enabled_targets.insert(vicefix_gfx::lo_str(p.id));
+                if (!p.is_current) enabled_targets.insert(vicefix_gfx::lo_str(p.id));
             }
         }
     }
@@ -439,9 +590,11 @@ struct Manager {
         for (const auto& p : ports) {
             if (p.is_current) continue;
             if (!tgts.count(vicefix_gfx::lo_str(p.id))) continue;
-            if (p.is_cnf != cur_is_cnf) continue; // Guard against incompatible CNF 2.0 GameSave layout
             int cnt = 0;
-            if (sync_saves_one_way(active_title_dir, p.title_data_dir, cnt, do_bak)) {
+            bool ok = (p.is_cnf != cur_is_cnf)
+                ? sync_saves_cross_layout(active_title_dir, cur_is_cnf, p.title_data_dir, p.is_cnf, cnt, do_bak)
+                : sync_saves_one_way(active_title_dir, p.title_data_dir, cnt, do_bak);
+            if (ok) {
                 rep.ports_synced++;
                 rep.containers_copied += cnt;
             } else {

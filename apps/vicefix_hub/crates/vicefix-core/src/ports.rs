@@ -481,6 +481,7 @@ fn scan_saves(saves_dir: &Path) -> (usize, Option<String>) {
         return (0, None);
     }
     let mut count = 0usize;
+    let mut manifest_count = 0usize;
     let mut latest: Option<std::time::SystemTime> = None;
     for entry in WalkDir::new(saves_dir).into_iter().filter_map(|e| e.ok()) {
         let name = entry.file_name().to_string_lossy();
@@ -492,6 +493,9 @@ fn scan_saves(saves_dir: &Path) -> (usize, Option<String>) {
         if is_container_dir || is_save_file {
             count += 1;
         }
+        if entry.file_type().is_file() && lo == "manifest" {
+            manifest_count += 1;
+        }
         if entry.file_type().is_file() {
             if let Ok(meta) = entry.metadata() {
                 if let Ok(mt) = meta.modified() {
@@ -501,6 +505,9 @@ fn scan_saves(saves_dir: &Path) -> (usize, Option<String>) {
                 }
             }
         }
+    }
+    if count == 0 && manifest_count > 0 {
+        count = manifest_count;
     }
     let latest_iso = latest.map(|st| {
         let dt: chrono::DateTime<chrono::Utc> = st.into();

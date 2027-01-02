@@ -585,18 +585,41 @@ abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789 *VISE-Runner-Bu
     }
 
     #[test]
-    fn cnf2_launches_with_game_path_and_backs_up_gamesave_without_cross_format_sync() {
+    fn cnf2_launches_with_game_path_backs_up_gamesave_and_converts_saves_bidirectionally() {
         let tmp = TempDir::new().unwrap();
         let cnf = tmp.path().join("cnf");
         write_file(&cnf.join("bin/cnf.exe"), b"CNF");
         let game_exe = tmp.path().join("My Games").join("Game").join("game_scarlett_master.exe");
         write_file(&game_exe, b"MZ");
         write_file(&cnf.join("game.txt"), format!("{}\r\n", game_exe.display()).as_bytes());
-        let save_rel = "000900002C4E0001/scid-0/f3ad35e1a05a7da0/v1/1";
-        write_file(&cnf.join("GameSave").join(save_rel), b"CNF_SAVE");
+
+        // Helper to build a valid XGameSave manifest (CNF has explicit u32 blob count; Standard does not).
+        let mk_manifest = |name: &str, blobs: &[&str], is_cnf: bool| -> Vec<u8> {
+            let mut out = Vec::new();
+            for s in [name, name] {
+                out.extend_from_slice(&(s.len() as u32).to_le_bytes());
+                out.extend_from_slice(s.as_bytes());
+            }
+            if is_cnf {
+                out.extend_from_slice(&(blobs.len() as u32).to_le_bytes());
+            }
+            for b in blobs {
+                out.extend_from_slice(&(b.len() as u32).to_le_bytes());
+                out.extend_from_slice(b.as_bytes());
+            }
+            out
+        };
+
+        let save_rel = "000900002C4E0001/scid-0/f3ad35e1a05a7da0/v1/0";
+        write_file(&cnf.join("GameSave").join(save_rel), b"CNF_STORY_DATA");
+        write_file(
+            &cnf.join("GameSave/000900002C4E0001/scid-0/f3ad35e1a05a7da0/v1/manifest"),
+            &mk_manifest("SARC0015", &["Save Game Data"], true),
+        );
 
         // The game path is the only argument, from the verified game or from CNF's own game.txt.
         let port = inspect_port(&cnf).unwrap();
+        assert_eq!(port.save_file_count, 1);
         let game_arg = vec![game_exe.to_string_lossy().to_string()];
         let cmd = build_launch_command(&port, Some(&game_exe)).unwrap();
         assert_eq!(cmd.exe, cnf.join("bin/cnf.exe"));
@@ -609,22 +632,38 @@ abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789 *VISE-Runner-Bu
         let mut zip = zip::ZipArchive::new(File::open(zip_path).unwrap()).unwrap();
         let mut saved = Vec::new();
         std::io::Read::read_to_end(&mut zip.by_name(save_rel).unwrap(), &mut saved).unwrap();
-        assert_eq!(saved, b"CNF_SAVE");
+        assert_eq!(saved, b"CNF_STORY_DATA");
 
-        // Saves are never copied between CNF and the ports with the other layout, in either direction.
-        let mk = |name: &str| {
-            let dir = tmp.path().join(name);
-            write_file(&dir.join("bin/larp.exe"), b"LARP");
-            write_file(&dir.join("data/7952987A/saves/u/s/SARC0015~x/v1/0"), name.as_bytes());
-            inspect_port(&dir).unwrap()
-        };
-        let (lmb, other) = (mk("larp-more-better"), mk("vodka-continued"));
-        assert!(sync_saves(&hub, &lmb, &[port.clone()]).is_err());
-        assert!(sync_saves(&hub, &port, &[lmb.clone()]).is_err());
-        let res = sync_saves(&hub, &lmb, &[port.clone(), other.clone()]).unwrap();
-        assert_eq!(res.synced_targets, vec![other.id]);
-        assert!(!cnf.join("GameSave/u").exists());
-        assert_eq!(fs::read(cnf.join("GameSave").join(save_rel)).unwrap(), b"CNF_SAVE");
+        // 1) CNF -> LMB conversion: writes Standard container dir + Standard manifest + blobs cleanly!
+        let lmb_dir = tmp.path().join("larp-more-better");
+        write_file(&lmb_dir.join("bin/larp.exe"), b"LARP");
+        let lmb_empty = inspect_port(&lmb_dir).unwrap();
+        let r1 = sync_saves(&hub, &port, &[lmb_empty]).unwrap();
+        assert_eq!(r1.synced_targets, vec!["larp-more-better"]);
+        let lmb_vdir = lmb_dir.join("data/7952987A/saves/0009000000000001/00000000-0000-0000-0000-00007952987a/SARC0015~f3ad35e1a05a7da0/v1");
+        assert_eq!(fs::read(lmb_vdir.join("0")).unwrap(), b"CNF_STORY_DATA");
+        assert_eq!(
+            fs::read(lmb_vdir.join("manifest")).unwrap(),
+            mk_manifest("SARC0015", &["Save Game Data"], false)
+        );
+
+        // 2) LMB -> CNF conversion: converts multi-blob save (incl. Leonida Storage + Save Game Data) losslessly!
+        let lmb_multi = lmb_dir.join("data/7952987A/saves/0009000000000001/00000000-0000-0000-0000-00007952987a/SARC0015~f3ad35e1a05a7da0/v5720");
+        write_file(&lmb_multi.join("manifest"), &mk_manifest("SARC0015", &["Leonida Storage", "Save Game Data"], false));
+        write_file(&lmb_multi.join("0"), b"LEONIDA_VPLUS_STATE");
+        write_file(&lmb_multi.join("1"), b"LMB_STORY_SAVE");
+        let lmb_pop = inspect_port(&lmb_dir).unwrap();
+        let r2 = sync_saves(&hub, &lmb_pop, &[port.clone()]).unwrap();
+        assert_eq!(r2.synced_targets, vec!["cnf"]);
+        assert_eq!(r2.backups_created.len(), 1);
+        let cnf_vdir = cnf.join("GameSave/000900002C4E0001/scid-0/f3ad35e1a05a7da0/v5720");
+        assert!(!cnf.join("GameSave/000900002C4E0001/scid-0/f3ad35e1a05a7da0/v1").exists());
+        assert_eq!(fs::read(cnf_vdir.join("0")).unwrap(), b"LEONIDA_VPLUS_STATE");
+        assert_eq!(fs::read(cnf_vdir.join("1")).unwrap(), b"LMB_STORY_SAVE");
+        assert_eq!(
+            fs::read(cnf_vdir.join("manifest")).unwrap(),
+            mk_manifest("SARC0015", &["Leonida Storage", "Save Game Data"], true)
+        );
 
         // No game.txt and no selected game: a clear error instead of a process that exits at once.
         fs::remove_file(cnf.join("game.txt")).unwrap();

@@ -1374,8 +1374,220 @@ pub fn repair_port(
     attach_port_with_options(hub, port, profile, hw, dlss5_verified_src, all_ports, false)
 }
 
+const CNF_DEFAULT_XUID: &str = "000900002C4E0001";
+const CNF_DEFAULT_SCID: &str = "scid-0";
+const STD_DEFAULT_XUID: &str = "0009000000000001";
+const STD_DEFAULT_SCID: &str = "00000000-0000-0000-0000-00007952987a";
+
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for &b in bytes {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ParsedSaveManifest {
+    name: String,
+    display_name: String,
+    blobs: Vec<String>,
+}
+
+fn read_u32_le(data: &[u8], off: &mut usize) -> Option<u32> {
+    if *off + 4 > data.len() {
+        return None;
+    }
+    let v = u32::from_le_bytes(data[*off..*off + 4].try_into().ok()?);
+    *off += 4;
+    Some(v)
+}
+
+fn read_len_str(data: &[u8], off: &mut usize) -> Option<String> {
+    let len = read_u32_le(data, off)? as usize;
+    if *off + len > data.len() {
+        return None;
+    }
+    let s = std::str::from_utf8(&data[*off..*off + len]).ok()?.to_string();
+    *off += len;
+    Some(s)
+}
+
+fn write_len_str(out: &mut Vec<u8>, s: &str) {
+    let b = s.as_bytes();
+    out.extend_from_slice(&(b.len() as u32).to_le_bytes());
+    out.extend_from_slice(b);
+}
+
+fn parse_save_manifest(data: &[u8], is_cnf: bool) -> Option<ParsedSaveManifest> {
+    let mut off = 0usize;
+    let name = read_len_str(data, &mut off)?;
+    let display_name = read_len_str(data, &mut off)?;
+    let mut blobs = Vec::new();
+    if is_cnf {
+        let count = read_u32_le(data, &mut off)? as usize;
+        if count > 256 {
+            return None;
+        }
+        for _ in 0..count {
+            blobs.push(read_len_str(data, &mut off)?);
+        }
+        if off != data.len() {
+            return None;
+        }
+    } else {
+        while off < data.len() {
+            blobs.push(read_len_str(data, &mut off)?);
+        }
+    }
+    Some(ParsedSaveManifest {
+        name,
+        display_name,
+        blobs,
+    })
+}
+
+fn encode_save_manifest(m: &ParsedSaveManifest, is_cnf: bool) -> Vec<u8> {
+    let mut out = Vec::new();
+    write_len_str(&mut out, &m.name);
+    write_len_str(&mut out, &m.display_name);
+    if is_cnf {
+        out.extend_from_slice(&(m.blobs.len() as u32).to_le_bytes());
+    }
+    for b in &m.blobs {
+        write_len_str(&mut out, b);
+    }
+    out
+}
+
+/// Finds the existing `<xuid>\<scid>` directory inside a saves root, or returns the default target path.
+fn resolve_scid_root(saves_dir: &Path, is_cnf: bool) -> PathBuf {
+    if let Ok(users) = fs::read_dir(saves_dir) {
+        for u in users.filter_map(|e| e.ok()) {
+            if !u.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                continue;
+            }
+            if let Ok(scids) = fs::read_dir(u.path()) {
+                for s in scids.filter_map(|e| e.ok()) {
+                    if s.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                        let sn = s.file_name().to_string_lossy().to_lowercase();
+                        if is_cnf == sn.starts_with("scid-") {
+                            return s.path();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if is_cnf {
+        saves_dir.join(CNF_DEFAULT_XUID).join(CNF_DEFAULT_SCID)
+    } else {
+        saves_dir.join(STD_DEFAULT_XUID).join(STD_DEFAULT_SCID)
+    }
+}
+
+/// Picks the highest `v<N>` directory containing a readable `manifest` inside a container folder.
+fn latest_version_dir(container_dir: &Path) -> Option<(u64, PathBuf)> {
+    let mut best: Option<(u64, PathBuf)> = None;
+    for ent in fs::read_dir(container_dir).ok()?.filter_map(|e| e.ok()) {
+        if !ent.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+            continue;
+        }
+        let n = ent.file_name().to_string_lossy().to_string();
+        if let Some(rest) = n.strip_prefix('v').or_else(|| n.strip_prefix('V')) {
+            if let Ok(ver) = rest.parse::<u64>() {
+                let p = ent.path();
+                if p.join("manifest").is_file()
+                    && best.as_ref().map(|(bv, _)| ver > *bv).unwrap_or(true)
+                {
+                    best = Some((ver, p));
+                }
+            }
+        }
+    }
+    best
+}
+
+/// Losslessly converts and copies all XGameSave containers (story saves, Player, and VISE script blobs)
+/// between Standard (LMB/Vodka/LARP) and CNF 2.0 layouts.
+fn convert_saves_cross_layout(
+    src_saves_dir: &Path,
+    src_is_cnf: bool,
+    dst_saves_dir: &Path,
+    dst_is_cnf: bool,
+) -> Result<usize> {
+    let src_scid = resolve_scid_root(src_saves_dir, src_is_cnf);
+    if !src_scid.is_dir() {
+        return Ok(0);
+    }
+    let dst_scid = resolve_scid_root(dst_saves_dir, dst_is_cnf);
+    fs::create_dir_all(&dst_scid).map_err(|e| io_err(&dst_scid, e))?;
+
+    let mut files_copied = 0usize;
+    for c_ent in fs::read_dir(&src_scid)
+        .map_err(|e| io_err(&src_scid, e))?
+        .filter_map(|e| e.ok())
+    {
+        if !c_ent.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+            continue;
+        }
+        let Some((ver, src_vdir)) = latest_version_dir(&c_ent.path()) else {
+            continue;
+        };
+        let Ok(raw_manifest) = fs::read(src_vdir.join("manifest")) else {
+            continue;
+        };
+        let Some(manifest) = parse_save_manifest(&raw_manifest, src_is_cnf) else {
+            continue;
+        };
+
+        let hash_hex = format!("{:016x}", fnv1a_64(manifest.name.as_bytes()));
+        let dst_container_name = if dst_is_cnf {
+            hash_hex.clone()
+        } else {
+            format!("{}~{}", manifest.name, hash_hex)
+        };
+        let dst_cdir = dst_scid.join(&dst_container_name);
+
+        // Preserve target port's own SettingsProfileSettings if already present
+        if manifest
+            .name
+            .to_lowercase()
+            .starts_with("settingsprofilesettings")
+            && dst_cdir.is_dir()
+        {
+            continue;
+        }
+
+        // Remove older version dirs inside this target container so the target port always loads this version cleanly
+        if dst_cdir.is_dir() {
+            let _ = fs::remove_dir_all(&dst_cdir);
+        }
+        let dst_vdir = dst_cdir.join(format!("v{ver}"));
+        fs::create_dir_all(&dst_vdir).map_err(|e| io_err(&dst_vdir, e))?;
+
+        let dst_manifest_bytes = encode_save_manifest(&manifest, dst_is_cnf);
+        let dst_manifest_path = dst_vdir.join("manifest");
+        fs::write(&dst_manifest_path, dst_manifest_bytes)
+            .map_err(|e| io_err(&dst_manifest_path, e))?;
+        files_copied += 1;
+
+        for idx in 0..manifest.blobs.len() {
+            let blob_name = idx.to_string();
+            let src_blob = src_vdir.join(&blob_name);
+            if src_blob.is_file() {
+                copy_file_mkparent(&src_blob, &dst_vdir.join(&blob_name))?;
+                files_copied += 1;
+            }
+        }
+    }
+    Ok(files_copied)
+}
+
 /// Safely mirrors GTA VI story saves from `source_port` into selected `target_ports`,
-/// taking a timestamped safety backup of every target port's saves BEFORE overwriting anything!
+/// automatically converting losslessly between Standard (LMB/Vodka/LARP) and CNF 2.0 layouts,
+/// and taking a timestamped safety backup of every target port's saves BEFORE overwriting anything!
 pub fn sync_saves(
     hub: &HubPaths,
     source_port: &DiscoveredPort,
@@ -1388,42 +1600,48 @@ pub fn sync_saves(
             source_port.saves_dir.display()
         )));
     }
-    // CNF 2.0 stores the same saves in another folder layout and file order, so a plain copy is unreadable there.
     let uses_cnf_layout =
         |p: &DiscoveredPort| p.runner_exe.as_deref().is_some_and(is_cnf_runner_exe);
     let source_is_cnf = uses_cnf_layout(source_port);
-    let (compatible, incompatible): (Vec<_>, Vec<_>) = target_ports
-        .iter()
-        .filter(|t| t.id != source_port.id)
-        .partition(|t| uses_cnf_layout(t) == source_is_cnf);
-    if compatible.is_empty() && !incompatible.is_empty() {
-        return Err(ViceFixError::Port(
-            "CNF 2.0 uses a different save format, so saves can't be copied between it and other ports.".into(),
-        ));
-    }
     let mut synced_targets = Vec::new();
     let mut backups_created = Vec::new();
     let mut files_copied = 0usize;
 
-    for target in compatible {
+    for target in target_ports {
+        if target.id == source_port.id {
+            continue;
+        }
         if let Some(bak) = backup_port_saves(hub, target)? {
             backups_created.push(bak);
         }
         fs::create_dir_all(&target.saves_dir).map_err(|e| io_err(&target.saves_dir, e))?;
 
-        for entry in WalkDir::new(&source_port.saves_dir).into_iter().filter_map(|e| e.ok()) {
-            if !entry.file_type().is_file() {
-                continue;
+        let target_is_cnf = uses_cnf_layout(target);
+        if source_is_cnf != target_is_cnf {
+            files_copied += convert_saves_cross_layout(
+                &source_port.saves_dir,
+                source_is_cnf,
+                &target.saves_dir,
+                target_is_cnf,
+            )?;
+        } else {
+            for entry in WalkDir::new(&source_port.saves_dir)
+                .into_iter()
+                .filter_map(|e| e.ok())
+            {
+                if !entry.file_type().is_file() {
+                    continue;
+                }
+                let rel = entry.path().strip_prefix(&source_port.saves_dir).unwrap();
+                let rel_lo = rel.to_string_lossy().to_lowercase();
+                let dst = target.saves_dir.join(rel);
+                // Preserve target port's own SettingsProfileSettings container if already present
+                if rel_lo.contains("settingsprofilesettings") && dst.is_file() {
+                    continue;
+                }
+                copy_file_mkparent(entry.path(), &dst)?;
+                files_copied += 1;
             }
-            let rel = entry.path().strip_prefix(&source_port.saves_dir).unwrap();
-            let rel_lo = rel.to_string_lossy().to_lowercase();
-            let dst = target.saves_dir.join(rel);
-            // Preserve target port's own SettingsProfileSettings container if already present
-            if rel_lo.contains("settingsprofilesettings") && dst.is_file() {
-                continue;
-            }
-            copy_file_mkparent(entry.path(), &dst)?;
-            files_copied += 1;
         }
         synced_targets.push(target.id.clone());
     }
