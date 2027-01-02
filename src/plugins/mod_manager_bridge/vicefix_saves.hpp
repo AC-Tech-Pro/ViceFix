@@ -387,9 +387,14 @@ struct Manager {
                 if (!k.empty()) enabled_targets.insert(k);
             }
         } else {
-            // Default: auto-select every other discovered port that already has a saves directory!
+            // Default: auto-select every other discovered port with compatible save layout!
+            // CNF 2.0 uses an incompatible GameSave\ layout and must never be cross-synced with LMB/Vodka.
+            bool cur_is_cnf = false;
             for (const auto& p : ports) {
-                if (!p.is_current) enabled_targets.insert(vicefix_gfx::lo_str(p.id));
+                if (p.is_current) { cur_is_cnf = p.is_cnf; break; }
+            }
+            for (const auto& p : ports) {
+                if (!p.is_current && p.is_cnf == cur_is_cnf) enabled_targets.insert(vicefix_gfx::lo_str(p.id));
             }
         }
     }
@@ -427,9 +432,14 @@ struct Manager {
             rep.summary = "No target ports enabled for save sync";
             return rep;
         }
+        bool cur_is_cnf = false;
+        for (const auto& p : ports) {
+            if (p.is_current) { cur_is_cnf = p.is_cnf; break; }
+        }
         for (const auto& p : ports) {
             if (p.is_current) continue;
             if (!tgts.count(vicefix_gfx::lo_str(p.id))) continue;
+            if (p.is_cnf != cur_is_cnf) continue; // Guard against incompatible CNF 2.0 GameSave layout
             int cnt = 0;
             if (sync_saves_one_way(active_title_dir, p.title_data_dir, cnt, do_bak)) {
                 rep.ports_synced++;

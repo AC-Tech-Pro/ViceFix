@@ -383,6 +383,7 @@ inline std::vector<MonitorItem> enumerate_monitors() {
 // Read & Write extended port Display options from `options.ini` + `lmb.toml` (Monitor, Vignette Removal,
 // Aim Vignette, Dark Edges, Borderless, VSync, Frame Pacing, Background FPS) — List 4 Item 23!
 inline void inject_extended_display_settings(const fs::path& port_root, std::vector<vicefix_gfx::SettingDef>& defs) {
+    if (vicefix_gfx::is_cnf_port(port_root)) return;
     std::set<std::string> have;
     for (const auto& d : defs) have.insert(d.key);
 
@@ -469,6 +470,7 @@ inline void inject_extended_display_settings(const fs::path& port_root, std::vec
 
 inline void sync_extended_display_to_options_ini(const fs::path& port_root,
                                                  const std::map<std::string, std::string>& updates) {
+    if (vicefix_gfx::is_cnf_port(port_root)) return;
     static const std::set<std::string> OPT_KEYS = {
         "monitor", "vignette", "aim_vignette", "dark_edges",
         "frame_pacing", "no_tearing", "background_fps", "borderless", "vsync"

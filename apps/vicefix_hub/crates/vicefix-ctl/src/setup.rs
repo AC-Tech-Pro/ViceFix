@@ -72,6 +72,7 @@ fn supported(root: &Path) -> Result<DiscoveredPort> {
         "larp-znver5.exe",
         "victory.exe",
         "vodka.exe",
+        "cnf.exe",
         "larp-more-better.exe",
     ]
     .iter()

@@ -8657,26 +8657,47 @@ static void resolve_dirs() {
     else if (dir_looks_like_native_dll_mods(g_vise_root / "mods")) { g_runner_root = g_vise_root; g_native_mods_dir = g_vise_root / "mods"; }
     else g_runner_root = parent.empty() ? g_vise_root : parent;
 
-    std::vector<fs::path> data_roots;
-    wchar_t larp_data[1024]{};
-    if (GetEnvironmentVariableW(L"LARP_DATA_DIR", larp_data, 1024) > 0) data_roots.push_back(fs::path(larp_data));
-    if (!g_runner_root.empty()) data_roots.push_back(g_runner_root / "data");
-    data_roots.push_back(g_vise_root / "data");
-    for (const auto& dr : data_roots) {
-        if (!fs::is_directory(dr, ec)) continue;
-        for (const auto& e : fs::directory_iterator(dr, ec)) {
-            if (!e.is_directory(ec)) continue;
-            fs::path cand = e.path() / "settings.ini";
-            if (fs::is_regular_file(cand, ec)) { g_settings_ini = cand; g_title_data_dir = e.path(); break; }
+    // CNF 2.0 keeps settings.ini and GameSave\ directly in %LOCALAPPDATA%\cnf (or runner root), not data\7952987A\.
+    const bool is_cnf_runtime =
+        fs::is_regular_file(g_vise_root / "cnf.exe", ec) ||
+        fs::is_regular_file(g_runner_root / "bin" / "cnf.exe", ec) ||
+        fs::is_regular_file(g_runner_root / "cnf.exe", ec);
+    if (is_cnf_runtime) {
+        fs::path cnf_dir = g_runner_root;
+        if (!fs::is_regular_file(cnf_dir / "settings.ini", ec) &&
+            !fs::is_regular_file(cnf_dir / "game.txt", ec) &&
+            !fs::is_directory(cnf_dir / "GameSave", ec)) {
+            wchar_t local_buf[1024]{};
+            DWORD ln = GetEnvironmentVariableW(L"LOCALAPPDATA", local_buf, 1024);
+            if (ln > 0 && ln < 1024) {
+                fs::path la_cnf = fs::path(local_buf) / "cnf";
+                if (fs::is_directory(la_cnf, ec)) cnf_dir = la_cnf;
+            }
         }
-        if (!g_settings_ini.empty()) break;
-    }
-    if (g_title_data_dir.empty() && !g_runner_root.empty()) {
-        fs::path cand_td = g_runner_root / "data" / "7952987A";
-        if (fs::is_directory(cand_td, ec)) g_title_data_dir = cand_td;
-    }
-    if (g_settings_ini.empty() && !g_title_data_dir.empty()) {
-        g_settings_ini = g_title_data_dir / "settings.ini";
+        g_title_data_dir = cnf_dir;
+        g_settings_ini = cnf_dir / "settings.ini";
+    } else {
+        std::vector<fs::path> data_roots;
+        wchar_t larp_data[1024]{};
+        if (GetEnvironmentVariableW(L"LARP_DATA_DIR", larp_data, 1024) > 0) data_roots.push_back(fs::path(larp_data));
+        if (!g_runner_root.empty()) data_roots.push_back(g_runner_root / "data");
+        data_roots.push_back(g_vise_root / "data");
+        for (const auto& dr : data_roots) {
+            if (!fs::is_directory(dr, ec)) continue;
+            for (const auto& e : fs::directory_iterator(dr, ec)) {
+                if (!e.is_directory(ec)) continue;
+                fs::path cand = e.path() / "settings.ini";
+                if (fs::is_regular_file(cand, ec)) { g_settings_ini = cand; g_title_data_dir = e.path(); break; }
+            }
+            if (!g_settings_ini.empty()) break;
+        }
+        if (g_title_data_dir.empty() && !g_runner_root.empty()) {
+            fs::path cand_td = g_runner_root / "data" / "7952987A";
+            if (fs::is_directory(cand_td, ec)) g_title_data_dir = cand_td;
+        }
+        if (g_settings_ini.empty() && !g_title_data_dir.empty()) {
+            g_settings_ini = g_title_data_dir / "settings.ini";
+        }
     }
     for (const auto& tcand : { g_vise_root / "settings-template.ini", g_runner_root / "bin" / "settings-template.ini" }) {
         if (fs::is_regular_file(tcand, ec)) { g_settings_template_ini = tcand; break; }
@@ -8804,6 +8825,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
             cur_pi.template_ini = g_settings_template_ini;
             cur_pi.is_current = true;
             cur_pi.has_settings = !g_settings_ini.empty();
+            cur_pi.is_cnf = vicefix_gfx::is_cnf_port(g_runner_root);
             for (const auto& p : ports) if (p.is_current) { cur_pi = p; break; }
             std::string b_status = vicefix_gfx::sync_first_install_or_propagate_baseline(cur_pi);
             if (ppi_cal_on) vicefix_ctrl::apply_first_install_ppi_calibration(g_runner_root, find_game_hwnd());

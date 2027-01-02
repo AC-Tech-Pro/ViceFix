@@ -677,15 +677,15 @@ pub fn inspect_port(dir: &Path) -> Option<DiscoveredPort> {
         .unwrap_or_else(|| "custom-port".into());
 
     let data_dir = root_dir.join("data").join(TITLE_ID_DIR);
-    let settings_ini = data_dir.join("settings.ini");
     let lmb_toml_cand = root_dir.join("lmb.toml");
     let lmb_toml = lmb_toml_cand.is_file().then_some(lmb_toml_cand);
     let runner_exe = detect_runner_exe(&root_dir, &bin_dir);
-    let saves_dir = if runner_exe.as_deref().is_some_and(is_cnf_runner_exe) {
+    let (saves_dir, settings_ini) = if runner_exe.as_deref().is_some_and(is_cnf_runner_exe) {
         let la = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
-        cnf_data_dir(&root_dir, la.as_deref()).join("GameSave")
+        let cnf_dir = cnf_data_dir(&root_dir, la.as_deref());
+        (cnf_dir.join("GameSave"), cnf_dir.join("settings.ini"))
     } else {
-        data_dir.join("saves")
+        (data_dir.join("saves"), data_dir.join("settings.ini"))
     };
     let (has_vise, vise_version) = read_vise_version(&bin_dir);
     let has_rgvi_phone = bin_dir.join("plugins").join("rgvi-phone.asi").is_file()

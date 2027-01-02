@@ -44,14 +44,15 @@ namespace vicefix_gfx {
 namespace fs = std::filesystem;
 
 struct PortInfo {
-    std::string id;           // e.g. "larp-more-better", "vodka", "larp", "larp-epoch3-frontier"
-    std::string display_name; // e.g. "LMB (larp-more-better)", "Vodka", "LARP"
+    std::string id;           // e.g. "larp-more-better", "vodka", "cnf", "larp", "larp-epoch3-frontier"
+    std::string display_name; // e.g. "LMB (larp-more-better)", "Vodka", "CNF 2.0", "LARP"
     fs::path root_dir;        // %LOCALAPPDATA%\<port>
-    fs::path title_data_dir;  // <root>\data\7952987A
-    fs::path settings_ini;    // <root>\data\7952987A\settings.ini
+    fs::path title_data_dir;  // <root>\data\7952987A (or <cnf_dir> for CNF 2.0)
+    fs::path settings_ini;    // <root>\data\7952987A\settings.ini (or <cnf_dir>\settings.ini for CNF 2.0)
     fs::path template_ini;    // <root>\bin\settings-template.ini (optional)
     bool is_current = false;
     bool has_settings = false;
+    bool is_cnf = false;
 };
 
 struct SettingDef {
@@ -91,9 +92,168 @@ inline std::string nice_port_name(const std::string& folder) {
     std::string lo = lo_str(folder);
     if (lo == "larp-more-better") return "LMB (larp-more-better)";
     if (lo == "vodka") return "Vodka";
+    if (lo == "cnf" || lo == "cnf2" || lo == "cnf-larp") return "CNF 2.0";
     if (lo == "larp") return "LARP";
     if (lo == "larp-epoch3-frontier") return "LARP Epoch3 Frontier";
     return folder;
+}
+
+inline bool is_cnf_port(const fs::path& root) {
+    if (root.empty()) return false;
+    std::error_code ec;
+    if (fs::is_regular_file(root / "bin" / "cnf.exe", ec) || fs::is_regular_file(root / "cnf.exe", ec)) return true;
+    std::string lo = lo_str(root.filename().string());
+    return lo == "cnf" || lo == "cnf2";
+}
+
+inline bool is_cnf_settings_path(const fs::path& settings_ini) {
+    if (settings_ini.empty()) return false;
+    return is_cnf_port(settings_ini.parent_path());
+}
+
+inline std::string cnf_section_for_key(const std::string& raw_key) {
+    std::string k = lo_str(raw_key);
+    static const std::set<std::string> TOP_KEYS = {
+        "fullscreen", "resolution", "hdr", "frame_rate_cap", "menu_120_fps",
+        "upscaler", "upscaler_quality", "dlss_model", "fsr_version",
+        "dlss_ray_reconstruction", "dlss_ray_reconstruction_model", "sharpening",
+        "frame_generation", "frame_generator", "reflex", "field_of_view",
+        "ped_density", "traffic_density", "raise_mission_traffic",
+        "cpu_placement", "subrender_workers", "texture_cache_gb", "zlib_cache_gb",
+        "button_icons", "rumble_strength", "haptics_strength", "speaker_volume",
+        "overlay_preset", "overlay_position"
+    };
+    static const std::set<std::string> EXP_KEYS = {
+        "lighting_quality", "alpha_transmission", "timecycle_quality",
+        "coarse_fog", "lean_post", "lean_water", "lean_shadow_masks", "simple_glass_blur"
+    };
+    if (TOP_KEYS.count(k)) return "";
+    if (EXP_KEYS.count(k)) return "experimental";
+    return "picture";
+}
+
+inline void enrich_cnf_setting_defs(std::vector<SettingDef>& defs) {
+    struct CnfMeta {
+        const char* section;
+        const char* key;
+        const char* label;
+        const char* about;
+        const char* def_val;
+        std::vector<std::string> items;
+    };
+    static const std::vector<CnfMeta> META = {
+        {"", "fullscreen", "Borderless Fullscreen", "Fills the monitor with a borderless window.", "on", {"on", "off"}},
+        {"", "resolution", "Screen Resolution", "Output resolution the game upscales to (Desktop matches your monitor).", "desktop", {"desktop", "1920x1080", "2560x1080", "2560x1440", "3440x1440", "3840x2160"}},
+        {"", "hdr", "High Dynamic Range (HDR)", "Uses HDR10 automatically when Windows HDR is active on the main monitor.", "auto", {"auto", "off"}},
+        {"", "frame_rate_cap", "Frame Rate Limit", "Maximum rendered FPS before Frame Generation.", "60", {"30", "40", "60", "90", "120"}},
+        {"", "menu_120_fps", "120 FPS Pause & Map", "Runs the pause menu and map smoothly at up to 120 FPS.", "on", {"on", "off"}},
+        {"", "upscaler", "Resolution Upscaler", "Selects NVIDIA DLSS or AMD FSR upscaling (Auto chooses DLSS on RTX GPUs).", "auto", {"auto", "dlss", "fsr"}},
+        {"", "upscaler_quality", "Upscaling Quality", "Internal render scale before upscaling.", "quality", {"native", "ultra_quality", "quality", "balanced", "performance", "ultra_performance"}},
+        {"", "dlss_model", "DLSS Transformer Model", "Selects DLSS super-resolution model preset (K, L, M or NVIDIA Default).", "default", {"default", "k", "l", "m"}},
+        {"", "fsr_version", "AMD FSR Version", "Selects FSR 4 or FSR 3 upscaler version (unused with DLSS).", "auto", {"auto", "4", "3"}},
+        {"", "dlss_ray_reconstruction", "DLSS Ray Reconstruction", "Replaces reflection denoisers with NVIDIA's AI Ray Reconstruction model.", "off", {"off", "on"}},
+        {"", "dlss_ray_reconstruction_model", "Ray Reconstruction Model", "Selects DLSS Ray Reconstruction preset (D, E, F or NVIDIA Default).", "default", {"default", "d", "e", "f"}},
+        {"", "sharpening", "Image Sharpness", "Post-upscale sharpening strength (0 / off to 1).", "off", {"off", "0", "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9", "1"}},
+        {"", "frame_generation", "Frame Generation", "Generates intermediate frames via DLSS (2x-4x) or FSR (2x).", "off", {"off", "2x", "3x", "4x"}},
+        {"", "frame_generator", "Frame Generation Engine", "Selects NVIDIA DLSS or AMD FSR frame generation.", "auto", {"auto", "dlss", "fsr"}},
+        {"", "reflex", "NVIDIA Reflex Low Latency", "Reduces input latency; Boost also keeps GPU clocks elevated.", "off", {"off", "on", "boost"}},
+        {"", "field_of_view", "Field of View Multiplier", "Gameplay camera field of view scale (1 is the game's default).", "1", {"0.8", "0.9", "1", "1.1", "1.2", "1.3", "1.4", "1.5"}},
+        {"", "ped_density", "Pedestrian Density", "Controls ambient crowd population density.", "normal", {"low", "normal"}},
+        {"", "traffic_density", "Traffic Density", "Controls moving street traffic density.", "normal", {"low", "normal", "high"}},
+        {"picture", "anisotropic_filtering", "Anisotropic Texture Filtering", "Keeps textures crisp when viewed at oblique angles.", "off", {"off", "8", "16"}},
+        {"picture", "texture_mip_bias", "Texture Sharpness Bias", "Fine-tunes texture sharpness (-1 sharper to 0.5 softer; 0 matches output).", "0", {"-1", "-0.5", "0", "0.25", "0.5"}},
+        {"picture", "tex_lod_scale_global", "Texture Streaming Distance", "Controls how far high-resolution texture levels stay loaded (0.25 to 1).", "1", {"0.25", "0.5", "0.75", "1"}},
+        {"picture", "directional_shadow_quality", "Sun Shadow Resolution", "Controls sun shadow map detail.", "high", {"medium", "low", "high", "ultra"}},
+        {"picture", "shadow_soft_shadows", "Soft Shadows", "Controls penumbra softness on sunlit shadows.", "high", {"low", "medium", "high", "ultra"}},
+        {"picture", "shadow_alpha_shadow_quality", "Transparency Shadow Quality", "Controls shadow resolution for foliage and transparent objects.", "high", {"low", "medium", "high", "ultra"}},
+        {"picture", "shadow_alpha_tinted_shadows", "Tinted Glass Shadows", "Casts colored shadows through stained and tinted glass.", "on", {"off", "on"}},
+        {"picture", "shadow_particle_shadows", "Particle Shadows", "Allows smoke and particles to cast shadows.", "on", {"off", "on"}},
+        {"picture", "shadow_grass_shadows", "Grass Shadows", "Enables shadows cast on and by grass blades.", "medium", {"low", "medium"}},
+        {"picture", "directional_screen_space_shadow_quality", "Sun Screen-Space Shadows", "Fine contact shadows for small objects (0 to 1).", "1", {"0", "0.5", "1"}},
+        {"picture", "local_shadow_quality", "Local Light Shadows", "Controls shadow map detail for streetlamps and indoor lights.", "high", {"low", "high", "ultra"}},
+        {"picture", "bvh_quality", "Ray Tracing Scene Detail (BVH)", "Controls geometric detail inside ray-tracing acceleration structures.", "high", {"low", "medium", "high", "ultra"}},
+        {"picture", "rt_directional_shadows", "Ray-Traced Sun Shadows", "Uses ray tracing for crisp long-range sun shadows.", "off", {"off", "on"}},
+        {"picture", "rt_dynamic_shadows", "Ray-Traced Dynamic Shadows", "Includes moving vehicles and characters in ray-traced shadows.", "on", {"off", "on"}},
+        {"picture", "rt_local_shadows", "Ray-Traced Local Shadows", "Uses ray tracing for local lamps (requires Dynamic RT Shadows).", "off", {"off", "on"}},
+        {"picture", "rt_lod_light_shadows", "Ray-Traced Distant Light Shadows", "Traces shadows for distant city lamps.", "off", {"off", "on"}},
+        {"picture", "global_illumination_quality", "Global Illumination (RTGI)", "Controls ray-traced bounced lighting quality.", "high", {"low", "medium", "high", "ultra"}},
+        {"picture", "bounced_light_detail", "Bounced Light Probe Detail", "Controls screen-space GI probe density.", "medium", {"low", "medium", "high", "ultra"}},
+        {"picture", "bounced_light_updates", "Bounced Light Cadence", "Controls how frequently bounced lighting and fog probes refresh.", "every_frame", {"every_frame", "in_turns", "beside_frame"}},
+        {"picture", "ambient_lighting_quality", "Sky & Ambient Lighting", "Controls ambient sky radiance cache resolution.", "medium", {"low", "medium", "ultra"}},
+        {"picture", "particle_lighting_quality", "Particle Lighting Quality", "Controls volumetric light map quality for smoke and sparks.", "high", {"low", "high", "ultra"}},
+        {"picture", "volumetrics_raymarch_quality", "Volumetric Fog & Clouds", "Controls ray-marching step precision for fog, clouds, and light shafts.", "medium", {"low", "medium", "high", "ultra"}},
+        {"picture", "volumetrics_lighting_quality", "Volumetric Lighting Quality", "Controls lighting probe density in fog and clouds.", "medium", {"low", "medium", "high", "ultra"}},
+        {"picture", "full_resolution_reflections", "Full-Resolution Reflections", "Traces ray-traced reflections at full render resolution instead of half.", "off", {"off", "on"}},
+        {"picture", "rough_reflection_highlights", "Rough Surface Specular Highlights", "Adds crisp light highlights and normal relief to glossy floors.", "off", {"off", "on"}},
+        {"picture", "ray_traced_reflection_shadows", "Ray-Traced Reflection Shadows", "Ray-traces sun shadows inside smooth mirror reflections.", "on", {"off", "on"}},
+        {"picture", "distant_tree_reflections", "Full Distant Tree Reflections", "Shows complete distant trees and trunks inside reflections.", "on", {"off", "on"}},
+        {"picture", "mirror_quality", "Mirror Reflection Quality", "Controls quality of planar and vehicle mirror reflections.", "high", {"low", "medium", "high", "ultra"}},
+        {"picture", "lod_scale", "Draw Distance Scale", "Scales level-of-detail switching distance for buildings and objects.", "1", {"0.25", "0.5", "0.75", "1", "1.5", "2"}},
+        {"picture", "vehicle_lod_bias", "Vehicle Detail Bias", "Controls vehicle LOD bias (0 to 1).", "0.5", {"0", "0.25", "0.5", "0.75", "1"}},
+        {"picture", "vehicle_hd_count", "High-Detail Vehicles", "Maximum nearby vehicles kept in full interior/exterior HD (0 to 2).", "2", {"0", "1", "2"}},
+        {"picture", "tree_quality", "Tree & Foliage Quality", "Controls tree model detail and transition distance.", "high", {"low", "medium", "high", "ultra"}},
+        {"picture", "imposter_quality", "Distant Scenery Quality", "Controls detail of far distant city and tree imposters.", "high", {"medium", "high", "ultra"}},
+        {"picture", "hair_quality", "Hair Strand Density", "Controls simulated strand density on characters.", "high", {"low", "medium", "high", "ultra"}},
+        {"picture", "hair_look", "DLSS Hair Sharpness", "Sharp preserves single-pixel strands under DLSS; Soft matches console.", "sharp", {"sharp", "soft"}},
+        {"picture", "hair_simulation_quality", "Hair Physics Quality", "Controls character hair physics simulation fidelity.", "high", {"low", "high"}},
+        {"picture", "decal_quality", "Decal & Impact Mark Range", "Controls bullet hole, skidmark, and decal visibility distance.", "high", {"low", "high", "ultra"}},
+        {"picture", "damage_models", "Vehicle & Object Deformation", "Enables full dynamic mesh deformation on vehicle impacts.", "on", {"off", "on"}},
+        {"picture", "deepsurface_quality", "Mud, Sand & Snow Deformation", "Controls track deformation range and quality.", "high", {"low", "medium", "high", "ultra"}},
+        {"picture", "water_simulation_quality", "Water Simulation Quality", "Controls shallow-water wake and ripple grid resolution.", "high", {"low", "medium", "high", "ultra"}},
+        {"picture", "water_surface_wave_sim_quality", "Water Wave Distance", "Controls how far boats and swimmers generate surface waves.", "high", {"low", "medium", "high", "ultra"}},
+        {"picture", "terrain_quality", "Terrain Tessellation Quality", "Controls ground terrain mesh detail.", "high", {"low", "medium", "high"}},
+        {"picture", "texture_streaming_quality", "Texture Streaming Quality", "Controls overall texture streaming pool fidelity.", "high", {"low", "medium", "high", "ultra"}},
+        {"picture", "ped_prop_max_texture_quality", "Character Accessories Texture Quality", "Controls maximum texture detail on clothing props and accessories.", "high", {"low", "medium", "high", "ultra"}},
+        {"picture", "motion_blur_scale", "Motion Blur Strength", "Controls motion blur intensity (0 disables motion blur).", "1", {"0", "0.25", "0.5", "0.75", "1", "1.5", "2"}},
+        {"picture", "motion_blur_limit", "Motion Blur Max Length", "Caps maximum pixel streak length of motion blur.", "16", {"4", "8", "12", "16", "24", "32"}},
+        {"picture", "lens_flares_resolution", "Lens Flare Resolution", "Controls resolution of camera lens flares.", "half", {"full", "half", "quarter"}},
+        {"picture", "bloom", "Bloom Glow Strength", "Controls light glow bleeding around bright highlights (0 off to 1).", "1", {"0", "0.5", "1"}},
+        {"picture", "distance_blur", "Atmospheric Distance Blur", "Controls air-scattering blur on distant scenery (0 off to 1).", "1", {"0", "0.5", "1"}},
+        {"picture", "heat_haze", "Heat Haze Shimmer", "Enables hot air shimmer over sunlit roads.", "on", {"off", "on"}},
+        {"picture", "mirage", "Road Mirages", "Enables dry-road heat mirage reflections.", "on", {"off", "on"}},
+        {"picture", "vignette", "Screen Vignette Effect", "Turn Off to remove dark corner edges around the screen.", "on", {"off", "on"}},
+        {"picture", "adaptive_vignette", "Adaptive Edge Shading", "Controls dynamic edge darkening in cutscenes and interiors.", "on", {"off", "on"}},
+        {"picture", "colour_grading", "Color Grading", "Controls time-of-day and weather color LUT grading.", "on", {"off", "on"}},
+        {"experimental", "lighting_quality", "Lamp Surface Glitter", "Controls distance where lamps produce specular ground glitter.", "medium", {"low", "medium", "ultra"}},
+        {"experimental", "alpha_transmission", "Glass Refraction Detail", "Controls how small glass panes can be while refracting behind them.", "high", {"low", "high", "ultra"}},
+        {"experimental", "timecycle_quality", "Interior Lighting Modifiers", "Controls room-level timecycle lamp range modifiers.", "medium", {"low", "medium"}},
+        {"experimental", "coarse_fog", "Faster Volumetric Fog", "Marches fog at quarter resolution to save GPU time.", "off", {"off", "on"}},
+        {"experimental", "lean_post", "Faster Post-Processing", "Skips redundant post-FX passes with identical visual quality.", "on", {"off", "on"}},
+        {"experimental", "lean_water", "Faster Water Passes", "Combines shallow-water masks and runs fog compute in parallel.", "on", {"off", "on"}},
+    };
+
+    std::unordered_map<std::string, SettingDef> existing;
+    for (auto& d : defs) existing[d.key] = std::move(d);
+
+    std::vector<SettingDef> out;
+    std::set<std::string> emitted;
+    for (const auto& m : META) {
+        SettingDef d;
+        d.section = m.section;
+        d.key = m.key;
+        d.label = m.label;
+        d.about = m.about;
+        d.when = "Saved to CNF 2.0 settings.ini.";
+        d.value = m.def_val;
+        d.items = m.items;
+        for (const auto& it : d.items) d.valid_raw.insert(lo_str(it));
+
+        auto it = existing.find(m.key);
+        if (it != existing.end() && !it->second.value.empty()) {
+            d.value = it->second.value;
+            std::string vlo = lo_str(d.value);
+            if (!d.valid_raw.count(vlo)) {
+                d.items.push_back(d.value);
+                d.valid_raw.insert(vlo);
+            }
+        }
+        emitted.insert(m.key);
+        out.push_back(std::move(d));
+    }
+    for (auto& kv : existing) {
+        if (!emitted.count(kv.first)) out.push_back(std::move(kv.second));
+    }
+    defs = std::move(out);
 }
 
 inline std::string nice_val_label(const std::string& raw) {
@@ -335,6 +495,10 @@ inline std::vector<SettingDef> parse_settings_file(const fs::path& p) {
 inline std::vector<SettingDef> load_port_settings(const fs::path& settings_ini, const fs::path& template_ini) {
     std::error_code ec;
     auto cur = fs::is_regular_file(settings_ini, ec) ? parse_settings_file(settings_ini) : std::vector<SettingDef>{};
+    if (is_cnf_settings_path(settings_ini)) {
+        enrich_cnf_setting_defs(cur);
+        return cur;
+    }
     if (!fs::is_regular_file(template_ini, ec)) return cur;
 
     auto tmpl = parse_settings_file(template_ini);
@@ -390,6 +554,7 @@ inline bool write_settings_ini_atomic(const fs::path& settings_ini,
 
     fs::path src = fs::is_regular_file(settings_ini, ec) ? settings_ini : template_ini;
     auto lines = fs::is_regular_file(src, ec) ? read_all_lines(src) : std::vector<std::string>{};
+    const bool cnf_mode = is_cnf_settings_path(settings_ini);
 
     for (const auto& kv : updates) {
         std::string k_lo = lo_str(kv.first);
@@ -407,8 +572,40 @@ inline bool write_settings_ini_atomic(const fs::path& settings_ini,
             }
         }
         if (!replaced) {
-            if (!lines.empty() && !lines.back().empty()) lines.push_back("");
-            lines.push_back(new_line);
+            if (cnf_mode) {
+                std::string want_sec = cnf_section_for_key(k_lo);
+                if (want_sec.empty()) {
+                    // Insert top-level CNF key right before the first [section] header
+                    int insert_at = static_cast<int>(lines.size());
+                    for (int i = 0; i < static_cast<int>(lines.size()); ++i) {
+                        std::string t = trim_sv(lines[i]);
+                        if (t.size() >= 3 && t.front() == '[' && t.back() == ']') { insert_at = i; break; }
+                    }
+                    lines.insert(lines.begin() + insert_at, new_line);
+                } else {
+                    std::string hdr = "[" + want_sec + "]";
+                    int sec_pos = -1;
+                    for (int i = 0; i < static_cast<int>(lines.size()); ++i) {
+                        if (lo_str(trim_sv(lines[i])) == hdr) { sec_pos = i; break; }
+                    }
+                    if (sec_pos >= 0) {
+                        int insert_at = sec_pos + 1;
+                        while (insert_at < static_cast<int>(lines.size())) {
+                            std::string t = trim_sv(lines[insert_at]);
+                            if (t.size() >= 3 && t.front() == '[' && t.back() == ']') break;
+                            ++insert_at;
+                        }
+                        lines.insert(lines.begin() + insert_at, new_line);
+                    } else {
+                        if (!lines.empty() && !lines.back().empty()) lines.push_back("");
+                        lines.push_back(hdr);
+                        lines.push_back(new_line);
+                    }
+                }
+            } else {
+                if (!lines.empty() && !lines.back().empty()) lines.push_back("");
+                lines.push_back(new_line);
+            }
         }
     }
 
@@ -455,16 +652,18 @@ inline std::vector<PortInfo> discover_ports(const fs::path& active_runner_root, 
 
     auto consider_root = [&](const fs::path& root, bool force_current) {
         if (root.empty() || !fs::is_directory(root, ec)) return;
-        fs::path tdir = root / "data" / "7952987A";
-        fs::path sini = tdir / "settings.ini";
+        const bool cnf = is_cnf_port(root);
+        fs::path tdir = cnf ? root : (root / "data" / "7952987A");
+        fs::path sini = cnf ? (root / "settings.ini") : (tdir / "settings.ini");
         fs::path tini = root / "bin" / "settings-template.ini";
         if (!fs::is_regular_file(tini, ec) && fs::is_regular_file(root / "settings-template.ini", ec)) {
             tini = root / "settings-template.ini";
         }
-        fs::path saves = tdir / "saves";
-        bool has_s = fs::is_regular_file(sini, ec) || fs::is_regular_file(tini, ec) ||
+        fs::path saves = cnf ? (root / "GameSave") : (tdir / "saves");
+        bool has_s = cnf || fs::is_regular_file(sini, ec) || fs::is_regular_file(tini, ec) ||
                      fs::is_regular_file(root / "lmb.toml", ec) || fs::is_regular_file(root / "options.ini", ec);
-        bool has_v = fs::is_directory(saves, ec) || fs::is_regular_file(root / "bin" / "vise_core.dll", ec);
+        bool has_v = fs::is_directory(saves, ec) || fs::is_regular_file(root / "bin" / "vise_core.dll", ec) ||
+                     fs::is_regular_file(root / "bin" / "cnf.exe", ec);
         if (!has_s && !has_v && !force_current) return;
 
         std::string rk = norm_key(root);
@@ -477,8 +676,9 @@ inline std::vector<PortInfo> discover_ports(const fs::path& active_runner_root, 
         pi.root_dir = root;
         pi.title_data_dir = tdir;
         pi.settings_ini = sini;
-        if (fs::is_regular_file(tini, ec)) pi.template_ini = tini;
+        if (!cnf && fs::is_regular_file(tini, ec)) pi.template_ini = tini;
         pi.has_settings = has_s;
+        pi.is_cnf = cnf;
         pi.is_current = force_current || (!cur_root_k.empty() && rk == cur_root_k) ||
                         (!cur_ini_k.empty() && norm_key(sini) == cur_ini_k);
         out.push_back(std::move(pi));
@@ -491,7 +691,7 @@ inline std::vector<PortInfo> discover_ports(const fs::path& active_runner_root, 
     if (ln > 0 && ln < 1024) {
         fs::path local(local_buf);
         // Check well-known ports first in deterministic order, then scan all %LOCALAPPDATA% subdirs
-        for (const char* known : {"larp-more-better", "vodka", "larp", "larp-epoch3-frontier"}) {
+        for (const char* known : {"larp-more-better", "cnf", "vodka", "larp", "larp-epoch3-frontier"}) {
             consider_root(local / known, false);
         }
         for (const auto& e : fs::directory_iterator(local, ec)) {
@@ -565,25 +765,51 @@ inline CopyReport copy_video_settings_between_ports(const PortInfo& src, const P
         if (dit != dst_map.end()) {
             const auto& d = dit->second;
             std::string val = s.value;
-            // Special translation: LMB `upscaler = dlss-rr` -> Vodka `upscaler = dlss` + `ray_reconstruction = on`
+            // Special translation: LMB `upscaler = dlss-rr` -> Vodka (`ray_reconstruction`) or CNF (`dlss_ray_reconstruction`)
             if (s.key == "upscaler" && lo_str(val) == "dlss-rr" && !val_supported_by_dst(d, "dlss-rr")) {
                 if (val_supported_by_dst(d, "dlss")) {
                     updates["upscaler"] = "dlss";
-                    auto rrit = dst_map.find("ray_reconstruction");
-                    if (rrit != dst_map.end() && val_supported_by_dst(rrit->second, "on")) {
+                    if (dst_map.count("dlss_ray_reconstruction")) {
+                        updates["dlss_ray_reconstruction"] = "on";
+                    } else if (dst_map.count("ray_reconstruction") && val_supported_by_dst(dst_map["ray_reconstruction"], "on")) {
                         updates["ray_reconstruction"] = "on";
                     }
                     rep.translated++;
                     continue;
                 }
             }
-            // Special translation: Vodka `upscaler = dlss` + `ray_reconstruction = on` -> LMB `upscaler = dlss-rr`
+            // Special translation: Vodka/CNF `upscaler = dlss` + ray reconstruction on -> LMB `upscaler = dlss-rr`
             if (s.key == "upscaler" && lo_str(val) == "dlss" && val_supported_by_dst(d, "dlss-rr")) {
                 auto srrit = src_map.find("ray_reconstruction");
-                if (srrit != src_map.end() && lo_str(srrit->second.value) == "on") {
+                auto scnf = src_map.find("dlss_ray_reconstruction");
+                if ((srrit != src_map.end() && lo_str(srrit->second.value) == "on") ||
+                    (scnf != src_map.end() && lo_str(scnf->second.value) == "on")) {
                     updates["upscaler"] = "dlss-rr";
                     rep.translated++;
                     continue;
+                }
+            }
+            // CNF-specific value clamps where CNF drops redundant/out-of-range levels
+            if (dst.is_cnf) {
+                std::string vlo = lo_str(val);
+                if (s.key == "lighting_quality" && vlo == "high") { updates[s.key] = "medium"; rep.translated++; continue; }
+                if (s.key == "timecycle_quality" && (vlo == "high" || vlo == "ultra")) { updates[s.key] = "medium"; rep.translated++; continue; }
+                if (s.key == "shadow_grass_shadows" && (vlo == "high" || vlo == "ultra")) { updates[s.key] = "medium"; rep.translated++; continue; }
+                if (s.key == "hair_simulation_quality" && (vlo == "medium" || vlo == "ultra")) { updates[s.key] = "high"; rep.translated++; continue; }
+                if (s.key == "local_shadow_quality" && vlo == "medium") { updates[s.key] = "high"; rep.translated++; continue; }
+                if (s.key == "decal_quality" && vlo == "medium") { updates[s.key] = "low"; rep.translated++; continue; }
+                if (s.key == "imposter_quality" && vlo == "low") { updates[s.key] = "medium"; rep.translated++; continue; }
+                if (s.key == "bvh_quality" && vlo == "ultra+") { updates[s.key] = "ultra"; rep.translated++; continue; }
+                if ((s.key == "rt_directional_shadows" || s.key == "rt_local_shadows") &&
+                    (vlo == "low" || vlo == "medium" || vlo == "high" || vlo == "ultra")) {
+                    updates[s.key] = "on"; rep.translated++; continue;
+                }
+                if (s.key == "tex_lod_scale_global") {
+                    double vnum = std::atof(val.c_str());
+                    if (vnum > 1.0) { updates[s.key] = "1"; rep.translated++; continue; }
+                }
+                if (s.key == "anisotropic_filtering" && (vlo == "on" || vlo == "true")) {
+                    updates[s.key] = "16"; rep.translated++; continue;
                 }
             }
             // Frame rate cap clamping (e.g., LMB `120`/`unlimited` -> Vodka max `60` if `120` unsupported)
@@ -609,13 +835,39 @@ inline CopyReport copy_video_settings_between_ports(const PortInfo& src, const P
                 rep.skipped++;
             }
         } else {
-            // Cross-port renamed keys
-            if (s.key == "dlss_nr" && dst_map.count("neural_rendering") && val_supported_by_dst(dst_map["neural_rendering"], s.value)) {
-                updates["neural_rendering"] = s.value;
-                rep.translated++;
-            } else if (s.key == "neural_rendering" && dst_map.count("dlss_nr") && val_supported_by_dst(dst_map["dlss_nr"], s.value)) {
-                updates["dlss_nr"] = s.value;
-                rep.translated++;
+            // Cross-port renamed keys (LMB/Vodka <-> CNF 2.0)
+            auto try_map = [&](const char* target_key, std::string mapped_val) -> bool {
+                auto it = dst_map.find(target_key);
+                if (it != dst_map.end() && val_supported_by_dst(it->second, mapped_val)) {
+                    updates[target_key] = std::move(mapped_val);
+                    rep.translated++;
+                    return true;
+                }
+                return false;
+            };
+            std::string vlo = lo_str(s.value);
+            if (s.key == "dlss_nr" && try_map("neural_rendering", s.value)) {
+            } else if (s.key == "neural_rendering" && try_map("dlss_nr", s.value)) {
+            } else if (s.key == "frame_rate" && try_map("frame_rate_cap", (vlo == "240" || vlo == "unlimited") ? "120" : s.value)) {
+            } else if (s.key == "frame_rate_cap" && try_map("frame_rate", s.value)) {
+            } else if (s.key == "upscaler_mode") {
+                std::string uq = vlo;
+                std::replace(uq.begin(), uq.end(), ' ', '_');
+                if (!try_map("upscaler_quality", uq)) rep.skipped++;
+            } else if (s.key == "upscaler_quality") {
+                std::string um = vlo;
+                std::replace(um.begin(), um.end(), '_', ' ');
+                if (!try_map("upscaler_mode", um)) rep.skipped++;
+            } else if (s.key == "upscaler_sharpening" && try_map("sharpening", s.value)) {
+            } else if (s.key == "sharpening" && try_map("upscaler_sharpening", s.value)) {
+            } else if (s.key == "rr_preset" && try_map("dlss_ray_reconstruction_model", vlo == "auto" ? "default" : vlo)) {
+            } else if (s.key == "dlss_ray_reconstruction_model" && try_map("rr_preset", vlo)) {
+            } else if (s.key == "texture_bias" && try_map("texture_mip_bias", vlo == "auto" ? "0" : vlo)) {
+            } else if (s.key == "texture_mip_bias" && try_map("texture_bias", vlo)) {
+            } else if (s.key == "damage_models_enabled" && try_map("damage_models", vlo)) {
+            } else if (s.key == "damage_models" && try_map("damage_models_enabled", vlo)) {
+            } else if (s.key == "display_mode" && try_map("fullscreen", vlo == "windowed" ? "off" : "on")) {
+            } else if (s.key == "fullscreen" && try_map("display_mode", vlo == "off" ? "windowed" : "borderless")) {
             } else {
                 rep.skipped++;
             }
@@ -1142,6 +1394,7 @@ inline void sync_lmb_dlss5_config(const fs::path& port_root, const std::map<std:
 // Read current DLSS 5 state & overlay active lmb.toml values, ensuring all DLSS 5 controls are
 // always visible in the Graphics menu on NVIDIA RTX GPUs!
 inline void ensure_dlss5_settings_present(const fs::path& port_root, std::vector<SettingDef>& defs) {
+    if (is_cnf_port(port_root)) return;
     overlay_lmb_toml_values(port_root, defs);
     std::set<std::string> have;
     for (const auto& d : defs) have.insert(d.key);
@@ -1245,7 +1498,8 @@ inline bool is_internal_dev_key(const std::string& k) {
 
 inline CategoryPlacement classify_key(const std::string& k) {
     // Tab 0: DISPLAY
-    if (k == "resolution" || k == "display_mode" || k == "frame_rate" || k == "desired_fps" ||
+    if (k == "resolution" || k == "display_mode" || k == "fullscreen" || k == "frame_rate" ||
+        k == "frame_rate_cap" || k == "menu_120_fps" || k == "desired_fps" || k == "field_of_view" ||
         k == "sync_interval" || k == "gamma" || k == "exposure" || k == "hud_placement" ||
         k == "hud_scale" || k == "perf_overlay" || k == "rain_fix")
         return {0, "SCREEN & OUTPUT"};
@@ -1255,18 +1509,22 @@ inline CategoryPlacement classify_key(const std::string& k) {
     // Tab 1: GRAPHICS (organized into clean, readable categories!)
     if (k.rfind("dlss_nr", 0) == 0 || k.rfind("neural_rendering", 0) == 0)
         return {1, "DLSS 5 ULTRA-REALISM"};
-    if (k == "upscaler" || k == "upscaler_mode" || k == "upscaler_sharpening" || k == "upscaler_sharpener" ||
-        k == "scaling_mode" || k == "taa" || k == "ray_reconstruction" || k == "rr_mode" ||
-        k == "rr_preset" || k == "rr_raw" || k == "frame_generation" || k == "frame_generator" ||
-        k == "reflex" || k == "frame_warp" || k == "frame_warp_reach")
+    if (k == "upscaler" || k == "upscaler_mode" || k == "upscaler_quality" || k == "upscaler_sharpening" ||
+        k == "upscaler_sharpener" || k == "sharpening" || k == "dlss_model" || k == "fsr_version" ||
+        k == "scaling_mode" || k == "taa" || k == "ray_reconstruction" || k == "dlss_ray_reconstruction" ||
+        k == "dlss_ray_reconstruction_model" || k == "rr_mode" || k == "rr_preset" || k == "rr_raw" ||
+        k == "frame_generation" || k == "frame_generator" || k == "reflex" || k == "frame_warp" ||
+        k == "frame_warp_reach")
         return {1, "UPSCALING & FRAME GENERATION"};
     if (k == "global_illumination_quality" || k == "rt_gi_ultra" || k == "lighting_quality" ||
-        k == "bvh_quality" || k == "ssro_sample_count" || k == "timecycle_quality" ||
-        k.rfind("volumetrics", 0) == 0)
+        k == "bounced_light_detail" || k == "bounced_light_updates" || k == "ambient_lighting_quality" ||
+        k == "particle_lighting_quality" || k == "bvh_quality" || k == "ssro_sample_count" ||
+        k == "timecycle_quality" || k == "coarse_fog" || k.rfind("volumetrics", 0) == 0)
         return {1, "LIGHTING & RAY TRACING"};
     if (k.rfind("rt_", 0) == 0 || k.find("shadow") != std::string::npos ||
-        k == "reflection_quality" || k == "full_reflections" || k == "mirror_quality" ||
-        k.rfind("water_", 0) == 0)
+        k == "reflection_quality" || k == "full_reflections" || k == "full_resolution_reflections" ||
+        k == "rough_reflection_highlights" || k == "ray_traced_reflection_shadows" ||
+        k == "distant_tree_reflections" || k == "mirror_quality" || k.rfind("water_", 0) == 0)
         return {1, "SHADOWS & REFLECTIONS"};
 
     return {1, "TEXTURES & WORLD DETAIL"};
@@ -1410,6 +1668,7 @@ inline std::string compute_port_version_stamp(const PortInfo& port) {
     };
     mix_file(port.template_ini);
     mix_file(port.root_dir / "bin" / "larp.exe");
+    mix_file(port.root_dir / "bin" / "cnf.exe");
     mix_file(port.root_dir / "bin" / "vise_core.dll");
     return port.id + ":" + std::to_string(stamp);
 }
@@ -1530,7 +1789,7 @@ inline std::string sync_first_install_or_propagate_baseline(const PortInfo& acti
             write_settings_ini_atomic(active_port.settings_ini, to_apply, active_port.template_ini);
             sync_lmb_and_env_config(active_port.root_dir, to_apply);
         }
-        if (!ext_apply.empty()) {
+        if (!active_port.is_cnf && !ext_apply.empty()) {
             write_ext_options(active_port.root_dir, ext_apply);
         }
         fs::create_directories(active_port.title_data_dir, ec);
