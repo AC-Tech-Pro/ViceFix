@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use vicefix_core::config::{load_profile, save_profile, UserProfile};
 use vicefix_core::deps::ensure_vise_cached;
 use vicefix_core::game::{verify_game_dir, GameVerification};
@@ -635,6 +635,30 @@ fn cmd_open_folder(path: String) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(target_os = "windows")]
+fn apply_dark_titlebar(window: &tauri::WebviewWindow) {
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: isize,
+            dw_attribute: u32,
+            pv_attribute: *const core::ffi::c_void,
+            cb_attribute: u32,
+        ) -> i32;
+    }
+    if let Ok(hwnd) = window.hwnd() {
+        let h = hwnd.0 as isize;
+        let dark: u32 = 1;
+        let caption_bgr: u32 = 0x0011_0D0C; // #0c0d11
+        let text_bgr: u32 = 0x00EE_F3F5; // #f5f3ee
+        unsafe {
+            let _ = DwmSetWindowAttribute(h, 20, (&dark as *const u32).cast(), 4);
+            let _ = DwmSetWindowAttribute(h, 35, (&caption_bgr as *const u32).cast(), 4);
+            let _ = DwmSetWindowAttribute(h, 36, (&text_bgr as *const u32).cast(), 4);
+        }
+    }
+}
+
 fn main() {
     // Support quiet Windows uninstall (`QuietUninstallString`: `"<exe>" --uninstall --quiet`)
     let args: Vec<String> = std::env::args().collect();
@@ -651,6 +675,13 @@ fn main() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            #[cfg(target_os = "windows")]
+            if let Some(win) = app.get_webview_window("main") {
+                apply_dark_titlebar(&win);
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             cmd_startup_mode,
             cmd_scan,

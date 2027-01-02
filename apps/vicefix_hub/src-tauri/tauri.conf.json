@@ -10,13 +10,15 @@
     "withGlobalTauri": true,
     "windows": [
       {
-        "title": "ViceFix Hub — GTA VI Enhancement Engine",
+        "title": "ViceFix",
         "width": 1100,
         "height": 740,
         "minWidth": 940,
         "minHeight": 640,
         "resizable": true,
-        "center": true
+        "center": true,
+        "theme": "Dark",
+        "backgroundColor": "#0c0d11"
       }
     ],
     "security": {
