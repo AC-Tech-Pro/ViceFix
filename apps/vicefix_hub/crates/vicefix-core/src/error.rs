@@ -28,7 +28,7 @@ pub enum ViceFixError {
     #[error("Dependency error: {0}")]
     Dependency(String),
 
-    #[error("GTA VI or a PC port is currently running ({0}). Please close the game before modifying ViceFix files.")]
+    #[error("GTA VI or a PC port is currently running ({0}). Please close the game before modifying VicePlus files.")]
     GameRunning(String),
 
     #[error("Checksum mismatch for {file}: expected {expected}, got {actual}")]

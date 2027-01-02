@@ -50,7 +50,34 @@ constexpr uint64_t RVA_VTABLE_IMAGE            = 0x0619DBA0ULL;
 constexpr uint64_t RVA_DB_REGISTER_CALLEE      = 0x059D4340ULL; // void(uint32_t obj_hash, void** p_obj_ptr)
 constexpr uint64_t RVA_DB_UNREGISTER_CALLEE    = 0x01A1B1C0ULL; // void(void** p_obj_ptr)
 constexpr uint64_t RVA_UI_NOTIFY_FIELD_CALLEE  = 0x01517F10ULL; // void(void* field_addr)
+// Unhooked callee of settings_pages.fill_tabs (+0x023A5590 -> +0x023A5790):
+// VISE detours fill_tabs and calls add_tab with 0x4C4155xx for custom Mods pages, whereas
+// Rockstar's stock Pause > Settings calls add_tab with *p_tab_hash == 0x1B243ADF (Control Scheme).
+constexpr uint64_t RVA_SETTINGS_ADD_TAB        = 0x023A5790ULL;
+constexpr uint32_t HASH_STOCK_SETTINGS_TAB0    = 0x1B243ADFu;
+// Unhooked GTA VI 1.0.2.1 GameInput pad & keyboard pollers (verified against game_scarlett_master.exe):
+// Used to hermetically isolate GTA VI from gamepad + KBM-to-gamepad input while any VicePlus DX12
+// overlay (Settings, Save Manager, Achievements, Mod Browser, Benchmark) is open, and to inject a
+// single clean hardware-independent GameInput B (Back) edge when closing Settings / Save Manager!
+constexpr uint64_t RVA_GAMEINPUT_GET_CUR_PAD   = 0x02211B40ULL; // void(void* dev, void** out_reading)
+constexpr uint64_t RVA_GAMEINPUT_GET_NEXT_PAD  = 0x02211BE0ULL; // void(void* dev, void** out_reading, void* prev)
+constexpr uint64_t RVA_GAMEINPUT_POLL_KEYBOARD = 0x043A1C30ULL; // void()
+constexpr uint64_t RVA_KB_STATE_CUR            = 0x09AB19E8ULL; // 256-byte live keyboard table
+constexpr uint64_t RVA_KB_STATE_DBL            = 0x09AB17E8ULL; // 512-byte double-buffered keyboard table
 constexpr uint64_t TXD_PAUSE_TABS              = 0xF12C8D5E71C5119BULL;
+
+static constexpr uint8_t kExpectedGameInputGetCurPad[16] = {
+    0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC,
+    0x28, 0x48, 0x8D, 0x71, 0x28, 0x48, 0x89, 0xCB
+};
+static constexpr uint8_t kExpectedGameInputGetNextPad[16] = {
+    0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48,
+    0x83, 0xEC, 0x30, 0x48, 0x8D, 0x71, 0x28, 0x49
+};
+static constexpr uint8_t kExpectedGameInputPollKb[16] = {
+    0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54,
+    0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x48
+};
 
 static constexpr uint8_t kExpectedDbRegCallee[16] = {
     0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48,
@@ -59,6 +86,11 @@ static constexpr uint8_t kExpectedDbRegCallee[16] = {
 static constexpr uint8_t kExpectedDbUnregCallee[16] = {
     0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57,
     0x55, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x48, 0x83
+};
+static constexpr uint8_t kExpectedSettingsAddTab[21] = {
+    0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57,
+    0x55, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x48, 0x8B,
+    0x81, 0xD8, 0x0E, 0x00, 0x00
 };
 
 // Verified GTA VI 1.0.2.1 Phone Home Databinding Type/Object Hashes (from vise_core.dll RE)
@@ -119,7 +151,21 @@ struct State {
     void* orig_db_reg = nullptr;
     vise_handle_t hook_db_unreg{};
     void* orig_db_unreg = nullptr;
+    vise_handle_t hook_settings_add_tab{};
+    void* orig_settings_add_tab = nullptr;
+    vise_handle_t hook_gi_cur_pad{};
+    void* orig_gi_cur_pad = nullptr;
+    vise_handle_t hook_gi_next_pad{};
+    void* orig_gi_next_pad = nullptr;
+    vise_handle_t hook_gi_poll_kb{};
+    void* orig_gi_poll_kb = nullptr;
     bool installed = false;
+
+    // Hermetic GameInput isolation while any VicePlus DX12 overlay is open + clean Back injection
+    std::atomic<bool>     block_game_input{false};
+    std::atomic<bool>     settings_passthrough{false};
+    std::atomic<uint64_t> inject_b_press_until_ms{0};
+    std::atomic<uint64_t> inject_b_release_until_ms{0};
 
     // Native TxdStore dictionary keys (+0x188) and joaat texture hashes (+0x190)
     std::atomic<uint64_t> key_mods_norm{0};
@@ -168,11 +214,21 @@ struct State {
     bool logged_phone_db_once = false;
 };
 
-constexpr uint32_t HASH_SCRN_SETTINGS_MENU       = 0x18087A4Fu; // joaat("SCRN_SettingsMenu")
-constexpr uint32_t HASH_PAN_SETTINGS_PAGE_HOST   = 0xEF47683Du; // joaat("PAN_Settings_Page_Host")
+constexpr uint32_t HASH_SCRN_SETTINGS_MENU       = 0x18087A4Fu; // legacy fallback
+constexpr uint32_t HASH_MV_SETTINGS_HOST         = 0xD0A5E3F0u; // MV_Settings_Host (settings_app_host.zmt)
+constexpr uint32_t HASH_PAN_SETTINGS_PAGE_HOST   = 0xEF47683Du; // PAN_Settings_Page_Host (settings_app_host.zmt)
+constexpr uint32_t HASH_PAN_CUSTOM_INFO_PANEL    = 0xF003BDC4u; // PAN_Custom_Info_Panel (settings_main.zmt)
+constexpr uint32_t HASH_PRE_COMMON_INFO_PANEL    = 0xFEEAD000u; // PRE_Common_Info_Panel (settings_main.zmt)
+constexpr uint32_t HASH_SETTINGS_MAIN_SCREEN     = 0x1D185A67u; // settings_menu/screens/settings_main
+constexpr uint32_t HASH_SETTINGS_APP_HOST        = 0x775A1F8Bu; // settings_menu/screens/settings_app_host
 constexpr uint32_t HASH_PAUSE_MENU_MAIN          = 0xEC2120BEu; // pause_menu/screens/root/pause_menu_main
 constexpr uint32_t HASH_PAUSE_APP_HOST           = 0xFCF008C5u; // pause_menu/screens/pause_app_host
 constexpr uint32_t HASH_OPTS_SUB_SAVEGAME_INDEX  = 0xDF7134B0u; // pause_menu/controls/options_sub_savegame_index
+constexpr uint32_t HASH_STACK_NAV_SAVEGAME_INDEX = 0xED0E7C22u; // STACK_Navigation_SaveGame_Index (options_sub_savegame_index.zmt)
+constexpr uint32_t HASH_MV_SAVELOAD_GAME         = 0xE6327F9Cu; // MV_SaveLoad_Game (savegame_app_host.zmt)
+constexpr uint32_t HASH_SCRN_SAVELOADGAME        = 0x76616B0Cu; // SCRN_SaveLoadGame (savegame_main.zmt)
+constexpr uint32_t HASH_PREFAB_LIST_SAVE         = 0x293A619Du; // PREFAB_List_Item_Save (options_sub_savegame_index.zmt)
+constexpr uint32_t HASH_PREFAB_LIST_LOAD         = 0x96F4A826u; // PREFAB_List_Item_Load (options_sub_savegame_index.zmt)
 constexpr uint32_t HASH_SAVEGAME_MAIN            = 0x0BA62BACu; // saveload/screens/savegame_main
 constexpr uint32_t HASH_SAVEGAME_APP_HOST        = 0x9582BE35u; // saveload/screens/savegame_app_host
 constexpr uint32_t HASH_MISSION_INFO_PANEL       = 0xA097D09Bu; // pause_menu/controls/mission_info_options_panel
@@ -1099,14 +1155,52 @@ inline void __fastcall detour_db_unregister_callee(void** p_obj_ptr) {
     }
 }
 
-inline bool is_game_save_screen_widget(void* widget) {
+inline bool subtree_has_hash(const void* node, uint32_t target_hash, int depth) {
+    if (!node || depth < 0 || !ptr_readable(node, 0xB0)) return false;
+    if (object_has_hash(node, target_hash)) return true;
+    if (depth == 0 || !ptr_readable(node, 0x180)) return false;
+    uint32_t cnt = *reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(node) + 0x16C);
+    void* const* arr = *reinterpret_cast<void* const* const*>(static_cast<const uint8_t*>(node) + 0x170);
+    if (!arr || cnt == 0 || cnt > 64 || !ptr_readable(arr, cnt * sizeof(void*))) return false;
+    for (uint32_t i = 0; i < cnt; ++i) {
+        if (subtree_has_hash(arr[i], target_hash, depth - 1)) return true;
+    }
+    return false;
+}
+
+inline bool is_settings_screen_widget(void* container, void* widget) {
+    if (container && (object_has_hash(container, HASH_PAN_SETTINGS_PAGE_HOST) ||
+                      object_has_hash(container, HASH_MV_SETTINGS_HOST) ||
+                      object_has_hash(container, HASH_SETTINGS_APP_HOST))) {
+        return true;
+    }
+    return subtree_has_hash(widget, HASH_PAN_SETTINGS_PAGE_HOST, 2) ||
+           subtree_has_hash(widget, HASH_MV_SETTINGS_HOST, 2) ||
+           subtree_has_hash(widget, HASH_PAN_CUSTOM_INFO_PANEL, 3) ||
+           subtree_has_hash(widget, HASH_PRE_COMMON_INFO_PANEL, 3) ||
+           subtree_has_hash(widget, HASH_SETTINGS_MAIN_SCREEN, 2) ||
+           subtree_has_hash(widget, HASH_SETTINGS_APP_HOST, 2) ||
+           object_has_hash(widget, HASH_SCRN_SETTINGS_MENU);
+}
+
+inline bool is_game_save_screen_widget(void* container, void* widget) {
     static const uint32_t h_scrn_game     = joaat_lower("SCRN_GameMenu");
     static const uint32_t h_scrn_save     = joaat_lower("SCRN_SaveGame");
     static const uint32_t h_scrn_saveload = joaat_lower("SCRN_SaveLoad");
     static const uint32_t h_pan_game_host = joaat_lower("PAN_Game_Page_Host");
-    return object_has_hash(widget, HASH_OPTS_SUB_SAVEGAME_INDEX) ||
-           object_has_hash(widget, HASH_SAVEGAME_MAIN) ||
-           object_has_hash(widget, HASH_SAVEGAME_APP_HOST) ||
+    if (container && (object_has_hash(container, HASH_STACK_NAV_SAVEGAME_INDEX) ||
+                      object_has_hash(container, HASH_MV_SAVELOAD_GAME) ||
+                      object_has_hash(container, HASH_SAVEGAME_APP_HOST))) {
+        return true;
+    }
+    return subtree_has_hash(widget, HASH_STACK_NAV_SAVEGAME_INDEX, 3) ||
+           subtree_has_hash(widget, HASH_MV_SAVELOAD_GAME, 3) ||
+           subtree_has_hash(widget, HASH_SCRN_SAVELOADGAME, 3) ||
+           subtree_has_hash(widget, HASH_PREFAB_LIST_SAVE, 3) ||
+           subtree_has_hash(widget, HASH_PREFAB_LIST_LOAD, 3) ||
+           subtree_has_hash(widget, HASH_OPTS_SUB_SAVEGAME_INDEX, 2) ||
+           subtree_has_hash(widget, HASH_SAVEGAME_MAIN, 2) ||
+           subtree_has_hash(widget, HASH_SAVEGAME_APP_HOST, 2) ||
            object_has_hash(widget, h_scrn_game) ||
            object_has_hash(widget, h_scrn_save) ||
            object_has_hash(widget, h_scrn_saveload) ||
@@ -1121,10 +1215,9 @@ inline bool is_any_pause_submenu_widget(void* container, void* widget) {
     static const uint32_t h_scrn_quit  = joaat_lower("SCRN_QuitMenu");
     static const uint32_t h_scrn_stats = joaat_lower("SCRN_StatsMenu");
     if (container && object_has_hash(container, HASH_PAUSE_APP_HOST)) return true;
-    return object_has_hash(widget, HASH_SCRN_SETTINGS_MENU) ||
-           object_has_hash(widget, HASH_PAN_SETTINGS_PAGE_HOST) ||
+    return is_settings_screen_widget(container, widget) ||
            object_has_hash(widget, HASH_MISSION_INFO_PANEL) ||
-           is_game_save_screen_widget(widget) ||
+           is_game_save_screen_widget(container, widget) ||
            object_has_hash(widget, h_scrn_map) ||
            object_has_hash(widget, h_scrn_store) ||
            object_has_hash(widget, h_scrn_photo) ||
@@ -1149,18 +1242,19 @@ inline void process_pause_widget_seh(void* container, void* widget) {
         uint64_t now = GetTickCount64();
         uint64_t root_ms = g_st.last_pause_root_ms.load(std::memory_order_relaxed);
         if (!was_root_panel && root_ms > 0 && (now - root_ms) > 350u) {
-            if (object_has_hash(widget, HASH_SCRN_SETTINGS_MENU)) {
+            if (is_settings_screen_widget(container, widget)) {
                 uint64_t prev = g_st.last_settings_attach_ms.load(std::memory_order_relaxed);
                 if ((now - prev) > 450u) {
                     g_st.last_settings_attach_ms.store(now, std::memory_order_release);
                     g_st.settings_attach_count.fetch_add(1, std::memory_order_release);
                 }
             }
-            if (!g_st.game_menu_passthrough.load(std::memory_order_acquire) && is_game_save_screen_widget(widget)) {
+            if (!g_st.game_menu_passthrough.load(std::memory_order_acquire) && is_game_save_screen_widget(container, widget)) {
                 uint64_t prev = g_st.last_game_attach_ms.load(std::memory_order_relaxed);
                 if ((now - prev) > 450u) {
                     g_st.last_game_attach_ms.store(now, std::memory_order_release);
                     g_st.game_attach_count.fetch_add(1, std::memory_order_release);
+                    g_st.block_game_input.store(true, std::memory_order_release);
                 }
             }
             if (is_any_pause_submenu_widget(container, widget)) {
@@ -1174,6 +1268,192 @@ inline void process_pause_widget_seh(void* container, void* widget) {
             }
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+
+using SettingsAddTabFn = void(__fastcall*)(void* self, const uint32_t* p_tab_hash, uint32_t label_hash, uint32_t grp, uint32_t unk5);
+
+inline void __fastcall detour_settings_add_tab(void* self, const uint32_t* p_tab_hash, uint32_t label_hash, uint32_t grp, uint32_t unk5) {
+    uint32_t tab_h = 0;
+    __try {
+        if (p_tab_hash && ptr_readable(p_tab_hash, sizeof(uint32_t))) {
+            tab_h = *p_tab_hash;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { tab_h = 0; }
+
+    if (g_st.orig_settings_add_tab) {
+        reinterpret_cast<SettingsAddTabFn>(g_st.orig_settings_add_tab)(self, p_tab_hash, label_hash, grp, unk5);
+    }
+
+    // Stock GTA VI Pause > Settings always registers tab 0x1B243ADF (Control Scheme) first;
+    // custom VISE Settings Pages (Pause > Mods) register 0x4C4155xx and never 0x1B243ADF.
+    if (tab_h == HASH_STOCK_SETTINGS_TAB0) {
+        uint64_t now = GetTickCount64();
+        uint64_t prev = g_st.last_settings_attach_ms.load(std::memory_order_relaxed);
+        if ((now - prev) > 450u) {
+            g_st.last_settings_attach_ms.store(now, std::memory_order_release);
+            g_st.settings_attach_count.fetch_add(1, std::memory_order_release);
+            g_st.pause_at_root.store(false, std::memory_order_release);
+            int d = g_st.pause_submenu_depth.load(std::memory_order_relaxed);
+            if (d < 8) g_st.pause_submenu_depth.store(d + 1, std::memory_order_release);
+            // Block GameInput on the exact microsecond Settings attaches so zero held/queued keys
+            // can leak into Rockstar's Control Scheme screen before our overlay opens!
+            if (!g_st.settings_passthrough.load(std::memory_order_acquire)) {
+                g_st.block_game_input.store(true, std::memory_order_release);
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Hermetic GameInput COM Reading Stub (zeroes gamepad + keyboard input while
+// any VicePlus DX12 overlay is open, and injects a crisp B/Back edge on close)
+// ---------------------------------------------------------------------------
+struct GameInputGamepadStateRaw {
+    uint32_t buttons;
+    float    leftTrigger;
+    float    rightTrigger;
+    float    leftThumbstickX;
+    float    leftThumbstickY;
+    float    rightThumbstickX;
+    float    rightThumbstickY;
+};
+
+inline uint64_t __fastcall fake_gi_noop(void*) { return 0; }
+inline uint32_t __fastcall fake_gi_addref(void*) { return 2; }
+inline uint32_t __fastcall fake_gi_release(void*) { return 1; }
+inline uint32_t __fastcall fake_gi_get_kind(void*) { return 0x00040000u; } // GameInputKindGamepad
+inline uint64_t __fastcall fake_gi_get_ts(void*) { return GetTickCount64() * 1000ULL; }
+inline bool __fastcall fake_gi_get_gamepad_state(void*, GameInputGamepadStateRaw* out_st) {
+    if (!out_st) return false;
+    std::memset(out_st, 0, sizeof(*out_st));
+    uint64_t now = GetTickCount64();
+    if (!g_st.block_game_input.load(std::memory_order_acquire) &&
+        now < g_st.inject_b_press_until_ms.load(std::memory_order_acquire)) {
+        out_st->buttons = 0x00000008u; // GameInputGamepadB (Back / Cancel)
+    }
+    return true;
+}
+
+struct FakeGamepadReadingObj {
+    void* const* vtbl;
+};
+
+inline void* get_fake_gamepad_reading() {
+    static void* const kVtbl[40] = {
+        reinterpret_cast<void*>(&fake_gi_noop),             // +0x00 QueryInterface
+        reinterpret_cast<void*>(&fake_gi_addref),           // +0x08 AddRef
+        reinterpret_cast<void*>(&fake_gi_release),          // +0x10 Release
+        reinterpret_cast<void*>(&fake_gi_noop),             // +0x18
+        reinterpret_cast<void*>(&fake_gi_get_kind),         // +0x20 GetInputKind
+        reinterpret_cast<void*>(&fake_gi_noop),             // +0x28 GetSequenceNumber
+        reinterpret_cast<void*>(&fake_gi_get_ts),           // +0x30 GetTimestamp
+        reinterpret_cast<void*>(&fake_gi_noop),             // +0x38 GetDevice
+        reinterpret_cast<void*>(&fake_gi_noop),             // +0x40
+        reinterpret_cast<void*>(&fake_gi_noop),             // +0x48
+        reinterpret_cast<void*>(&fake_gi_noop),             // +0x50
+        reinterpret_cast<void*>(&fake_gi_noop),             // +0x58
+        reinterpret_cast<void*>(&fake_gi_noop),             // +0x60
+        reinterpret_cast<void*>(&fake_gi_noop),             // +0x68
+        reinterpret_cast<void*>(&fake_gi_noop),             // +0x70
+        reinterpret_cast<void*>(&fake_gi_noop),             // +0x78
+        reinterpret_cast<void*>(&fake_gi_noop),             // +0x80
+        reinterpret_cast<void*>(&fake_gi_noop),             // +0x88
+        reinterpret_cast<void*>(&fake_gi_noop),             // +0x90
+        reinterpret_cast<void*>(&fake_gi_noop),             // +0x98
+        reinterpret_cast<void*>(&fake_gi_noop),             // +0xA0
+        reinterpret_cast<void*>(&fake_gi_noop),             // +0xA8
+        reinterpret_cast<void*>(&fake_gi_get_gamepad_state),// +0xB0 GetGamepadState
+        reinterpret_cast<void*>(&fake_gi_noop),             // +0xB8
+        reinterpret_cast<void*>(&fake_gi_noop),             // +0xC0
+        reinterpret_cast<void*>(&fake_gi_noop),             // +0xC8
+        reinterpret_cast<void*>(&fake_gi_noop),             // +0xD0
+        reinterpret_cast<void*>(&fake_gi_noop),             // +0xD8
+        reinterpret_cast<void*>(&fake_gi_noop),             // +0xE0
+        reinterpret_cast<void*>(&fake_gi_noop),             // +0xE8
+        reinterpret_cast<void*>(&fake_gi_noop),             // +0xF0
+        reinterpret_cast<void*>(&fake_gi_noop),             // +0xF8
+        reinterpret_cast<void*>(&fake_gi_noop),             // +0x100
+        reinterpret_cast<void*>(&fake_gi_noop),             // +0x108
+        reinterpret_cast<void*>(&fake_gi_noop),             // +0x110
+        reinterpret_cast<void*>(&fake_gi_noop),             // +0x118
+        reinterpret_cast<void*>(&fake_gi_noop),             // +0x120
+        reinterpret_cast<void*>(&fake_gi_noop),             // +0x128
+        reinterpret_cast<void*>(&fake_gi_noop),             // +0x130
+        reinterpret_cast<void*>(&fake_gi_noop),             // +0x138
+    };
+    static FakeGamepadReadingObj s_obj{ kVtbl };
+    return &s_obj;
+}
+
+inline void set_game_input_blocked(bool blocked) {
+    g_st.block_game_input.store(blocked, std::memory_order_release);
+}
+
+inline void set_settings_passthrough(bool allow) {
+    g_st.settings_passthrough.store(allow, std::memory_order_release);
+    if (allow) g_st.block_game_input.store(false, std::memory_order_release);
+}
+
+inline void trigger_clean_gameinput_back() {
+    uint64_t now = GetTickCount64();
+    g_st.inject_b_press_until_ms.store(now + 95u, std::memory_order_release);
+    g_st.inject_b_release_until_ms.store(now + 215u, std::memory_order_release);
+    g_st.block_game_input.store(false, std::memory_order_release);
+}
+
+inline void drain_gameinput_briefly(uint64_t ms = 190u) {
+    uint64_t now = GetTickCount64();
+    g_st.inject_b_press_until_ms.store(0u, std::memory_order_release);
+    g_st.inject_b_release_until_ms.store(now + ms, std::memory_order_release);
+    g_st.block_game_input.store(false, std::memory_order_release);
+}
+
+inline bool is_gameinput_override_active() {
+    if (g_st.block_game_input.load(std::memory_order_acquire)) return true;
+    uint64_t rel = g_st.inject_b_release_until_ms.load(std::memory_order_acquire);
+    return rel != 0 && GetTickCount64() < rel;
+}
+
+using GiGetCurPadFn  = void(__fastcall*)(void* dev, void** out_reading);
+using GiGetNextPadFn = void(__fastcall*)(void* dev, void** out_reading, void* prev_reading);
+using GiPollKbFn     = void(__fastcall*)();
+
+inline void __fastcall detour_gi_get_cur_pad(void* dev, void** out_reading) {
+    if (out_reading && is_gameinput_override_active()) {
+        *out_reading = get_fake_gamepad_reading();
+        return;
+    }
+    if (g_st.orig_gi_cur_pad) {
+        reinterpret_cast<GiGetCurPadFn>(g_st.orig_gi_cur_pad)(dev, out_reading);
+    }
+}
+
+inline void __fastcall detour_gi_get_next_pad(void* dev, void** out_reading, void* prev_reading) {
+    if (out_reading && is_gameinput_override_active()) {
+        *out_reading = nullptr;
+        return;
+    }
+    if (g_st.orig_gi_next_pad) {
+        reinterpret_cast<GiGetNextPadFn>(g_st.orig_gi_next_pad)(dev, out_reading, prev_reading);
+    }
+}
+
+inline void zero_kb_tables_seh() {
+    __try {
+        if (g_st.game_base) {
+            std::memset(reinterpret_cast<void*>(g_st.game_base + RVA_KB_STATE_CUR), 0, 256);
+            std::memset(reinterpret_cast<void*>(g_st.game_base + RVA_KB_STATE_DBL), 0, 512);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+
+inline void __fastcall detour_gi_poll_keyboard() {
+    if (g_st.orig_gi_poll_kb) {
+        reinterpret_cast<GiPollKbFn>(g_st.orig_gi_poll_kb)();
+    }
+    if (is_gameinput_override_active()) {
+        zero_kb_tables_seh();
+    }
 }
 
 using PostAttachInsertFn = uint64_t(__fastcall*)(void* container, void* widget, uint32_t index);
@@ -1236,19 +1516,80 @@ inline bool install(const vise_host_api_v1* host, uint64_t game_base) {
     d_unreg.expected_len = sizeof(kExpectedDbUnregCallee);
     host->register_hook(host->ctx, &d_unreg, &g_st.hook_db_unreg);
 
+    // Deterministic stock Pause > Settings detector via unhooked settings_pages.add_tab (+0x023A5790)
+    vise_hook_desc_v1 d_stab{};
+    d_stab.size = sizeof(d_stab);
+    d_stab.target_rva = RVA_SETTINGS_ADD_TAB;
+    d_stab.detour = reinterpret_cast<void*>(&detour_settings_add_tab);
+    d_stab.original = &g_st.orig_settings_add_tab;
+    d_stab.expected = kExpectedSettingsAddTab;
+    d_stab.expected_len = sizeof(kExpectedSettingsAddTab);
+    if (host->register_hook(host->ctx, &d_stab, &g_st.hook_settings_add_tab) == VISE_OK && host->log) {
+        static const char kLog[] = "[VicePlus PauseMenu] Hooked settings_pages.add_tab (+0x023A5790) for unified Pause > Settings";
+        vise_str_view_t s{kLog, sizeof(kLog) - 1};
+        host->log(host->ctx, VISE_LOG_INFO, s);
+    }
+
+    // Hermetic GameInput pad + keyboard isolation while custom VicePlus DX12 overlays are open
+    int gi_ok = 0;
+    {
+        vise_hook_desc_v1 d_cur{};
+        d_cur.size = sizeof(d_cur);
+        d_cur.target_rva = RVA_GAMEINPUT_GET_CUR_PAD;
+        d_cur.detour = reinterpret_cast<void*>(&detour_gi_get_cur_pad);
+        d_cur.original = &g_st.orig_gi_cur_pad;
+        d_cur.expected = kExpectedGameInputGetCurPad;
+        d_cur.expected_len = sizeof(kExpectedGameInputGetCurPad);
+        if (host->register_hook(host->ctx, &d_cur, &g_st.hook_gi_cur_pad) == VISE_OK) ++gi_ok;
+
+        vise_hook_desc_v1 d_nxt{};
+        d_nxt.size = sizeof(d_nxt);
+        d_nxt.target_rva = RVA_GAMEINPUT_GET_NEXT_PAD;
+        d_nxt.detour = reinterpret_cast<void*>(&detour_gi_get_next_pad);
+        d_nxt.original = &g_st.orig_gi_next_pad;
+        d_nxt.expected = kExpectedGameInputGetNextPad;
+        d_nxt.expected_len = sizeof(kExpectedGameInputGetNextPad);
+        if (host->register_hook(host->ctx, &d_nxt, &g_st.hook_gi_next_pad) == VISE_OK) ++gi_ok;
+
+        vise_hook_desc_v1 d_kb{};
+        d_kb.size = sizeof(d_kb);
+        d_kb.target_rva = RVA_GAMEINPUT_POLL_KEYBOARD;
+        d_kb.detour = reinterpret_cast<void*>(&detour_gi_poll_keyboard);
+        d_kb.original = &g_st.orig_gi_poll_kb;
+        d_kb.expected = kExpectedGameInputPollKb;
+        d_kb.expected_len = sizeof(kExpectedGameInputPollKb);
+        if (host->register_hook(host->ctx, &d_kb, &g_st.hook_gi_poll_kb) == VISE_OK) ++gi_ok;
+    }
+    if (gi_ok == 3 && host->log) {
+        static const char kGiLog[] = "[VicePlus Input] Installed hermetic GameInput pad+keyboard isolation hooks (3/3)";
+        vise_str_view_t s{kGiLog, sizeof(kGiLog) - 1};
+        host->log(host->ctx, VISE_LOG_INFO, s);
+    }
+
     return g_st.installed;
 }
 
 inline void shutdown(const vise_host_api_v1* host) {
+    g_st.block_game_input.store(false, std::memory_order_release);
+    g_st.inject_b_press_until_ms.store(0, std::memory_order_release);
+    g_st.inject_b_release_until_ms.store(0, std::memory_order_release);
     if (host && host->unregister_hook) {
         if (vise_handle_valid(g_st.hook_attach)) host->unregister_hook(host->ctx, g_st.hook_attach);
         if (vise_handle_valid(g_st.hook_db_reg)) host->unregister_hook(host->ctx, g_st.hook_db_reg);
         if (vise_handle_valid(g_st.hook_db_unreg)) host->unregister_hook(host->ctx, g_st.hook_db_unreg);
+        if (vise_handle_valid(g_st.hook_settings_add_tab)) host->unregister_hook(host->ctx, g_st.hook_settings_add_tab);
+        if (vise_handle_valid(g_st.hook_gi_cur_pad)) host->unregister_hook(host->ctx, g_st.hook_gi_cur_pad);
+        if (vise_handle_valid(g_st.hook_gi_next_pad)) host->unregister_hook(host->ctx, g_st.hook_gi_next_pad);
+        if (vise_handle_valid(g_st.hook_gi_poll_kb)) host->unregister_hook(host->ctx, g_st.hook_gi_poll_kb);
     }
     g_st.installed = false;
     g_st.hook_attach = vise_handle_t{};
     g_st.hook_db_reg = vise_handle_t{};
     g_st.hook_db_unreg = vise_handle_t{};
+    g_st.hook_settings_add_tab = vise_handle_t{};
+    g_st.hook_gi_cur_pad = vise_handle_t{};
+    g_st.hook_gi_next_pad = vise_handle_t{};
+    g_st.hook_gi_poll_kb = vise_handle_t{};
     g_st.phone_home_obj.store(nullptr, std::memory_order_release);
 }
 

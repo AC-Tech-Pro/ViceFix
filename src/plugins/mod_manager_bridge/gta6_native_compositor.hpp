@@ -681,7 +681,7 @@ public:
         float right_room = 18.0f;
         if (gamerscore > 0 || !grade_lbl.empty()) {
             std::string badge_top = (gamerscore > 0) ? (std::to_string(gamerscore) + "G") : grade_lbl;
-            std::string badge_sub = (gamerscore > 0) ? grade_lbl : "VICEFIX";
+            std::string badge_sub = (gamerscore > 0) ? grade_lbl : "VICEPLUS";
             const float bw = 88.0f, bh = 54.0f;
             const float bx = W - bw - 18.0f, by = (H - bh) * 0.5f;
             brush_->SetColor(col_f(255, 255, 255, 0.07f));
@@ -2785,7 +2785,7 @@ private:
                        col_f(245, 245, 250, 0.95f * ea), cw - pad * 2.0f - 280.0f * u, DWRITE_TEXT_ALIGNMENT_LEADING);
 
         char frames_buf[96];
-        std::snprintf(frames_buf, sizeof(frames_buf), "%d FRAMES  ·  %.1fs  ·  VICEFIX", B.total_frames, B.duration_s);
+        std::snprintf(frames_buf, sizeof(frames_buf), "%d FRAMES  ·  %.1fs  ·  VICEPLUS", B.total_frames, B.duration_s);
         draw_text_cond(utf8_to_w(frames_buf), mx + cw - pad, foot_y + 46.0f * u, 16.0f * u, DWRITE_FONT_WEIGHT_BOLD,
                        col_f(204, 206, 220, 0.86f * ea), 320.0f * u, DWRITE_TEXT_ALIGNMENT_TRAILING);
     }

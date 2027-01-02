@@ -129,17 +129,17 @@ inline const std::vector<AchievementDef>& catalog() {
         { 53, "Modding Master",              "Fully customize a vehicle at a workshop.",                                      10,  TrophyGrade::Bronze, false, false, "Exploration" },
         { 54, "Out of Sight",                "Escape a high-heat police pursuit by breaking line of sight.",                  10,  TrophyGrade::Bronze, false, false, "Combat & Crime" },
 
-        // --- ViceFix Career Milestones (IDs 101..108, cleanly under the `ViceFix` tab!) ---
-        { 101, "Keys to the City",           "Purchase your first vehicle from any Leonida dealership or phone app.",         0,   TrophyGrade::ViceFix, false, true, "ViceFix" },
-        { 102, "Leonida Homeowner",          "Own a residential safehouse with private garage storage.",                      0,   TrophyGrade::ViceFix, false, true, "ViceFix" },
-        { 103, "Check-In Regular",           "Rent a walk-in hotel suite or motel room in Leonida.",                          0,   TrophyGrade::ViceFix, false, true, "ViceFix" },
-        { 104, "Best Friend",                "Adopt a domestic pet or exotic companion.",                                     0,   TrophyGrade::ViceFix, false, true, "ViceFix" },
-        { 105, "Home on Wheels",             "Purchase an RV camper and rest inside it on the open road.",                    0,   TrophyGrade::ViceFix, false, true, "ViceFix" },
-        { 106, "Marina Captain",             "Own a boat or superyacht and dock it at a Leonida marina.",                     0,   TrophyGrade::ViceFix, false, true, "ViceFix" },
-        { 107, "Benchmarked",                "Complete a full 4-scene standardized Graphics Benchmark.",                      0,   TrophyGrade::ViceFix, false, true, "ViceFix" },
-        { 108, "Resort VIP",                 "Purchase a lifetime membership at Tallaloko Lakeside Resort.",                  0,   TrophyGrade::ViceFix, false, true, "ViceFix" },
-        { 109, "Sovereign High Roller",      "Win a hand at the Sovereign Billionaires' Poker Table or hit a Casino Jackpot.", 0, TrophyGrade::ViceFix, false, true, "ViceFix" },
-        { 110, "Breaking the Bank",          "Crack the Vice City Casino Manager's Reinforced Safe, Cashier Cage, or Security ATMs.", 0, TrophyGrade::ViceFix, false, true, "ViceFix" },
+        // --- VicePlus Career Milestones (IDs 101..110, cleanly under the `VicePlus` tab!) ---
+        { 101, "Keys to the City",           "Purchase your first vehicle from any Leonida dealership or phone app.",         0,   TrophyGrade::ViceFix, false, true, "VicePlus" },
+        { 102, "Leonida Homeowner",          "Own a residential safehouse with private garage storage.",                      0,   TrophyGrade::ViceFix, false, true, "VicePlus" },
+        { 103, "Check-In Regular",           "Rent a walk-in hotel suite or motel room in Leonida.",                          0,   TrophyGrade::ViceFix, false, true, "VicePlus" },
+        { 104, "Best Friend",                "Adopt a domestic pet or exotic companion.",                                     0,   TrophyGrade::ViceFix, false, true, "VicePlus" },
+        { 105, "Home on Wheels",             "Purchase an RV camper and rest inside it on the open road.",                    0,   TrophyGrade::ViceFix, false, true, "VicePlus" },
+        { 106, "Marina Captain",             "Own a boat or superyacht and dock it at a Leonida marina.",                     0,   TrophyGrade::ViceFix, false, true, "VicePlus" },
+        { 107, "Benchmarked",                "Complete a full 4-scene standardized Graphics Benchmark.",                      0,   TrophyGrade::ViceFix, false, true, "VicePlus" },
+        { 108, "Resort VIP",                 "Purchase a lifetime membership at Tallaloko Lakeside Resort.",                  0,   TrophyGrade::ViceFix, false, true, "VicePlus" },
+        { 109, "Sovereign High Roller",      "Win a hand at the Sovereign Billionaires' Poker Table or hit a Casino Jackpot.", 0, TrophyGrade::ViceFix, false, true, "VicePlus" },
+        { 110, "Breaking the Bank",          "Crack the Vice City Casino Manager's Reinforced Safe, Cashier Cage, or Security ATMs.", 0, TrophyGrade::ViceFix, false, true, "VicePlus" },
     };
     return kCat;
 }

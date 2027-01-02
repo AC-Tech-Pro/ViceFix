@@ -84,7 +84,7 @@ inline FocusMuteRuntime& focus_mute_rt() {
 inline fs::path audio_ini_path() {
     wchar_t buf[1024]{};
     DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", buf, 1024);
-    fs::path dir = (n > 0 && n < 1024) ? (fs::path(buf) / "ViceFix") : (fs::temp_directory_path() / "ViceFix");
+    fs::path dir = (n > 0 && n < 1024) ? (fs::path(buf) / "VicePlus") : (fs::temp_directory_path() / "VicePlus");
     return dir / "audio_settings.ini";
 }
 

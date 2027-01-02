@@ -218,7 +218,7 @@ pub fn ensure_vise_cached(
     }
 
     let client = reqwest::blocking::Client::builder()
-        .user_agent("ViceFixHub/4.0 (AC-Tech-Pro/ViceFix)")
+        .user_agent("VicePlusHub/4.0 (AC-Tech-Pro/VicePlus)")
         .timeout(std::time::Duration::from_secs(60))
         .build()?;
 

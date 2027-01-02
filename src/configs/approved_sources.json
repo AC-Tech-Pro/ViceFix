@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "description": "ViceFix Approved Community Mod Sources & Mainstream Trusted Repositories (SHA-256 verified official releases; users may add custom trusted HTTPS sources in-game).",
+  "description": "VicePlus Approved Community Mod Sources & Mainstream Trusted Repositories (SHA-256 verified official releases; users may add custom trusted HTTPS sources in-game).",
   "allowlisted_hosts": [
     "github.com",
     "objects.githubusercontent.com",
@@ -62,7 +62,7 @@
       "version": "0.23.0",
       "category": "Garages & Storage",
       "tags": ["garages", "sunshine", "storage", "vehicles", "phone"],
-      "description": "Physical multi-lot vehicle storage, Sunshine phone app, Rafi at Wild Hog Point repairs & deliveries. Integrates cleanly with ViceFix's unified Sunshine app.",
+      "description": "Physical multi-lot vehicle storage, Sunshine phone app, Rafi at Wild Hog Point repairs & deliveries. Integrates cleanly with VicePlus's unified Sunshine app.",
       "url": "https://github.com/korpsicle/real-garages-vi/releases/download/v0.23.0/real-garages-vi-0.23.0.zip",
       "sha256": "07cc1fb041d11c2c32e0daffdc3b8099cadf95e2d141f22e772573fada94041c",
       "detect_files": ["plugins/real-garages-vi.asi", "scripts/real_garages.luau"],

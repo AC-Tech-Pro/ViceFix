@@ -29,7 +29,7 @@ enum Action {
 }
 
 #[derive(Parser)]
-#[command(name = "ViceFixSetup", version = VERSION)]
+#[command(name = "VicePlusSetup", version = VERSION)]
 struct Args {
     #[arg(value_enum)]
     action: Option<Action>,
@@ -271,7 +271,7 @@ fn add_file(path: &Path, data: &[u8]) -> Result<()> {
 }
 
 fn run(args: &Args) -> Result<()> {
-    println!("\n  VICEFIX    /    Windows x64    /    {VERSION}\n");
+    println!("\n  VICEPLUS    /    Windows x64    /    {VERSION}\n");
     println!("  Unsigned preview for offline Story Mode. Close the game and launcher.");
     println!("  Before installing, run the original game once and finish first-run setup.\n");
     if args.yes && (args.runner.is_none() || args.action.is_none()) {
@@ -407,7 +407,7 @@ fn run(args: &Args) -> Result<()> {
         change.len()
     );
     if !removing {
-        println!("  Includes VISE 1.2.0. Save syncing and automatic ViceFix updates start off.")
+        println!("  Includes VISE 1.3.0. Save syncing and automatic VicePlus updates start off.")
     }
     if !args.yes
         && !matches!(

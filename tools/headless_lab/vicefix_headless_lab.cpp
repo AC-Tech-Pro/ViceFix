@@ -464,7 +464,7 @@ int main(int argc, char** argv) {
             doc.tabs = SETTINGS_TABS; doc.tab_idx = 3; doc.sel_idx = 1; doc.input_mode = input_mode;
             doc.rows.push_back(mk_row("header", "VOLUME & OUTPUT"));
             doc.rows.push_back(mk_row("slider", "Master Game Volume", "100%", false, 0, 0, 1.0f));
-            doc.rows.push_back(mk_row("slider", "ViceFix Voice Volume", "100%", false, 0, 0, 1.0f));
+            doc.rows.push_back(mk_row("slider", "VicePlus Voice Volume", "100%", false, 0, 0, 1.0f));
             doc.rows.push_back(mk_row("toggle", "Mute Audio When Unfocused", "On", true));
             doc.rows.push_back(mk_row("choice", "Detected Playback Devices", audio_devs.empty() ? "System Default" : audio_devs[0].name, false, 1, static_cast<int>(std::max<size_t>(1, audio_devs.size()))));
             doc.rows.push_back(mk_row("header", "IN-GAME AUDIO BEHAVIOR"));
@@ -482,7 +482,7 @@ int main(int argc, char** argv) {
         {
             gta6ui::UiDoc doc;
             doc.mode = "achievements_stats"; doc.opaque_backdrop = true; doc.title = "ACHIEVEMENTS";
-            doc.tabs = {"ALL", "STORY", "EXPLORATION", "COMBAT & CRIME", "VICEFIX"};
+            doc.tabs = {"ALL", "STORY", "EXPLORATION", "COMBAT & CRIME", "VICEPLUS"};
             doc.tab_idx = 0; doc.sel_idx = 0; doc.input_mode = input_mode;
             int unlocked = 0, gs = 0, gs_tot = 0;
             int plat = 0, gold = 0, silv = 0, bron = 0;

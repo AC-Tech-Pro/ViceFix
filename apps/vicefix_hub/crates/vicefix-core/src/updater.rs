@@ -20,7 +20,7 @@ use crate::installer::{
 use crate::ports::DiscoveredPort;
 
 pub const VICEFIX_RELEASES_API: &str =
-    "https://api.github.com/repos/AC-Tech-Pro/ViceFix/releases/latest";
+    "https://api.github.com/repos/AC-Tech-Pro/VicePlus/releases/latest";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReleaseManifest {
@@ -88,7 +88,7 @@ pub fn is_newer_version(candidate: &str, current: &str) -> bool {
 /// Downloads and parses a remote `release-manifest.json` so callers can enforce exact `zip_sha256`.
 pub fn fetch_release_manifest(manifest_url: &str) -> Result<ReleaseManifest> {
     let client = reqwest::blocking::Client::builder()
-        .user_agent("ViceFixHub/4.0 (AC-Tech-Pro/ViceFix)")
+        .user_agent("VicePlusHub/4.0 (AC-Tech-Pro/VicePlus)")
         .timeout(std::time::Duration::from_secs(20))
         .build()?;
     let manifest: ReleaseManifest = client
@@ -104,7 +104,7 @@ pub fn fetch_release_manifest(manifest_url: &str) -> Result<ReleaseManifest> {
 /// downloads enforce SHA-256 verification.
 pub fn check_for_update(hub: &HubPaths, current_version: &str) -> UpdateCheckResult {
     let client = match reqwest::blocking::Client::builder()
-        .user_agent("ViceFixHub/4.0 (AC-Tech-Pro/ViceFix)")
+        .user_agent("VicePlusHub/4.0 (AC-Tech-Pro/VicePlus)")
         .timeout(std::time::Duration::from_secs(12))
         .build()
     {
@@ -130,7 +130,7 @@ pub fn check_for_update(hub: &HubPaths, current_version: &str) -> UpdateCheckRes
     if resp.status().as_u16() == 404 || resp.status().as_u16() == 403 {
         return UpdateCheckResult::RepoPrivateOrOffline {
             current_version: current_version.into(),
-            detail: "No public ViceFix release published yet, or GitHub API is unreachable.".into(),
+            detail: "No public VicePlus release published yet, or GitHub API is unreachable.".into(),
         };
     }
 
@@ -172,7 +172,7 @@ pub fn check_for_update(hub: &HubPaths, current_version: &str) -> UpdateCheckRes
             .get("browser_download_url")
             .and_then(|v| v.as_str())
             .unwrap_or("");
-        if name.ends_with(".zip") && name.to_lowercase().contains("vicefix") {
+        if name.ends_with(".zip") && (name.to_lowercase().contains("viceplus") || name.to_lowercase().contains("vicefix")) {
             zip_url = url.to_string();
         } else if name.eq_ignore_ascii_case("release-manifest.json") {
             manifest_url = Some(url.to_string());
@@ -269,7 +269,7 @@ pub fn apply_release_zip_from_path(
         let got = sha256_file(zip_path)?;
         if !got.eq_ignore_ascii_case(want) {
             return Err(ViceFixError::ChecksumMismatch {
-                file: "ViceFix release archive".into(),
+                file: "VicePlus release archive".into(),
                 expected: want.into(),
                 actual: got,
             });
@@ -360,7 +360,7 @@ pub fn apply_release_zip_update(
     ensure_no_game_processes_running()?;
     hub.ensure_dirs()?;
     let client = reqwest::blocking::Client::builder()
-        .user_agent("ViceFixHub/4.0 (AC-Tech-Pro/ViceFix)")
+        .user_agent("VicePlusHub/4.0 (AC-Tech-Pro/VicePlus)")
         .timeout(std::time::Duration::from_secs(120))
         .build()?;
 
@@ -423,7 +423,7 @@ pub fn pack_release(repo_root: &Path, out_dir: &Path, version: &str) -> Result<P
     let tmp_hub = HubPaths::from_root(staging_root.clone());
     let engine_manifest = stage_engine_from_source(&tmp_hub, repo_root, version)?;
 
-    let zip_name = format!("ViceFix-{version}-windows-x64.zip");
+    let zip_name = format!("VicePlus-{version}-windows-x64.zip");
     let zip_path = out_dir.join(&zip_name);
     {
         let out_file = File::create(&zip_path).map_err(|e| io_err(&zip_path, e))?;
@@ -484,7 +484,7 @@ pub fn refresh_signed_manifest(dir: &Path) -> Result<PackSummary> {
         if p.is_file() {
             let name = ent.file_name().to_string_lossy().to_string();
             let lo = name.to_lowercase();
-            if lo.starts_with("vicefix-") && lo.ends_with(".zip") {
+            if (lo.starts_with("viceplus-") || lo.starts_with("vicefix-")) && lo.ends_with(".zip") {
                 zip_path = Some(p);
                 break;
             }
@@ -492,7 +492,7 @@ pub fn refresh_signed_manifest(dir: &Path) -> Result<PackSummary> {
     }
     let zip_path = zip_path.ok_or_else(|| {
         ViceFixError::Other(format!(
-            "No ViceFix-*.zip archive found in {}",
+            "No VicePlus-*.zip archive found in {}",
             dir.display()
         ))
     })?;
@@ -512,6 +512,7 @@ pub fn refresh_signed_manifest(dir: &Path) -> Result<PackSummary> {
         .map(|m| m.version.clone())
         .unwrap_or_else(|| {
             zip_name
+                .trim_start_matches("VicePlus-")
                 .trim_start_matches("ViceFix-")
                 .trim_end_matches("-windows-x64.zip")
                 .trim_end_matches(".zip")
@@ -591,7 +592,7 @@ fn write_checksums_file(
     sum_lines.push(format!("{zip_sha256}  {zip_name}"));
     let m_sha = sha256_file(manifest_path)?;
     sum_lines.push(format!("{m_sha}  release-manifest.json"));
-    for extra in ["ViceFixHub.exe", "vicefix-ctl.exe"] {
+    for extra in ["VicePlusHub.exe", "VicePlusSetup.exe", "ViceFixHub.exe", "vicefix-ctl.exe"] {
         let ep = out_dir.join(extra);
         if ep.is_file() {
             let esha = sha256_file(&ep)?;

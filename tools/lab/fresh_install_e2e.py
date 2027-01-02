@@ -51,7 +51,7 @@ except Exception:
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DOCS_BETA_MD = REPO_ROOT / "docs" / "beta.md"
-UNINSTALL_REG_SUBKEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\ViceFix"
+UNINSTALL_REG_SUBKEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\VicePlus"
 
 user32 = ctypes.windll.user32
 gdi32 = ctypes.windll.gdi32
@@ -345,10 +345,15 @@ def clone_vanilla_lmb(src_lmb: Path, dst_lmb: Path) -> dict[str, Any]:
             if lo.startswith(bin_skip_prefixes):
                 continue
             shutil.copy2(item, dst_bin / item.name)
+        elif item.is_dir() and lo in ("dlss", "fsr", "streamline", "xess"):
+            shutil.copytree(item, dst_bin / item.name, dirs_exist_ok=True)
 
     src_data = src_lmb / "data" / "7952987A"
     dst_data = dst_lmb / "data" / "7952987A"
     dst_data.mkdir(parents=True, exist_ok=True)
+    # Copy stock title storage (Xbox pipeline/storage partition created on first vanilla boot)
+    if (src_data / "storage").is_dir():
+        shutil.copytree(src_data / "storage", dst_data / "storage", dirs_exist_ok=True)
     orig_settings_bytes = b""
     if (src_data / "settings.ini").is_file():
         orig_settings_bytes = (src_data / "settings.ini").read_bytes()
@@ -474,9 +479,9 @@ def main() -> int:
             # ------------------------------------------------------------------
             # STEP 1: Launch fresh installer (PowerShell one-liner or local exe)
             # ------------------------------------------------------------------
-            print("\n--- STEP 1: Launch Fresh ViceFix Installer ---", flush=True)
+            print("\n--- STEP 1: Launch Fresh VicePlus Installer ---", flush=True)
             if args.local_exe:
-                dst_exe = fresh_local / "ViceFixSetup.exe"
+                dst_exe = fresh_local / "VicePlusSetup.exe"
                 shutil.copy2(args.local_exe, dst_exe)
                 subprocess.run(
                     ["powershell.exe", "-NoProfile", "-Command", f"Start-Process -FilePath '{dst_exe}'"],
@@ -493,15 +498,15 @@ def main() -> int:
                     return 1
                 record("step1_powershell_download", True, "Downloaded from GitHub, SHA-256 verified, spawned GUI")
 
-            hwnd, pid, title = wait_for_window("ViceFix", exclude_hwnds=existing_hwnds, timeout_s=25.0)
+            hwnd, pid, title = wait_for_window("VicePlus", exclude_hwnds=existing_hwnds, timeout_s=25.0)
             print(f"GUI window opened: hwnd={hwnd} pid={pid} title={title!r}", flush=True)
-            wait_for_text(hwnd, "Install ViceFix", timeout_s=20.0)
+            wait_for_text(hwnd, "Install VicePlus", timeout_s=20.0)
             time.sleep(0.8)
             bring_window_front(hwnd)
             capture_window(hwnd, out_dir / "01_welcome_fresh.png")
 
-            # Verify no stray .WebView2 folder was created beside ViceFixSetup.exe!
-            no_stray_wv2 = not (fresh_local / "ViceFixSetup.exe.WebView2").exists()
+            # Verify no stray .WebView2 folder was created beside VicePlusSetup.exe!
+            no_stray_wv2 = not (fresh_local / "VicePlusSetup.exe.WebView2").exists()
             els = uia_dump_elements(hwnd)
             all_txt = " | ".join(e["name"] for e in els if e.get("name"))
             ready_ok = "ready to install for gta vi" in all_txt.lower()
@@ -535,7 +540,7 @@ def main() -> int:
             capture_window(hwnd, out_dir / "04_custom_step3_ready.png")
 
             t0 = time.time()
-            find_and_click(hwnd, "Install ViceFix")
+            find_and_click(hwnd, "Install VicePlus")
             time.sleep(0.4)
             capture_window(hwnd, out_dir / "05_installing_progress.png")
             wait_for_text(hwnd, "Play GTA VI", timeout_s=60.0)
@@ -564,7 +569,7 @@ def main() -> int:
             has_max64 = "max_scripts = 64" in vise_ini_txt
             settings_unchanged = (fresh_lmb / "data" / "7952987A" / "settings.ini").read_bytes() == vanilla_meta["orig_settings_ini"]
             toml_untouched_by_install = (fresh_lmb / "lmb.toml").read_bytes() == vanilla_meta["orig_lmb_toml"]
-            bak_zips = list((fresh_local / "ViceFix" / "backups" / "pre-install-saves").glob("*.zip"))
+            bak_zips = list((fresh_local / "VicePlus" / "backups" / "pre-install-saves").glob("*.zip"))
             record(
                 "step2_disk_verification",
                 not missing and has_max64 and settings_unchanged and toml_untouched_by_install and len(bak_zips) >= 1,
@@ -581,7 +586,7 @@ def main() -> int:
             find_and_click(hwnd, "Copy Report")
             time.sleep(0.4)
             clip = get_clipboard_text()
-            record("step3_status_and_copy", "ViceFix Diagnostic" in clip and "xinput1_4=true" in clip, f"clipboard_len={len(clip)}")
+            record("step3_status_and_copy", "VicePlus Diagnostic" in clip and "xinput1_4=true" in clip, f"clipboard_len={len(clip)}")
 
             find_and_click(hwnd, "Features")
             time.sleep(0.6)
@@ -690,14 +695,14 @@ def main() -> int:
             print("\n--- STEP 5: Click On / Off Switch with REAL Mouse ---", flush=True)
             bring_window_front(hwnd)
             find_and_click(hwnd, "On")
-            wait_for_text(hwnd, "ViceFix is Off", timeout_s=8.0)
+            wait_for_text(hwnd, "VicePlus is Off", timeout_s=8.0)
             time.sleep(0.5)
             capture_window(hwnd, out_dir / "13_toggled_off_original.png")
             paused_ok = (not (fresh_bin / "xinput1_4.dll").exists()) and (fresh_bin / "xinput1_4.dll.vicefix-disabled").is_file()
             record("step5_toggle_off", paused_ok, f"xinput_present={(fresh_bin / 'xinput1_4.dll').exists()} disabled_present={(fresh_bin / 'xinput1_4.dll.vicefix-disabled').is_file()}")
 
             find_and_click(hwnd, "Off")
-            wait_for_text(hwnd, "ViceFix is On", timeout_s=8.0)
+            wait_for_text(hwnd, "VicePlus is On", timeout_s=8.0)
             time.sleep(0.5)
             capture_window(hwnd, out_dir / "14_toggled_on_again.png")
             resumed_ok = (fresh_bin / "xinput1_4.dll").is_file() and (not (fresh_bin / "xinput1_4.dll.vicefix-disabled").exists())
@@ -714,8 +719,8 @@ def main() -> int:
             capture_window(hwnd, out_dir / "15_uninstall_tab.png")
             find_and_click(hwnd, "Keep my settings", prefer_button=False)
             time.sleep(0.4)
-            find_and_click(hwnd, "Uninstall ViceFix")
-            wait_for_text(hwnd, "Install ViceFix", timeout_s=20.0)
+            find_and_click(hwnd, "Uninstall VicePlus")
+            wait_for_text(hwnd, "Install VicePlus", timeout_s=20.0)
             time.sleep(0.8)
             capture_window(hwnd, out_dir / "16_welcome_after_uninstall.png")
 
@@ -747,12 +752,12 @@ def main() -> int:
             # STEP 7: Test 1-Click Beginner Express Install right from Welcome!
             # ------------------------------------------------------------------
             print("\n--- STEP 7: Test 1-Click Beginner Express Install ---", flush=True)
-            find_and_click(hwnd, "Install ViceFix")
+            find_and_click(hwnd, "Install VicePlus")
             wait_for_text(hwnd, "Play GTA VI", timeout_s=60.0)
             time.sleep(0.8)
             capture_window(hwnd, out_dir / "17_home_after_1click_express.png")
             express_ok = (fresh_bin / "xinput1_4.dll").is_file() and (fresh_bin / "plugins" / "mod_manager_bridge.asi").is_file()
-            record("step7_1click_express_install", express_ok, "1-click Welcome Install ViceFix succeeded")
+            record("step7_1click_express_install", express_ok, "1-click Welcome Install VicePlus succeeded")
 
         except Exception as exc:
             print(f"\n[EXCEPTION] {exc}", flush=True)

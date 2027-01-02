@@ -18,9 +18,9 @@ pub fn catalog() -> Vec<ModuleSpec> {
     vec![
         ModuleSpec {
             id: "core_engine".into(),
-            name: "ViceFix Core Engine & Native UI".into(),
+            name: "VicePlus Core Engine & Native UI".into(),
             category: "Required Foundation".into(),
-            description: "Unified native Pause Menu (Display & Graphics, 55 Achievements + ViceFix tab, Multi-Port Save Manager, Mods Browser), 12 languages, 21:9 ultrawide fix, LT Focus Coordinator, Graphics Benchmark & shared libraries.".into(),
+            description: "Unified native Pause Menu (Display & Graphics, 55 Achievements + VicePlus tab, Multi-Port Save Manager, Mods Browser), 12 languages, 21:9 ultrawide fix, LT Focus Coordinator, Graphics Benchmark & shared libraries.".into(),
             required: true,
             default_enabled: true,
             paths: vec![

@@ -612,11 +612,11 @@ abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789 *VISE-Runner-Bu
 
         // Canonical hub self-copy test
         let tmp = TempDir::new().unwrap();
-        let hub = HubPaths::from_root(tmp.path().join("ViceFix"));
-        let dl_exe = tmp.path().join("Downloads/ViceFixHub.exe");
+        let hub = HubPaths::from_root(tmp.path().join("VicePlus"));
+        let dl_exe = tmp.path().join("Downloads/VicePlusHub.exe");
         write_file(&dl_exe, b"HUB_BINARY_BYTES");
         let canonical = install_canonical_hub_exe(&hub, &dl_exe).unwrap();
-        assert_eq!(canonical, hub.root.join("ViceFixHub.exe"));
+        assert_eq!(canonical, hub.root.join("VicePlusHub.exe"));
         assert_eq!(fs::read(&canonical).unwrap(), b"HUB_BINARY_BYTES");
     }
 
@@ -626,15 +626,15 @@ abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789 *VISE-Runner-Bu
         let repo = tmp.path().join("repo");
         make_mock_source(&repo);
         let out = tmp.path().join("release_out");
-        write_file(&out.join("ViceFixHub.exe"), b"UNSIGNED_HUB_EXE");
+        write_file(&out.join("VicePlusHub.exe"), b"UNSIGNED_HUB_EXE");
 
         let packed = pack_release(&repo, &out, "4.0.0").unwrap();
         let orig_manifest: ReleaseManifest =
             serde_json::from_str(&fs::read_to_string(&packed.manifest_path).unwrap()).unwrap();
         let orig_bridge_sha = orig_manifest.files["plugins/mod_manager_bridge.asi"].sha256.clone();
 
-        // Simulate SignPath signing ViceFixHub.exe and re-signing mod_manager_bridge.asi inside the ZIP!
-        fs::write(out.join("ViceFixHub.exe"), b"SIGNED_HUB_EXE_AUTHENTICODE").unwrap();
+        // Simulate SignPath signing VicePlusHub.exe and re-signing mod_manager_bridge.asi inside the ZIP!
+        fs::write(out.join("VicePlusHub.exe"), b"SIGNED_HUB_EXE_AUTHENTICODE").unwrap();
         {
             let f = File::create(&packed.zip_path).unwrap();
             let mut zw = zip::ZipWriter::new(f);
@@ -656,7 +656,7 @@ abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789 *VISE-Runner-Bu
 
         let sums = fs::read_to_string(&refreshed.checksums_path).unwrap();
         assert!(sums.contains(&refreshed.zip_sha256));
-        assert!(sums.contains(&sha256_file(&out.join("ViceFixHub.exe")).unwrap()));
+        assert!(sums.contains(&sha256_file(&out.join("VicePlusHub.exe")).unwrap()));
         assert!(sums.contains(&sha256_file(&refreshed.manifest_path).unwrap()));
     }
 

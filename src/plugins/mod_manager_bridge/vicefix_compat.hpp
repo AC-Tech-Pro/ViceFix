@@ -72,7 +72,7 @@ inline const char* pref_label(CompatPreference p) {
 inline fs::path runtime_mode_file() {
     wchar_t buf[1024]{};
     DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", buf, 1024);
-    fs::path dir = (n > 0 && n < 1024) ? (fs::path(buf) / "ViceFix") : (fs::temp_directory_path() / "ViceFix");
+    fs::path dir = (n > 0 && n < 1024) ? (fs::path(buf) / "VicePlus") : (fs::temp_directory_path() / "VicePlus");
     return dir / "runtime_mode.ini";
 }
 

@@ -152,7 +152,7 @@
     const primaryBtn = $('btn-express');
     const customBtn = $('btn-custom-start');
     if (hasPorts) {
-      primaryBtn.textContent = 'Install ViceFix';
+      primaryBtn.textContent = 'Install VicePlus';
       primaryBtn.onclick = () => runInstall(true);
       customBtn.hidden = false;
     } else {
@@ -353,7 +353,7 @@
     $('setup-welcome').hidden = true;
     $('setup-wizard').hidden = true;
     $('setup-progress').hidden = false;
-    $('prog-title').textContent = 'Installing ViceFix';
+    $('prog-title').textContent = 'Installing VicePlus';
     $('prog-detail').textContent = 'Preparing files...';
     $('prog-step-label').textContent = 'Step 1 of 5';
     $('prog-fill').style.width = '14%';
@@ -368,7 +368,7 @@
       });
       $('prog-fill').style.width = '100%';
       applyScan(await invoke('cmd_scan'));
-      toast('ViceFix is installed and ready.');
+      toast('VicePlus is installed and ready.');
       activeTab = 'overview';
       showMode('dashboard');
     } catch (e) {
@@ -428,7 +428,7 @@
             <div class="port-info">
               <div class="port-title-line">
                 <span class="dot ${isDisabled ? 'warn' : (attached ? 'ok' : '')}"></span>
-                <strong>${isDisabled ? 'ViceFix is Off' : 'ViceFix is On'}</strong>
+                <strong>${isDisabled ? 'VicePlus is Off' : 'VicePlus is On'}</strong>
               </div>
               <div class="muted" style="margin-top:3px;">
                 ${isDisabled ? 'GTA VI will launch as the original game without mods.' : 'Turn off anytime to play the original game without mods.'}
@@ -492,7 +492,7 @@
                 <span class="dot ${heroDot}"></span>
                 <span style="font-size:12.5px;font-weight:600;">${heroState}</span>
               </div>
-              <h1>ViceFix</h1>
+              <h1>VicePlus</h1>
               <div class="muted" style="margin-top:3px;">Pause &rarr; Mods &middot; Ocean Beach Casino &middot; Sunshine Phone &middot; F6 First-Person</div>
             </div>
             <div class="btn-row">
@@ -552,7 +552,7 @@
           }
           applyScan(await invoke('cmd_scan'));
           renderDashboard();
-          toast('All ViceFix files verified and repaired.');
+          toast('All VicePlus files verified and repaired.');
         } catch (e) { toast(String(e), true); }
       };
     }
@@ -572,7 +572,7 @@
           activeDiag = null;
           applyScan(await invoke('cmd_toggle_port', { portId: el.dataset.toggle, enabled: enable }));
           renderDashboard();
-          toast(enable ? 'ViceFix turned on.' : 'ViceFix turned off (original game mode).');
+          toast(enable ? 'VicePlus turned on.' : 'VicePlus turned off (original game mode).');
         } catch (e) { toast(String(e), true); }
         finally { busy = false; }
       };
@@ -811,9 +811,9 @@
     container.innerHTML = `
       <div class="panel stack">
         <div>
-          <h2>Uninstall ViceFix</h2>
+          <h2>Uninstall VicePlus</h2>
           <p class="muted" style="margin:6px 0 0;">
-            Removes ViceFix and restores everything to how it was before. Your story saves are never touched.
+            Removes VicePlus and restores everything to how it was before. Your story saves are never touched.
           </p>
         </div>
         <div class="choice-row" id="un-keep-row">
@@ -824,7 +824,7 @@
           <span class="switch ${keepUserDataOnUninstall ? 'on' : ''}"></span>
         </div>
         <div class="btn-row">
-          <button class="btn danger" id="un-confirm">Uninstall ViceFix</button>
+          <button class="btn danger" id="un-confirm">Uninstall VicePlus</button>
           ${isDirect ? '<button class="btn" id="un-cancel">Cancel</button>' : ''}
         </div>
       </div>`;
@@ -839,7 +839,7 @@
         activeDiag = null;
         activeDiagPortId = null;
         applyScan(await invoke('cmd_scan'));
-        toast('ViceFix uninstalled cleanly. Your saves are untouched.');
+        toast('VicePlus uninstalled cleanly. Your saves are untouched.');
         showMode('setup');
       } catch (e) { toast(String(e), true); }
     };
@@ -900,7 +900,7 @@
       $('view-setup').hidden = false;
       $('setup-welcome').innerHTML = `
         <div class="panel stack">
-          <h2>Something went wrong starting ViceFix</h2>
+          <h2>Something went wrong starting VicePlus</h2>
           <div class="muted">${esc(String(err))}</div>
         </div>`;
     }

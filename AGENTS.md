@@ -1,13 +1,13 @@
-# ViceFix — Agent & Engineering Instructions
+# VicePlus (V+, formerly ViceFix) — Agent & Engineering Instructions
 
-**Project:** ViceFix (GTA VI Gameplay, Immersion & World Engine)  
-**Organization:** AC Tech (Brazil-based software company — ViceFix contact: `vicefix@ac-tech.dev`)  
+**Project:** VicePlus / `V+` (GTA VI Gameplay, Immersion & World Engine; formerly *ViceFix*)  
+**Organization:** AC Tech (Brazil-based software company — VicePlus contact: `vicefix@ac-tech.dev`)  
 **Canonical Local Root:** `A:\Games\ViceFix`  
-**Canonical GitHub Repository:** `https://github.com/AC-Tech-Pro/ViceFix`  
+**Canonical GitHub Repository:** `https://github.com/AC-Tech-Pro/VicePlus`  
 **Distribution Model:** Free open-source mod (optional community donations planned later; zero paywalls, zero dark patterns, zero telemetry).  
 **Future Target:** **SixM** custom multiplayer server ecosystem (design every new module for clean client/server separation!).
 
-> **Note on AC Tech Governance:** ViceFix is an owner-directed AC Tech gaming project (`AC-Tech-Pro/ViceFix`). Follow AC Tech's core security, privacy, zero-secret, clean-architecture, and evidence-over-claims standards from `A:\AC-Tech`. Do not copy company administrative documents, private keys, or credentials into this repository. Formal registry enrollment in `A:\AC-Tech\registry\apps.json` (or explicit owner exception under the Arcadia gaming branch decision) is tracked separately by owner authority (`AC-Tech-Pro-Oficial`).
+> **Note on AC Tech Governance:** VicePlus is an owner-directed AC Tech gaming project (`AC-Tech-Pro/VicePlus`). Follow AC Tech's core security, privacy, zero-secret, clean-architecture, and evidence-over-claims standards from `A:\AC-Tech`. Do not copy company administrative documents, private keys, or credentials into this repository. Formal registry enrollment in `A:\AC-Tech\registry\apps.json` (or explicit owner exception under the Arcadia gaming branch decision) is tracked separately by owner authority (`AC-Tech-Pro-Oficial`).
 
 ---
 
@@ -19,7 +19,7 @@ Every single feature, enhancement, refactor, and bug fix in ViceFix MUST obey th
    - **We NEVER invent custom interfaces, overlays, HUD status boxes, tickers, CCTV/alarm warning popups, or toast narrators.** The interfaces already built into GTA VI are sufficient.
    - Players experience the world through their **character's eyes (camera)**, **body (animations & movement)**, and **native `LT` / `RMB` Focus** on physical people and objects in-world (just like vanilla GTA VI food, vehicles, doors, shops, and robberies). For example, to see cards on a table, chips in a pot, a roulette wheel, or cash in a safe, the player simply looks at them in-world with their camera.
    - **Exception — Explicit Native UI Modification Requests Only:** Only when the user explicitly requests UI (e.g., Pause Menu tabs or 3D Phone Apps), strictly modify or extend GTA VI's real native Scaleform / Chromium interfaces 1:1 with zero overlapping menus and full 12-language support (`LOCALIZATION::GET_CURRENT_LANGUAGE`: `en, pt, es, fr, de, it, pl, ru, ko, ja, zh, tr`):
-     - **Unified Pause Menu (Exact Order):** `Map`, `Game` *(with unified Save Manager)*, `Store`, `Photo Studio`, `Mods` *(own icon)*, `Settings` *(with integrated Display & Graphics)*, `Achievements` *(own icon, exact Stats layout, all 55 Xbox+PS5 achievements + ViceFix tab)*, `Help`, `Quit Game`.
+     - **Unified Pause Menu (Exact Order):** `Map`, `Game` *(with unified Save Manager)*, `Store`, `Photo Studio`, `Mods` *(own icon)*, `Settings` *(with integrated Display & Graphics)*, `Achievements` *(own icon, exact Stats layout, all 55 Xbox+PS5 achievements + VicePlus tab)*, `Help`, `Quit Game`.
      - **3D Phone Apps (Exact 4-App Split):** `Sunshine` *(unified Homes, Mansions, Garages, Stored Vehicles, Hotels & Enclosures)*, `Motors`, `Marine`, `Aviation` *(with stock `Settings` always last)*, all cloned 1:1 on Sunshine's warm-alabaster grammar (`#E8E6E2` canvas, `#F8F7F4` cards, `#1E1B3A` navy header + sunset stripe, single `#F47B20` focus ring, circular icons, zero duplicate tiles).
 2. **Massive Preference for Real Existing In-Game Rockstar Assets, Systems & Engine Reverse Engineering:**
    - **ALWAYS reverse-engineer GTA VI `1.0.2.1` FIRST** before creating anything new. Investigate `game_scarlett_master.exe`, `script.rpf`, `anim.rpf`, `audio.rpf`, `levels.rpf`, `data.rpf`, `common.rpf`, `textures.rpf`, and `profiles/natives.1.0.2.1.json` using our local **`gtavi-rpf`** and **`vicefix-engine`** MCP servers, `vicerpf`, `rizin`, `capstone`, and Blender.

@@ -22,5 +22,5 @@ zip.workspace = true
 walkdir.workspace = true
 
 [[bin]]
-name = "ViceFixSetup"
+name = "VicePlusSetup"
 path = "src/setup.rs"

@@ -1347,7 +1347,7 @@ inline std::map<std::string, std::string> build_quality_preset(const std::string
 inline fs::path vicefix_baseline_ini_path() {
     wchar_t buf[1024]{};
     DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", buf, 1024);
-    fs::path dir = (n > 0 && n < 1024) ? (fs::path(buf) / "ViceFix") : (fs::temp_directory_path() / "ViceFix");
+    fs::path dir = (n > 0 && n < 1024) ? (fs::path(buf) / "VicePlus") : (fs::temp_directory_path() / "VicePlus");
     return dir / "graphics_baseline.ini";
 }
 

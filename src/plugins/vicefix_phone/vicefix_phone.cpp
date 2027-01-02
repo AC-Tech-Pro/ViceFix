@@ -1550,7 +1550,7 @@ void VISE_CALL on_hud_draw(void*, const vise_draw_api_v1* draw) {
             std::string err;
             {
                 std::lock_guard<std::mutex> lk(g_state_mtx);
-                title = g_active_app_label.empty() ? "ViceFix Phone" : g_active_app_label;
+                title = g_active_app_label.empty() ? "VicePlus Phone" : g_active_app_label;
                 err = g_host_error;
             }
             draw->draw_text(draw->ctx, px + 14.0f, py + hdr_h * 0.35f,

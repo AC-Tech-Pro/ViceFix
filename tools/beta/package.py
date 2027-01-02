@@ -145,7 +145,7 @@ def pack(vise, out):
     for doc in ("LICENSE", "THIRD_PARTY_NOTICES.md", "third_party/vise-sdk/LICENSE",
                 "src/plugins/native_first_person/LICENSE", "src/plugins/native_quit/LICENSE",
                 "src/plugins/native_quit/THIRD-PARTY.txt", "src/plugins/classic_mode_vise/LICENSE"):
-        files["licenses/ViceFix/" + doc] = (ROOT / doc).read_bytes()
+        files["licenses/VicePlus/" + doc] = (ROOT / doc).read_bytes()
     for must in ["plugins/approved_sources.json", "scripts/real_garages_phone/apps/sunshine/index.html",
                  "scripts/leonida_casino.luau", "scripts/lib/leonida_storage.luau", "scripts/lib/ui_kit.luau"]:
         require(must in files, "missing " + must)

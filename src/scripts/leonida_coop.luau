@@ -1803,7 +1803,7 @@ open_coop_menu = function()
 		table.insert(actions, function() open_rules_and_voice_menu() end)
 	end
 
-	show_native_menu("VICEFIX 6-PLAYER CO-OP", choices, actions)
+	show_native_menu("VICEPLUS 6-PLAYER CO-OP", choices, actions)
 end
 
 -- ============================================================================

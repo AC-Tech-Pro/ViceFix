@@ -157,7 +157,7 @@ fn main() {
         }
         Cmd::Install { source, preset, port } => {
             let manifest = stage_engine_from_source(&hub, &source, VICEFIX_VERSION)
-                .expect("Failed to stage ViceFix engine");
+                .expect("Failed to stage VicePlus engine");
             let scan = scan_system(&hub, la.as_deref());
             let mut profile = UserProfile {
                 graphics_preset: parse_preset(&preset),
@@ -189,7 +189,7 @@ fn main() {
                 );
             } else {
                 println!(
-                    "Staged ViceFix v{} ({} files) and attached to {} port(s).",
+                    "Staged VicePlus v{} ({} files) and attached to {} port(s).",
                     manifest.version,
                     manifest.files.len(),
                     summaries.len()
@@ -241,7 +241,7 @@ fn main() {
             let dlss5 = scan.game.as_ref().and_then(|g| g.dlss5_path.as_deref());
             let m = rollback_engine(&hub, &scan.ports, &scan.profile, &scan.hardware, dlss5)
                 .expect("Rollback failed");
-            println!("Rolled back cleanly to ViceFix v{}.", m.version);
+            println!("Rolled back cleanly to VicePlus v{}.", m.version);
         }
         Cmd::Uninstall { purge_user_data } => {
             let profile = load_profile(&hub.user_dir);
@@ -258,7 +258,7 @@ fn main() {
                 println!("{}", serde_json::to_string_pretty(&sum).unwrap());
             } else {
                 println!(
-                    "Packed ViceFix v{} ({} files)\n  ZIP      : {}\n  SHA-256  : {}\n  Manifest : {}\n  Checksums: {}",
+                    "Packed VicePlus v{} ({} files)\n  ZIP      : {}\n  SHA-256  : {}\n  Manifest : {}\n  Checksums: {}",
                     sum.version,
                     sum.file_count,
                     sum.zip_path.display(),
@@ -274,7 +274,7 @@ fn main() {
                 println!("{}", serde_json::to_string_pretty(&sum).unwrap());
             } else {
                 println!(
-                    "Refreshed signed manifest for ViceFix v{} ({} files)\n  ZIP      : {}\n  SHA-256  : {}\n  Manifest : {}\n  Checksums: {}",
+                    "Refreshed signed manifest for VicePlus v{} ({} files)\n  ZIP      : {}\n  SHA-256  : {}\n  Manifest : {}\n  Checksums: {}",
                     sum.version,
                     sum.file_count,
                     sum.zip_path.display(),

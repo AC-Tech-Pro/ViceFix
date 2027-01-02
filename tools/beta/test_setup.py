@@ -16,7 +16,7 @@ def snapshot(root):
 
 
 def test(setup):
-    with tempfile.TemporaryDirectory(prefix="ViceFix beta ") as d:
+    with tempfile.TemporaryDirectory(prefix="VicePlus beta ") as d:
         root = Path(d)
         runner = root / "larp-more-better"
         other = root / "victory"
@@ -70,7 +70,7 @@ def test(setup):
         assert len(json.loads(receipt.read_text())["created"]) > 400
         for name, digest in before.items():
             assert hashlib.sha256((root / name).read_bytes()).hexdigest() == digest
-        backups = list((root/"ViceFix/backups/pre-install-saves").glob("*.zip"))
+        backups = list((root/"VicePlus/backups/pre-install-saves").glob("*.zip"))
         assert len(backups) == 1
         with zipfile.ZipFile(backups[0]) as z:
             assert z.read("SARC0001/story.sav") == save.read_bytes()

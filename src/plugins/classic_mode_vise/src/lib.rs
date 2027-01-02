@@ -178,7 +178,8 @@ fn is_online_passthrough_requested() -> bool {
     let Ok(local) = std::env::var("LOCALAPPDATA") else {
         return false;
     };
-    let p = PathBuf::from(local).join("ViceFix").join("runtime_mode.ini");
+    let vp = PathBuf::from(&local).join("VicePlus").join("runtime_mode.ini");
+    let p = if vp.is_file() { vp } else { PathBuf::from(&local).join("ViceFix").join("runtime_mode.ini") };
     let Ok(txt) = std::fs::read_to_string(p) else {
         return false;
     };

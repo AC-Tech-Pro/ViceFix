@@ -470,18 +470,18 @@ inline const char* tr(Key k, Lang l) {
         /* RowAutoSyncSaves */
         {{"Auto-Sync on Every Game Save", "Synchronisation auto à chaque sauvegarde", "Auto-Sync bei jedem Speichern", "Sincronizzazione auto a ogni salvataggio", "Sincronización automática al guardar", "Sincronizar Automaticamente ao Salvar", "Auto-synchronizacja przy zapisie", "Автосинхронизация при сохранении", "저장할 때마다 자동 동기화", "セーブ時に自動同期", "每次保存游戏时自动同步", "Her Kayıtta Otomatik Eşitle"}},
         /* RowAutoSyncSavesHelp */
-        {{"Whenever the game saves your story, ViceFix automatically mirrors it to all enabled port folders in the background.",
-          "À chaque sauvegarde, ViceFix la synchronise automatiquement vers tous les ports activés en arrière-plan.",
-          "Bei jedem Spielstand spiegelt ViceFix ihn automatisch im Hintergrund in alle aktivierten Port-Ordner.",
-          "Ogni volta che il gioco salva, ViceFix sincronizza automaticamente tutti i port attivi in background.",
-          "Cada vez que el juego guarda, ViceFix lo sincroniza automáticamente con todos los ports activados.",
-          "Sempre que o jogo salvar sua história, o ViceFix espelha automaticamente para todos os ports ativados em segundo plano.",
-          "Przy każdym zapisie gry ViceFix automatycznie kopiuje go w tle do wybranych portów.",
-          "При каждом сохранении игры ViceFix автоматически зеркалирует его во все выбранные порты в фоне.",
+        {{"Whenever the game saves your story, VicePlus automatically mirrors it to all enabled port folders in the background.",
+          "À chaque sauvegarde, VicePlus la synchronise automatiquement vers tous les ports activés en arrière-plan.",
+          "Bei jedem Spielstand spiegelt VicePlus ihn automatisch im Hintergrund in alle aktivierten Port-Ordner.",
+          "Ogni volta che il gioco salva, VicePlus sincronizza automaticamente tutti i port attivi in background.",
+          "Cada vez que el juego guarda, VicePlus lo sincroniza automáticamente con todos los ports activados.",
+          "Sempre que o jogo salvar sua história, o VicePlus espelha automaticamente para todos os ports ativados em segundo plano.",
+          "Przy każdym zapisie gry VicePlus automatycznie kopiuje go w tle do wybranych portów.",
+          "При каждом сохранении игры VicePlus автоматически зеркалирует его во все выбранные порты в фоне.",
           "게임이 저장될 때마다 활성화된 모든 포트 폴더에 백그라운드로 자동 동기화합니다.",
           "ゲームがセーブされるたびに、有効な全ポートへバックグラウンドで自動ミラーリングします。",
-          "每当游戏保存进度时，ViceFix 都会在后台自动镜像同步到所有已启用的版本。",
-          "Oyun her kayıt aldığında ViceFix bunu arka planda etkinleştirilen tüm portlara otomatik yansıtır."}},
+          "每当游戏保存进度时，VicePlus 都会在后台自动镜像同步到所有已启用的版本。",
+          "Oyun her kayıt aldığında VicePlus bunu arka planda etkinleştirilen tüm portlara otomatik yansıtır."}},
         /* RowCreateBackup */
         {{"Create Safety Backup Now", "Créer une sauvegarde de sécurité", "Jetzt Sicherheits-Backup erstellen", "Crea backup di sicurezza ora", "Crear copia de seguridad ahora", "Criar Backup de Segurança Agora", "Utwórz kopię zapasową teraz", "Создать резервную копию сейчас", "지금 안전 백업 만들기", "今すぐ安全バックアップ作成", "立即创建安全备份", "Şimdi Güvenlik Yedeği Oluştur"}},
         /* RowCreateBackupHelp */
@@ -513,7 +513,7 @@ inline const char* tr(Key k, Lang l) {
         /* TabCombatCrime */
         {{"COMBAT & CRIME", "COMBAT ET CRIME", "KAMPF & VERBRECHEN", "COMBATTIMENTO E CRIMINE", "COMBATE Y CRIMEN", "COMBATE E CRIME", "WALKA I PRZESTĘPCZOŚĆ", "БОЙ И КРИМИНАЛ", "전투 및 범죄", "戦闘と犯罪", "战斗与犯罪", "ÇATIŞMA VE SUÇ"}},
         /* TabViceFix */
-        {{"VICEFIX", "VICEFIX", "VICEFIX", "VICEFIX", "VICEFIX", "VICEFIX", "VICEFIX", "VICEFIX", "VICEFIX", "VICEFIX", "VICEFIX", "VICEFIX"}},
+        {{"VICEPLUS", "VICEPLUS", "VICEPLUS", "VICEPLUS", "VICEPLUS", "VICEPLUS", "VICEPLUS", "VICEPLUS", "VICEPLUS", "VICEPLUS", "VICEPLUS", "VICEPLUS"}},
         /* AchUnlockedBanner */
         {{"ACHIEVEMENT UNLOCKED", "SUCCÈS DÉVERROUILLÉ", "ERFOLG FREIGESCHALTET", "OBIETTIVO SBLOCCATO", "LOGRO DESBLOQUEADO", "CONQUISTA DESBLOQUEADA", "ODBLOKOWANO OSIĄGNIĘCIE", "ДОСТИЖЕНИЕ РАЗБЛОКИРОВАНО", "도전 과제 달성", "実績を解除", "成就已解锁", "BAŞARIM AÇILDI"}},
         /* AchCompletion */
@@ -682,13 +682,13 @@ inline const char* tr(Key k, Lang l) {
         /* RowOnlineDefaults */
         {{"Use Default Settings in Online Safe Mode", "Paramètres par défaut en mode Online sûr", "Standard-Einstellungen im Online-Schutzmodus", "Usa impostazioni predefinite in modalità Online", "Usar ajustes por defecto en modo Online seguro", "Usar Padrões no Modo Seguro Online", "Ustawienia domyślne w trybie Online", "Стандартные настройки в режиме Online Safe", "온라인 안전 모드에서 기본 설정 사용", "オンライン安全モードで初期設定を使用", "在线安全模式下使用默认设置", "Çevrimiçi Güvenli Modda Varsayılan Ayarlar"}},
         /* RowAutoUpdate */
-        {{"Auto-Update ViceFix on Game Start", "Mise à jour auto de ViceFix au lancement", "ViceFix beim Spielstart automatisch aktualisieren", "Aggiornamento automatico di ViceFix all'avvio", "Actualizar ViceFix automáticamente al iniciar", "Atualizar ViceFix Automaticamente ao Iniciar", "Automatyczna aktualizacja ViceFix przy starcie", "Автообновление ViceFix при запуске игры", "게임 시작 시 ViceFix 자동 업데이트", "ゲーム起動時に ViceFix を自動更新", "启动游戏时自动检查 ViceFix 更新", "Oyun Başlangıcında ViceFix Otomatik Güncelle"}},
+        {{"Auto-Update VicePlus on Game Start", "Mise à jour auto de VicePlus au lancement", "VicePlus beim Spielstart automatisch aktualisieren", "Aggiornamento automatico di VicePlus all'avvio", "Actualizar VicePlus automáticamente al iniciar", "Atualizar VicePlus Automaticamente ao Iniciar", "Automatyczna aktualizacja VicePlus przy starcie", "Автообновление VicePlus при запуске игры", "게임 시작 시 VicePlus 자동 업데이트", "ゲーム起動時に VicePlus を自動更新", "启动游戏时自动检查 VicePlus 更新", "Oyun Başlangıcında VicePlus Otomatik Güncelle"}},
         /* RowCheckUpdate */
-        {{"Check for ViceFix Updates Now", "Rechercher des mises à jour maintenant", "Jetzt nach ViceFix-Updates suchen", "Controlla aggiornamenti di ViceFix ora", "Buscar actualizaciones de ViceFix ahora", "Verificar Atualizações do ViceFix Agora", "Sprawdź aktualizacje ViceFix teraz", "Проверить обновления ViceFix сейчас", "지금 ViceFix 업데이트 확인", "今すぐ ViceFix の更新を確認", "立即检查 ViceFix 更新", "ViceFix Güncellemelerini Şimdi Denetle"}},
+        {{"Check for VicePlus Updates Now", "Rechercher des mises à jour maintenant", "Jetzt nach VicePlus-Updates suchen", "Controlla aggiornamenti di VicePlus ora", "Buscar actualizaciones de VicePlus ahora", "Verificar Atualizações do VicePlus Agora", "Sprawdź aktualizacje VicePlus teraz", "Проверить обновления VicePlus сейчас", "지금 VicePlus 업데이트 확인", "今すぐ VicePlus の更新を確認", "立即检查 VicePlus 更新", "VicePlus Güncellemelerini Şimdi Denetle"}},
         /* RowMasterVol */
         {{"Master Game Volume", "Volume principal du jeu", "Gesamtlautstärke", "Volume principale di gioco", "Volumen general del juego", "Volume Principal do Jogo", "Głośność główna gry", "Общая громкость игры", "마스터 게임 음량", "マスター音量", "游戏主音量", "Ana Oyun Sesi"}},
         /* RowVoiceVol */
-        {{"ViceFix Voice Volume", "Volume des voix ViceFix", "ViceFix-Sprachlautstärke", "Volume voci ViceFix", "Volumen de voces ViceFix", "Volume das Vozes do ViceFix", "Głośność głosów ViceFix", "Громкость голосов ViceFix", "ViceFix 음성 음량", "ViceFix ボイス音量", "ViceFix 语音音量", "ViceFix Seslendirme Düzeyi"}},
+        {{"VicePlus Voice Volume", "Volume des voix VicePlus", "VicePlus-Sprachlautstärke", "Volume voci VicePlus", "Volumen de voces VicePlus", "Volume das Vozes do VicePlus", "Głośność głosów VicePlus", "Громкость голосов VicePlus", "VicePlus 음성 음량", "VicePlus ボイス音量", "VicePlus 语音音量", "VicePlus Seslendirme Düzeyi"}},
         /* RowMuteUnfocus */
         {{"Mute Audio When Unfocused", "Couper le son en arrière-plan", "Ton im Hintergrund stummschalten", "Disattiva audio in background", "Silenciar audio en segundo plano", "Silenciar Áudio em Segundo Plano", "Wycisz dźwięk w tle", "Отключать звук при сворачивании", "창 비활성화 시 음소거", "非アクティブ時にミュート", "窗口失焦时静音", "Odak Dışındayken Sesi Kapat"}},
         /* RowAudioDevices */

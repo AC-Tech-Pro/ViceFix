@@ -44,9 +44,9 @@ namespace fs = std::filesystem;
 
 inline constexpr const char* kCurrentVersion = "4.0.0";
 inline constexpr const char* kRepoOwner      = "AC-Tech-Pro";
-inline constexpr const char* kRepoName       = "ViceFix";
+inline constexpr const char* kRepoName       = "VicePlus";
 inline constexpr const wchar_t* kApiHost     = L"api.github.com";
-inline constexpr const wchar_t* kApiPath     = L"/repos/AC-Tech-Pro/ViceFix/releases/latest";
+inline constexpr const wchar_t* kApiPath     = L"/repos/AC-Tech-Pro/VicePlus/releases/latest";
 
 enum class UpdateState : int {
     Idle = 0,
@@ -176,7 +176,7 @@ inline bool winhttp_get_bytes(const std::wstring& url_w, std::vector<uint8_t>& o
     uc.dwUrlPathLength = 2048;
     if (!WinHttpCrackUrl(url_w.c_str(), 0, 0, &uc)) return false;
 
-    HINTERNET h_sess = WinHttpOpen(L"ViceFix-Updater/4.0.0 (+https://github.com/AC-Tech-Pro/ViceFix)",
+    HINTERNET h_sess = WinHttpOpen(L"VicePlus-Updater/4.0.0 (+https://github.com/AC-Tech-Pro/VicePlus)",
                                    WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                                    WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!h_sess) return false;
@@ -228,8 +228,8 @@ inline std::wstring utf8_to_wide(std::string_view s) {
 inline fs::path vicefix_appdata_dir() {
     wchar_t buf[1024]{};
     DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", buf, 1024);
-    if (n > 0 && n < 1024) return fs::path(buf) / "ViceFix";
-    return fs::temp_directory_path() / "ViceFix";
+    if (n > 0 && n < 1024) return fs::path(buf) / "VicePlus";
+    return fs::temp_directory_path() / "VicePlus";
 }
 
 class Manager {
@@ -270,7 +270,7 @@ public:
         state.store(static_cast<int>(UpdateState::Checking), std::memory_order_relaxed);
         {
             std::lock_guard<std::mutex> lk(mtx_);
-            status_text_ = "Checking GitHub (AC-Tech-Pro/ViceFix)...";
+            status_text_ = "Checking GitHub (AC-Tech-Pro/VicePlus)...";
         }
         std::thread([this, force_manual]() {
             run_check_worker(force_manual);
@@ -280,7 +280,7 @@ public:
 
     std::string status_summary() const {
         std::lock_guard<std::mutex> lk(mtx_);
-        return status_text_.empty() ? (std::string("ViceFix v") + kCurrentVersion) : status_text_;
+        return status_text_.empty() ? (std::string("VicePlus v") + kCurrentVersion) : status_text_;
     }
 
     std::string latest_version() const {
@@ -327,16 +327,16 @@ private:
     void run_check_worker(bool force_manual) {
         std::vector<uint8_t> body;
         DWORD http_code = 0;
-        std::wstring url = L"https://api.github.com/repos/AC-Tech-Pro/ViceFix/releases/latest";
+        std::wstring url = L"https://api.github.com/repos/AC-Tech-Pro/VicePlus/releases/latest";
         bool ok = winhttp_get_bytes(url, body, http_code, 512u * 1024u);
         if (!ok || http_code == 404 || http_code == 403 || http_code == 0) {
             std::lock_guard<std::mutex> lk(mtx_);
             state.store(static_cast<int>(UpdateState::RepoNotPublicOrOffline), std::memory_order_relaxed);
-            status_text_ = std::string("ViceFix v") + kCurrentVersion + " (up to date / offline)";
+            status_text_ = std::string("VicePlus v") + kCurrentVersion + " (up to date / offline)";
             if (force_manual) {
-                pending_title_ = "ViceFix Updater";
+                pending_title_ = "VicePlus Updater";
                 pending_body_ = (http_code == 404)
-                    ? "Running ViceFix v" + std::string(kCurrentVersion) + " — GitHub releases channel is not public yet."
+                    ? "Running VicePlus v" + std::string(kCurrentVersion) + " — no public GitHub release published yet."
                     : "Could not reach GitHub Releases right now (offline or rate-limited).";
                 notify_ready.store(true);
             }
@@ -348,7 +348,7 @@ private:
         if (tag.empty()) {
             std::lock_guard<std::mutex> lk(mtx_);
             state.store(static_cast<int>(UpdateState::UpToDate), std::memory_order_relaxed);
-            status_text_ = std::string("ViceFix v") + kCurrentVersion + " (latest)";
+            status_text_ = std::string("VicePlus v") + kCurrentVersion + " (latest)";
             return;
         }
 
@@ -358,20 +358,20 @@ private:
             state.store(static_cast<int>(UpdateState::UpToDate), std::memory_order_relaxed);
             status_text_ = "Up to date (v" + std::string(kCurrentVersion) + ")";
             if (force_manual) {
-                pending_title_ = "ViceFix Updater";
-                pending_body_ = "ViceFix v" + std::string(kCurrentVersion) + " is already the latest release.";
+                pending_title_ = "VicePlus Updater";
+                pending_body_ = "VicePlus v" + std::string(kCurrentVersion) + " is already the latest release.";
                 notify_ready.store(true);
             }
             return;
         }
 
-        // Scan release assets for a ViceFix .zip package and optional .sha256 sidecar
+        // Scan release assets for a VicePlus .zip package and optional .sha256 sidecar
         std::string zip_url, sha_url;
         size_t pos = 0;
         while ((pos = json.find("\"browser_download_url\"", pos)) != std::string::npos) {
             std::string u = json_extract_string(json, "browser_download_url", pos);
             pos += 22;
-            if (u.find("https://github.com/AC-Tech-Pro/ViceFix/releases/download/") != 0) continue;
+            if (u.find("https://github.com/AC-Tech-Pro/VicePlus/releases/download/") != 0) continue;
             if (u.size() > 4 && u.substr(u.size() - 4) == ".zip" && zip_url.empty()) zip_url = u;
             else if (u.size() > 7 && u.substr(u.size() - 7) == ".sha256" && sha_url.empty()) sha_url = u;
         }
@@ -385,8 +385,8 @@ private:
 
         if (zip_url.empty()) {
             std::lock_guard<std::mutex> lk(mtx_);
-            pending_title_ = "ViceFix Update Available";
-            pending_body_ = "Version " + tag + " is published on github.com/AC-Tech-Pro/ViceFix.";
+            pending_title_ = "VicePlus Update Available";
+            pending_body_ = "Version " + tag + " is published on github.com/AC-Tech-Pro/VicePlus.";
             notify_ready.store(true);
             return;
         }
@@ -413,7 +413,7 @@ private:
 
         std::error_code ec;
         fs::create_directories(stage_dir_, ec);
-        fs::path zip_path = stage_dir_ / ("ViceFix-" + tag + ".zip");
+        fs::path zip_path = stage_dir_ / ("VicePlus-" + tag + ".zip");
         {
             std::ofstream out(zip_path, std::ios::binary | std::ios::trunc);
             out.write(reinterpret_cast<const char*>(zip_bytes.data()), static_cast<std::streamsize>(zip_bytes.size()));
@@ -488,8 +488,8 @@ private:
         {
             std::lock_guard<std::mutex> lk(mtx_);
             state.store(static_cast<int>(UpdateState::StagedForRestart), std::memory_order_relaxed);
-            status_text_ = "ViceFix " + tag + " verified & ready (applies cleanly on exit)";
-            pending_title_ = "ViceFix Update Ready";
+            status_text_ = "VicePlus " + tag + " verified & ready (applies cleanly on exit)";
+            pending_title_ = "VicePlus Update Ready";
             pending_body_ = "Version " + tag + " verified and staged. It will apply automatically when you exit GTA VI.";
             notify_ready.store(true);
         }

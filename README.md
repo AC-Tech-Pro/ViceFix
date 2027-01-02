@@ -1,23 +1,23 @@
-# ViceFix
+# VicePlus (V+)
 
 **An open-source GTA VI (`1.0.2.1`) Gameplay, Immersion & Native World Engine by AC Tech.**
 
-ViceFix is a community mod for GTA VI 1.0.2.1 with VISE 1.2.0. Its scope includes physical venues, vehicles, casino games, riding, sports, jobs, co-op and changes to Pause and the phone. The design calls for actions in the world, with the game's own focus prompts and no extra gameplay HUD.
+VicePlus (formerly *ViceFix*) is a community mod for GTA VI 1.0.2.1 with VISE 1.3.0. Its scope includes physical venues, vehicles, casino games, riding, sports, jobs, co-op and changes to Pause and the phone. The design calls for actions in the world, with the game's own focus prompts and no extra gameplay HUD.
 
-> **Free & Open Source:** ViceFix is developed by **AC Tech** (`vicefix@ac-tech.dev`) as a free community mod. Zero paywalls, zero dark patterns, zero telemetry—engineered with clean client/server separation for our planned **SixM** custom multiplayer server ecosystem.
+> **Free & Open Source:** VicePlus is developed by **AC Tech** (`vicefix@ac-tech.dev`) as a free community mod. Zero paywalls, zero dark patterns, zero telemetry—engineered with clean client/server separation for our planned **SixM** custom multiplayer server ecosystem.
 
 ---
 
-**Windows beta** · [GUI installer, PowerShell command, diagnostics, toggle and removal](docs/beta.md) · [GitHub prerelease (`beta-4.0.0-5`)](https://github.com/AC-Tech-Pro/ViceFix/releases/tag/beta-4.0.0-5)
+**Windows beta** · [GUI installer, PowerShell command, diagnostics, toggle and removal](docs/beta.md) · [GitHub prerelease (`beta-4.0.0-6`)](https://github.com/AC-Tech-Pro/VicePlus/releases/tag/beta-4.0.0-6)
 
-The standalone beta ships as a single-file desktop GUI installer (`ViceFixSetup.exe`) with the Ocean Beach pier casino, official **VISE 1.3.0**, LMB v0.9 Moonshot Native + Vodka/VIctory/CNF 2.0 support, live game-load diagnostics, 1-click Disable/Enable vanilla toggle, and save-safe uninstall built in.
+The standalone beta ships as a single-file desktop GUI installer (`VicePlusSetup.exe`) with the Ocean Beach pier casino, official **VISE 1.3.0**, LMB v0.9 Moonshot Native + Vodka/VIctory/CNF 2.0 support, live game-load diagnostics, 1-click Disable/Enable vanilla toggle, and save-safe uninstall built in.
 
 **Development status** — This is a pre-release project. The list below describes the intended feature set. See the [verification map](docs/design/verification-map.md) for the behaviors that still require in-game testing.
 
 ## Highlights
 
 - **Unified 9-Item Native GTA VI Pause Menu & Full 12-Language Localization**
-  - Exact Rockstar-native order: **`Map` · `Game`** *(unified Multi-Port Save Manager)* **· `Store` · `Photo Studio` · `Mods`** *(dedicated icon, Mod Browser w/ allowlisted SHA-256 auto-install/uninstall & universal `.ini` configurator)* **· `Settings`** *(integrated native `Display` & `Graphics` categories, native FP16/Standard DLSS 5 without ReShade, Cross-Port Settings Copier, and 4-Scene DX12 Benchmark with PNG results sheet)* **· `Achievements`** *(exact native Stats layout covering all **55 official Xbox + PS5 achievements/trophies (`1,000 G`)** + **10 ViceFix milestones** = 65 total)* **· `Help` · `Quit Game`** *(native `Save and Quit` confirmation)*.
+  - Exact Rockstar-native order: **`Map` · `Game`** *(unified Multi-Port Save Manager)* **· `Store` · `Photo Studio` · `Mods`** *(dedicated icon, Mod Browser w/ allowlisted SHA-256 auto-install/uninstall & universal `.ini` configurator)* **· `Settings`** *(integrated native `Display` & `Graphics` categories, native FP16/Standard DLSS 5 without ReShade, Cross-Port Settings Copier, and 4-Scene DX12 Benchmark with PNG results sheet)* **· `Achievements`** *(exact native Stats layout covering all **55 official Xbox + PS5 achievements/trophies (`1,000 G`)** + **10 VicePlus milestones** = 65 total)* **· `Help` · `Quit Game`** *(native `Save and Quit` confirmation)*.
   - Auto-matches GTA VI's active language (`LOCALIZATION::GET_CURRENT_LANGUAGE`) across all **12 languages** (`en`, `pt`, `es`, `fr`, `de`, `it`, `pl`, `ru`, `ko`, `ja`, `zh`, `tr`) via `src/configs/i18n/*.json` (**309 strings × 12 languages**).
   - Genuine Xbox Series X vector glyphs extracted live from `scaleform_platform_xbsx.rpf` (`input_icons.gfx`), 1:1 proportions, ultrawide 21:9/32:9 loading & modal fixes, DualSense & KBM parity, and a global UI mutex preventing overlapping surfaces.
 - **Unified 4-App Alabaster 3D Phone Suite + Self-Owned `vicefix_phone.asi`**
@@ -26,9 +26,9 @@ The standalone beta ships as a single-file desktop GUI installer (`ViceFixSetup.
     2. **`Motors`** — Cars, Trucks, Bikes & 4 Buyable/Sleepable RVs
     3. **`Marine`** — Speedboats, Cruisers & 9 Sleepable Cabin Superyachts
     4. **`Aviation`** — Jets, Seaplanes & Helicopters
-  - Powered directly by ViceFix's own offscreen WebView2 host (`vicefix_phone.asi` + `vicefix_phone_host.exe`)—zero third-party phone mod required (and yields cleanly if `rgvi-phone.asi` is installed).
+  - Powered directly by VicePlus's own offscreen WebView2 host (`vicefix_phone.asi` + `vicefix_phone_host.exe`)—zero third-party phone mod required (and yields cleanly if `rgvi-phone.asi` is installed).
 - **Vice City Casino and robbery systems**
-  - Texas Hold'em, blackjack, European and American roulette, craps, baccarat, three- and five-reel machines, and wagered eight-ball. Pool uses a ViceFix simulation alongside native pool calls.
+  - Texas Hold'em, blackjack, European and American roulette, craps, baccarat, three- and five-reel machines, and wagered eight-ball. Pool uses a VicePlus simulation alongside native pool calls.
   - The floor includes a cashier, cocktail bar and Sovereign salon. The robbery design covers alarms, the manager's safe, ATMs, armed security and wanted escalation. See the [casino checks](docs/design/verification-map.md) for the remaining play tests.
 - **Living World, Companions, Safehouses, Hotels & Enhancements**
   - **Walk-In Hotels & Tallaloko VIP:** 7 real MLO hotels/motels (adopting Rockstar's actual front-desk receptionists with zero clones) + Tallaloko Lakeside Resort VIP.
@@ -45,8 +45,8 @@ The standalone beta ships as a single-file desktop GUI installer (`ViceFixSetup.
   - **6-Player Shared-World Co-Op (`[F9]` / `LB + D-Pad Right`):** UDP sync via `vicefix_coop.asi`, story-stage narrative crew roster, persistent per-host-world guest ledgers (excluding Lucia), host-only missions with visitor spectate, real-time PC mic phone calls, 3D proximity voice (`[N]` PTT), free texting, and BuckMe wires.
 - **Freedom, Total First Person & Smooth Idle Camera**
   - Locks Criminal Profile to `Professional` (configurable), unlocks drawing/firing weapons anywhere with active-mission protection (`mission_exception = 1`), adds conflict-free customizable Total First Person (`F6` / `LB + View`, per-context FOVs `70°–150°`), and eliminates the 30-second AFK Idle Camera cleanly.
-- **Unified Desktop Installer & Multi-Port Hub (`ViceFixHub.exe` / `vicefix-ctl.exe`)**
-  - 1-Click Express Install or 5-Step Custom Setup Wizard, auto-fetched SHA-256-verified **VISE** (sole external dependency), zero `Game\` folder mutation, NTFS hardlink attachment across all PC ports (LMB, Vodka, VIctory, LARP), 1-click port-update repair, delta rollback, and a 100% save-safe clean uninstaller.
+- **Unified Desktop Installer & Multi-Port Hub (`VicePlusHub.exe` / `VicePlusSetup.exe`)**
+  - 1-Click Express Install or 3-Step Custom Setup Wizard, bundled SHA-256-verified **VISE 1.3.0** (sole external dependency), zero `Game\` folder mutation, direct GTA VI launch (no launcher-in-launcher), NTFS hardlink attachment across all PC ports (LMB, Vodka, VIctory, CNF 2.0, LARP), 1-click Disable/Enable vanilla toggle, delta rollback, and a 100% save-safe clean uninstaller.
 
 ---
 
@@ -74,7 +74,7 @@ The standalone beta ships as a single-file desktop GUI installer (`ViceFixSetup.
 
 1. **Clone the repository and enable local pre-commit hygiene guards:**
    ```powershell
-   git clone https://github.com/AC-Tech-Pro/ViceFix.git A:\Games\ViceFix
+   git clone https://github.com/AC-Tech-Pro/VicePlus.git A:\Games\ViceFix
    cd A:\Games\ViceFix
    git config core.hooksPath .githooks
    ```
@@ -82,7 +82,7 @@ The standalone beta ships as a single-file desktop GUI installer (`ViceFixSetup.
    ```powershell
    pwsh -ExecutionPolicy Bypass -File .\tools\build-plugins.ps1
    ```
-3. **Run all 5 validation gates & Rust `ViceFixHub` tests:**
+3. **Run all 5 validation gates & Rust `VicePlusHub` tests:**
    ```powershell
    pwsh -ExecutionPolicy Bypass -File .\tools\validate.ps1
    cd apps\vicefix_hub && cargo test --workspace
@@ -105,7 +105,7 @@ The standalone beta ships as a single-file desktop GUI installer (`ViceFixSetup.
 
 - [Player verification map](docs/design/verification-map.md) — Acceptance criteria and evidence gaps across the 150 feature requirements
 
-- [AGENTS.md](AGENTS.md) — ViceFix Immersion & Engineering Constitution and workflow standards
+- [AGENTS.md](AGENTS.md) — VicePlus Immersion & Engineering Constitution and workflow standards
 - [DESIGN.md](DESIGN.md) — Native UI proportions, color grammar, input icons & 12-language localization spec
 - [ARCHITECTURE.md](ARCHITECTURE.md) — Three-layer engine architecture & SixM multiplayer separation
 - [docs/design/autonomous-testing-lab.md](docs/design/autonomous-testing-lab.md) — 2-Tier Headless & Silent Background Testing Lab
@@ -121,4 +121,4 @@ The standalone beta ships as a single-file desktop GUI installer (`ViceFixSetup.
 
 - **Organization:** AC Tech (`https://github.com/AC-Tech-Pro`)
 - **Public Contact:** `vicefix@ac-tech.dev`
-- **License:** MIT License for ViceFix original code (see [LICENSE](LICENSE)); vendored GPL-3.0 plugins (`classic_mode_vise`, `native_first_person`, `native_quit`) retain their upstream licenses (see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
+- **License:** MIT License for VicePlus original code (see [LICENSE](LICENSE)); vendored GPL-3.0 plugins (`classic_mode_vise`, `native_first_person`, `native_quit`) retain their upstream licenses (see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).

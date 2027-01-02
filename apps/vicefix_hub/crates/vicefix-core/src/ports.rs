@@ -405,7 +405,7 @@ pub fn build_launch_command(
         });
         let gexe = game_exe_path.ok_or_else(|| {
             ViceFixError::Port(
-                "Direct larp.exe launch requires a configured GTA VI Game\\ folder (select Game\\ in ViceFix Hub)."
+                "Direct larp.exe launch requires a configured GTA VI Game\\ folder (select Game\\ in VicePlus)."
                     .into(),
             )
         })?;
@@ -946,19 +946,19 @@ pub fn diagnose_port(port: &DiscoveredPort) -> PortDiagnostic {
     let (verdict, summary, next_step) = if matches!(port.health, AttachmentHealth::NotAttached) {
         (
             "not_attached".to_string(),
-            "ViceFix is not installed in this folder yet.".to_string(),
-            "Click Install ViceFix to install it automatically.".to_string(),
+            "VicePlus is not installed in this folder yet.".to_string(),
+            "Click Install VicePlus to install it automatically.".to_string(),
         )
     } else if disabled_present && !xinput_present {
         (
             "blocked".to_string(),
-            "ViceFix is currently turned off (Original Game mode).".to_string(),
+            "VicePlus is currently turned off (Original Game mode).".to_string(),
             "Flip the switch back to On, then start GTA VI.".to_string(),
         )
     } else if !xinput_present || !vise_core_present || !bridge_present {
         (
             "missing_files".to_string(),
-            "Some ViceFix files are missing (antivirus or a game update may have removed xinput1_4.dll).".to_string(),
+            "Some VicePlus files are missing (antivirus or a game update may have removed xinput1_4.dll).".to_string(),
             "Allow the folder in Windows Security if blocked, then click Repair files.".to_string(),
         )
     } else if lmb_vise_off_present || lmb_no_mods_set {
@@ -975,7 +975,7 @@ pub fn diagnose_port(port: &DiscoveredPort) -> PortDiagnostic {
         (
             "confirmed_loaded".to_string(),
             format!(
-                "Confirmed! ViceFix loaded properly on your last launch ({}).",
+                "Confirmed! VicePlus loaded properly on your last launch ({}).",
                 vise_log_updated_utc.as_deref().unwrap_or("recent")
             ),
             "In-game, press Pause -> Mods, visit the Ocean Beach Casino pier, or open your phone.".to_string(),
@@ -984,16 +984,16 @@ pub fn diagnose_port(port: &DiscoveredPort) -> PortDiagnostic {
         (
             "installed_not_launched_yet".to_string(),
             if vise_log_exists {
-                "GTA VI started loading mods, but did not finish loading ViceFix yet.".to_string()
+                "GTA VI started loading mods, but did not finish loading VicePlus yet.".to_string()
             } else {
-                "ViceFix is installed and ready — launch GTA VI once to verify.".to_string()
+                "VicePlus is installed and ready — launch GTA VI once to verify.".to_string()
             },
             "Click Play GTA VI above, load into Story Mode, then click Check status again.".to_string(),
         )
     };
 
     let report_lines = [
-        format!("ViceFix Diagnostic ({})", port.display_name),
+        format!("VicePlus Diagnostic ({})", port.display_name),
         format!("Runtime Mode: {runtime_mode}"),
         format!("Runtime Dir: {}", redact_user_path(&port.bin_dir.to_string_lossy())),
         format!(

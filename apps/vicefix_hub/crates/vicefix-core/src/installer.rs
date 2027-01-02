@@ -34,7 +34,8 @@ use crate::ports::{
 };
 
 pub const VICEFIX_VERSION: &str = env!("CARGO_PKG_VERSION");
-const UNINSTALL_REG_SUBKEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\ViceFix";
+const UNINSTALL_REG_SUBKEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\VicePlus";
+const LEGACY_UNINSTALL_REG_SUBKEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\ViceFix";
 const COEXISTENCE_SUNSHINE_PATCH_REL: &str = "_coexistence/sunshine-patch.html";
 
 /// Running game/port processes that lock `.asi`/`.exe` files inside `<port>\bin\` and `engine/`.
@@ -94,7 +95,19 @@ impl HubPaths {
         let la = std::env::var("LOCALAPPDATA")
             .map(PathBuf::from)
             .map_err(|_| ViceFixError::Other("LOCALAPPDATA environment variable not set".into()))?;
-        Ok(Self::from_root(la.join("ViceFix")))
+        let vp = la.join("VicePlus");
+        let legacy = la.join("ViceFix");
+        // Seamless one-time migration of user profile & save backups from legacy %LOCALAPPDATA%\ViceFix
+        if !vp.join("user").is_dir() && legacy.join("user").is_dir() {
+            let _ = copy_tree_filtered(&legacy.join("user"), &vp.join("user"), &|_| true);
+            if legacy.join("backups").is_dir() && !vp.join("backups").is_dir() {
+                let _ = copy_tree_filtered(&legacy.join("backups"), &vp.join("backups"), &|_| true);
+            }
+            if legacy.join("graphics_baseline.ini").is_file() && !vp.join("graphics_baseline.ini").is_file() {
+                let _ = copy_file_mkparent(&legacy.join("graphics_baseline.ini"), &vp.join("graphics_baseline.ini"));
+            }
+        }
+        Ok(Self::from_root(vp))
     }
 
     pub fn ensure_dirs(&self) -> Result<()> {
@@ -230,11 +243,11 @@ pub fn ensure_no_game_processes_running() -> Result<()> {
     check_process_names_locked(&running)
 }
 
-/// Self-copies `ViceFixHub.exe` into `%LOCALAPPDATA%\ViceFix\ViceFixHub.exe` so Windows
-/// `HKCU\...\Uninstall\ViceFix` remains valid even after deleting the installer from `Downloads\`.
+/// Self-copies `VicePlusHub.exe` into `%LOCALAPPDATA%\VicePlus\VicePlusHub.exe` so Windows
+/// `HKCU\...\Uninstall\VicePlus` remains valid even after deleting the installer from `Downloads\`.
 pub fn install_canonical_hub_exe(hub: &HubPaths, current_exe: &Path) -> Result<PathBuf> {
     hub.ensure_dirs()?;
-    let canonical = hub.root.join("ViceFixHub.exe");
+    let canonical = hub.root.join("VicePlusHub.exe");
     let same = current_exe
         .to_string_lossy()
         .eq_ignore_ascii_case(&canonical.to_string_lossy());
@@ -431,7 +444,7 @@ pub fn stage_engine_from_zip_bytes(
     ensure_no_game_processes_running()?;
     hub.ensure_dirs()?;
     if zip_bytes.is_empty() {
-        return Err(ViceFixError::Other("Embedded ViceFix payload is empty.".into()));
+        return Err(ViceFixError::Other("Embedded VicePlus payload is empty.".into()));
     }
 
     let tmp_engine = hub.root.join("_engine_zip_tmp");
@@ -743,7 +756,7 @@ pub fn attach_port_with_options(
     hub.ensure_dirs()?;
 
     let manifest = read_engine_manifest(hub).ok_or_else(|| {
-        ViceFixError::Other("ViceFix engine is not staged in %LOCALAPPDATA%\\ViceFix\\engine yet.".into())
+        ViceFixError::Other("VicePlus engine is not staged in %LOCALAPPDATA%\\VicePlus\\engine yet.".into())
     })?;
 
     // If attaching to a root Moonshot Native install (`<root>\larp.exe`), automatically clean up
@@ -1194,7 +1207,7 @@ pub fn set_port_enabled(
     let receipt_path = port.bin_dir.join(".vicefix-attached.json");
     let txt = fs::read_to_string(&receipt_path).map_err(|_| {
         ViceFixError::Port(format!(
-            "ViceFix is not attached to '{}'. Attach or install ViceFix first.",
+            "VicePlus is not attached to '{}'. Attach or install VicePlus first.",
             port.display_name
         ))
     })?;
@@ -1514,10 +1527,10 @@ pub fn register_windows_uninstall(hub_exe_path: &Path, version: &str) -> Result<
             .map(|p| p.to_string_lossy().to_string())
             .unwrap_or_default();
 
-        set_reg_sz(hkey, "DisplayName", "ViceFix — GTA VI Enhancement Engine");
+        set_reg_sz(hkey, "DisplayName", "VicePlus — GTA VI Story Mode Expansion");
         set_reg_sz(hkey, "DisplayVersion", version);
         set_reg_sz(hkey, "Publisher", "AC Tech");
-        set_reg_sz(hkey, "URLInfoAbout", "https://github.com/AC-Tech-Pro/ViceFix");
+        set_reg_sz(hkey, "URLInfoAbout", "https://github.com/AC-Tech-Pro/VicePlus");
         set_reg_sz(hkey, "DisplayIcon", &exe_str);
         set_reg_sz(hkey, "InstallLocation", &install_loc);
         set_reg_sz(hkey, "UninstallString", &uninstall_cmd);
@@ -1526,14 +1539,18 @@ pub fn register_windows_uninstall(hub_exe_path: &Path, version: &str) -> Result<
         set_reg_dword(hkey, "NoRepair", 0);
 
         let _ = RegCloseKey(hkey);
+        let legacy = to_wide(LEGACY_UNINSTALL_REG_SUBKEY);
+        let _ = RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(legacy.as_ptr()));
     }
     Ok(())
 }
 
 pub fn unregister_windows_uninstall() -> Result<()> {
     let subkey = to_wide(UNINSTALL_REG_SUBKEY);
+    let legacy = to_wide(LEGACY_UNINSTALL_REG_SUBKEY);
     unsafe {
         let _ = RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(subkey.as_ptr()));
+        let _ = RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(legacy.as_ptr()));
     }
     Ok(())
 }

@@ -112,6 +112,7 @@ static std::atomic<bool> g_saves_opened_via_game{false};
 static std::atomic<bool> g_allow_vanilla_settings_once{false};
 static std::atomic<uint64_t> g_seen_settings_attach{0};
 static std::atomic<uint64_t> g_seen_game_attach{0};
+static std::atomic<uint64_t> g_mods_page_opened_ms{0};
 static std::atomic<uint64_t> g_last_submenu_esc_ms{0};
 static std::atomic<bool> g_prev_root_esc{false};
 static std::atomic<bool> g_prev_root_b{false};
@@ -674,15 +675,37 @@ static void get_client_dims(int& out_w, int& out_h) {
 }
 
 static LRESULT CALLBACK getmsg_mouse_hook(int code, WPARAM wparam, LPARAM lparam) {
-    if (code == HC_ACTION && wparam == PM_REMOVE &&
-        (g_mouse_active.load(std::memory_order_relaxed) ||
-         g_pause_page_open.load(std::memory_order_relaxed) ||
-         g_ach_ui_open.load(std::memory_order_relaxed) ||
-         g_bench_ui_open.load(std::memory_order_relaxed))) {
-        const MSG* msg = reinterpret_cast<const MSG*>(lparam);
-        if (msg && msg->message == WM_MOUSEWHEEL) {
-            short delta = GET_WHEEL_DELTA_WPARAM(msg->wParam);
-            if (delta != 0) g_wheel_accum.fetch_add(delta / WHEEL_DELTA, std::memory_order_relaxed);
+    if (code == HC_ACTION && wparam == PM_REMOVE) {
+        const bool custom_overlay =
+            g_gfx_ui_open.load(std::memory_order_relaxed) ||
+            g_ach_ui_open.load(std::memory_order_relaxed) ||
+            g_saves_ui_open.load(std::memory_order_relaxed) ||
+            g_mods_browser_open.load(std::memory_order_relaxed) ||
+            g_bench_ui_open.load(std::memory_order_relaxed);
+        const bool want_wheel = custom_overlay ||
+            g_mouse_active.load(std::memory_order_relaxed) ||
+            g_pause_page_open.load(std::memory_order_relaxed);
+        MSG* msg = reinterpret_cast<MSG*>(lparam);
+        if (msg) {
+            if (want_wheel && msg->message == WM_MOUSEWHEEL) {
+                short delta = GET_WHEEL_DELTA_WPARAM(msg->wParam);
+                if (delta != 0) g_wheel_accum.fetch_add(delta / WHEEL_DELTA, std::memory_order_relaxed);
+            }
+            // Swallow keyboard & mouse messages while any VicePlus DX12 overlay is open so
+            // Rockstar's underlying Settings (Control Scheme) / Pause screen never mutates!
+            // (Our overlays read hardware state via GetAsyncKeyState + XInputGetState directly.)
+            if (custom_overlay) {
+                switch (msg->message) {
+                    case WM_KEYDOWN: case WM_KEYUP: case WM_SYSKEYDOWN: case WM_SYSKEYUP:
+                    case WM_CHAR: case WM_DEADCHAR: case WM_INPUT:
+                    case WM_LBUTTONDOWN: case WM_LBUTTONUP: case WM_LBUTTONDBLCLK:
+                    case WM_RBUTTONDOWN: case WM_RBUTTONUP: case WM_RBUTTONDBLCLK:
+                    case WM_MBUTTONDOWN: case WM_MBUTTONUP: case WM_MOUSEWHEEL:
+                        msg->message = WM_NULL;
+                        break;
+                    default: break;
+                }
+            }
         }
     }
     return CallNextHookEx(g_mouse_hook, code, wparam, lparam);
@@ -2253,6 +2276,50 @@ static void tick_pause_and_safety_guards() {
                 cd.args[0] = 0; cd.args[1] = ba; cd.args[2] = 1;
                 g_host->invoke_native(g_host->ctx, H_DISABLE_CTRL_ACTION, &cd);
             }
+            // When one of OUR DX12 overlays (Settings / Achievements / Saves / Mod Browser / Benchmark)
+            // is active, also suppress ALL GTA VI frontend menu inputs so underlying stock Settings
+            // (Control Scheme) or Pause rows NEVER mutate from leaked E/Q/Arrow/Gamepad presses!
+            bool custom_dx12_open = g_ach_ui_open.load(std::memory_order_acquire) ||
+                                    g_gfx_ui_open.load(std::memory_order_acquire) ||
+                                    g_saves_ui_open.load(std::memory_order_acquire) ||
+                                    g_mods_browser_open.load(std::memory_order_acquire) ||
+                                    g_bench_ui_open.load(std::memory_order_acquire);
+            if (custom_dx12_open) {
+                static const uint32_t BLOCK_FRONTEND[] = {
+                    vicefix_i18n::joaat_lower("INPUT_FRONTEND_UP"),
+                    vicefix_i18n::joaat_lower("INPUT_FRONTEND_DOWN"),
+                    vicefix_i18n::joaat_lower("INPUT_FRONTEND_LEFT"),
+                    vicefix_i18n::joaat_lower("INPUT_FRONTEND_RIGHT"),
+                    vicefix_i18n::joaat_lower("INPUT_FRONTEND_ACCEPT"),
+                    vicefix_i18n::joaat_lower("INPUT_FRONTEND_CANCEL"),
+                    vicefix_i18n::joaat_lower("INPUT_FRONTEND_X"),
+                    vicefix_i18n::joaat_lower("INPUT_FRONTEND_Y"),
+                    vicefix_i18n::joaat_lower("INPUT_FRONTEND_LB"),
+                    vicefix_i18n::joaat_lower("INPUT_FRONTEND_RB"),
+                    vicefix_i18n::joaat_lower("INPUT_FRONTEND_LT"),
+                    vicefix_i18n::joaat_lower("INPUT_FRONTEND_RT"),
+                    vicefix_i18n::joaat_lower("INPUT_FRONTEND_LS"),
+                    vicefix_i18n::joaat_lower("INPUT_FRONTEND_RS"),
+                    vicefix_i18n::joaat_lower("INPUT_FRONTEND_AXIS_X"),
+                    vicefix_i18n::joaat_lower("INPUT_FRONTEND_AXIS_Y"),
+                    vicefix_i18n::joaat_lower("INPUT_FRONTEND_RIGHT_AXIS_X"),
+                    vicefix_i18n::joaat_lower("INPUT_FRONTEND_RIGHT_AXIS_Y"),
+                    vicefix_i18n::joaat_lower("INPUT_FRONTEND_PAUSE"),
+                    vicefix_i18n::joaat_lower("INPUT_FRONTEND_PAUSE_ALTERNATE"),
+                    vicefix_i18n::joaat_lower("INPUT_FRONTEND_SELECT"),
+                    vicefix_i18n::joaat_lower("INPUT_FRONTEND_RDOWN"),
+                    vicefix_i18n::joaat_lower("INPUT_FRONTEND_RUP"),
+                    vicefix_i18n::joaat_lower("INPUT_FRONTEND_RLEFT"),
+                    vicefix_i18n::joaat_lower("INPUT_FRONTEND_RRIGHT"),
+                };
+                for (uint32_t fa : BLOCK_FRONTEND) {
+                    for (uint64_t grp : { 0ULL, 2ULL }) {
+                        vise_native_ctx_v1 cd{}; cd.size = sizeof(cd); cd.arg_count = 3;
+                        cd.args[0] = grp; cd.args[1] = fa; cd.args[2] = 1;
+                        g_host->invoke_native(g_host->ctx, H_DISABLE_CTRL_ACTION, &cd);
+                    }
+                }
+            }
             g_pause_bg_frozen.store(true, std::memory_order_release);
         } else if (g_pause_bg_frozen.exchange(false, std::memory_order_acq_rel)) {
             vise_native_ctx_v1 gp{}; gp.size = sizeof(gp); gp.arg_count = 1; gp.args[0] = 0u;
@@ -3329,6 +3396,22 @@ static ModMeta lookup_meta(const std::string& file_lo, const std::string& kind) 
         return {"RV Campers & Cabin Yachts", "Immersion", "Buyable & sleepable RVs (Moocher, Journey, Trotter, Voyager) and cabin superyachts with bed rest, galley snacks & wardrobe.", "Stop in any RV or cabin yacht to access Living Quarters.", "world", "leonida_icons/card_dealers.png", false};
     if (file_lo == "leonida_world_life.luau")
         return {"Tallaloko Resort VIP", "World", "Tallaloko Lakeside Resort $100,000 lifetime VIP membership with concierge rest, resort dining & VIP valet.", "Focus on the Tallaloko Resort concierge NPC.", "world", "leonida_icons/card_hotels.png", false};
+    if (file_lo == "leonida_boards.luau")
+        return {"Skateboarding & Surfing", "Activities", "Ride street, cruiser & pro skateboards and surf ocean swells across Vice Beach with carve physics & tricks.", "Pick up a board at surf/skate shops or focus on your board.", "world", "", false};
+    if (file_lo == "leonida_coop.luau")
+        return {"Leonida Co-Op Multiplayer", "Multiplayer", "Up to 6-player shared-world co-op with live peer sync, 3D spatial voice chat & spectate.", "Press F9 (or LB + D-Pad Right) to open Co-Op session controls.", "system", "", false};
+    if (file_lo == "leonida_drugs.luau")
+        return {"High Estate Grow & Street Trade", "Gameplay", "Buy grow properties, cultivate crops, process stock & manage street-level deals across Leonida.", "Visit High Estate locations or check the map for grow sites.", "world", "", false};
+    if (file_lo == "leonida_enhancements.luau")
+        return {"Leonida Immersion & World Engine", "Core", "Core VicePlus immersion engine: living NPCs, native focus interactions, voices & world polish.", "Runs automatically in the background.", "world", "", true};
+    if (file_lo == "leonida_horses.luau")
+        return {"Leonida Horses & Stables", "Companions", "Adopt, stable, bond with, feed, brush & ride horses across Leonida ranches & trails.", "Visit Leonida ranches and focus (LT / Right-Click) on stable hands or horses.", "world", "", false};
+    if (file_lo == "leonida_jobs.luau")
+        return {"ViceJobs & RydeMe Dispatch", "Jobs", "10 interactive Leonida professions including RydeMe rideshare, taxi, delivery, EMS, tow & bounty work.", "Accept jobs in-world or toggle duty at workplace NPCs.", "world", "", false};
+    if (file_lo == "vicefix_coop.asi")
+        return {"VicePlus Co-Op Network Bridge", "Core", "UDP peer synchronization & 3D spatial voice mixer for Leonida Co-Op.", "Automatic runtime.", "", "", true};
+    if (file_lo == "vicefix_phone.asi")
+        return {"VicePlus 3D Phone Host", "Core", "Standalone HiDPI WebView2 host rendering Sunshine, Motors, Marine & Aviation on the 3D phone.", "Automatic runtime.", "", "", true};
     if (file_lo == "leonida_casino.luau")
         return {"Vice City Casino & Games", "Casino", "Full walk-in Vice City Casino with RDR2-grade Billionaire Texas Hold'em Poker, Blackjack, Roulette, Slots, Craps, Baccarat, 8-Ball Pool & VIP Bar.", "Walk into the Vice City Casino west concourse or upper VIP promenade.", "world", "leonida_icons/card_hotels.png", false};
     if (file_lo == "leonida_casino_heist.luau")
@@ -3336,7 +3419,7 @@ static ModMeta lookup_meta(const std::string& file_lo, const std::string& kind) 
     if (file_lo == "leonida_benchmark.luau")
         return {"Graphics Benchmark Engine", "System", "Locked 4-scene 60-second benchmark tour with live DX12 Avg FPS, 1% Low, 0.1% Low & JSON report logging.", "Launch from Pause > Graphics > Run Graphics Benchmark.", "system", "", true};
     if (file_lo == "leonida_achievements.luau")
-        return {"ViceFix Achievements Tracker", "System", "Tracks all 54 GTA VI achievements (1,000G) + 8 ViceFix milestones with native GTA VI notifications.", "View in Pause > Achievements.", "system", "", true};
+        return {"VicePlus Achievements Tracker", "System", "Tracks all 55 GTA VI achievements (1,000G) + 10 VicePlus milestones with native GTA VI notifications.", "View in Pause > Achievements.", "system", "", true};
     if (file_lo == "nativefirstperson.asi")
         return {"Total First Person (NativeFirstPerson)", "Camera", "Native 1P camera, custom KBM/controller shortcuts (F6 / LB+View), independent FOVs (70-150 deg) & cover auto-3P.", "Press F6 (or LB+View / Camera Menu Y); configure in Configs & 1P tab.", "system", "", false};
     if (file_lo == "nativequit.asi")
@@ -3385,13 +3468,15 @@ static bool is_core_protected(const std::string& file_lo) {
     return file_lo == "vise-loader.dll" || file_lo == "vise-luau.asi" || file_lo == "vise-menu.asi"
         || file_lo == "vise-textures.asi" || file_lo == "vise-vfs.asi" || file_lo == "boat-dealer-helper.asi"
         || file_lo == "mod_manager_bridge.asi" || file_lo == "mod_manager_hub.luau"
-        || file_lo == "leonida_vg_sunshine_bridge.luau";
+        || file_lo == "leonida_vg_sunshine_bridge.luau" || file_lo == "leonida_enhancements.luau"
+        || file_lo == "vicefix_coop.asi" || file_lo == "vicefix_phone.asi";
 }
 
 // Hide low-level runtime plumbing libraries from user-facing Installed Mods lists so the UI stays clean & debloated!
 static bool is_internal_plumbing(const std::string& file_lo) {
     return file_lo == "vise-loader.dll" || file_lo == "vise-luau.asi" || file_lo == "vise-textures.asi"
         || file_lo == "vise-vfs.asi" || file_lo == "boat-dealer-helper.asi" || file_lo == "mod_manager_bridge.asi"
+        || file_lo == "vicefix_coop.asi" || file_lo == "vicefix_phone.asi"
         || file_lo == "rgvi-jammer.asi" || file_lo == "rgvi-perf.asi" || file_lo == "rgvi-phone.asi"
         || file_lo == "rgvi-loadout.asi" || file_lo == "vicegaragepics.asi" || file_lo == "vise-mnk.asi"
         || file_lo == "real_garages_screen.luau" || file_lo == "real_garages_phone.luau"
@@ -4074,20 +4159,29 @@ static bool ensure_native_settings_page() {
 
     using namespace vicefix_i18n;
     // TAB 1: INSTALLED (Enable/Disable + Full Uninstall of Current & New Mods)
+    auto mod_display_title = [](const ModRow& m) -> std::string {
+        std::string t = m.meta.title ? m.meta.title : "";
+        if (t.empty() || t == "Luau Script (.luau)" || t == "VISE Plugin (.asi)" || t == "Native Runner DLL") {
+            return m.file;
+        }
+        return t;
+    };
     uint32_t t_mods = 0, s_mods = 0, s_uninst = 0;
     if (g_gui.settings_page_tab_add(g_gui.ctx, pid, tr(Key::TabInstalledMods), &t_mods) == VISE_OK) {
         if (g_gui.settings_page_section_add(g_gui.ctx, t_mods, "ACTIVE FEATURES & MODS", &s_mods) == VISE_OK) {
             for (const auto& m : mods) {
+                std::string disp = mod_display_title(m);
                 std::string help = std::string(m.meta.summary) + " " + std::string(m.meta.controls);
                 if (m.meta.protected_core) help += " (Essential feature - kept active automatically.)";
-                add_bool(s_mods, m.meta.title, help, m.enabled, true, "mod", "", m.kind.c_str(), m.file.c_str(), m.meta.protected_core);
+                add_bool(s_mods, disp, help, m.enabled, true, "mod", "", m.kind.c_str(), m.file.c_str(), m.meta.protected_core);
             }
         }
         if (g_gui.settings_page_section_add(g_gui.ctx, t_mods, "REMOVE MODS", &s_uninst) == VISE_OK) {
             for (const auto& m : mods) {
                 if (m.meta.protected_core) continue;
-                std::string lbl = "Uninstall: " + std::string(m.meta.title);
-                std::string help = "Remove " + std::string(m.meta.title) + " from your game. Press once to confirm, and press again to uninstall cleanly.";
+                std::string disp = mod_display_title(m);
+                std::string lbl = "Uninstall: " + disp;
+                std::string help = "Remove " + disp + " from your game. Press once to confirm, and press again to uninstall cleanly.";
                 uint32_t rid = add_action(s_uninst, lbl, help, "uninstall_mod", "");
                 if (rid != 0 && !binds.empty()) {
                     binds.back().mod_kind = m.kind;
@@ -4796,6 +4890,7 @@ static void close_ach_stats_ui() {
     if (!g_ach_ui_open.exchange(false, std::memory_order_acq_rel)) return;
     g_last_submenu_esc_ms.store(GetTickCount64(), std::memory_order_release);
     g_wheel_accum.store(0, std::memory_order_relaxed);
+    vicefix_pm::drain_gameinput_briefly(220u);
     if (g_host && vise_handle_valid(g_pause_ach_entry)) {
         if (g_host->return_to_pause_entry) g_host->return_to_pause_entry(g_host->ctx, g_pause_ach_entry);
         if (g_host->set_pause_page_active) g_host->set_pause_page_active(g_host->ctx, g_pause_ach_entry, 0);
@@ -4848,6 +4943,7 @@ static void open_bench_infographic(int run_idx, bool from_pause) {
 static void close_bench_infographic() {
     g_last_submenu_esc_ms.store(GetTickCount64(), std::memory_order_release);
     g_bench_ui_open.store(false, std::memory_order_release);
+    vicefix_pm::drain_gameinput_briefly(220u);
 }
 
 // ---------------------------------------------------------------------------
@@ -5098,6 +5194,7 @@ static int32_t VISE_CALL on_pause_mods_select(void* /*user*/, vise_handle_t /*en
     // Prefer GTA VI's LITERAL native Scaleform Settings screen (VISE 1.2.0 ABI 1.11)!
     if (ensure_native_settings_page()) {
         sync_native_settings_page_values();
+        g_mods_page_opened_ms.store(GetTickCount64(), std::memory_order_release);
         if (g_gui.settings_page_open(g_gui.ctx, g_nsp.page_id) == VISE_OK) {
             if (g_host->log) g_host->log(g_host->ctx, VISE_LOG_INFO, sv("[ModManagerBridge] Pause > Mods opened via native GTA VI Settings Page"));
             return 0; // PauseRouteScope passthrough opens GTA VI's real Settings UI!
@@ -6590,7 +6687,7 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
                 {
                     SetRow r; r.kind = "slider"; r.role = "vol_custom_voices";
                     r.label = tr(Key::RowVoiceVol);
-                    r.desc = "Controls playback volume for optional ViceFix studio character voice lines.";
+                    r.desc = "Controls playback volume for optional VicePlus studio character voice lines.";
                     r.controls = "Applies immediately (5% steps).";
                     r.slider_frac = a.vol_custom_voices / 100.0f;
                     r.val_text = std::to_string(a.vol_custom_voices) + "%";
@@ -6663,7 +6760,7 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
                 {
                     SetRow r; r.kind = "choice"; r.role = "game_compat";
                     r.label = tr(Key::RowCompatMode);
-                    r.desc = "**Auto-Detect** runs full ViceFix in Story Mode and automatically switches to clean vanilla passthrough for online sessions, or server-authoritative **SixM Client Mode** for SixM servers. Active: **" +
+                    r.desc = "**Auto-Detect** runs full VicePlus in Story Mode and automatically switches to clean vanilla passthrough for online sessions, or server-authoritative **SixM Client Mode** for SixM servers. Active: **" +
                              std::string(vicefix_compat::mode_token(g_compat.current())) + "** (" + g_compat.reason() + ").";
                     r.controls = "Synchronizes live across all game features.";
                     r.raw_vals = {"auto", "story", "online_safe", "sixm"};
@@ -6687,7 +6784,7 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
                     bool au = g_updater.auto_update_enabled.load(std::memory_order_relaxed);
                     SetRow r; r.kind = "toggle"; r.role = "game_autoupd";
                     r.label = tr(Key::RowAutoUpdate);
-                    r.desc = "Checks official ViceFix releases silently in the background on startup and verifies every download before applying on exit. Status: **" + g_updater.status_summary() + "**.";
+                    r.desc = "Checks official VicePlus releases silently in the background on startup and verifies every download before applying on exit. Status: **" + g_updater.status_summary() + "**.";
                     r.controls = "Turn Off to opt out of automatic startup checks.";
                     r.bool_val = au; r.val_text = au ? tr(Key::WordOn) : tr(Key::WordOff);
                     rows.push_back(std::move(r));
@@ -6695,7 +6792,7 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
                 {
                     SetRow r; r.kind = "action"; r.role = "game_checkupd";
                     r.label = tr(Key::RowCheckUpdate);
-                    r.desc = "Checks for a newer ViceFix release in the background without interrupting gameplay. Current: **" + g_updater.status_summary() + "**.";
+                    r.desc = "Checks for a newer VicePlus release in the background without interrupting gameplay. Current: **" + g_updater.status_summary() + "**.";
                     r.controls = "Select to check for updates now."; r.val_text = tr(Key::BtnCheck);
                     rows.push_back(std::move(r));
                 }
@@ -6903,7 +7000,7 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
                     g_gfx_ui.toast_until = now_ms + 3000u;
                 } else if (r.role == "game_checkupd" && (e_ok || click_activate)) {
                     g_updater.start_async_check(true);
-                    g_gfx_ui.toast = "Checking github.com/AC-Tech-Pro/ViceFix Releases...";
+                    g_gfx_ui.toast = "Checking github.com/AC-Tech-Pro/VicePlus Releases...";
                     g_gfx_ui.toast_until = now_ms + 3200u;
                 } else if (r.role.rfind("ctrl_", 0) == 0 && act) {
                     auto& c = g_gfx_ui.ctrl;
@@ -7004,18 +7101,22 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
         g_last_submenu_esc_ms.store(GetTickCount64(), std::memory_order_release);
         if (reveal_vanilla) {
             g_allow_vanilla_settings_once.store(true, std::memory_order_release);
+            vicefix_pm::set_settings_passthrough(true);
             return;
         }
         if (launch_bench) {
+            vicefix_pm::set_game_input_blocked(false);
             g_bench_launch_requested.store(true, std::memory_order_release);
             if (gui_has(g_gui.pause_close, offsetof(vise_gameui_api_v1, pause_close))) g_gui.pause_close(g_gui.ctx);
         } else if (open_hist) {
             open_bench_infographic(0, true);
-        } else if (via_stock && hw) {
-            // Single clean back press exits underlying SCRN_SettingsMenu straight back to root Pause Menu!
+        } else if (via_stock) {
+            // Single clean hardware-independent GameInput B press exits Rockstar's untouched
+            // settings_main straight back to root Pause Menu (zero SendInput, zero popup!)
             vicefix_pm::notify_pause_back_pressed();
-            PostMessageW(hw, WM_KEYDOWN, VK_ESCAPE, 0x00010001);
-            PostMessageW(hw, WM_KEYUP,   VK_ESCAPE, 0xC0010001);
+            vicefix_pm::trigger_clean_gameinput_back();
+        } else {
+            vicefix_pm::drain_gameinput_briefly(220u);
         }
         return;
     }
@@ -7271,7 +7372,7 @@ static void draw_mods_browser_overlay(const vise_draw_api_v1* d) {
                     rows.push_back({"header", "", "", "ADD CUSTOM TRUSTED SOURCE", "", "", ""});
                     rows.push_back({"action", "add_src", "", "Add Custom Trusted Source Domain / URL",
                                     "Add any trusted HTTPS domain (e.g. `mods.example.com`) or direct JSON catalog URL. Press **Enter**, type or **Ctrl+V** paste, then press **Enter** to save.",
-                                    "Saved locally to your ViceFix trusted sources list.", "+ ADD"});
+                                    "Saved locally to your VicePlus trusted sources list.", "+ ADD"});
                     rows.push_back({"action", "sync_feeds", "", "Refresh Online Mod Catalogs",
                                     "Fetches the latest verified mod lists from every configured custom HTTPS JSON catalog feed.",
                                     "Press Enter or R / X to refresh feeds.", "REFRESH"});
@@ -7408,6 +7509,7 @@ static void draw_mods_browser_overlay(const vise_draw_api_v1* d) {
     if (should_close) {
         g_mods_browser_open.store(false, std::memory_order_release);
         g_last_submenu_esc_ms.store(GetTickCount64(), std::memory_order_release);
+        vicefix_pm::drain_gameinput_briefly(220u);
         return;
     }
 
@@ -7656,11 +7758,13 @@ static void draw_saves_overlay(const vise_draw_api_v1* d) {
         if (open_rockstar_game) {
             // Reveal the underlying native GTA VI Pause > Game screen cleanly!
             vicefix_pm::set_game_menu_passthrough(true);
-        } else if (via_game && hw) {
-            // Back straight out of Pause > Game to root Pause Menu!
+            vicefix_pm::set_game_input_blocked(false);
+        } else if (via_game) {
+            // Back straight out of Pause > Game to root Pause Menu via clean GameInput B edge!
             vicefix_pm::notify_pause_back_pressed();
-            PostMessageW(hw, WM_KEYDOWN, VK_ESCAPE, 0x00010001);
-            PostMessageW(hw, WM_KEYUP,   VK_ESCAPE, 0xC0010001);
+            vicefix_pm::trigger_clean_gameinput_back();
+        } else {
+            vicefix_pm::drain_gameinput_briefly(220u);
         }
         return;
     }
@@ -7706,12 +7810,17 @@ static void VISE_CALL on_pause_hud_draw(void* /*user*/, const vise_draw_api_v1* 
         uint64_t seen_att = vicefix_pm::g_st.settings_attach_count.load(std::memory_order_acquire);
         if (seen_att != g_seen_settings_attach.load(std::memory_order_relaxed)) {
             g_seen_settings_attach.store(seen_att, std::memory_order_relaxed);
-            if (!is_any_native_settings_page_open() && !g_gfx_ui_open.load(std::memory_order_acquire)) {
+            uint64_t now_att = GetTickCount64();
+            bool just_opened_mods = (now_att - g_mods_page_opened_ms.load(std::memory_order_acquire)) < 1500u;
+            if (!just_opened_mods && !is_any_native_settings_page_open() && !g_gfx_ui_open.load(std::memory_order_acquire)) {
                 if (g_allow_vanilla_settings_once.exchange(false, std::memory_order_acq_rel)) {
-                    // User explicitly requested Rockstar Console Settings
+                    vicefix_pm::set_settings_passthrough(false);
+                    vicefix_pm::set_game_input_blocked(false);
                 } else {
                     open_gfx_settings_overlay(0, true);
                 }
+            } else {
+                vicefix_pm::set_game_input_blocked(false);
             }
         }
         // UI-27: Hook Pause > Game (SCRN_GameMenu / Save screen) cleanly so the SINGLE Unified Save Manager lives inside Pause > Game!
@@ -7722,6 +7831,14 @@ static void VISE_CALL on_pause_hud_draw(void* /*user*/, const vise_draw_api_v1* 
                 open_saves_overlay(true);
             }
         }
+        // Keep GameInput isolation strictly synchronized with active VicePlus DX12 overlays!
+        const bool any_custom_dx12 =
+            g_gfx_ui_open.load(std::memory_order_acquire) ||
+            g_ach_ui_open.load(std::memory_order_acquire) ||
+            g_saves_ui_open.load(std::memory_order_acquire) ||
+            g_mods_browser_open.load(std::memory_order_acquire) ||
+            g_bench_ui_open.load(std::memory_order_acquire);
+        vicefix_pm::set_game_input_blocked(any_custom_dx12);
     }
 
     // F10 hotkey opens our unified 5-tab Settings screen cleanly (replaces raw port F10 overlays)
@@ -8261,7 +8378,7 @@ static std::string handle_lab_fast_request(const std::string& raw_json) {
         } else if (op == "show") {
             std::lock_guard<std::mutex> lk(g_disc_card.mtx);
             g_disc_card.kicker = gs("kicker", "FIRST DISCOVERY");
-            g_disc_card.title  = gs("title", "VICEFIX FEATURE");
+            g_disc_card.title  = gs("title", "VICEPLUS FEATURE");
             g_disc_card.body   = gs("body", "");
             g_disc_card.footer = gs("footer", "");
             g_disc_card.input_mode = gs("input_mode", "kbm");
@@ -8717,7 +8834,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     info->abi_minor = (host->abi_minor >= 11) ? 11 : ((host->abi_minor >= 10) ? 10 : ((host->abi_minor >= 9) ? 9 : ((host->abi_minor >= 5) ? 5 : 3)));
     info->name = sv("ModManagerBridge");
     info->version = sv("4.0.0");
-    info->author = sv("AC Tech / ViceFix");
+    info->author = sv("AC Tech / VicePlus");
 
     if (host->subscribe_event) {
         host->subscribe_event(host->ctx, sv("modmgr:cmd"), on_cmd_event, nullptr, &g_sub_cmd);

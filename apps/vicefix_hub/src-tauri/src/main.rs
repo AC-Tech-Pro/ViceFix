@@ -403,7 +403,7 @@ fn cmd_install_sync(app: AppHandle, req: InstallRequest) -> Result<InstallResult
         &app,
         1,
         total,
-        "Preparing ViceFix",
+        "Preparing VicePlus",
         "Unpacking files...",
     );
     let scan_before = run_scan(&hub);
@@ -450,7 +450,7 @@ fn cmd_install_sync(app: AppHandle, req: InstallRequest) -> Result<InstallResult
                 .map_err(|e| e.to_string())?
             }
             _ => {
-                return Err("No bundled or local ViceFix payload was found. Download the official ViceFixSetup.exe release.".into());
+                return Err("No bundled or local VicePlus payload was found. Download the official VicePlusSetup.exe release.".into());
             }
         }
     };
@@ -492,7 +492,7 @@ fn cmd_install_sync(app: AppHandle, req: InstallRequest) -> Result<InstallResult
         3,
         total,
         "Installing into GTA VI",
-        "Backing up your saves and installing ViceFix...",
+        "Backing up your saves and installing VicePlus...",
     );
     let mut attached = Vec::new();
     for port in &targets {
@@ -727,8 +727,22 @@ fn cmd_launch_port(port_id: String) -> Result<(), String> {
     let launch = build_launch_command(port, game_exe).map_err(|e| e.to_string())?;
     let mut cmd = Command::new(&launch.exe);
     cmd.args(&launch.args).current_dir(&launch.cwd);
-    // Pass LARP_DATA_DIR & LARP_GAME_DIR so direct `bin\larp.exe` launch uses the exact right saves & Game\ folder
+    // CRITICAL: Never leak ViceFixHub's locked WEBVIEW2_USER_DATA_FOLDER to GTA VI / vicefix_phone_host.exe
+    // (sharing a locked WebView2 data folder causes 0x8007139F ERROR_INVALID_STATE in the in-game 3D phone!).
+    cmd.env_remove("WEBVIEW2_USER_DATA_FOLDER");
+    // Pass standard LMB runtime paths so DLSS / Ray Reconstruction / Frame Gen / FSR / Streamline load cleanly
     cmd.env("LARP_DATA_DIR", &port.root_dir.join("data"));
+    cmd.env("LARP_SDL_PATH", &port.bin_dir);
+    for (var, sub) in [
+        ("LARP_DLSS_PATH", "dlss"),
+        ("LARP_FSR_PATH", "fsr"),
+        ("LARP_STREAMLINE_DIR", "streamline"),
+    ] {
+        let p = port.bin_dir.join(sub);
+        if p.is_dir() {
+            cmd.env(var, p);
+        }
+    }
     if let Some(gdir) = game_exe.and_then(|p| p.parent()) {
         cmd.env("LARP_GAME_DIR", gdir);
     }
@@ -792,8 +806,8 @@ fn main() {
         return;
     }
 
-    // Keep WebView2 user data cleanly inside %LOCALAPPDATA%\ViceFix\webview so double-clicking
-    // ViceFixSetup.exe from Downloads or Desktop never leaves a stray `.WebView2` folder beside it.
+    // Keep WebView2 user data cleanly inside %LOCALAPPDATA%\VicePlus\webview so double-clicking
+    // VicePlusSetup.exe from Downloads or Desktop never leaves a stray `.WebView2` folder beside it.
     if std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_none() {
         if let Ok(hub) = hub_paths() {
             let wv = hub.root.join("webview");
@@ -833,5 +847,5 @@ fn main() {
             cmd_open_folder,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running ViceFix Hub");
+        .expect("error while running VicePlus Hub");
 }
