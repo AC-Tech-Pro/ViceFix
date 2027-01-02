@@ -274,18 +274,6 @@
     <div class="row static" id="cars-empty"><span class="ic"><span data-svg="car"></span></span>
       <div class="tx"><div class="t">No vehicles on file</div><div class="d" id="cars-empty-d">Drive one to your lot and register it.</div></div></div>
 
-    <div class="section" id="sec-re-stays">Homes, Apartments &amp; Stays</div>
-    <div class="stack">
-      <button class="row" id="to-homes"><span class="ic sun"><span data-svg="home"></span></span>
-        <div class="tx"><div class="t" id="re-homes-t">Homes, Apartments &amp; Mansions</div><div class="d" id="re-homes-d">18 walk-in residences with multi-bay garages</div></div><span class="chev" data-svg="chev"></span></button>
-      <button class="row" id="to-re-storage"><span class="ic teal"><span data-svg="store"></span></span>
-        <div class="tx"><div class="t" id="re-storage-t">Private Garages, Marinas &amp; Hangars</div><div class="d" id="re-storage-d">Collector vaults, slips &amp; private airfields</div></div><span class="chev" data-svg="chev"></span></button>
-      <button class="row" id="to-hotels"><span class="ic pink"><span data-svg="bed"></span></span>
-        <div class="tx"><div class="t" id="re-hotels-t">Walk-In Hotels &amp; Motels</div><div class="d" id="re-hotels-d">Book walk-in suites with bed &amp; room service</div></div><span class="chev" data-svg="chev"></span></button>
-      <button class="row" id="to-enc"><span class="ic navy"><span data-svg="paw"></span></span>
-        <div class="tx"><div class="t" id="re-enc-t">Yard Animal Enclosures</div><div class="d" id="re-enc-d">Habitats for panthers, tigers, gators &amp; horses</div></div><span class="chev" data-svg="chev"></span></button>
-    </div>
-
     <div class="section" id="sec-my-lots">My Lots</div>
     <div class="stack" id="my-lots"></div>
     <div class="row static" id="lots-empty"><span class="ic"><span data-svg="pin"></span></span>
@@ -1104,10 +1092,6 @@
   }
   $('to-driver').addEventListener('click', () => { if (last && last.driver && !last.driver.hired) hireDriver(); });
   $('to-letter').addEventListener('click', () => go('letter'));
-  $('to-homes').addEventListener('click', () => { go('re-homes'); refreshRealty(); });
-  $('to-re-storage').addEventListener('click', () => { go('re-storage'); refreshRealty(); });
-  $('to-hotels').addEventListener('click', () => { go('re-hotels'); refreshRealty(); });
-  $('to-enc').addEventListener('click', () => { go('re-enc'); refreshRealty(); });
   $('to-vg').addEventListener('click', () => { go('vg'); });
   $('to-market').addEventListener('click', () => go('market'));
   $('to-mail').addEventListener('click', () => go('mail'));
@@ -1183,14 +1167,22 @@
     const r = route();
     const s = reData;
     if (s) {
-      const ownedH = s.props.filter((x) => x.owned).length;
-      setText($('re-homes-d'), `${s.props.length} residences (${ownedH} owned) · 1 to 8 garage spots`);
-      const ownedF = s.facilities.filter((x) => x.owned).length;
-      setText($('re-storage-d'), `${ownedF}/${s.facilities.length} private facilities owned`);
-      const stays = s.hotels.filter((x) => x.nights > 0).length;
-      setText($('re-hotels-d'), stays ? `${stays} active hotel stay(s)` : `${s.hotels.length} walk-in hotels & motels`);
-      const built = s.enclosures.filter((x) => x.built).length;
-      setText($('re-enc-d'), `${built}/${s.enclosures.length} yard habitats built`);
+      if ($('re-homes-d')) {
+        const ownedH = s.props.filter((x) => x.owned).length;
+        setText($('re-homes-d'), `${s.props.length} residences (${ownedH} owned) · 1 to 8 garage spots`);
+      }
+      if ($('re-storage-d')) {
+        const ownedF = s.facilities.filter((x) => x.owned).length;
+        setText($('re-storage-d'), `${ownedF}/${s.facilities.length} private facilities owned`);
+      }
+      if ($('re-hotels-d')) {
+        const stays = s.hotels.filter((x) => x.nights > 0).length;
+        setText($('re-hotels-d'), stays ? `${stays} active hotel stay(s)` : `${s.hotels.length} walk-in hotels & motels`);
+      }
+      if ($('re-enc-d')) {
+        const built = s.enclosures.filter((x) => x.built).length;
+        setText($('re-enc-d'), `${built}/${s.enclosures.length} yard habitats built`);
+      }
     }
     if (!r.name.startsWith('re-')) return;
     for (const sc of document.querySelectorAll('.screen')) show(sc, false);
@@ -1339,13 +1331,13 @@
   };
   function applyLangPatch(lg) {
     const k = (L12_SUN.stays[lg] ? lg : 'en');
-    setText($('sec-re-stays'), L12_SUN.stays[k]);
-    setText($('re-homes-t'), L12_SUN.homes[k]);
-    setText($('re-storage-t'), L12_SUN.storage[k]);
-    setText($('re-hotels-t'), L12_SUN.hotels[k]);
-    setText($('re-enc-t'), L12_SUN.enc[k]);
-    setText($('sec-my-lots'), L12_SUN.lots[k]);
-    setText($('sh-no'), L12_SUN.cancel[k]);
+    if ($('sec-re-stays')) setText($('sec-re-stays'), L12_SUN.stays[k]);
+    if ($('re-homes-t')) setText($('re-homes-t'), L12_SUN.homes[k]);
+    if ($('re-storage-t')) setText($('re-storage-t'), L12_SUN.storage[k]);
+    if ($('re-hotels-t')) setText($('re-hotels-t'), L12_SUN.hotels[k]);
+    if ($('re-enc-t')) setText($('re-enc-t'), L12_SUN.enc[k]);
+    if ($('sec-my-lots')) setText($('sec-my-lots'), L12_SUN.lots[k]);
+    if ($('sh-no')) setText($('sh-no'), L12_SUN.cancel[k]);
   }
   async function refreshRealty() {
     try {

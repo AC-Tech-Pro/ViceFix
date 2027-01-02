@@ -24,6 +24,7 @@ import os, re, subprocess, tempfile, sys
 root = r'$RepoRoot'
 apps = [
     os.path.join(root, 'src', 'phone', 'apps', 'sunshine', 'index.html'),
+    os.path.join(root, 'src', 'phone', 'apps', 'leonida-realty', 'index.html'),
     os.path.join(root, 'src', 'phone', 'apps', 'leonida-motors', 'index.html'),
     os.path.join(root, 'src', 'phone', 'apps', 'leonida-marine', 'index.html'),
     os.path.join(root, 'src', 'phone', 'apps', 'leonida-aviation', 'index.html'),
@@ -104,7 +105,7 @@ except ImportError:
 root = r'$RepoRoot'
 bad = 0
 total = 0
-for app in ('sunshine', 'leonida-motors', 'leonida-marine', 'leonida-aviation'):
+for app in ('sunshine', 'leonida-realty', 'leonida-motors', 'leonida-marine', 'leonida-aviation'):
     fs = sorted(glob.glob(os.path.join(root, 'src', 'phone', 'apps', app, 'pics', '*.jpg')))
     for f in fs:
         total += 1

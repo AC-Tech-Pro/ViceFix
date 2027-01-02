@@ -1,0 +1,521 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Realty</title>
+<style>
+  /* VicePlus Unified Phone Suite — Exact 1:1 Original Sunshine Garages Phone Grammar */
+  :root {
+    --bg: #E4E1DC; --card: #FAF9F6; --line: #C4C0B8; --ink: #161520; --muted: #4E4B57;
+    --navy: #1E1B3A; --navy-2: #2A2650; --sun: #FFB627; --orange: #F47B20; --pink: #E0457B; --teal: #1AA88C;
+    --focus: #F47B20; --radius: 14px;
+    --font: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+    color-scheme: light;
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body { margin: 0; height: auto; min-height: 100%; background: var(--bg); color: var(--ink);
+    font: 400 15px/1.3 var(--font); -webkit-font-smoothing: antialiased; overflow-x: hidden; overflow-y: visible;
+    scrollbar-width: none; user-select: none; }
+  html::-webkit-scrollbar { display: none; }
+  body {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' fill='none' stroke='%23000' stroke-opacity='.035' stroke-width='2'%3E%3Ccircle cx='28' cy='30' r='9'/%3E%3Cpath d='M28 14v-6M28 52v-6M12 30H6M50 30h-6M17 19l-4-4M43 45l-4-4M17 41l-4 4M43 15l-4 4'/%3E%3Cpath d='M86 112V80M86 80c-8-8-20-6-24-2M86 80c8-8 20-6 24-2M86 80c-4-10-14-14-20-12M86 80c4-10 14-14 20-12'/%3E%3C/svg%3E");
+  }
+  [hidden] { display: none !important; }
+  html { scroll-padding-top: 76px; scroll-padding-bottom: 14px; }
+  button, [tabindex] { scroll-margin-top: 76px; scroll-margin-bottom: 14px; }
+  button { all: unset; box-sizing: border-box; cursor: pointer; display: block; width: 100%; }
+  svg.i { width: 22px; height: 22px; display: block; fill: currentColor; flex: none; }
+
+  /* ---- header bar (identical across all 5 apps) ---- */
+  .bar { position: sticky; top: 0; z-index: 5; background: var(--navy); color: #fff; }
+  .bar-in { height: 54px; display: flex; align-items: center; gap: 10px; padding: 0 14px; }
+  .bar .logo { width: 30px; height: 30px; flex: none; display: grid; place-items: center; }
+  .bar .word { flex: 1; min-width: 0; }
+  .bar .name { font-size: 20px; font-weight: 800; letter-spacing: -0.01em; line-height: 22px; }
+  .bar .sub { font-size: 10px; font-weight: 600; letter-spacing: 0.18em; text-transform: uppercase; opacity: .7; }
+  .bar .title { flex: 1; font-size: 18px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pill { background: linear-gradient(90deg, #120F2A, #3A2F7A); border: 1px solid rgba(255,255,255,.18);
+    border-radius: 99px; padding: 4px 12px; font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .stripe { height: 9px; background: linear-gradient(var(--sun) 0 3px, var(--orange) 3px 6px, var(--pink) 6px 9px); }
+
+  main { padding: 6px 12px 18px; }
+  .section { font-size: 17px; font-weight: 700; margin: 14px 4px 8px; display: flex; align-items: center; gap: 6px; }
+  .section .count { font-weight: 500; color: var(--muted); font-size: 14px; }
+  .stack { display: flex; flex-direction: column; gap: 8px; }
+
+  /* ---- rows (vehicles, properties, lots, directory entries) ---- */
+  .row { position: relative; display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 10px 14px 10px 10px;
+    background: var(--card); border: 1.5px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+  .row .ic { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; flex: none;
+    background: #E3E1DC; color: var(--navy); }
+  .row .ic.sun { background: linear-gradient(160deg, var(--sun), var(--orange)); color: #fff; }
+  .row .ic.teal { background: var(--teal); color: #fff; }
+  .row .ic.navy { background: var(--navy); color: var(--sun); }
+  .row .ic.pink { background: var(--pink); color: #fff; }
+  .row .tx { flex: 1; min-width: 0; }
+  .row .t { font-size: 16px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .d { font-size: 13.5px; font-weight: 500; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+  .row .chev { color: var(--muted); flex: none; }
+  .row .chev svg { width: 18px; height: 18px; }
+  .row.static { border-style: dashed; background: transparent; cursor: default; }
+
+  .chip { flex: none; font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 99px; color: #fff; background: var(--muted); }
+  .chip.parked, .chip.owned { background: var(--teal); }
+  .chip.out, .chip.active { background: var(--orange); }
+  .chip.with_you, .chip.price { background: var(--navy); }
+  .chip.pink { background: var(--pink); }
+
+  .pk-focus { outline: 3px solid var(--focus); outline-offset: 1px; }
+  .row.pk-focus, .card.pk-focus, .listing.pk-focus, .btn.pk-focus { border-color: transparent; }
+
+  /* ---- listings & lot cards (exact 1:1 Sunshine listing cards) ---- */
+  .card { background: var(--card); border: 1.5px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+  .card .body, .listing .body { padding: 12px 14px 14px; }
+  .card .big, .listing .big { font-size: 20px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card .line, .listing .line { display: flex; align-items: center; gap: 8px; font-size: 14.5px; color: #45434C; margin-top: 6px; }
+  .card .line svg, .listing .line svg { width: 18px; height: 18px; color: #5B5864; }
+  .listing { display: block; background: var(--card); border: 1.5px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+  .listing .pic { width: 100%; height: 128px; object-fit: cover; display: block; background: linear-gradient(150deg, #1E1B3A, #3D2B63); }
+  .art { height: 118px; position: relative; overflow: hidden;
+    background: linear-gradient(#FFCF6B 0%, #F79A55 38%, #E7698A 62%, #6E5C8F 62.5%, #4A4752 63%, #3C3A43 100%); }
+  .art .s { position: absolute; left: 50%; top: 26px; width: 64px; height: 64px; margin-left: -32px; border-radius: 50%;
+    background: linear-gradient(#FFE39A, #FFB627); box-shadow: 0 0 30px rgba(255, 200, 80, .7); }
+  .art .ground { position: absolute; left: 0; right: 0; bottom: 0; height: 44px;
+    background: repeating-linear-gradient(100deg, transparent 0 46px, rgba(255,255,255,.85) 46px 49px); opacity: .55; }
+  .banner { text-align: center; font-weight: 800; font-size: 14.5px; padding: 4px 0; color: #10302A; background: var(--teal); }
+  .banner.sale { background: var(--sun); color: #3A2400; }
+  .price { font-size: 21px; font-weight: 800; color: var(--pink); font-variant-numeric: tabular-nums; margin-top: 4px; }
+  .owned-tag { font-size: 20px; font-weight: 800; color: var(--pink); margin-top: 4px; }
+  .blurb { font-size: 13.5px; color: var(--muted); margin-top: 4px; }
+
+  .spaces { display: flex; gap: 5px; margin-top: 6px; }
+  .spaces span { flex: 1; height: 7px; border-radius: 4px; background: #D9D6D0; }
+  .spaces span.on { background: var(--teal); }
+
+  /* ---- detail pages ---- */
+  .hero { border-radius: var(--radius); overflow: hidden; position: relative; height: 150px; display: grid; place-items: center;
+    background: radial-gradient(circle at 50% 110%, #8EF0D7, #22BFA0 45%, #167A79 80%, #1E1B3A); color: #fff; }
+  .hero.sunset { background: radial-gradient(circle at 50% 110%, #FFC75A, #F47B20 45%, #8C3E7A 80%, #2A2350); }
+  .hero svg { width: 92px; height: 92px; filter: drop-shadow(0 6px 10px rgba(0,0,0,.35)); }
+  .hero-img { width: 100%; height: 168px; object-fit: cover; border-radius: var(--radius); display: block; background: linear-gradient(150deg, #1E1B3A, #3D2B63); }
+  .h1 { font-size: 24px; font-weight: 800; margin: 12px 4px 0; line-height: 1.15; }
+  .h1 + .d { margin: 2px 4px 0; color: var(--muted); font-size: 14px; }
+  .facts { margin-top: 12px; }
+  .facts .line { display: flex; gap: 10px; align-items: center; padding: 10px 4px; border-top: 1px solid var(--line); font-size: 15px; }
+  .facts .line:last-child { border-bottom: 1px solid var(--line); }
+  .facts svg { width: 20px; height: 20px; color: #5B5864; }
+  .facts .v { margin-left: auto; font-weight: 700; text-align: right; }
+  .fine { font-size: 12.5px; line-height: 17px; color: var(--muted); margin: 10px 4px 0; }
+  .gap { height: 12px; }
+
+  .btn { text-align: center; font-weight: 700; font-size: 16px; padding: 12px 14px; border-radius: 99px; background: var(--navy); color: #fff; }
+  .btn.ghost { background: transparent; color: var(--ink); border: 1.5px solid var(--line); }
+  .btn.danger { background: transparent; color: #C62D3A; border: 1.5px solid #E3B3B8; }
+  .btn.small { font-size: 14px; padding: 9px 12px; }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+  .closed { text-align: center; padding: 60px 20px; }
+  .closed svg { width: 84px; height: 84px; margin: 0 auto 12px; display: block; opacity: .9; }
+  .closed .h1 { margin: 0; }
+  .closed .d { color: var(--muted); margin-top: 6px; }
+
+  /* ---- confirm sheet ---- */
+  dialog.sheet { margin: auto 0 0; width: 100%; max-width: none; border: 0; padding: 18px 16px 16px;
+    border-radius: 20px 20px 0 0; background: var(--card); color: var(--ink); box-shadow: 0 -10px 30px rgba(0,0,0,.25); }
+  dialog.sheet::backdrop { background: rgba(15, 12, 35, .55); }
+  .sheet .k { font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--orange); }
+  .sheet .t { font-size: 21px; font-weight: 800; margin-top: 2px; }
+  .sheet .d { font-size: 14px; color: var(--muted); margin-top: 6px; }
+  .sheet .amount { font-size: 30px; font-weight: 800; margin-top: 10px; font-variant-numeric: tabular-nums; }
+  .sheet .bal { font-size: 13px; color: var(--muted); }
+  .sheet .pair { margin-top: 14px; }
+
+  .toast { position: fixed; left: 12px; right: 12px; bottom: 14px; z-index: 9; background: var(--navy); color: #fff;
+    border-radius: 14px; padding: 11px 14px; font-size: 14px; font-weight: 600; box-shadow: 0 8px 24px rgba(0,0,0,.3); }
+  .toast.bad { background: #8E1F2C; }
+  .about { text-align: center; font-size: 12px; color: var(--muted); margin-top: 18px; }
+</style>
+</head>
+<body>
+
+<header class="bar">
+  <div class="bar-in">
+    <span class="logo" data-svg="logo"></span>
+    <div class="word" id="bar-word"><div class="name">Realty</div><div class="sub">Properties &amp; Stays</div></div>
+    <div class="title" id="bar-title" hidden></div>
+    <span class="pill" id="bank" hidden></span>
+  </div>
+  <div class="stripe"></div>
+</header>
+
+<main>
+  <section class="screen closed" id="s-closed" hidden>
+    <span data-svg="logo"></span>
+    <div class="h1">We're closed</div>
+    <div class="d">Load into Leonida free roam to browse homes, hotels &amp; enclosures.</div>
+  </section>
+
+  <section class="screen" id="s-home" hidden>
+    <div class="section">My Properties <span class="count" id="prop-count"></span></div>
+    <div class="stack" id="prop-box"></div>
+    <div class="row static" id="prop-empty"><span class="ic"><span data-svg="home"></span></span>
+      <div class="tx"><div class="t">No properties owned yet</div><div class="d">Browse Homes &amp; Mansions for Sale below.</div></div></div>
+
+    <div class="section" id="stays-hdr">Active Stays &amp; Enclosures</div>
+    <div class="stack" id="stays-box"></div>
+    <div class="row static" id="stays-empty"><span class="ic"><span data-svg="bed"></span></span>
+      <div class="tx"><div class="t">No active stays or habitats</div><div class="d">Book a walk-in suite or build a yard enclosure below.</div></div></div>
+
+    <div class="section">Realty</div>
+    <div class="stack">
+      <button class="row" id="to-homes"><span class="ic sun"><span data-svg="home"></span></span>
+        <div class="tx"><div class="t">Homes &amp; Mansions for Sale</div><div class="d" id="homes-d">Walk-in residences with multi-bay garages</div></div>
+        <span class="chev" data-svg="chev"></span></button>
+      <button class="row" id="to-hotels"><span class="ic pink"><span data-svg="bed"></span></span>
+        <div class="tx"><div class="t">Walk-In Hotels &amp; Motels</div><div class="d" id="hotels-d">Book real suites with beds &amp; minibars</div></div>
+        <span class="chev" data-svg="chev"></span></button>
+      <button class="row" id="to-enc"><span class="ic navy"><span data-svg="paw"></span></span>
+        <div class="tx"><div class="t">Yard Animal Enclosures</div><div class="d" id="enc-d">Habitats for panthers, tigers, gators &amp; horses</div></div>
+        <span class="chev" data-svg="chev"></span></button>
+      <button class="row" id="to-broker"><span class="ic teal"><span data-svg="pin"></span></span>
+        <div class="tx"><div class="t">Vice Premier Realty Office</div><div class="d">Pin GPS to Victoria Sterling's luxury brokerage</div></div>
+        <span class="chev" data-svg="chev"></span></button>
+    </div>
+    <div class="about">Leonida Realty · Homes, Stays &amp; Enclosures</div>
+  </section>
+
+  <section class="screen" id="s-list" hidden>
+    <div class="gap" style="height:8px"></div>
+    <div class="stack" id="list-box"></div>
+  </section>
+
+  <section class="screen" id="s-detail" hidden>
+    <div class="gap" style="height:8px"></div>
+    <img class="hero-img" id="det-img" alt="" hidden>
+    <div class="h1" id="det-title"></div>
+    <div class="d" id="det-sub"></div>
+    <div class="facts" id="det-facts"></div>
+    <div class="fine" id="det-desc"></div>
+    <div class="gap"></div>
+    <div class="stack" id="det-acts"></div>
+  </section>
+</main>
+
+<dialog class="sheet" id="sheet">
+  <div class="k" id="sh-k"></div>
+  <div class="t" id="sh-t"></div>
+  <div class="d" id="sh-d"></div>
+  <div class="amount" id="sh-amount"></div>
+  <div class="bal" id="sh-bal"></div>
+  <div class="pair">
+    <button class="btn ghost" id="sh-no">Cancel</button>
+    <button class="btn" id="sh-yes">Confirm</button>
+  </div>
+</dialog>
+<div class="toast" id="toast" hidden></div>
+
+<script>
+  const SVG = {
+    logo: '<svg viewBox="0 0 32 32" class="i" style="width:100%;height:100%"><defs><linearGradient id="sg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFD36A"/><stop offset=".55" stop-color="#F47B20"/><stop offset="1" stop-color="#E0457B"/></linearGradient></defs><circle cx="16" cy="16" r="15" fill="url(#sg)"/><path d="M1 18h30v2H1zM2 22.5h28v2H2zM4.5 27h23v2h-23z" fill="#1E1B3A"/></svg>',
+    car: '<svg viewBox="0 0 24 24" class="i"><path d="M6.6 5.2A2.5 2.5 0 0 1 8.9 3.7h6.2a2.5 2.5 0 0 1 2.3 1.5L19 9h.6a1.4 1.4 0 0 1 0 2.8H21v6.2a1 1 0 0 1-1 1h-1.6a1 1 0 0 1-1-1V17H6.6v1a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-6.2h1.4a1.4 1.4 0 0 1 0-2.8H5zM8.6 6l-1.3 3.4h9.4L15.4 6zM6.8 12.3a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm10.4 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z"/></svg>',
+    boat: '<svg viewBox="0 0 24 24" class="i"><path d="M11 2.5h1.6l6.2 9.3H12.6v1.4H11zM9.6 6.4v5.4H5.3zM2.5 14.6h19l-2.6 4.2a2 2 0 0 1-1.7.9H6.8a2 2 0 0 1-1.7-.9zM3 21.2c1.5 0 2.2-.8 4.5-.8s3 .8 4.5.8 2.2-.8 4.5-.8 3 .8 4.5.8v1.3c-1.5 0-2.2-.8-4.5-.8s-3 .8-4.5.8-2.2-.8-4.5-.8-3 .8-4.5.8z"/></svg>',
+    plane: '<svg viewBox="0 0 24 24" class="i"><path d="M12 2c.9 0 1.5 1 1.5 2.2v5.2l8 4.6v2.1l-8-2.4v4.4l2.2 1.7v1.7L12 20.6l-3.7.9v-1.7l2.2-1.7v-4.4l-8 2.4V14l8-4.6V4.2C10.5 3 11.1 2 12 2z"/></svg>',
+    heli: '<svg viewBox="0 0 24 24" class="i"><path d="M3 3.5h18v1.6h-8.2V7H14c3.3 0 6 2.4 6 5.4 0 2.2-1.5 3.6-3.6 3.6H17v1.8h3v1.7H7.5v-1.7h2.9V16H9.5c-.8 0-1.5-.3-2-.9L5.6 13H2V9.5h1.6L5 11.2h1.7C7.5 8.7 9.7 7 12.2 7h-1V5.1H3zm12 5.6V12h3.4a4.5 4.5 0 0 0-3.4-2.9zM12.1 16v1.8h3.2V16z"/></svg>',
+    bike: '<svg viewBox="0 0 24 24" class="i"><path d="M9 3h6v2h-2.1v2.3l1.9 1.2V7h3v2.6l-3.6 1.4.8 1.3V20a2 2 0 0 1-4 0v-3h-.2v3a2 2 0 0 1-4 0v-7.7l.8-1.3L3.9 9.6V7h3v1.5l1.9-1.2V5H9zM10 13.5h4V11h-4z"/></svg>',
+    rv: '<svg viewBox="0 0 24 24" class="i"><path d="M3 6a2 2 0 0 1 2-2h11.5a2 2 0 0 1 1.8 1.1L20 8.5V16a1.5 1.5 0 0 1-1.5 1.5H18a2.5 2.5 0 0 1-5 0H9a2.5 2.5 0 0 1-5 0H3V6zm3 1.5v3h4.5v-3H6zm6.5 0v3H17l-1.1-3h-3.4zM6.5 16a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2zm9 0a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2z"/></svg>',
+    home: '<svg viewBox="0 0 24 24" class="i"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>',
+    bed: '<svg viewBox="0 0 24 24" class="i"><path d="M7 13c1.66 0 3-1.34 3-3S8.66 7 7 7s-3 1.34-3 3 1.34 3 3 3zm12-6h-8v7H3V5H1v15h2v-3h18v3h2v-9c0-2.21-1.79-4-4-4z"/></svg>',
+    paw: '<svg viewBox="0 0 24 24" class="i"><path d="M4.5 9.5a2.5 2.5 0 1 1 5 0 2.5 2.5 0 0 1-5 0zm10 0a2.5 2.5 0 1 1 5 0 2.5 2.5 0 0 1-5 0zM9 5a2 2 0 1 1 6 0 2 2 0 0 1-6 0zm-3 11c0-2.5 3-4.5 6-4.5s6 2 6 4.5c0 1.6-1.5 3-3 3H9c-1.5 0-3-1.4-3-3z"/></svg>',
+    pin: '<svg viewBox="0 0 24 24" class="i"><path d="M12 2a7 7 0 0 1 7 7c0 5.2-7 13-7 13S5 14.2 5 9a7 7 0 0 1 7-7zm0 4.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6z"/></svg>',
+    store: '<svg viewBox="0 0 24 24" class="i"><path d="M4 4h16l1.5 5a3 3 0 0 1-5 2.2 3 3 0 0 1-4.5 0 3 3 0 0 1-4.5 0A3 3 0 0 1 2.5 9zM4 13.2a4.8 4.8 0 0 0 2.5.3V20h4v-4h3v4h4v-6.5a4.8 4.8 0 0 0 2.5-.3V22H4z"/></svg>',
+    info: '<svg viewBox="0 0 24 24" class="i"><path d="M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20zm-1.3 8v8h2.6v-8zm1.3-4.3a1.6 1.6 0 1 0 0 3.2 1.6 1.6 0 0 0 0-3.2z"/></svg>',
+    dot: '<svg viewBox="0 0 24 24" class="i"><circle cx="12" cy="12" r="5"/></svg>',
+    chev: '<svg viewBox="0 0 24 24" class="i"><path d="M8.6 4.6 10 3.2 18.8 12 10 20.8l-1.4-1.4 7.4-7.4z"/></svg>',
+  };
+  const svgEl = (n) => { const t = document.createElement('template'); t.innerHTML = SVG[n] || ''; return t.content.firstChild; };
+  const hydrate = (root) => { for (const el of root.querySelectorAll('[data-svg]')) if (!el.firstChild) el.appendChild(svgEl(el.dataset.svg)); };
+  const $ = (id) => document.getElementById(id);
+  const dollars = (n) => '$' + Number(n || 0).toLocaleString('en-US');
+  const priceStr = (n) => (Number(n || 0) === 0 ? 'Free' : dollars(n));
+  const show = (el, on) => { if (el && el.hidden === !!on) el.hidden = !on; };
+  const setText = (el, t) => { if (!el) return; t = t == null ? '' : String(t); if (el.textContent !== t) el.textContent = t; };
+  const list = (x) => Array.isArray(x) ? x : (x && typeof x === 'object' ? Object.values(x) : []);
+  function distStr(st, x, y) {
+    if (!st || st.px == null || st.py == null || x == null || y == null) return '—';
+    const m = Math.hypot(x - st.px, y - st.py);
+    const mi = m / 1609.344;
+    return mi < 0.1 ? `${Math.round((m * 3.28084) / 10) * 10} ft` : `${mi.toFixed(mi < 10 ? 1 : 0)} mi`;
+  }
+  function makeRow(icon, cls, title, desc, onPress, chipText, chipCls) {
+    const el = document.createElement(onPress ? 'button' : 'div');
+    el.className = 'row' + (onPress ? '' : ' static');
+    el.innerHTML = `<span class="ic ${cls || ''}"><span data-svg="${icon}"></span></span><div class="tx"><div class="t"></div><div class="d"></div></div>${chipText ? `<span class="chip ${chipCls || ''}"></span>` : (onPress ? '<span class="chev" data-svg="chev"></span>' : '')}`;
+    setText(el.querySelector('.t'), title);
+    setText(el.querySelector('.d'), desc || '');
+    if (chipText) setText(el.querySelector('.chip'), chipText);
+    if (onPress) el.addEventListener('click', onPress);
+    hydrate(el);
+    return el;
+  }
+  function spacesHtml(used, total) {
+    const n = Math.max(1, Math.min(12, total || 1));
+    return '<div class="spaces">' + Array.from({ length: n }, (_, i) => `<span class="${i < (used || 0) ? 'on' : ''}"></span>`).join('') + '</div>';
+  }
+  function addFact(box, label, val) {
+    const l = document.createElement('div'); l.className = 'line';
+    l.append(label);
+    const v = document.createElement('span'); v.className = 'v'; v.textContent = val;
+    l.append(v); box.append(l);
+  }
+  function makeBtn(label, cls, fn) {
+    const b = document.createElement('button');
+    b.className = 'btn' + (cls ? ' ' + cls : '');
+    b.textContent = label;
+    b.addEventListener('click', fn);
+    return b;
+  }
+  function route() {
+    const h = (location.hash || '#home').slice(1);
+    const [name, id] = h.split('/');
+    return { name: name || 'home', id: id || '' };
+  }
+  const go = (to) => { location.hash = '#' + to; };
+  addEventListener('phone-back', (e) => {
+    if (document.querySelector('dialog[open]') || route().name !== 'home') return;
+    e.preventDefault();
+    phone.close();
+  });
+  let focused = null, sheetDone = null, toastT = null;
+  document.addEventListener('focusin', (e) => {
+    if (focused) focused.classList.remove('pk-focus');
+    focused = e.target;
+    if (focused && focused.classList) focused.classList.add('pk-focus');
+  });
+  function focusFirst(screen) {
+    const b = screen && screen.querySelector('button:not([hidden]):not([disabled])');
+    if (b) b.focus();
+  }
+  const L12 = {
+    cancel: { en:'Cancel', fr:'Annuler', de:'Abbrechen', it:'Annulla', es:'Cancelar', pt:'Cancelar', pl:'Anuluj', ru:'Отмена', ko:'취소', ja:'キャンセル', zh:'取消', tr:'İptal' },
+    confirm:{ en:'Confirm', fr:'Confirmer', de:'Bestätigen', it:'Conferma', es:'Confirmar', pt:'Confirmar', pl:'Potwierdź', ru:'Подтвердить', ko:'확인', ja:'確認', zh:'确认', tr:'Onayla' },
+    after:  { en:'after', fr:'après', de:'danach', it:'dopo', es:'después', pt:'após', pl:'po', ru:'после', ko:'잔액', ja:'残高', zh:'余额', tr:'sonra' },
+    low:    { en:'not enough', fr:'solde insuffisant', de:'nicht genug', it:'fondi insufficienti', es:'fondos insuficientes', pt:'saldo insuficiente', pl:'za mało środków', ru:'недостаточно', ko:'잔액 부족', ja:'残高不足', zh:'余额不足', tr:'yetersiz bakiye' },
+  };
+  const tr = (k) => { const lg = (last && last.lang) || 'en'; return (L12[k] && (L12[k][lg] || L12[k].en)) || k; };
+  function confirmSheet({ k, t, d, amount, yes, danger }) {
+    setText($('sh-k'), k); setText($('sh-t'), t); setText($('sh-d'), d || '');
+    setText($('sh-amount'), amount != null ? priceStr(amount) : ''); show($('sh-amount'), amount != null);
+    const bal = last ? (last.bank || 0) : 0;
+    setText($('sh-bal'), amount != null ? (bal >= amount ? `BuckMe ${dollars(bal)} · ${tr('after')} ${dollars(bal - amount)}` : `BuckMe ${dollars(bal)} · ${tr('low')}`) : '');
+    setText($('sh-no'), tr('cancel'));
+    setText($('sh-yes'), yes || tr('confirm'));
+    $('sh-yes').style.background = danger ? '#C62D3A' : '';
+    return new Promise((resolve) => {
+      const btn = danger ? $('sh-no') : $('sh-yes');
+      sheetDone = (ok) => { sheetDone = null; btn.removeAttribute('autofocus'); $('sheet').close(); resolve(ok); };
+      btn.setAttribute('autofocus', '');
+      $('sheet').showModal();
+    });
+  }
+  $('sh-yes').addEventListener('click', () => sheetDone && sheetDone(true));
+  $('sh-no').addEventListener('click', () => sheetDone && sheetDone(false));
+  $('sheet').addEventListener('close', () => sheetDone && sheetDone(false));
+  function toast(text, bad) {
+    setText($('toast'), text); $('toast').classList.toggle('bad', !!bad); show($('toast'), true);
+    clearTimeout(toastT); toastT = setTimeout(() => show($('toast'), false), 3200);
+  }
+  async function call(fn, ...args) { return phone.call(fn, ...args); }
+  // Smooth right-stick scroll (exact Sunshine speed & easing)
+  const STICK_PX_S = 700;
+  let stickWant = 0, stickNow = 0, stickAt = 0, stickRaf = 0, stickLast = 0;
+  function stickFrame(t) {
+    const dt = Math.min(0.05, (t - (stickLast || t)) / 1000); stickLast = t;
+    if (performance.now() - stickAt > 300) stickWant = 0;
+    stickNow += (stickWant - stickNow) * Math.min(1, dt * 12);
+    if (Math.abs(stickNow) < 0.01 && stickWant === 0) { stickNow = 0; stickRaf = 0; stickLast = 0; return; }
+    scrollBy(0, stickNow * STICK_PX_S * dt);
+    stickRaf = requestAnimationFrame(stickFrame);
+  }
+  phone.on('leonida.stick', (v) => {
+    if (typeof v !== 'number') return;
+    stickWant = Math.max(-1, Math.min(1, v)); stickAt = performance.now();
+    if (!stickRaf) stickRaf = requestAnimationFrame(stickFrame);
+  });
+  let last = null, lastSig = '';
+  function unpack(s) {
+    if (!s) return null;
+    if (s.packed) {
+      for (const k of ['props', 'facilities', 'hotels', 'enclosures', 'fleet']) {
+        const v = s[k];
+        if (typeof v === 'string') s[k] = JSON.parse(v);
+        else if (v && typeof v === 'object') s[k] = JSON.parse(list(v).join(''));
+      }
+    }
+    s.props = list(s.props); s.hotels = list(s.hotels); s.enclosures = list(s.enclosures);
+    return s;
+  }
+
+  function render(force) {
+    const s = last, r = route();
+    const sig = !s ? 'closed' : `${r.name}/${r.id}|${s.bank}|${s.props.filter(x=>x.owned).length}|${s.hotels.reduce((a,b)=>a+(b.nights||0),0)}|${s.enclosures.filter(x=>x.built).length}`;
+    if (!force && sig === lastSig) return;
+    lastSig = sig;
+
+    for (const sc of document.querySelectorAll('.screen')) show(sc, false);
+    if (!s) { show($('bank'), false); show($('bar-word'), true); show($('bar-title'), false); show($('s-closed'), true); return; }
+
+    setText($('bank'), dollars(s.bank)); show($('bank'), true);
+    const isHome = r.name === 'home';
+    show($('bar-word'), isHome); show($('bar-title'), !isHome);
+
+    const ownedP = s.props.filter(x => x.owned);
+    const activeH = s.hotels.filter(x => (x.nights || 0) > 0);
+    const builtE = s.enclosures.filter(x => x.built);
+    setText($('prop-count'), ownedP.length ? String(ownedP.length) : '');
+    setText($('homes-d'), `${s.props.length} residences (${ownedP.length} owned) · buy directly in-app`);
+    setText($('hotels-d'), activeH.length ? `${activeH.length} active booking(s)` : `${s.hotels.length} walk-in hotels & motels`);
+    setText($('enc-d'), `${builtE.length}/${s.enclosures.length} yard habitats built`);
+
+    if (isHome) {
+      show($('s-home'), true);
+      const pb = $('prop-box'); pb.textContent = '';
+      show($('prop-empty'), ownedP.length === 0);
+      for (const p of ownedP) {
+        pb.append(makeRow('home', p.is_main ? 'sun' : 'teal', p.name,
+          `${p.area} · ${p.garage_spots || 1} Garage Spot${(p.garage_spots || 1) > 1 ? 's' : ''}`,
+          () => go('prop/' + encodeURIComponent(p.id)), p.is_main ? 'Main' : 'Owned', 'owned'));
+      }
+      const sb = $('stays-box'); sb.textContent = '';
+      const hasAny = activeH.length > 0 || builtE.length > 0;
+      show($('stays-empty'), !hasAny);
+      for (const h of activeH) {
+        sb.append(makeRow('bed', 'pink', h.name, `${h.area} · ${h.amenities}`,
+          () => go('hotel/' + encodeURIComponent(h.id)), `${h.nights} Night${h.nights > 1 ? 's' : ''}`, 'active'));
+      }
+      for (const e of builtE) {
+        sb.append(makeRow('paw', 'navy', e.name, e.desc, () => go('enc'), 'Built', 'owned'));
+      }
+      focusFirst($('s-home'));
+      return;
+    }
+
+    if (r.name === 'homes' || r.name === 'hotels' || r.name === 'enc') {
+      show($('s-list'), true);
+      const box = $('list-box'); box.textContent = '';
+      if (r.name === 'homes') {
+        setText($('bar-title'), 'Homes & Mansions');
+        for (const p of s.props) {
+          const b = document.createElement('button'); b.className = 'listing';
+          const badge = p.is_main ? 'Main Safehouse' : (p.owned ? 'Owned' : 'For Sale');
+          b.innerHTML = `<img class="pic" src="pics/realty_${p.tile}.jpg" alt="" onerror="this.style.display='none'"><div class="banner ${p.owned ? '' : 'sale'}">${badge}</div><div class="body"><div class="big"></div><div class="price"></div><div class="blurb"></div><div class="line"><span data-svg="car"></span><span>${p.garage_spots || 1} Garage Spot${(p.garage_spots || 1) > 1 ? 's' : ''}${p.has_yard ? ' · Private Yard' : ''}</span></div><div class="line"><span data-svg="pin"></span><span>${p.area} · ${distStr(s, p.x, p.y)}</span></div></div>`;
+          setText(b.querySelector('.big'), p.name);
+          setText(b.querySelector('.price'), p.owned ? 'Owned' : dollars(p.price));
+          setText(b.querySelector('.blurb'), p.kind_label || '');
+          hydrate(b);
+          b.addEventListener('click', () => go('prop/' + encodeURIComponent(p.id)));
+          box.append(b);
+        }
+      } else if (r.name === 'hotels') {
+        setText($('bar-title'), 'Walk-In Hotels & Motels');
+        for (const h of s.hotels) {
+          box.append(makeRow('bed', 'pink', h.name, `${h.area} · ${h.amenities}`,
+            () => go('hotel/' + encodeURIComponent(h.id)),
+            h.nights > 0 ? `${h.nights} Night${h.nights > 1 ? 's' : ''}` : `${dollars(h.rate)}/nt`,
+            h.nights > 0 ? 'owned' : 'price'));
+        }
+      } else if (r.name === 'enc') {
+        setText($('bar-title'), 'Yard Animal Enclosures');
+        for (const e of s.enclosures) {
+          box.append(makeRow('paw', 'navy', e.name, e.desc, async () => {
+            if (e.built) { toast(`${e.name} is already built.`); return; }
+            const ok = await confirmSheet({ k: 'Yard Construction', t: `Build ${e.name}?`, d: e.desc, amount: e.price, yes: 'Pay & Build' });
+            if (!ok) return;
+            try { last = unpack(await call('realty.build_enclosure', e.id)); toast(`${e.name} scheduled for construction!`); render(true); } catch (err) { toast(String(err), true); }
+          }, e.built ? 'Built' : dollars(e.price), e.built ? 'owned' : 'price'));
+        }
+      }
+      focusFirst($('s-list'));
+      return;
+    }
+
+    if (r.name === 'prop' || r.name === 'hotel') {
+      show($('s-detail'), true);
+      const img = $('det-img'), facts = $('det-facts'), acts = $('det-acts');
+      facts.textContent = ''; acts.textContent = '';
+      if (r.name === 'prop') {
+        const p = s.props.find(x => x.id === decodeURIComponent(r.id));
+        if (!p) { go('homes'); return; }
+        setText($('bar-title'), p.name);
+        img.src = `pics/realty_${p.tile}.jpg`; show(img, true);
+        setText($('det-title'), p.name);
+        setText($('det-sub'), `${p.area} · ${p.kind_label}`);
+        addFact(facts, 'Price', p.owned ? 'Owned' : dollars(p.price));
+        addFact(facts, 'Garage spots', `${p.garage_spots || 1} bay${(p.garage_spots || 1) > 1 ? 's' : ''}`);
+        addFact(facts, 'Distance', distStr(s, p.x, p.y));
+        addFact(facts, 'Yard / Enclosures', p.has_yard ? 'Eligible for animal habitats' : 'Interior residence');
+        if (p.is_main) addFact(facts, 'Status', 'Primary Safehouse');
+        setText($('det-desc'), p.desc || '');
+        if (!p.owned) {
+          acts.append(makeBtn(`Buy Property · ${dollars(p.price)}`, '', async () => {
+            const ok = await confirmSheet({ k: 'Leonida Realty', t: `Buy ${p.name}?`, d: `Unlocks walk-in interior and ${p.garage_spots || 1} garage bay(s) in ${p.area}.`, amount: p.price, yes: 'Pay & Close Deed' });
+            if (!ok) return;
+            try { last = unpack(await call('realty.buy_property', p.id)); toast(`Purchased ${p.name}! GPS pinned.`); render(true); } catch (err) { toast(String(err), true); }
+          }));
+        } else if (!p.is_main) {
+          acts.append(makeBtn('Set as Main Safehouse', '', async () => {
+            try { last = unpack(await call('realty.set_main_safehouse', p.id)); toast(`${p.name} is now your Main Safehouse.`); render(true); } catch (err) { toast(String(err), true); }
+          }));
+        }
+        acts.append(makeBtn('Set GPS to Property', p.owned && p.is_main ? '' : 'ghost', async () => {
+          try { last = unpack(await call('realty.gps_coord', p.x, p.y)); toast(`GPS pinned to ${p.name}.`); } catch (err) { toast(String(err), true); }
+        }));
+      } else {
+        const h = s.hotels.find(x => x.id === decodeURIComponent(r.id));
+        if (!h) { go('hotels'); return; }
+        setText($('bar-title'), h.name); show(img, false);
+        setText($('det-title'), h.name);
+        setText($('det-sub'), `${h.area} · Front Desk: ${h.npc_name}`);
+        addFact(facts, 'Nightly rate', dollars(h.rate));
+        addFact(facts, 'Amenities', h.amenities);
+        addFact(facts, 'Current stay', h.nights > 0 ? `${h.nights} night(s) booked` : 'No active booking');
+        setText($('det-desc'), 'Book remotely or walk in to check in at the front desk.');
+        acts.append(makeBtn(`Book 1 Night · ${dollars(h.rate)}`, '', async () => {
+          const ok = await confirmSheet({ k: h.name, t: 'Book 1 Night?', d: h.amenities, amount: h.rate, yes: 'Pay & Book' });
+          if (!ok) return;
+          try { last = unpack(await call('realty.book_hotel', h.id, 1)); toast(`Booked 1 night at ${h.name}.`); render(true); } catch (err) { toast(String(err), true); }
+        }));
+        const wk = Math.round(h.rate * 7 * 0.85);
+        acts.append(makeBtn(`Book 7 Nights (15% Off) · ${dollars(wk)}`, 'ghost', async () => {
+          const ok = await confirmSheet({ k: h.name, t: 'Book 7 Nights?', d: 'Includes 15% extended stay discount.', amount: wk, yes: 'Pay & Book' });
+          if (!ok) return;
+          try { last = unpack(await call('realty.book_hotel', h.id, 7)); toast(`Booked 7 nights at ${h.name}.`); render(true); } catch (err) { toast(String(err), true); }
+        }));
+        if (h.nights > 0) {
+          acts.append(makeBtn('Check Out Early', 'danger', async () => {
+            try { last = unpack(await call('realty.checkout_hotel', h.id)); toast(`Checked out of ${h.name}.`); render(true); } catch (err) { toast(String(err), true); }
+          }));
+        }
+        acts.append(makeBtn('Set GPS to Front Desk', 'ghost', async () => {
+          try { last = unpack(await call('realty.gps_coord', h.x, h.y)); toast(`GPS pinned to ${h.name}.`); } catch (err) { toast(String(err), true); }
+        }));
+      }
+      focusFirst($('s-detail'));
+    }
+  }
+
+  $('to-homes').addEventListener('click', () => go('homes'));
+  $('to-hotels').addEventListener('click', () => go('hotels'));
+  $('to-enc').addEventListener('click', () => go('enc'));
+  $('to-broker').addEventListener('click', async () => {
+    try { await call('realty.gps_coord', 240.0, -340.0); toast('GPS pinned to Vice Premier Realty.'); } catch (e) { toast(String(e), true); }
+  });
+  addEventListener('hashchange', () => { render(true); scrollTo(0, 0); });
+  async function poll() {
+    try { last = unpack(await call('realty.status')); render(false); } catch (_) { last = null; render(false); }
+  }
+  setInterval(poll, 1600);
+  poll();
+  hydrate(document);
+</script>
+</body>
+</html>

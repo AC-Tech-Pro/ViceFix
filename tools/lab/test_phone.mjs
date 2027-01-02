@@ -99,8 +99,96 @@ async function test(name, introduced = true) {
     console.log('PASS', name, introduced ? 'module actions' : 'closed screen')
 }
 
+async function testRealty() {
+    const page = await browser.newPage({ viewport: { width: 390, height: 780 } })
+    const errors = []
+    page.on('pageerror', e => errors.push(e.message))
+    page.setDefaultTimeout(5500)
+    const source = readFileSync('src/phone/apps/leonida-realty/index.html', 'utf8')
+    await page.route('**/*', request => request.request().isNavigationRequest()
+        ? request.fulfill({ contentType: 'text/html', body: source })
+        : request.fulfill({ status: 204 }))
+    await page.addInitScript(() => {
+        window.bought = []
+        let owned = false
+        window.phone = {
+            on() {},
+            close() {},
+            async call(op, ...args) {
+                if (op === 'realty.buy_property') { owned = true; window.bought.push(args) }
+                return {
+                    bank: owned ? 85000 : 120000, px: 0, py: 0, lang: 'en',
+                    props: [{
+                        id: 'p_keys_bungalow', name: 'Keys Creek Bungalow', area: 'Leonida Keys',
+                        kind_label: 'Starter Cottage', price: 35000, garage_spots: 2, has_yard: true,
+                        owned, is_main: owned, tile: 'keys_bungalow', x: 100, y: 200, desc: 'Waterfront starter home.'
+                    }],
+                    hotels: [{ id: 'h_y', name: 'Y Hotel', area: 'Vice Beach', rate: 850, nights: 0, npc_name: 'Sofia', amenities: 'Suite & Bar', x: 50, y: 60 }],
+                    enclosures: [{ id: 'enc_panther', name: 'Panther Habitat', price: 18000, built: false, desc: 'Reinforced yard sanctuary.' }],
+                }
+            }
+        }
+    })
+    await page.goto('https://vicefix.invalid/app#home')
+    await page.locator('#to-homes').click()
+    await page.getByText('Keys Creek Bungalow', { exact: true }).first().click()
+    await page.getByText('Buy Property · $35,000', { exact: true }).click()
+    await page.locator('#sheet[open]').waitFor()
+    await page.locator('#sh-yes').click()
+    assert.deepEqual(await page.evaluate(() => window.bought), [['p_keys_bungalow']])
+    assert.deepEqual(errors, [])
+    await page.close()
+    console.log('PASS leonida-realty direct property purchase')
+}
+
+async function testVehicleApp(name, domain, catId, catBtnId) {
+    const page = await browser.newPage({ viewport: { width: 390, height: 780 } })
+    const errors = []
+    page.on('pageerror', e => errors.push(e.message))
+    page.setDefaultTimeout(5500)
+    const source = readFileSync('src/phone/apps/' + name + '/index.html', 'utf8')
+    await page.route('**/*', request => request.request().isNavigationRequest()
+        ? request.fulfill({ contentType: 'text/html', body: source })
+        : request.fulfill({ status: 204 }))
+    await page.addInitScript(dom => {
+        window.ordered = []
+        window.phone = {
+            on() {},
+            close() {},
+            async call(op, ...args) {
+                if (op === dom + '.catalog') {
+                    return [{ id: 'veh_1', name: 'Vice Explorer RV', maker: 'Brute', class_label: 'Camper', price: 65000, rv: true, atlas: 'motors', tile: '0', owned: false, top_str: '95 mph' }]
+                }
+                if (op === dom + '.detail') {
+                    return { id: 'veh_1', name: 'Vice Explorer RV', maker: 'Brute', class_label: 'Camper', price: 65000, rv: true, atlas: 'motors', tile: '0', desc: 'Sleepable RV.', free_slots: [{ fac_id: 'f1', fac_name: 'Beach Lot', slot_idx: 1, slot_label: 'Bay 1' }] }
+                }
+                if (op === dom + '.buy') window.ordered.push(args)
+                return { bank: 250000, px: 0, py: 0, lang: 'en', fleet: [], facilities: [{ id: 'f1', name: 'Beach Lot', area: 'Vice Beach', slots: 4, used: 0, x: 10, y: 20 }], showrooms: [] }
+            }
+        }
+    }, domain)
+    await page.goto('https://vicefix.invalid/app#home')
+    await page.locator(catBtnId).click()
+    await page.getByText('Vice Explorer RV', { exact: true }).first().click()
+    await page.getByText('Order to Beach Lot · $65,000', { exact: true }).click()
+    await page.locator('#sheet[open]').waitFor()
+    await page.locator('#sh-yes').click()
+    assert.deepEqual(await page.evaluate(() => window.ordered), [['veh_1', 'f1', 1]])
+    assert.deepEqual(errors, [])
+    await page.close()
+    console.log('PASS', name, '1:1 Sunshine catalog & order')
+}
+
 try {
-    await Promise.all([test('sunshine'), test('sunshine-patch'), test('leonida-marine'), test('sunshine-patch', false)])
+    await Promise.all([
+        test('sunshine'),
+        test('sunshine-patch'),
+        test('leonida-marine'),
+        test('sunshine-patch', false),
+        testRealty(),
+        testVehicleApp('leonida-motors', 'motors', 'rvs', '#to-rvs'),
+        testVehicleApp('leonida-aviation', 'aviation', 'jets', '#to-jets'),
+    ])
 } finally {
     await browser.close()
 }

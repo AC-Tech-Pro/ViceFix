@@ -397,13 +397,13 @@ mod tests {
         make_mock_port(&port_root, true, b"SAVE", b"[picture]\r\n");
 
         // Pre-install Real Garages VI (`rgvi-phone.asi` + `sunshine/{marv.png, icon.png, app.json, index.html}`)
-        // plus a legacy duplicate `leonida-realty` folder to verify automatic cleanup!
+        // plus a legacy duplicate `vicegarageboats_hoes` folder to verify automatic cleanup!
         write_file(&port_root.join("bin/plugins/rgvi-phone.asi"), b"RGVI_PHONE_DLL");
         write_file(&port_root.join("bin/scripts/real_garages_phone/apps/sunshine/marv.png"), b"MARV_PNG");
         write_file(&port_root.join("bin/scripts/real_garages_phone/apps/sunshine/icon.png"), b"RGVI_CIRCULAR_ICON");
         write_file(&port_root.join("bin/scripts/real_garages_phone/apps/sunshine/app.json"), b"{\"label\":\"RGVI Sunshine\"}");
         write_file(&port_root.join("bin/scripts/real_garages_phone/apps/sunshine/index.html"), b"<html>ORIG_RGVI_SUNSHINE</html>");
-        write_file(&port_root.join("bin/scripts/real_garages_phone/apps/leonida-realty/index.html"), b"STALE");
+        write_file(&port_root.join("bin/scripts/real_garages_phone/apps/vicegarageboats_hoes/index.html"), b"STALE");
 
         stage_engine_from_source(&hub, &source, "4.0.0").unwrap();
         let port = inspect_port(&port_root).unwrap();
@@ -412,11 +412,11 @@ mod tests {
         let profile = UserProfile::default();
         attach_port(&hub, &port, &profile, &mock_nvidia_hw(), None, &[port.clone()]).unwrap();
 
-        // Must preserve RGVI icon.png & app.json, install sunshine-patch (NOT standalone), clean stale leonida-realty, and not copy _coexistence/
+        // Must preserve RGVI icon.png & app.json, install sunshine-patch (NOT standalone), clean stale vicegarageboats_hoes, and not copy _coexistence/
         assert_eq!(fs::read(port_root.join("bin/scripts/real_garages_phone/apps/sunshine/icon.png")).unwrap(), b"RGVI_CIRCULAR_ICON");
         assert_eq!(fs::read(port_root.join("bin/scripts/real_garages_phone/apps/sunshine/app.json")).unwrap(), b"{\"label\":\"RGVI Sunshine\"}");
         assert_eq!(fs::read(port_root.join("bin/scripts/real_garages_phone/apps/sunshine/index.html")).unwrap(), b"<html>RGVI_COEXIST_SUNSHINE_PATCH</html>");
-        assert!(!port_root.join("bin/scripts/real_garages_phone/apps/leonida-realty").exists());
+        assert!(!port_root.join("bin/scripts/real_garages_phone/apps/vicegarageboats_hoes").exists());
         assert!(!port_root.join("bin/_coexistence").exists());
 
         // Uninstall must restore RGVI's original sunshine/index.html byte-for-byte!

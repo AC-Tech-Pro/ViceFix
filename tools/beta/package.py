@@ -90,14 +90,18 @@ def add_stream(files, subdir, label, prefix, expected):
     addon = path / "stream/addon"
     groups = {}
     for name, item in models.items():
-        require(re.fullmatch(r"vf_" + ("cas" if label == "casino" else "board") + r"_[a-z0-9_]+", name), "unknown model")
+        m_pref = {"casino": "cas", "boards": "board", "offices": "off"}[label]
+        require(re.fullmatch(r"vf_" + m_pref + r"_[a-z0-9_]+", name), "unknown model")
         data = (addon / (name + ".zdr")).read_bytes()
         require(data[:4] == b"RSC8" and len(data) == item["bytes"], "wrong mesh")
         # Replace the compiler's diagnostic template label in the format header.
         for old in (b"prop_am_sign_no_smoking_01a.#dr", b"prefab_am_concrete_base_01.#dr"):
             data = data.replace(old, (name.encode()[:len(old)-5]+b".#dr").ljust(len(old), b"\0"))
         files["mods/stream/addon/" + name + ".zdr"] = data
-        group = {"visual": "vf_cas_vis", "collision": "vf_cas_col", None: "vf_boards"}[item.get("kind")]
+        if label == "offices":
+            group = {"visual": "vf_off_vis", "collision": "vf_off_col"}[item.get("kind")]
+        else:
+            group = {"visual": "vf_cas_vis", "collision": "vf_cas_col", None: "vf_boards"}[item.get("kind")]
         groups.setdefault(group, set()).add(int(item["hash64"], 16))
     for group, hashes in groups.items():
         name = group + "_types.ztyp"
@@ -133,7 +137,7 @@ def pack(vise, out):
             target = "scripts/leonida_icons/" + Path(source).name
         elif source.startswith("src/assets/voices/") and source.endswith(".wav"):
             target = "scripts/leonida_voices/" + Path(source).name
-        elif re.fullmatch(r"src/phone/apps/(sunshine|leonida-(motors|aviation|marine))/[\w./-]+\.(png|html|json|jpg)", source):
+        elif re.fullmatch(r"src/phone/apps/(sunshine|leonida-(realty|motors|aviation|marine))/[\w./-]+\.(png|html|json|jpg)", source):
             target = "scripts/real_garages_phone/" + source[10:]
         if target:
             require(target not in files, "collision " + target)
@@ -147,10 +151,12 @@ def pack(vise, out):
                 "src/plugins/native_quit/THIRD-PARTY.txt", "src/plugins/classic_mode_vise/LICENSE"):
         files["licenses/VicePlus/" + doc] = (ROOT / doc).read_bytes()
     for must in ["plugins/approved_sources.json", "scripts/real_garages_phone/apps/sunshine/index.html",
+                 "scripts/real_garages_phone/apps/leonida-realty/index.html",
                  "scripts/leonida_casino.luau", "scripts/lib/leonida_storage.luau", "scripts/lib/ui_kit.luau"]:
         require(must in files, "missing " + must)
-    add_stream(files, "pier", "casino", "cas", 131)
+    add_stream(files, "pier", "casino", "cas", 134)
     add_stream(files, "board_stream", "boards", "brd", 3)
+    add_stream(files, "office_stream", "offices", "off", 12)
     require(len(files) == len(set(k.lower() for k in files)), "case collision")
     with zipfile.ZipFile(out, "w") as z:
         for name, data in sorted(files.items()):

@@ -974,8 +974,8 @@ Catalog.SHOWROOMS = {
 		npc_scenario = 0xD5BA327D, -- stand_clipboard_inventory
 		voice_pack = "yacht_broker",
 		display_id = "shasa",
-		-- On the waterfront paving south of the flagpole, facing the promenade.
-		seller = { x = -124.20, y = 412.20, z = 2.15, h = 1.57 },
+		-- Open brick & waterfront deck clear of concrete benches and streetlamp, housing the Coastal Cedar Harbormaster Office.
+		seller = { x = -128.40, y = 417.60, z = 2.15, h = 1.57 },
 		preview = { x = -40.0, y = 510.0, z = 0.25, h = 2.35 },
 		deliver = { x = -40.0, y = 510.0, z = 0.25, h = 2.35 },
 		prompt = "Speak with Capt. Rafael (Luxury Yachts)",
@@ -999,8 +999,8 @@ Catalog.SHOWROOMS = {
 		npc_scenario = 0x34609DAC, -- stand_write_notebook
 		voice_pack = "keys_boat",
 		display_id = "skivvy",
-		-- The terrace landing leaves the seawall path, bench and gate clear.
-		seller = { x = -3300.80, y = -6580.60, z = 1.95, h = 4.35 },
+		-- Wide open stone terrace clear of the white marina railing for the Harbormaster Office.
+		seller = { x = -3298.90, y = -6581.40, z = 1.95, h = 4.35 },
 		preview = { x = -3238.0, y = -6498.0, z = 0.35, h = 5.95 },
 		deliver = { x = -3238.0, y = -6498.0, z = 0.35, h = 5.95 },
 		prompt = "Speak with Dale (Small Craft & Fishing)",
@@ -1024,7 +1024,8 @@ Catalog.SHOWROOMS = {
 		npc_scenario = 0x671519D0, -- stand_tablet
 		voice_pack = "exec_air",
 		display_id = "shamal",
-		seller = { x = -2608.3, y = -77.8, z = 3.26, h = 3.60 },
+		-- Standing inside Rockstar's real VCIA Executive Jet Hangar doorway (zero outdoor desk on tarmac!).
+		seller = { x = -2609.8, y = -74.9, z = 3.26, h = 3.60 },
 		preview = { x = -2750.0, y = -235.0, z = 3.30, h = 0.45 },
 		deliver = { x = -2750.0, y = -235.0, z = 3.30, h = 0.45 },
 		deliver_heli = { x = -2555.0, y = -105.0, z = 3.30, h = 3.14 },
@@ -1125,8 +1126,8 @@ Catalog.SHOWROOMS = {
 		npc_scenario = 0x240964F6, -- stand_armscrossed
 		voice_pack = "moto_dealer",
 		display_id = "carbonrs",
-		-- Gellhorn Raceway open sunlit pit lane (verified 10/10!)
-		seller = { x = -6743.00, y = 2238.50, z = 18.61, h = 5.02 },
+		-- Standing squarely inside Rockstar's real Gellhorn Raceway open pit-lane garage bay (clear of pillar!).
+		seller = { x = -6744.20, y = 2233.60, z = 18.61, h = 5.02 },
 		preview = { x = -6736.50, y = 2233.00, z = 18.61, h = 5.02 },
 		deliver = { x = -6730.00, y = 2241.00, z = 18.61, h = 5.02 },
 		prompt = "Speak with Tessa (Motorcycles & Track)",
@@ -1148,7 +1149,7 @@ Catalog.SHOWROOMS = {
 		npc_name = "Victoria Sterling",
 		npc_scenario = 0x671519D0, -- stand_tablet
 		voice_pack = "luxury_realty",
-		-- Safe Bayside Waterfront Promenade (verified 10/10!)
+		-- Safe Bayside Waterfront Promenade housing the Luxury Glass Brokerage Pavilion (starter homes are bought via Phone > Realty!)
 		seller = { x = -156.0, y = 412.0, z = 2.10, h = 5.55 },
 		preview = { x = -156.0, y = 412.0, z = 2.10, h = 5.55 },
 		deliver = { x = -156.0, y = 412.0, z = 2.10, h = 5.55 },
@@ -1158,29 +1159,6 @@ Catalog.SHOWROOMS = {
 			{ id = "mansions", label = "MANSIONS & ESTATES" },
 			{ id = "homes", label = "LUXURY CONDOS" },
 			{ id = "garages", label = "PIERS & HANGARS" },
-		},
-	},
-	{
-		id = "south_leonida_realty",
-		name = "SOUTH LEONIDA REAL ESTATE",
-		short = "South Leonida Realty",
-		kind = "realty",
-		tier = "starter",
-		icon = "realty",
-		color = 0x38D69A,
-		npc_model = "0x2C03011A2E8361CA", -- vise-validate: model-hash (s_f_x_aa_shopkeepercarsales_00)
-		npc_name = "Carlotta",
-		npc_scenario = 0x2380A8BF, -- stand_shopkeeper
-		voice_pack = "local_realty",
-		-- Safe Hamlet residential courtyard (clear of wooden mailbox post and parked cars!)
-		seller = { x = -2665.00, y = -3199.80, z = 5.66, h = 3.14 },
-		preview = { x = -2665.00, y = -3199.80, z = 5.66, h = 3.14 },
-		deliver = { x = -2665.00, y = -3199.80, z = 5.66, h = 3.14 },
-		prompt = "Speak with Carlotta (Homes & Garages)",
-		greeting = "Welcome to South Leonida Real Estate! We handle honest starter apartments, cottages, cabins and lock-up garages across the county.",
-		tabs = {
-			{ id = "homes", label = "STARTER HOMES" },
-			{ id = "garages", label = "GARAGES & STRIPS" },
 		},
 	},
 } :: { ShowroomSpec }

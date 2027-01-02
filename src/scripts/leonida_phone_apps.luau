@@ -1,13 +1,13 @@
 --!strict
 -- Leonida 3D Phone Apps Backend (`scripts/leonida_phone_apps.luau`) v6.1
 --
--- Powers the exact 4 ViceFix Chromium WebView2 3D Phone Apps hosted via `vicefix_phone.asi`
--- (or seamlessly alongside `rgvi-phone.asi` in coexistence mode — exact warm-alabaster grammar,
--- with stock Settings always last):
---   1. `sunshine`         ("Sunshine"): Homes, Mansions, Garages, Stored Vehicles, Hotels & Yard Enclosures
---   2. `leonida-motors`   ("Motors"):   Cars, Trucks, Motorcycles & Buyable/Sleepable RVs
---   3. `leonida-marine`   ("Marine"):   Boats, PWCs & Cabin Superyachts
---   4. `leonida-aviation` ("Aviation"): Private Jets, Prop/Seaplanes & Helicopters
+-- Powers the exact 5 VicePlus Chromium WebView2 3D Phone Apps hosted via `vicefix_phone.asi`
+-- (or seamlessly alongside `rgvi-phone.asi` in coexistence mode — ALL 5 sharing 1:1 original Sunshine UI):
+--   1. `sunshine`         ("Sunshine"): Garages, Storage Lots & Stored Vehicles
+--   2. `leonida-realty`   ("Realty"):   Homes, Mansions, Walk-In Hotels/Motels & Yard Enclosures
+--   3. `leonida-motors`   ("Motors"):   Cars, Trucks, Motorcycles & Buyable/Sleepable RVs
+--   4. `leonida-marine`   ("Marine"):   Boats, PWCs & Cabin Superyachts
+--   5. `leonida-aviation` ("Aviation"): Private Jets, Prop/Seaplanes & Helicopters
 --
 -- Features:
 --   * Zero duplicate tiles: works natively with standalone `vicefix_phone.asi` AND `rgvi-phone.asi`
@@ -437,8 +437,17 @@ local function build_domain_status(domain: string): any
 			})
 		end
 	end
+	local facs: { any } = {}
 	for _, f in ipairs(Storage.get_owned_facilities()) do
 		if facility_matches_domain(f, domain) then
+			local used_f = 0
+			for i = 1, #f.slots do
+				if Storage.is_slot_occupied(f.id, i) ~= nil then used_f += 1 end
+			end
+			table.insert(facs, {
+				id = f.id, name = f.name, area = f.area, kind = f.kind,
+				slots = #f.slots, used = used_f, x = f.x, y = f.y,
+			})
 			table.insert(srs, {
 				id = "fac_" .. f.id, name = "Storage: " .. f.name, sub = f.area .. " · " .. tostring(#f.slots) .. " Slots",
 				kind = want_sr, x = f.x, y = f.y,
@@ -450,7 +459,7 @@ local function build_domain_status(domain: string): any
 		bank = get_money(BUCKME), cash = get_money(WALLET), px = px, py = py, packed = true,
 		lang = I18n.get_lang(),
 		cap = { u = u, t = t },
-		fleet = pack(fleet), showrooms = pack(srs),
+		fleet = pack(fleet), facilities = pack(facs), showrooms = pack(srs),
 	}
 end
 
@@ -594,6 +603,31 @@ local function handle_call(c: any): (boolean, any)
 		local x, y = tonumber(args[1]), tonumber(args[2])
 		if x == nil or y == nil then return false, "Invalid coordinates." end
 		ncall("HUD::_SET_NEW_WAYPOINT_AT_COORD", "f32,f32->", x, y)
+		return true, build_realty_status()
+	elseif fn == "realty.buy_property" then
+		local pid = tostring(args[1] or "")
+		local pid_lo = string.lower(pid)
+		local target: Catalog.PropertySpec? = nil
+		for _, p in ipairs(Catalog.PROPERTIES) do
+			if string.lower(p.id) == pid_lo then target = p; break end
+		end
+		if target == nil then return false, "Property not found." end
+		local prop = target :: Catalog.PropertySpec
+		if owned_homes[pid_lo] == true then return false, "You already own " .. prop.name .. "." end
+		local cost = prop.price
+		if get_money(BUCKME) + get_money(WALLET) < cost then
+			return false, "Insufficient funds (" .. Catalog.fmt_money(cost) .. ")."
+		end
+		pcall(ev.emit, "leonida:buy_property_remote", { id = prop.id, price = cost })
+		owned_homes[pid_lo] = true
+		if main_safehouse_id == "" then main_safehouse_id = pid_lo end
+		return true, build_realty_status()
+	elseif fn == "realty.set_main_safehouse" then
+		local pid = tostring(args[1] or "")
+		local pid_lo = string.lower(pid)
+		if owned_homes[pid_lo] ~= true then return false, "You must own this property first." end
+		main_safehouse_id = pid_lo
+		pcall(ev.emit, "leonida:set_main_safehouse_remote", { id = pid })
 		return true, build_realty_status()
 	elseif fn == "realty.buy_facility" then
 		local fid = tostring(args[1] or "")
@@ -755,7 +789,8 @@ ev.on("rgvi_phone.call", function(c: any)
 	if type(c) ~= "table" or type(c.fn) ~= "string" then return end
 	local app = tostring(c.app or "")
 	-- Track ANY active Sunshine / ViceFix Chromium phone app (including RGVI ssr.* calls!) so camera lock never drops!
-	if app == "sunshine" or app == "leonida-motors" or app == "leonida_motors"
+	if app == "sunshine" or app == "leonida-realty" or app == "leonida_realty"
+		or app == "leonida-motors" or app == "leonida_motors"
 		or app == "leonida-marine" or app == "leonida_marine"
 		or app == "leonida-aviation" or app == "leonida_aviation" then
 		any_phone_app_open = true

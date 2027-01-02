@@ -461,8 +461,9 @@ def add_art_deco_trim(ob: ObjBuilder, ceiling: float):
             ob.quad((x-.21,y,.009), (x,y-.055,.009), (x+.21,y,.009),
                     (x,y+.055,.009), (0,0,1), (.01,.8), (.03,.82), (.05,.9), (.03,.96))
 
-    # Anchor the shaded table and bar lights without placing loose rods
-    # through the main aisle chandeliers or the Sovereign centrepiece.
+    # Anchor the table, bar, slot, and pool ceiling drop rods cleanly onto the coffered ceiling
+    # (the 3D Art Deco tiered frosted-opal & brass lantern shades live in `vf_cas_arch_pendants`
+    # so `vf_cas_arch_ceiling` stays well below RAGE9's 65535 16-bit vertex limit!).
     for xs, ys, z in [((20.5, 26, 31.5, 36.2), (.5, -5.5), 3.7),
                       ((43.2, 49.5), (3.6, -8.2), 3.7),
                       ((15.8, 17.9, 20.1, 22.2), (6.5,), 3.7), ((44.5,), (8.2,), 3.7),
@@ -470,9 +471,8 @@ def add_art_deco_trim(ob: ObjBuilder, ceiling: float):
         for y in ys:
             for x in xs:
                 trim(x, y, ceiling-.22, .38, .38, .14, ebony)
-                trim(x, y, ceiling-.255, .31, .31, .045)
-                trim(x, y, z-.06, .035, .035, ceiling-z-.18)
-                trim(x, y, z-.05, .094, .094, .12)
+                trim(x, y, ceiling-.255, .31, .31, .045, gold)
+                trim(x, y, z+.16, .036, .036, ceiling-z-.40, gold)
 
     # Wrap the existing square piers with brass collars and uplight fins.
     for x in (16.5, 24., 31.5, 38.5):
@@ -623,28 +623,46 @@ def generate_all_meshes(out_dir: str, *, pier=False) -> dict:
     H = 6.80
     H_LOW = 4.60
 
-    # 1. Floor: Grand Entry Foyer (u=0.35..11.5, v=-3.5..+11.5 -> Y=-11.5..+3.5)
+    # 1. Floor: Grand Entry Foyer (PURE seamless Calacatta & Nero marble, crisp 2.8m tile scale!)
     ob = ObjBuilder()
-    ob.box(-6.47 if pier else .35, -11.50, -0.18, 11.50, 3.50, 0.0, u_tile=5.5, v_tile=5.5, skip_faces=("bottom",))
-    if pier:
-        ob.box(-6.47,3.50,-.18,2.20,11.0,0.,u_tile=5.5,v_tile=5.5)
+    ob.box(0.35, -11.50, -0.18, 11.50, 3.50, 0.0, u_tile=2.8, v_tile=2.8, skip_faces=("bottom",))
     save_vis("vf_cas_arch_floor_foyer", ob, "vf_cas_tex_marble_foyer", 220.0)
 
-    # 2. Floor: Main Gaming Hall + Cocktail Bar + 8-Ball Pool Parlor (u=11.5..39.5, v=-11.0..+12.0 -> Y=-12.0..+11.0)
+    # 1b. Single Non-Repeating Grand Foyer "VICE CITY CASINO" Inlaid Compass Medallion (lx=6.8, ly=-1.6, r=2.15m)
     ob = ObjBuilder()
-    ob.box(11.50, -12.00, -0.18, 39.50, 11.00, 0.0, u_tile=4.0, v_tile=4.0, skip_faces=("bottom",))
+    mx, my, mr, mz = 6.80, -1.60, 2.15, 0.004
+    segs_m = 36
+    for i in range(segs_m):
+        a0 = math.tau * i / segs_m
+        a1 = math.tau * (i + 1) / segs_m
+        c0, s0 = math.cos(a0), math.sin(a0)
+        c1, s1 = math.cos(a1), math.sin(a1)
+        # Rotate +90 deg so text reads cleanly facing East as player walks in from West entrance!
+        u0, v0 = 0.5 + 0.495 * s0, 0.5 + 0.495 * c0
+        u1, v1 = 0.5 + 0.495 * s1, 0.5 + 0.495 * c1
+        ob.tris.append((
+            (mx, my, mz), (mx + mr * c0, my + mr * s0, mz), (mx + mr * c1, my + mr * s1, mz),
+            (0.0, 0.0, 1.0), (0.5, 0.5), (u0, v0), (u1, v1)
+        ))
+    save_vis("vf_cas_arch_foyer_medallion", ob, "vf_cas_tex_foyer_medallion", 180.0)
+
+    # 2. Floor: Main Gaming Hall + Cocktail Bar + 8-Ball Pool Parlor (crisp 2.6m Bellagio carpet scale!)
+    ob = ObjBuilder()
+    ob.box(11.50, -12.00, -0.18, 39.50, 11.00, 0.0, u_tile=2.6, v_tile=2.6, skip_faces=("bottom",))
     save_vis("vf_cas_arch_floor_main", ob, "vf_cas_tex_carpet_main", 220.0)
 
-    # 3. Floor: Sovereign Billionaires' VIP Salon (u=39.5..53.5, v=-11.0..+12.0 -> Y=-12.0..+11.0)
+    # 3. Floor: Sovereign Billionaires' VIP Salon (crisp 2.6m Sovereign emerald carpet scale!)
     ob = ObjBuilder()
-    ob.box(39.50, -12.00, -0.18, 53.50, 11.00, 0.0, u_tile=4.0, v_tile=4.0, skip_faces=("bottom",))
+    ob.box(39.50, -12.00, -0.18, 53.50, 11.00, 0.0, u_tile=2.6, v_tile=2.6, skip_faces=("bottom",))
     save_vis("vf_cas_arch_floor_vip", ob, "vf_cas_tex_carpet_vip", 220.0)
 
-    # 4. Floor: Cashier Cage (u=2.2..11.5, Y=+3.5..+11.0) + South Back-of-House Security Ops & Manager Office (u=2.2..26.6, Y=-19.5..-12.0)
-    #    (Honors EX-12: unintegrated Vault Chamber cleanly removed; Back-of-House seals solidly at u=26.50!)
+    # 4. Floor: Cashier Cage + South Back-of-House Security Ops & Manager Office (+ clean stone promenade in --pier)
     ob = ObjBuilder()
-    ob.box(2.20, 3.50, -0.18, 11.50, 11.00, 0.0, u_tile=4.0, v_tile=4.0, skip_faces=("bottom",))
-    ob.box(2.20, -19.50, -0.18, 26.60, -11.50, 0.0, u_tile=4.0, v_tile=4.0, skip_faces=("bottom",))
+    ob.box(2.20, 3.50, -0.18, 11.50, 11.00, 0.0, u_tile=3.0, v_tile=3.0, skip_faces=("bottom",))
+    ob.box(2.20, -19.50, -0.18, 26.60, -11.50, 0.0, u_tile=3.0, v_tile=3.0, skip_faces=("bottom",))
+    if pier:
+        ob.box(-6.47, -11.50, -0.18, 0.35, 11.00, 0.0, u_tile=3.0, v_tile=3.0, skip_faces=("bottom",))
+        ob.box(0.35, 3.50, -0.18, 2.20, 11.00, 0.0, u_tile=3.0, v_tile=3.0, skip_faces=("bottom",))
     save_vis("vf_cas_arch_floor_vault", ob, "vf_cas_tex_vault_steel", 220.0)
 
     # 5. Main Luxury Perimeter & Interior Partition Walls + Grand Columns (Fluted Walnut + Cream Plaster + Brass)
@@ -734,6 +752,32 @@ def generate_all_meshes(out_dir: str, *, pier=False) -> dict:
         add_pier_facade(ob, H)
     save_vis("vf_cas_arch_ceiling", ob, "vf_cas_tex_ceiling_gold", 220.0)
 
+    # 8b. Bespoke 3D Art Deco Gilded-Brass & Frosted-Opal Tiered Lantern Pendants
+    #     (1 consolidated mesh at Casino anchor — replaces ALL 24 rustic woven wicker baskets!)
+    ob = ObjBuilder()
+    uv_g = (4 / 1024.0, 0.76, 60 / 1024.0, 0.99)
+    uv_e = (68 / 1024.0, 0.76, 124 / 1024.0, 0.99)
+    uv_o = (132 / 1024.0, 0.76, 188 / 1024.0, 0.99)
+    for xs, ys, z in [((20.5, 26, 31.5, 36.2), (.5, -5.5), 3.7),
+                      ((43.2, 49.5), (3.6, -8.2), 3.7),
+                      ((15.8, 17.9, 20.1, 22.2), (6.5,), 3.7), ((44.5,), (8.2,), 3.7),
+                      ((15.95, 12.85), (-7.5, -3.5, .5), 3.2), ((32.5,), (7.8,), 3.45)]:
+        for y in ys:
+            for x in xs:
+                ob.cylinder(x, y, z+.14, z+.21, .11, .11, segs=10, top_uv=uv_g, side_uv=uv_g)
+                ob.cylinder(x, y, z+.08, z+.14, .19, .19, segs=12, top_uv=uv_e, side_uv=uv_g)
+                ob.cylinder(x, y, z-.08, z+.08, .21, .21, segs=12, top_uv=uv_o, side_uv=uv_o)
+                ob.cylinder(x, y, z-.19, z-.08, .155, .155, segs=12, top_uv=uv_o, side_uv=uv_o)
+                ob.cylinder(x, y, z-.26, z-.19, .095, .095, segs=10, top_uv=uv_o, side_uv=uv_o)
+                ob.cylinder(x, y, z-.095, z-.068, .222, .222, segs=12, top_uv=uv_g, side_uv=uv_g, cap_top=False, cap_bot=False)
+                ob.cylinder(x, y, z-.202, z-.180, .166, .166, segs=12, top_uv=uv_g, side_uv=uv_g, cap_top=False, cap_bot=False)
+                for k in range(4):
+                    a = k * math.pi * 0.5
+                    fx, fy = x + math.cos(a) * .208, y + math.sin(a) * .208
+                    ob.box(fx-.011, fy-.011, z-.18, fx+.011, fy+.011, z+.09, uv_rect=uv_g)
+                ob.cylinder(x, y, z-.33, z-.26, .032, .032, segs=8, top_uv=uv_g, side_uv=uv_g)
+    save_vis("vf_cas_arch_pendants", ob, "vf_cas_tex_ceiling_gold", 200.0)
+
     # 9. Luxury Built-In Casino Cocktail Bar Counter & Backlit Bottle Shelving (u=13.5..24.5, Y=+6.2..+10.5)
     ob = ObjBuilder()
     # Front bar counter (u=14.0..24.0, Y=+6.2..+7.0, z=0..1.12) + overhanging bar top
@@ -752,6 +796,37 @@ def generate_all_meshes(out_dir: str, *, pier=False) -> dict:
     ob.box(46.9, 8.60, 0.0, 47.5, 10.10, 1.06, u_tile=2.0, v_tile=2.0)
     ob.box(41.7, 10.10, 0.0, 47.3, 10.80, 1.02, u_tile=3.0, v_tile=2.0)
     save_vis("vf_cas_arch_bar_back", ob, "vf_cas_tex_wall_luxury", 180.0)
+
+    # 9b. Bespoke Luxury Art Deco Gilded-Brass & Frosted-Alabaster Standing Torchiere Floor Lamp
+    #     (Replaces ALL rustic straw tiki palm lamps in Foyer, VIP Salon & Manager's Office!)
+    ob = ObjBuilder()
+    uv_g = (4 / 1024.0, 0.76, 60 / 1024.0, 0.99)
+    uv_e = (68 / 1024.0, 0.76, 124 / 1024.0, 0.99)
+    uv_o = (132 / 1024.0, 0.76, 188 / 1024.0, 0.99)
+    # Heavy stepped ebony & brass octagonal base plinth (z=0..0.18m)
+    ob.cylinder(0.0, 0.0, 0.00, 0.07, 0.24, 0.24, segs=12, top_uv=uv_e, side_uv=uv_e)
+    ob.cylinder(0.0, 0.0, 0.07, 0.13, 0.19, 0.19, segs=12, top_uv=uv_g, side_uv=uv_g)
+    ob.cylinder(0.0, 0.0, 0.13, 0.18, 0.13, 0.13, segs=12, top_uv=uv_e, side_uv=uv_e)
+    # Slender fluted brass & ebony vertical column (z=0.18..1.58m)
+    ob.cylinder(0.0, 0.0, 0.18, 1.58, 0.042, 0.042, segs=12, top_uv=uv_g, side_uv=uv_g)
+    for k in range(4):
+        a = k * math.pi * 0.5
+        rx, ry = math.cos(a) * 0.044, math.sin(a) * 0.044
+        ob.box(rx - 0.011, ry - 0.011, 0.20, rx + 0.011, ry + 0.011, 1.54, uv_rect=uv_e)
+    for cz in (0.62, 1.12, 1.54):
+        ob.cylinder(0.0, 0.0, cz, cz + 0.036, 0.068, 0.068, segs=12, top_uv=uv_g, side_uv=uv_g)
+    # 3-tier inverted frosted-alabaster glowing Art Deco uplight shade (z=1.58..1.98m)
+    ob.cylinder(0.0, 0.0, 1.58, 1.69, 0.125, 0.125, segs=16, top_uv=uv_o, side_uv=uv_o)
+    ob.cylinder(0.0, 0.0, 1.69, 1.82, 0.205, 0.205, segs=16, top_uv=uv_o, side_uv=uv_o)
+    ob.cylinder(0.0, 0.0, 1.82, 1.96, 0.275, 0.275, segs=16, top_uv=uv_o, side_uv=uv_o)
+    # Stepped gilded brass rim collars & 4 decorative side fins embracing the uplight bowl
+    ob.cylinder(0.0, 0.0, 1.80, 1.83, 0.215, 0.215, segs=16, top_uv=uv_g, side_uv=uv_g, cap_top=False, cap_bot=False)
+    ob.cylinder(0.0, 0.0, 1.94, 1.975, 0.285, 0.285, segs=16, top_uv=uv_g, side_uv=uv_g, cap_top=False, cap_bot=False)
+    for k in range(4):
+        a = k * math.pi * 0.5
+        fx, fy = math.cos(a) * 0.265, math.sin(a) * 0.265
+        ob.box(fx - 0.014, fy - 0.014, 1.68, fx + 0.014, fy + 0.014, 1.98, uv_rect=uv_g)
+    save_vis("vf_cas_deco_torchiere", ob, "vf_cas_tex_ceiling_gold", 160.0)
 
     # 10. Solid Box Collision Slabs — EVERY slab centered at its own (0,0,0) origin with compact
     #     dimensions (max <= 18m) so phBoundBox & DX12 BLAS stay 100% within stock RAGE9 tolerances!

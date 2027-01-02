@@ -273,8 +273,8 @@ local PET_SHOPS: { PetShopDef } = {
 		voice_pack = "pet_vet",
 		npc_model = "0x8EB4DCF5D5E5A2D4", -- vise-validate: model-hash (s_f_x_aa_medicalstaff_00)
 		greeting = "Welcome to Vice City Pet Care! Every dog, cat and companion here is vaccinated, loyal and ready to follow you home.",
-		-- Open oceanfront grassy park lawn beside Y Hotel sidewalk (off the asphalt lot, facing South toward walkway!)
-		x = 1939.50, y = 1529.20, z = 3.85, h = 3.14,
+		-- Open oceanfront grassy park lawn clear of palm trunks & street curb (facing South toward walkway!)
+		x = 1936.80, y = 1530.40, z = 3.85, h = 3.14,
 	},
 	{
 		id = "pet_pep_vet",
@@ -307,7 +307,7 @@ local PET_SHOPS: { PetShopDef } = {
 local PET_SHOP_KITS: { [string]: string } = {
 	vice_pet_boutique = "pet_pavilion",
 	pet_pep_vet       = "pet_pavilion",
-	key_lento_exotics = "pit_booth",
+	key_lento_exotics = "pet_pavilion",
 }
 
 -- Living ambient showcase animals resting beside each pet adoption pavilion!
@@ -318,16 +318,16 @@ local shop_ambient_set: { [string]: boolean } = {}
 
 local SHOP_AMBIENT_SPECS: { [string]: { { model: string, fwd: number, right: number, dh: number, scen: number } } } = {
 	vice_pet_boutique = {
-		{ model = "0x90672F82474E460F", fwd = 1.35, right = -2.25, dh =  0.20, scen = Talk.SCENARIOS.DOG_SIT },       -- vise-validate: model-hash (Labrador Retriever clear beside dog bed!)
-		{ model = "0xC968E5447A26CB76", fwd = 1.65, right = -0.95, dh = -0.15, scen = Talk.SCENARIOS.DOG_SMALL_SIT }, -- vise-validate: model-hash (French Bulldog beside bowls!)
+		{ model = "0x90672F82474E460F", fwd = 2.40, right = -1.15, dh =  0.20, scen = Talk.SCENARIOS.DOG_SIT },       -- vise-validate: model-hash (Labrador Retriever outside entry!)
+		{ model = "0xC968E5447A26CB76", fwd = 2.40, right =  1.15, dh = -0.15, scen = Talk.SCENARIOS.DOG_SMALL_SIT }, -- vise-validate: model-hash (French Bulldog welcoming at entry!)
 	},
 	pet_pep_vet = {
-		{ model = "0x90672F82474E460F", fwd = 1.35, right = -2.25, dh =  0.20, scen = Talk.SCENARIOS.DOG_SIT },       -- vise-validate: model-hash (Labrador Retriever)
-		{ model = "0xE69175F200B551C1", fwd = 1.65, right = -0.95, dh = -0.15, scen = Talk.SCENARIOS.CAT_SIT },       -- vise-validate: model-hash (American Shorthair)
+		{ model = "0x90672F82474E460F", fwd = 2.40, right = -1.15, dh =  0.20, scen = Talk.SCENARIOS.DOG_SIT },       -- vise-validate: model-hash (Labrador Retriever)
+		{ model = "0xE69175F200B551C1", fwd = 2.40, right =  1.15, dh = -0.15, scen = Talk.SCENARIOS.CAT_SIT },       -- vise-validate: model-hash (American Shorthair)
 	},
 	key_lento_exotics = {
-		{ model = "0x26417F50D0746FE7", fwd = 1.25, right = -2.35, dh =  0.20, scen = Talk.SCENARIOS.PANTHER_SIT },   -- vise-validate: model-hash (Florida Panther)
-		{ model = "0x1CFE14F55D98CE23", fwd = 1.50, right =  1.65, dh = -0.25, scen = Talk.SCENARIOS.DOG_SIT },       -- vise-validate: model-hash (German Shepherd)
+		{ model = "0x26417F50D0746FE7", fwd = 2.55, right = -1.25, dh =  0.20, scen = Talk.SCENARIOS.PANTHER_SIT },   -- vise-validate: model-hash (Florida Panther)
+		{ model = "0x1CFE14F55D98CE23", fwd = 2.55, right =  1.25, dh = -0.25, scen = Talk.SCENARIOS.DOG_SIT },       -- vise-validate: model-hash (German Shepherd)
 	},
 }
 

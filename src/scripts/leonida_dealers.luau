@@ -373,17 +373,18 @@ local display_sr_id: string? = nil
 local display_pending_sr: string? = nil
 local open_anim = 0.0
 
--- Venue contextual booth kit mapping (R8: grounded world desks/pavilions for every showroom!)
+-- Venue walk-in architectural office kit mapping (ZERO outdoor folding chairs / beach umbrellas!)
+-- Venues inside real Rockstar buildings (`autograph_exec_air` hangar, `gellhorn_motorsports` pit garage)
+-- use `indoor_only`; outdoor venues stream full 2048px PBR walk-in 3D architectural offices!
 local SHOWROOM_KITS: { [string]: string } = {
-	vice_dock_yachts     = "exec_pavilion",
-	key_lento_boatworks  = "pit_booth",
-	autograph_exec_air   = "open_desk",
-	southpoint_bush_air  = "pit_booth",
-	sunrise_luxury_autos = "open_desk",
-	salton_street_autos  = "open_desk",
-	gellhorn_motorsports = "pit_booth",
-	vice_premier_realty  = "exec_pavilion",
-	south_leonida_realty = "exec_pavilion",
+	vice_dock_yachts     = "coastal_office",
+	key_lento_boatworks  = "coastal_office",
+	autograph_exec_air   = "indoor_only",
+	southpoint_bush_air  = "coastal_office",
+	sunrise_luxury_autos = "luxury_office",
+	salton_street_autos  = "luxury_office",
+	gellhorn_motorsports = "indoor_only",
+	vice_premier_realty  = "luxury_office",
 }
 
 local function sweep_pad(x: number, y: number, z: number, keep_h: string?, keep_model: string?)

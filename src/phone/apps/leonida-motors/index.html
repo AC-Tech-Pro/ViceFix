@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <title>Motors</title>
 <style>
-  /* Leonida Motors — Exact 1:1 Sunshine Native iFruit Phone Grammar (Land Vehicles, Bikes & RVs) */
+  /* VicePlus Unified Phone Suite — Exact 1:1 Original Sunshine Garages Phone Grammar */
   :root {
-    --bg: #E8E6E2; --card: #F8F7F4; --line: #D3D0CA; --ink: #1A1922; --muted: #6C6973;
-    --navy: #1E1B3A; --sun: #FFB627; --orange: #F47B20; --pink: #E0457B; --teal: #22BFA0;
+    --bg: #E4E1DC; --card: #FAF9F6; --line: #C4C0B8; --ink: #161520; --muted: #4E4B57;
+    --navy: #1E1B3A; --navy-2: #2A2650; --sun: #FFB627; --orange: #F47B20; --pink: #E0457B; --teal: #1AA88C;
     --focus: #F47B20; --radius: 14px;
     --font: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
     color-scheme: light;
@@ -26,6 +26,7 @@
   button { all: unset; box-sizing: border-box; cursor: pointer; display: block; width: 100%; }
   svg.i { width: 22px; height: 22px; display: block; fill: currentColor; flex: none; }
 
+  /* ---- header bar (identical across all 5 apps) ---- */
   .bar { position: sticky; top: 0; z-index: 5; background: var(--navy); color: #fff; }
   .bar-in { height: 54px; display: flex; align-items: center; gap: 10px; padding: 0 14px; }
   .bar .logo { width: 30px; height: 30px; flex: none; display: grid; place-items: center; }
@@ -42,6 +43,7 @@
   .section .count { font-weight: 500; color: var(--muted); font-size: 14px; }
   .stack { display: flex; flex-direction: column; gap: 8px; }
 
+  /* ---- rows (vehicles, properties, lots, directory entries) ---- */
   .row { position: relative; display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 10px 14px 10px 10px;
     background: var(--card); border: 1.5px solid var(--line); border-radius: var(--radius); overflow: hidden; }
   .row .ic { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; flex: none;
@@ -52,59 +54,79 @@
   .row .ic.pink { background: var(--pink); color: #fff; }
   .row .tx { flex: 1; min-width: 0; }
   .row .t { font-size: 16px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .row .d { font-size: 13.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+  .row .d { font-size: 13.5px; font-weight: 500; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
   .row .chev { color: var(--muted); flex: none; }
   .row .chev svg { width: 18px; height: 18px; }
-  .row.static { border-style: dashed; background: transparent; }
+  .row.static { border-style: dashed; background: transparent; cursor: default; }
 
   .chip { flex: none; font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 99px; color: #fff; background: var(--muted); }
-  .chip.owned { background: var(--teal); }
-  .chip.price { background: var(--navy); }
+  .chip.parked, .chip.owned { background: var(--teal); }
+  .chip.out, .chip.active { background: var(--orange); }
+  .chip.with_you, .chip.price { background: var(--navy); }
+  .chip.pink { background: var(--pink); }
 
   .pk-focus { outline: 3px solid var(--focus); outline-offset: 1px; }
-  .row.pk-focus, .listing.pk-focus, .btn.pk-focus { border-color: transparent; }
+  .row.pk-focus, .card.pk-focus, .listing.pk-focus, .btn.pk-focus { border-color: transparent; }
 
+  /* ---- listings & lot cards (exact 1:1 Sunshine listing cards) ---- */
+  .card { background: var(--card); border: 1.5px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+  .card .body, .listing .body { padding: 12px 14px 14px; }
+  .card .big, .listing .big { font-size: 20px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card .line, .listing .line { display: flex; align-items: center; gap: 8px; font-size: 14.5px; color: #45434C; margin-top: 6px; }
+  .card .line svg, .listing .line svg { width: 18px; height: 18px; color: #5B5864; }
   .listing { display: block; background: var(--card); border: 1.5px solid var(--line); border-radius: var(--radius); overflow: hidden; }
-  .listing .pic { width: 100%; height: 134px; object-fit: cover; display: block; background: linear-gradient(150deg, #1E1B3A, #3D2B63); }
-  .banner { text-align: center; font-weight: 800; font-size: 14px; padding: 4px 0; color: #10302A; background: var(--teal); }
+  .listing .pic { width: 100%; height: 128px; object-fit: cover; display: block; background: linear-gradient(150deg, #1E1B3A, #3D2B63); }
+  .art { height: 118px; position: relative; overflow: hidden;
+    background: linear-gradient(#FFCF6B 0%, #F79A55 38%, #E7698A 62%, #6E5C8F 62.5%, #4A4752 63%, #3C3A43 100%); }
+  .art .s { position: absolute; left: 50%; top: 26px; width: 64px; height: 64px; margin-left: -32px; border-radius: 50%;
+    background: linear-gradient(#FFE39A, #FFB627); box-shadow: 0 0 30px rgba(255, 200, 80, .7); }
+  .art .ground { position: absolute; left: 0; right: 0; bottom: 0; height: 44px;
+    background: repeating-linear-gradient(100deg, transparent 0 46px, rgba(255,255,255,.85) 46px 49px); opacity: .55; }
+  .banner { text-align: center; font-weight: 800; font-size: 14.5px; padding: 4px 0; color: #10302A; background: var(--teal); }
   .banner.sale { background: var(--sun); color: #3A2400; }
-  .listing .body { padding: 11px 14px 13px; }
-  .listing .big { font-size: 18px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .listing .meta { font-size: 13.5px; color: var(--muted); margin-top: 2px; }
-  .price { font-size: 20px; font-weight: 800; color: var(--pink); font-variant-numeric: tabular-nums; margin-top: 4px; }
-  .spaces { display: flex; gap: 5px; margin-top: 8px; }
-  .spaces span { flex: 1; height: 8px; border-radius: 4px; background: #D9D6D0; }
-  .spaces span.on { background: var(--teal); }
-  .card { background: var(--card); border: 1.5px solid var(--line); border-radius: var(--radius); padding: 11px 14px; }
-  .card .k { font-size: 11.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
-  .card .big { font-size: 18px; font-weight: 800; margin-top: 2px; }
+  .price { font-size: 21px; font-weight: 800; color: var(--pink); font-variant-numeric: tabular-nums; margin-top: 4px; }
+  .owned-tag { font-size: 20px; font-weight: 800; color: var(--pink); margin-top: 4px; }
+  .blurb { font-size: 13.5px; color: var(--muted); margin-top: 4px; }
 
-  .hero-img { width: 100%; height: 174px; object-fit: cover; border-radius: var(--radius); display: block; background: linear-gradient(150deg, #1E1B3A, #3D2B63); }
-  .h1 { font-size: 23px; font-weight: 800; margin: 12px 4px 0; line-height: 1.15; }
+  .spaces { display: flex; gap: 5px; margin-top: 6px; }
+  .spaces span { flex: 1; height: 7px; border-radius: 4px; background: #D9D6D0; }
+  .spaces span.on { background: var(--teal); }
+
+  /* ---- detail pages ---- */
+  .hero { border-radius: var(--radius); overflow: hidden; position: relative; height: 150px; display: grid; place-items: center;
+    background: radial-gradient(circle at 50% 110%, #8EF0D7, #22BFA0 45%, #167A79 80%, #1E1B3A); color: #fff; }
+  .hero.sunset { background: radial-gradient(circle at 50% 110%, #FFC75A, #F47B20 45%, #8C3E7A 80%, #2A2350); }
+  .hero svg { width: 92px; height: 92px; filter: drop-shadow(0 6px 10px rgba(0,0,0,.35)); }
+  .hero-img { width: 100%; height: 168px; object-fit: cover; border-radius: var(--radius); display: block; background: linear-gradient(150deg, #1E1B3A, #3D2B63); }
+  .h1 { font-size: 24px; font-weight: 800; margin: 12px 4px 0; line-height: 1.15; }
   .h1 + .d { margin: 2px 4px 0; color: var(--muted); font-size: 14px; }
   .facts { margin-top: 12px; }
-  .facts .line { display: flex; gap: 10px; align-items: center; padding: 10px 4px; border-top: 1px solid var(--line); font-size: 14.5px; }
+  .facts .line { display: flex; gap: 10px; align-items: center; padding: 10px 4px; border-top: 1px solid var(--line); font-size: 15px; }
   .facts .line:last-child { border-bottom: 1px solid var(--line); }
+  .facts svg { width: 20px; height: 20px; color: #5B5864; }
   .facts .v { margin-left: auto; font-weight: 700; text-align: right; }
   .fine { font-size: 12.5px; line-height: 17px; color: var(--muted); margin: 10px 4px 0; }
   .gap { height: 12px; }
 
-  .btn { text-align: center; font-weight: 700; font-size: 15.5px; padding: 12px 14px; border-radius: 99px; background: var(--navy); color: #fff; }
+  .btn { text-align: center; font-weight: 700; font-size: 16px; padding: 12px 14px; border-radius: 99px; background: var(--navy); color: #fff; }
   .btn.ghost { background: transparent; color: var(--ink); border: 1.5px solid var(--line); }
   .btn.danger { background: transparent; color: #C62D3A; border: 1.5px solid #E3B3B8; }
+  .btn.small { font-size: 14px; padding: 9px 12px; }
   .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 
   .closed { text-align: center; padding: 60px 20px; }
-  .closed .h1 { margin: 8px 0 0; }
+  .closed svg { width: 84px; height: 84px; margin: 0 auto 12px; display: block; opacity: .9; }
+  .closed .h1 { margin: 0; }
   .closed .d { color: var(--muted); margin-top: 6px; }
 
+  /* ---- confirm sheet ---- */
   dialog.sheet { margin: auto 0 0; width: 100%; max-width: none; border: 0; padding: 18px 16px 16px;
     border-radius: 20px 20px 0 0; background: var(--card); color: var(--ink); box-shadow: 0 -10px 30px rgba(0,0,0,.25); }
   dialog.sheet::backdrop { background: rgba(15, 12, 35, .55); }
   .sheet .k { font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--orange); }
-  .sheet .t { font-size: 20px; font-weight: 800; margin-top: 2px; }
+  .sheet .t { font-size: 21px; font-weight: 800; margin-top: 2px; }
   .sheet .d { font-size: 14px; color: var(--muted); margin-top: 6px; }
-  .sheet .amount { font-size: 28px; font-weight: 800; margin-top: 10px; font-variant-numeric: tabular-nums; }
+  .sheet .amount { font-size: 30px; font-weight: 800; margin-top: 10px; font-variant-numeric: tabular-nums; }
   .sheet .bal { font-size: 13px; color: var(--muted); }
   .sheet .pair { margin-top: 14px; }
 
@@ -128,55 +150,49 @@
 
 <main>
   <section class="screen closed" id="s-closed" hidden>
-    <div class="h1">Offline</div>
-    <div class="d">Load into Leonida free roam to browse land dealerships.</div>
+    <span data-svg="logo"></span>
+    <div class="h1">We're closed</div>
+    <div class="d">Load into Leonida free roam to browse Motors.</div>
   </section>
 
   <section class="screen" id="s-home" hidden>
-    <div class="gap" style="height:8px"></div>
-    <div class="card" id="cap-card"><div class="k">Land Garage Capacity</div><div class="big" id="cap-title">0 / 0 bays</div><div class="spaces" id="cap-bar"></div></div>
+    <div class="section">My Cars &amp; RVs <span class="count" id="fleet-count"></span></div>
+    <div class="stack" id="fleet-box"></div>
+    <div class="row static" id="fleet-empty"><span class="ic"><span data-svg="car"></span></span>
+      <div class="tx"><div class="t">No cars or RVs on file</div><div class="d">Order from a showroom category below.</div></div></div>
 
-    <div class="section">Dealerships</div>
+    <div class="section">My Garages <span class="count" id="fac-count"></span></div>
+    <div class="stack" id="fac-box"></div>
+    <div class="row static" id="fac-empty"><span class="ic"><span data-svg="pin"></span></span>
+      <div class="tx"><div class="t">No land garages owned yet</div><div class="d">Purchase a garage lot in Sunshine.</div></div></div>
+
+    <div class="section">Motors</div>
     <div class="stack">
-      <button class="row" id="to-luxury"><span class="ic pink" data-svg="car"></span>
-        <div class="tx"><div class="t">Exotics &amp; Grand Tourers</div><div class="d">Hypercars, supercars &amp; collector classics</div></div>
-        <span class="chev" data-svg="chev"></span></button>
-      <button class="row" id="to-street"><span class="ic sun" data-svg="car"></span>
-        <div class="tx"><div class="t">Muscle &amp; Street Cars</div><div class="d">Everyday sports coupes &amp; American muscle</div></div>
-        <span class="chev" data-svg="chev"></span></button>
-      <button class="row" id="to-bikes"><span class="ic navy" data-svg="bike"></span>
-        <div class="tx"><div class="t">Motorcycles &amp; Track</div><div class="d">Superbikes, choppers &amp; off-road dirt bikes</div></div>
-        <span class="chev" data-svg="chev"></span></button>
-      <button class="row" id="to-rvs"><span class="ic teal" data-svg="rv"></span>
-        <div class="tx"><div class="t">RVs &amp; Campers</div><div class="d">Buyable mobile homes with sleeper cabins</div></div>
-        <span class="chev" data-svg="chev"></span></button>
-      <button class="row" id="to-dealers"><span class="ic" data-svg="pin"></span>
-        <div class="tx"><div class="t">Showroom Locations</div><div class="d" id="cap-d">Pin GPS to visit dealers in person</div></div>
+      <button class="row" id="to-luxury"><span class="ic pink"><span data-svg="car"></span></span><div class="tx"><div class="t">Exotics &amp; Grand Tourers</div><div class="d">Hypercars, supercars &amp; collector classics</div></div><span class="chev" data-svg="chev"></span></button>
+      <button class="row" id="to-street"><span class="ic sun"><span data-svg="car"></span></span><div class="tx"><div class="t">Muscle &amp; Street Cars</div><div class="d">Everyday sports coupes, trucks &amp; muscle</div></div><span class="chev" data-svg="chev"></span></button>
+      <button class="row" id="to-bikes"><span class="ic navy"><span data-svg="bike"></span></span><div class="tx"><div class="t">Motorcycles &amp; Track</div><div class="d">Superbikes, choppers &amp; off-road dirt bikes</div></div><span class="chev" data-svg="chev"></span></button>
+      <button class="row" id="to-rvs"><span class="ic teal"><span data-svg="rv"></span></span><div class="tx"><div class="t">RVs &amp; Campers</div><div class="d">Buyable mobile homes with sleeper beds</div></div><span class="chev" data-svg="chev"></span></button>
+      <button class="row" id="to-dealers"><span class="ic"><span data-svg="pin"></span></span>
+        <div class="tx"><div class="t">Showrooms</div><div class="d">Pin GPS to visit Leonida auto dealers in person</div></div>
         <span class="chev" data-svg="chev"></span></button>
     </div>
-
-    <div class="section">My Land Fleet <span class="count" id="fleet-count"></span></div>
-    <div class="stack" id="fleet-box"></div>
-    <div class="row static" id="fleet-empty"><span class="ic" data-svg="car"></span>
-      <div class="tx"><div class="t">No delivered cars or RVs yet</div><div class="d">Order from a category above or visit a showroom.</div></div></div>
-
-    <div class="about">Leonida Motors · Cars, Bikes &amp; RVs</div>
+    <div class="about">Leonida Motors · Cars · Bikes · RVs</div>
   </section>
 
   <section class="screen" id="s-list" hidden>
-    <div class="gap"></div>
+    <div class="gap" style="height:8px"></div>
     <div class="stack" id="list-box"></div>
   </section>
 
   <section class="screen" id="s-detail" hidden>
-    <div class="gap"></div>
+    <div class="gap" style="height:8px"></div>
     <img class="hero-img" id="det-img" alt="">
     <div class="h1" id="det-title"></div>
     <div class="d" id="det-sub"></div>
     <div class="facts" id="det-facts"></div>
     <div class="fine" id="det-desc"></div>
     <div class="gap"></div>
-    <div class="stack" id="det-actions"></div>
+    <div class="stack" id="det-acts"></div>
   </section>
 </main>
 
@@ -195,38 +211,85 @@
 
 <script>
   const SVG = {
-    logo: '<svg viewBox="0 0 32 32" class="i" style="width:100%;height:100%"><circle cx="16" cy="16" r="15" fill="#F47B20"/><path d="M7.5 18.8l2-5.8h13l2 5.8V23h-2.2v-1.2H9.7V23H7.5v-4.2zm3.3-4.3l-1 3.3h12.4l-1-3.3H10.8z" fill="#fff"/></svg>',
+    logo: '<svg viewBox="0 0 32 32" class="i" style="width:100%;height:100%"><defs><linearGradient id="sg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFD36A"/><stop offset=".55" stop-color="#F47B20"/><stop offset="1" stop-color="#E0457B"/></linearGradient></defs><circle cx="16" cy="16" r="15" fill="url(#sg)"/><path d="M1 18h30v2H1zM2 22.5h28v2H2zM4.5 27h23v2h-23z" fill="#1E1B3A"/></svg>',
     car: '<svg viewBox="0 0 24 24" class="i"><path d="M6.6 5.2A2.5 2.5 0 0 1 8.9 3.7h6.2a2.5 2.5 0 0 1 2.3 1.5L19 9h.6a1.4 1.4 0 0 1 0 2.8H21v6.2a1 1 0 0 1-1 1h-1.6a1 1 0 0 1-1-1V17H6.6v1a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-6.2h1.4a1.4 1.4 0 0 1 0-2.8H5zM8.6 6l-1.3 3.4h9.4L15.4 6zM6.8 12.3a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm10.4 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z"/></svg>',
+    boat: '<svg viewBox="0 0 24 24" class="i"><path d="M11 2.5h1.6l6.2 9.3H12.6v1.4H11zM9.6 6.4v5.4H5.3zM2.5 14.6h19l-2.6 4.2a2 2 0 0 1-1.7.9H6.8a2 2 0 0 1-1.7-.9zM3 21.2c1.5 0 2.2-.8 4.5-.8s3 .8 4.5.8 2.2-.8 4.5-.8 3 .8 4.5.8v1.3c-1.5 0-2.2-.8-4.5-.8s-3 .8-4.5.8-2.2-.8-4.5-.8-3 .8-4.5.8z"/></svg>',
+    plane: '<svg viewBox="0 0 24 24" class="i"><path d="M12 2c.9 0 1.5 1 1.5 2.2v5.2l8 4.6v2.1l-8-2.4v4.4l2.2 1.7v1.7L12 20.6l-3.7.9v-1.7l2.2-1.7v-4.4l-8 2.4V14l8-4.6V4.2C10.5 3 11.1 2 12 2z"/></svg>',
+    heli: '<svg viewBox="0 0 24 24" class="i"><path d="M3 3.5h18v1.6h-8.2V7H14c3.3 0 6 2.4 6 5.4 0 2.2-1.5 3.6-3.6 3.6H17v1.8h3v1.7H7.5v-1.7h2.9V16H9.5c-.8 0-1.5-.3-2-.9L5.6 13H2V9.5h1.6L5 11.2h1.7C7.5 8.7 9.7 7 12.2 7h-1V5.1H3zm12 5.6V12h3.4a4.5 4.5 0 0 0-3.4-2.9zM12.1 16v1.8h3.2V16z"/></svg>',
     bike: '<svg viewBox="0 0 24 24" class="i"><path d="M9 3h6v2h-2.1v2.3l1.9 1.2V7h3v2.6l-3.6 1.4.8 1.3V20a2 2 0 0 1-4 0v-3h-.2v3a2 2 0 0 1-4 0v-7.7l.8-1.3L3.9 9.6V7h3v1.5l1.9-1.2V5H9zM10 13.5h4V11h-4z"/></svg>',
     rv: '<svg viewBox="0 0 24 24" class="i"><path d="M3 6a2 2 0 0 1 2-2h11.5a2 2 0 0 1 1.8 1.1L20 8.5V16a1.5 1.5 0 0 1-1.5 1.5H18a2.5 2.5 0 0 1-5 0H9a2.5 2.5 0 0 1-5 0H3V6zm3 1.5v3h4.5v-3H6zm6.5 0v3H17l-1.1-3h-3.4zM6.5 16a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2zm9 0a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2z"/></svg>',
+    home: '<svg viewBox="0 0 24 24" class="i"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>',
+    bed: '<svg viewBox="0 0 24 24" class="i"><path d="M7 13c1.66 0 3-1.34 3-3S8.66 7 7 7s-3 1.34-3 3 1.34 3 3 3zm12-6h-8v7H3V5H1v15h2v-3h18v3h2v-9c0-2.21-1.79-4-4-4z"/></svg>',
+    paw: '<svg viewBox="0 0 24 24" class="i"><path d="M4.5 9.5a2.5 2.5 0 1 1 5 0 2.5 2.5 0 0 1-5 0zm10 0a2.5 2.5 0 1 1 5 0 2.5 2.5 0 0 1-5 0zM9 5a2 2 0 1 1 6 0 2 2 0 0 1-6 0zm-3 11c0-2.5 3-4.5 6-4.5s6 2 6 4.5c0 1.6-1.5 3-3 3H9c-1.5 0-3-1.4-3-3z"/></svg>',
     pin: '<svg viewBox="0 0 24 24" class="i"><path d="M12 2a7 7 0 0 1 7 7c0 5.2-7 13-7 13S5 14.2 5 9a7 7 0 0 1 7-7zm0 4.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6z"/></svg>',
+    store: '<svg viewBox="0 0 24 24" class="i"><path d="M4 4h16l1.5 5a3 3 0 0 1-5 2.2 3 3 0 0 1-4.5 0 3 3 0 0 1-4.5 0A3 3 0 0 1 2.5 9zM4 13.2a4.8 4.8 0 0 0 2.5.3V20h4v-4h3v4h4v-6.5a4.8 4.8 0 0 0 2.5-.3V22H4z"/></svg>',
+    info: '<svg viewBox="0 0 24 24" class="i"><path d="M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20zm-1.3 8v8h2.6v-8zm1.3-4.3a1.6 1.6 0 1 0 0 3.2 1.6 1.6 0 0 0 0-3.2z"/></svg>',
+    dot: '<svg viewBox="0 0 24 24" class="i"><circle cx="12" cy="12" r="5"/></svg>',
     chev: '<svg viewBox="0 0 24 24" class="i"><path d="M8.6 4.6 10 3.2 18.8 12 10 20.8l-1.4-1.4 7.4-7.4z"/></svg>',
   };
   const svgEl = (n) => { const t = document.createElement('template'); t.innerHTML = SVG[n] || ''; return t.content.firstChild; };
   const hydrate = (root) => { for (const el of root.querySelectorAll('[data-svg]')) if (!el.firstChild) el.appendChild(svgEl(el.dataset.svg)); };
-  hydrate(document);
-
   const $ = (id) => document.getElementById(id);
   const dollars = (n) => '$' + Number(n || 0).toLocaleString('en-US');
-  const show = (el, on) => { if (el.hidden === !!on) el.hidden = !on; };
-  const setText = (el, t) => { t = t == null ? '' : String(t); if (el.textContent !== t) el.textContent = t; };
+  const priceStr = (n) => (Number(n || 0) === 0 ? 'Free' : dollars(n));
+  const show = (el, on) => { if (el && el.hidden === !!on) el.hidden = !on; };
+  const setText = (el, t) => { if (!el) return; t = t == null ? '' : String(t); if (el.textContent !== t) el.textContent = t; };
   const list = (x) => Array.isArray(x) ? x : (x && typeof x === 'object' ? Object.values(x) : []);
-
-  let last = null, lastSig = '', focused = null, sheetDone = null, catData = {}, detData = null;
-
+  function distStr(st, x, y) {
+    if (!st || st.px == null || st.py == null || x == null || y == null) return '—';
+    const m = Math.hypot(x - st.px, y - st.py);
+    const mi = m / 1609.344;
+    return mi < 0.1 ? `${Math.round((m * 3.28084) / 10) * 10} ft` : `${mi.toFixed(mi < 10 ? 1 : 0)} mi`;
+  }
+  function makeRow(icon, cls, title, desc, onPress, chipText, chipCls) {
+    const el = document.createElement(onPress ? 'button' : 'div');
+    el.className = 'row' + (onPress ? '' : ' static');
+    el.innerHTML = `<span class="ic ${cls || ''}"><span data-svg="${icon}"></span></span><div class="tx"><div class="t"></div><div class="d"></div></div>${chipText ? `<span class="chip ${chipCls || ''}"></span>` : (onPress ? '<span class="chev" data-svg="chev"></span>' : '')}`;
+    setText(el.querySelector('.t'), title);
+    setText(el.querySelector('.d'), desc || '');
+    if (chipText) setText(el.querySelector('.chip'), chipText);
+    if (onPress) el.addEventListener('click', onPress);
+    hydrate(el);
+    return el;
+  }
+  function spacesHtml(used, total) {
+    const n = Math.max(1, Math.min(12, total || 1));
+    return '<div class="spaces">' + Array.from({ length: n }, (_, i) => `<span class="${i < (used || 0) ? 'on' : ''}"></span>`).join('') + '</div>';
+  }
+  function addFact(box, label, val) {
+    const l = document.createElement('div'); l.className = 'line';
+    l.append(label);
+    const v = document.createElement('span'); v.className = 'v'; v.textContent = val;
+    l.append(v); box.append(l);
+  }
+  function makeBtn(label, cls, fn) {
+    const b = document.createElement('button');
+    b.className = 'btn' + (cls ? ' ' + cls : '');
+    b.textContent = label;
+    b.addEventListener('click', fn);
+    return b;
+  }
   function route() {
     const h = (location.hash || '#home').slice(1);
     const [name, id] = h.split('/');
     return { name: name || 'home', id: id || '' };
   }
-  function go(to) { location.hash = '#' + to; }
-
+  const go = (to) => { location.hash = '#' + to; };
+  addEventListener('phone-back', (e) => {
+    if (document.querySelector('dialog[open]') || route().name !== 'home') return;
+    e.preventDefault();
+    phone.close();
+  });
+  let focused = null, sheetDone = null, toastT = null;
   document.addEventListener('focusin', (e) => {
     if (focused) focused.classList.remove('pk-focus');
     focused = e.target;
     if (focused && focused.classList) focused.classList.add('pk-focus');
   });
-
+  function focusFirst(screen) {
+    const b = screen && screen.querySelector('button:not([hidden]):not([disabled])');
+    if (b) b.focus();
+  }
   const L12 = {
     cancel: { en:'Cancel', fr:'Annuler', de:'Abbrechen', it:'Annulla', es:'Cancelar', pt:'Cancelar', pl:'Anuluj', ru:'Отмена', ko:'취소', ja:'キャンセル', zh:'取消', tr:'İptal' },
     confirm:{ en:'Confirm', fr:'Confirmer', de:'Bestätigen', it:'Conferma', es:'Confirmar', pt:'Confirmar', pl:'Potwierdź', ru:'Подтвердить', ko:'확인', ja:'確認', zh:'确认', tr:'Onayla' },
@@ -234,10 +297,9 @@
     low:    { en:'not enough', fr:'solde insuffisant', de:'nicht genug', it:'fondi insufficienti', es:'fondos insuficientes', pt:'saldo insuficiente', pl:'za mało środków', ru:'недостаточно', ko:'잔액 부족', ja:'残高不足', zh:'余额不足', tr:'yetersiz bakiye' },
   };
   const tr = (k) => { const lg = (last && last.lang) || 'en'; return (L12[k] && (L12[k][lg] || L12[k].en)) || k; };
-
   function confirmSheet({ k, t, d, amount, yes, danger }) {
-    setText($('sh-k'), k); setText($('sh-t'), t); setText($('sh-d'), d);
-    setText($('sh-amount'), amount != null ? dollars(amount) : ''); show($('sh-amount'), amount != null);
+    setText($('sh-k'), k); setText($('sh-t'), t); setText($('sh-d'), d || '');
+    setText($('sh-amount'), amount != null ? priceStr(amount) : ''); show($('sh-amount'), amount != null);
     const bal = last ? (last.bank || 0) : 0;
     setText($('sh-bal'), amount != null ? (bal >= amount ? `BuckMe ${dollars(bal)} · ${tr('after')} ${dollars(bal - amount)}` : `BuckMe ${dollars(bal)} · ${tr('low')}`) : '');
     setText($('sh-no'), tr('cancel'));
@@ -253,225 +315,16 @@
   $('sh-yes').addEventListener('click', () => sheetDone && sheetDone(true));
   $('sh-no').addEventListener('click', () => sheetDone && sheetDone(false));
   $('sheet').addEventListener('close', () => sheetDone && sheetDone(false));
-
-  let toastT = null;
   function toast(text, bad) {
     setText($('toast'), text); $('toast').classList.toggle('bad', !!bad); show($('toast'), true);
     clearTimeout(toastT); toastT = setTimeout(() => show($('toast'), false), 3200);
   }
   async function call(fn, ...args) { return phone.call(fn, ...args); }
-
-  function unpackStatus(s) {
-    if (!s) return null;
-    if (s.packed) {
-      for (const k of ['fleet', 'showrooms']) {
-        const v = s[k];
-        if (typeof v === 'string') s[k] = JSON.parse(v);
-        else if (v && typeof v === 'object') s[k] = JSON.parse(list(v).join(''));
-      }
-    }
-    s.fleet = list(s.fleet); s.showrooms = list(s.showrooms);
-    return s;
-  }
-  function unpackPieces(p) {
-    if (typeof p === 'string') return JSON.parse(p);
-    if (p && typeof p === 'object') return JSON.parse(list(p).join(''));
-    return [];
-  }
-  function addFact(box, label, val) {
-    const l = document.createElement('div'); l.className = 'line';
-    l.append(label);
-    const v = document.createElement('span'); v.className = 'v'; v.textContent = val;
-    l.append(v); box.append(l);
-  }
-  function makeBtn(label, cls, fn) {
-    const b = document.createElement('button');
-    b.className = 'btn' + (cls ? ' ' + cls : '');
-    b.textContent = label;
-    b.addEventListener('click', fn);
-    return b;
-  }
-
-  async function loadCatalog(group) {
-    try {
-      const pieces = await call('motors.catalog', group);
-      catData[group] = list(unpackPieces(pieces));
-      render(true);
-    } catch (e) { toast(String(e), true); }
-  }
-  async function loadDetail(id) {
-    try {
-      const res = await call('motors.detail', id);
-      detData = res && res.packed ? unpackPieces(res.data) : res;
-      render(true);
-    } catch (e) { toast(String(e), true); }
-  }
-
-  const TITLES = { luxury: 'Exotics & Grand Tourers', street: 'Muscle & Street Cars', bikes: 'Motorcycles & Track', rvs: 'RVs & Campers' };
-
-  function render(force) {
-    const s = last;
-    const r = route();
-    const sig = !s ? 'closed' : `${r.name}/${r.id}|${s.bank}|${s.fleet.length}|${detData ? detData.id : ''}`;
-    if (!force && sig === lastSig) return;
-    lastSig = sig;
-
-    for (const sc of document.querySelectorAll('.screen')) show(sc, false);
-    if (!s) { show($('bank'), false); show($('bar-word'), true); show($('bar-title'), false); show($('s-closed'), true); return; }
-
-    setText($('bank'), dollars(s.bank)); show($('bank'), true);
-    const isHome = r.name === 'home';
-    show($('bar-word'), isHome); show($('bar-title'), !isHome);
-
-    if (isHome) {
-      show($('s-home'), true);
-      const cap = s.cap || { u: 0, t: 0 };
-      setText($('cap-d'), `Garage capacity: ${cap.u} / ${cap.t} bays used`);
-      setText($('cap-title'), `${cap.u} of ${cap.t} garage bays filled`);
-      const cb = $('cap-bar');
-      if (cb) {
-        const pips = Math.max(1, Math.min(12, cap.t || 4));
-        const filled = cap.t > 0 ? Math.round((cap.u / cap.t) * pips) : 0;
-        cb.innerHTML = Array.from({ length: pips }, (_, i) => `<span class="${i < filled ? 'on' : ''}"></span>`).join('');
-      }
-      setText($('fleet-count'), s.fleet.length ? String(s.fleet.length) : '');
-      show($('fleet-empty'), s.fleet.length === 0);
-      const fb = $('fleet-box'); fb.textContent = '';
-      for (const f of s.fleet) {
-        const el = document.createElement('button'); el.className = 'row';
-        const icName = f.rv ? 'rv' : (f.cat === 'bikes' ? 'bike' : 'car');
-        el.innerHTML = `<span class="ic teal" data-svg="${icName}"></span><div class="tx"><div class="t"></div><div class="d"></div></div><span class="chev" data-svg="chev"></span>`;
-        setText(el.querySelector('.t'), f.name);
-        setText(el.querySelector('.d'), `${f.fac_name} · ${f.slot_label}`);
-        el.addEventListener('click', () => go('owned/' + f.uid));
-        hydrate(el);
-        fb.append(el);
-      }
-      return;
-    }
-
-    if (TITLES[r.name]) {
-      show($('s-list'), true);
-      setText($('bar-title'), TITLES[r.name]);
-      const items = catData[r.name];
-      const box = $('list-box'); box.textContent = '';
-      if (!items) { loadCatalog(r.name); return; }
-      for (const v of items) {
-        const card = document.createElement('button'); card.className = 'listing';
-        card.innerHTML = `<img class="pic" src="pics/${v.atlas}_${v.tile}.jpg" alt="" onerror="this.style.display='none'"><div class="banner ${v.owned ? '' : 'sale'}">${v.owned ? 'In Your Garage' : v.class_label}</div><div class="body"><div class="big"></div><div class="meta"></div><div class="price"></div></div>`;
-        setText(card.querySelector('.big'), v.name);
-        const extra = v.rv ? ' · Sleepable Cabin' : '';
-        setText(card.querySelector('.meta'), `${v.maker} · ${v.seats} seats · ${v.top_str}${extra}`);
-        setText(card.querySelector('.price'), dollars(v.price));
-        card.addEventListener('click', () => { detData = null; go('veh/' + v.id); });
-        box.append(card);
-      }
-      return;
-    }
-
-    if (r.name === 'dealers') {
-      show($('s-list'), true);
-      setText($('bar-title'), 'Showroom Locations');
-      const box = $('list-box'); box.textContent = '';
-      for (const sr of s.showrooms) {
-        const el = document.createElement('button'); el.className = 'row';
-        el.innerHTML = `<span class="ic sun" data-svg="pin"></span><div class="tx"><div class="t"></div><div class="d"></div></div><span class="chip price">GPS</span>`;
-        setText(el.querySelector('.t'), sr.name);
-        setText(el.querySelector('.d'), sr.sub);
-        el.addEventListener('click', async () => {
-          try { last = unpackStatus(await call('motors.gps_coord', sr.x, sr.y)); toast(`GPS set to ${sr.name}.`); } catch (e) { toast(String(e), true); }
-        });
-        hydrate(el);
-        box.append(el);
-      }
-      return;
-    }
-
-    if (r.name === 'veh') {
-      show($('s-detail'), true);
-      if (!detData || detData.id !== r.id) { loadDetail(r.id); return; }
-      const v = detData;
-      setText($('bar-title'), v.name);
-      const img = $('det-img');
-      img.style.display = 'block';
-      img.onerror = () => { img.style.display = 'none'; };
-      img.src = `pics/${v.atlas}_${v.tile}.jpg`;
-      setText($('det-title'), v.name);
-      setText($('det-sub'), `${v.maker} · ${v.class_label}`);
-      const facts = $('det-facts'); facts.textContent = '';
-      addFact(facts, 'Price', dollars(v.price));
-      addFact(facts, 'Top speed', v.top_str);
-      if (Array.isArray(v.stats) && v.stats.length >= 4) {
-        addFact(facts, 'Acceleration', `${v.stats[1]} / 100`);
-        addFact(facts, 'Handling', `${v.stats[2]} / 100`);
-        addFact(facts, 'Body / Armor', `${v.stats[3]} / 100`);
-      }
-      addFact(facts, 'Capacity', `${v.seats} seats · ${v.len_ft} ft`);
-      if (v.rv) addFact(facts, 'Sleeper cabin', 'Built-in RV bed (sleep anywhere)');
-      const free = list(v.free_slots);
-      addFact(facts, 'Free garage spots', free.length ? `${free.length} bay(s) · ${free[0].fac_name}` : 'No free garage spot');
-      setText($('det-desc'), free.length ? v.desc : `${v.desc} ${v.hint || ''}`);
-      const acts = $('det-actions'); acts.textContent = '';
-      for (const sl of free) {
-        acts.append(makeBtn(`Order to ${sl.fac_name} · ${dollars(v.price)}`, '', async () => {
-          const ok = await confirmSheet({ k: 'Leonida Motors', t: `Order ${v.name}?`, d: `Delivered to ${sl.fac_name} (${sl.slot_label}).`, amount: v.price, yes: 'Pay & Order' });
-          if (!ok) return;
-          try {
-            last = unpackStatus(await call('motors.buy', v.id, sl.fac_id, sl.slot_idx));
-            catData = {};
-            toast(`Delivered ${v.name} to ${sl.fac_name}. GPS set!`);
-            go('home');
-          } catch (e) { toast(String(e), true); }
-        }));
-      }
-      return;
-    }
-
-    if (r.name === 'owned') {
-      const f = s.fleet.find((x) => x.uid === r.id);
-      if (!f) { go('home'); return; }
-      show($('s-detail'), true);
-      setText($('bar-title'), f.name);
-      const img = $('det-img');
-      img.style.display = 'block';
-      img.onerror = () => { img.style.display = 'none'; };
-      img.src = `pics/${f.atlas}_${f.tile}.jpg`;
-      setText($('det-title'), f.name);
-      setText($('det-sub'), `${f.fac_name} · ${f.slot_label}`);
-      const facts = $('det-facts'); facts.textContent = '';
-      const refund = Math.round((f.paid || 0) * 0.6);
-      addFact(facts, 'Stored at', f.fac_name);
-      addFact(facts, 'Bay', f.slot_label);
-      if (f.rv) addFact(facts, 'Mobile cabin', 'Park anywhere to sleep inside');
-      addFact(facts, 'Resale value', dollars(refund));
-      setText($('det-desc'), 'Parked physically at its bay. Set GPS to drive it out.');
-      const acts = $('det-actions'); acts.textContent = '';
-      acts.append(makeBtn('Set GPS to Vehicle', '', async () => {
-        try { last = unpackStatus(await call('motors.gps_vehicle', f.uid)); toast(`GPS pinned to ${f.name}.`); } catch (e) { toast(String(e), true); }
-      }));
-      acts.append(makeBtn('Move to Another Garage', 'ghost', async () => {
-        try { last = unpackStatus(await call('motors.move', f.uid)); toast(`Moved ${f.name}.`); render(true); } catch (e) { toast(String(e), true); }
-      }));
-      acts.append(makeBtn(`Sell Vehicle · +${dollars(refund)}`, 'danger', async () => {
-        const ok = await confirmSheet({ k: 'Sell Vehicle', t: `Sell ${f.name}?`, d: `Credits ${dollars(refund)} back to BuckMe Checking.`, yes: 'Sell', danger: true });
-        if (!ok) return;
-        try { last = unpackStatus(await call('motors.sell', f.uid)); catData = {}; toast(`Sold ${f.name} for ${dollars(refund)}.`); go('home'); } catch (e) { toast(String(e), true); }
-      }));
-    }
-  }
-
-  $('to-luxury').addEventListener('click', () => go('luxury'));
-  $('to-street').addEventListener('click', () => go('street'));
-  $('to-bikes').addEventListener('click', () => go('bikes'));
-  $('to-rvs').addEventListener('click', () => go('rvs'));
-  $('to-dealers').addEventListener('click', () => go('dealers'));
-  window.addEventListener('hashchange', () => { scrollTo(0, 0); render(true); });
-
+  // Smooth right-stick scroll (exact Sunshine speed & easing)
   const STICK_PX_S = 700;
   let stickWant = 0, stickNow = 0, stickAt = 0, stickRaf = 0, stickLast = 0;
   function stickFrame(t) {
-    const dt = Math.min(0.05, (t - (stickLast || t)) / 1000);
-    stickLast = t;
+    const dt = Math.min(0.05, (t - (stickLast || t)) / 1000); stickLast = t;
     if (performance.now() - stickAt > 300) stickWant = 0;
     stickNow += (stickWant - stickNow) * Math.min(1, dt * 12);
     if (Math.abs(stickNow) < 0.01 && stickWant === 0) { stickNow = 0; stickRaf = 0; stickLast = 0; return; }
@@ -483,10 +336,193 @@
     stickWant = Math.max(-1, Math.min(1, v)); stickAt = performance.now();
     if (!stickRaf) stickRaf = requestAnimationFrame(stickFrame);
   });
+  const DOMAIN = 'motors';
+  const DEFAULT_ICON = 'car';
+  const TITLES = {"luxury": "Exotics &amp; Grand Tourers", "street": "Muscle &amp; Street Cars", "bikes": "Motorcycles &amp; Track", "rvs": "RVs &amp; Campers"};
+  let last = null, lastSig = '', catData = {}, detData = null;
 
-  const poll = () => call('motors.status').then((s) => { last = unpackStatus(s); render(false); }, () => { last = null; render(false); });
-  setInterval(poll, 1800);
+  function unpackPieces(p) {
+    if (typeof p === 'string') return JSON.parse(p);
+    if (p && typeof p === 'object') return JSON.parse(list(p).join(''));
+    return [];
+  }
+  function unpackStatus(s) {
+    if (!s) return null;
+    if (s.packed) {
+      for (const k of ['fleet', 'facilities', 'showrooms']) {
+        const v = s[k];
+        if (typeof v === 'string') s[k] = JSON.parse(v);
+        else if (v && typeof v === 'object') s[k] = JSON.parse(list(v).join(''));
+      }
+    }
+    s.fleet = list(s.fleet); s.facilities = list(s.facilities); s.showrooms = list(s.showrooms);
+    return s;
+  }
+  function vIcon(v) {
+    if (v.kind === 'boat') return 'boat';
+    if (v.kind === 'heli') return 'heli';
+    if (v.kind === 'plane') return 'plane';
+    if (v.rv) return 'rv';
+    if (v.cat === 'moto') return 'bike';
+    return DEFAULT_ICON;
+  }
+  async function loadCatalog(g) {
+    try { catData[g] = list(unpackPieces(await call(DOMAIN + '.catalog', g))); render(true); } catch (e) { toast(String(e), true); }
+  }
+  async function loadDetail(id) {
+    try { const res = await call(DOMAIN + '.detail', id); detData = res && res.packed ? unpackPieces(res.data) : res; render(true); } catch (e) { toast(String(e), true); }
+  }
+
+  function render(force) {
+    const s = last, r = route();
+    const vgLen = typeof vgData !== 'undefined' ? list(vgData && vgData.sections).length : 0;
+    const sig = !s ? 'closed' : `${r.name}/${r.id}|${s.bank}|${s.fleet.length}|${s.facilities.length}|${detData ? detData.id : ''}|${vgLen}`;
+    if (!force && sig === lastSig) return;
+    lastSig = sig;
+
+    for (const sc of document.querySelectorAll('.screen')) show(sc, false);
+    if (!s) { show($('bank'), false); show($('bar-word'), true); show($('bar-title'), false); show($('s-closed'), true); return; }
+
+    setText($('bank'), dollars(s.bank)); show($('bank'), true);
+    const isHome = r.name === 'home';
+    show($('bar-word'), isHome); show($('bar-title'), !isHome);
+
+    setText($('fleet-count'), s.fleet.length ? String(s.fleet.length) : '');
+    setText($('fac-count'), s.facilities.length ? String(s.facilities.length) : '');
+
+    if (isHome) {
+      show($('s-home'), true);
+      const fb = $('fleet-box'); fb.textContent = '';
+      show($('fleet-empty'), s.fleet.length === 0);
+      for (const v of s.fleet) {
+        fb.append(makeRow(vIcon(v), v.rv || v.cabin_sleep ? 'teal' : 'navy', v.name, `${v.fac_name} · ${v.slot_label}`,
+          () => go('owned/' + encodeURIComponent(v.uid)), v.rv ? 'Sleeper RV' : (v.cabin_sleep ? 'Cabin' : 'Parked'), 'parked'));
+      }
+      const lb = $('fac-box'); lb.textContent = '';
+      show($('fac-empty'), s.facilities.length === 0);
+      for (const f of s.facilities) {
+        const el = makeRow('pin', 'pink', f.name, `${f.area} · ${f.used} of ${f.slots} slots used`, async () => {
+          try { last = unpackStatus(await call(DOMAIN + '.gps_coord', f.x, f.y)); toast(`${f.name} pinned on GPS.`); } catch (e) { toast(String(e), true); }
+        });
+        el.querySelector('.tx').insertAdjacentHTML('beforeend', spacesHtml(f.used, f.slots));
+        lb.append(el);
+      }
+      focusFirst($('s-home'));
+      return;
+    }
+
+    if (r.name === 'cat') {
+      show($('s-list'), true); setText($('bar-title'), TITLES[r.id] || 'Motors');
+      const box = $('list-box'); box.textContent = '';
+      const items = catData[r.id];
+      if (!items) { box.append(makeRow(DEFAULT_ICON, '', 'Loading catalog…', 'Fetching listings from Leonida.', null)); return; }
+      for (const v of items) {
+        const b = document.createElement('button'); b.className = 'listing';
+        const tag = v.owned ? 'Owned' : (v.rv ? 'Sleeper RV · For Sale' : (v.cabin_sleep ? 'Sleeper Cabin · For Sale' : 'For Sale'));
+        const spec = [v.maker, v.class_label, v.top_str].filter(Boolean).join(' · ');
+        b.innerHTML = `<img class="pic" src="pics/${v.atlas}_${v.tile}.jpg" alt="" onerror="this.style.display='none'"><div class="banner ${v.owned ? '' : 'sale'}">${tag}</div><div class="body"><div class="big"></div><div class="price"></div><div class="blurb"></div></div>`;
+        setText(b.querySelector('.big'), v.name);
+        setText(b.querySelector('.price'), dollars(v.price));
+        setText(b.querySelector('.blurb'), spec);
+        b.addEventListener('click', () => { detData = null; go('item/' + encodeURIComponent(v.id)); loadDetail(v.id); });
+        box.append(b);
+      }
+      focusFirst($('s-list'));
+      return;
+    }
+
+    if (r.name === 'dealers') {
+      show($('s-list'), true); setText($('bar-title'), 'Showrooms');
+      const box = $('list-box'); box.textContent = '';
+      for (const sr of s.showrooms) {
+        box.append(makeRow('pin', 'sun', sr.name, `${sr.sub} · ${distStr(s, sr.x, sr.y)}`, async () => {
+          try { last = unpackStatus(await call(DOMAIN + '.gps_coord', sr.x, sr.y)); toast(`GPS pinned to ${sr.name}.`); } catch (e) { toast(String(e), true); }
+        }));
+      }
+      focusFirst($('s-list'));
+      return;
+    }
+
+    if (r.name === 'item') {
+      show($('s-detail'), true);
+      const d = detData, img = $('det-img'), facts = $('det-facts'), acts = $('det-acts');
+      facts.textContent = ''; acts.textContent = '';
+      if (!d) { setText($('bar-title'), 'Loading…'); show(img, false); setText($('det-title'), 'Loading…'); return; }
+      setText($('bar-title'), d.name);
+      img.src = `pics/${d.atlas}_${d.tile}.jpg`; show(img, true);
+      setText($('det-title'), d.name);
+      setText($('det-sub'), `${d.maker} · ${d.class_label}`);
+      addFact(facts, 'Price', dollars(d.price));
+      if (d.top_str) addFact(facts, 'Top speed', d.top_str);
+      if (d.seats) addFact(facts, 'Seats', String(d.seats));
+      if (d.len_ft) addFact(facts, 'Length', `${d.len_ft} ft`);
+      if (d.span_ft) addFact(facts, 'Wingspan', `${d.span_ft} ft`);
+      if (d.rv || d.cabin_sleep) addFact(facts, 'Interior', 'Walk-in Sleeper Bed & Storage');
+      setText($('det-desc'), d.desc || '');
+      const free = list(d.free_slots);
+      if (free.length === 0) {
+        acts.append(makeRow('pin', '', 'No free storage space', d.hint || 'Buy a compatible storage lot in Sunshine first.', null));
+      } else {
+        for (const sl of free) {
+          acts.append(makeBtn(`Order to ${sl.fac_name} · ${dollars(d.price)}`, '', async () => {
+            const ok = await confirmSheet({ k: 'Leonida Motors', t: `Buy ${d.name}?`, d: `Delivered to ${sl.fac_name} (${sl.slot_label}).`, amount: d.price, yes: 'Pay & Order' });
+            if (!ok) return;
+            try { last = unpackStatus(await call(DOMAIN + '.buy', d.id, sl.fac_id, sl.slot_idx)); toast(`${d.name} delivered! GPS pinned.`); go('home'); } catch (e) { toast(String(e), true); }
+          }));
+        }
+      }
+      focusFirst($('s-detail'));
+      return;
+    }
+
+    if (r.name === 'owned') {
+      const v = s.fleet.find(x => x.uid === decodeURIComponent(r.id));
+      if (!v) { go('home'); return; }
+      show($('s-detail'), true); setText($('bar-title'), v.name);
+      const img = $('det-img'), facts = $('det-facts'), acts = $('det-acts');
+      facts.textContent = ''; acts.textContent = '';
+      img.src = `pics/${v.atlas}_${v.tile}.jpg`; show(img, true);
+      setText($('det-title'), v.name);
+      setText($('det-sub'), `${v.fac_name} · ${v.slot_label}`);
+      addFact(facts, 'Status', 'Parked');
+      addFact(facts, 'Storage', `${v.fac_name} · ${v.slot_label}`);
+      addFact(facts, 'Value', dollars(v.paid || 0));
+      if (v.rv || v.cabin_sleep) addFact(facts, 'Sleeper Cabin', 'Available');
+      setText($('det-desc'), v.rv ? 'Approach the side cabin door to sleep or store gear inside.' : 'Ready at its assigned storage slot.');
+      acts.append(makeBtn('Set GPS to Vehicle', '', async () => {
+        try { last = unpackStatus(await call(DOMAIN + '.gps_vehicle', v.uid)); toast(`GPS pinned to ${v.name}.`); } catch (e) { toast(String(e), true); }
+      }));
+      acts.append(makeBtn('Move Storage Slot', 'ghost', async () => {
+        try { last = unpackStatus(await call(DOMAIN + '.move', v.uid)); toast(`Relocated ${v.name}.`); render(true); } catch (e) { toast(String(e), true); }
+      }));
+      const refund = Math.round((v.paid || 0) * 0.6);
+      acts.append(makeBtn(`Sell Vehicle · ${dollars(refund)}`, 'danger', async () => {
+        const ok = await confirmSheet({ k: 'Sell Vehicle', t: `Sell ${v.name}?`, d: `Credits ${dollars(refund)} (60%) to BuckMe.`, amount: null, yes: 'Sell', danger: true });
+        if (!ok) return;
+        try { last = unpackStatus(await call(DOMAIN + '.sell', v.uid)); toast(`Sold ${v.name}.`); go('home'); } catch (e) { toast(String(e), true); }
+      }));
+      focusFirst($('s-detail'));
+    }
+  }
+
+  $('to-luxury').addEventListener('click', () => { go('cat/luxury'); loadCatalog('luxury'); });
+  $('to-street').addEventListener('click', () => { go('cat/street'); loadCatalog('street'); });
+  $('to-bikes').addEventListener('click', () => { go('cat/bikes'); loadCatalog('bikes'); });
+  $('to-rvs').addEventListener('click', () => { go('cat/rvs'); loadCatalog('rvs'); });
+  $('to-dealers').addEventListener('click', () => go('dealers'));
+  addEventListener('hashchange', () => {
+    const rn = route().name;
+    if (rn === 'cat' && route().id && !catData[route().id]) loadCatalog(route().id);
+    if (rn === 'item' && route().id && (!detData || detData.id !== decodeURIComponent(route().id))) loadDetail(decodeURIComponent(route().id));
+    render(true); scrollTo(0, 0);
+  });
+  async function poll() {
+    try { last = unpackStatus(await call(DOMAIN + '.status')); render(false); } catch (_) { last = null; render(false); }
+  }
+  setInterval(poll, 1600);
+  if (route().name === 'marinas' && typeof refreshMarinas === 'function') refreshMarinas();
   poll();
+  hydrate(document);
 </script>
 </body>
 </html>

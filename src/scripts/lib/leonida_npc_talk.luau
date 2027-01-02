@@ -63,65 +63,93 @@ local HAS_STUDIO_WAV: { [string]: boolean } = {
 	greet = true, buy = true, rent = true, adopt = true,
 }
 
--- Verified GTA VI 1.0.2.1 contextual booth & desk prop kits (`extra_catalog_data.hpp`)
-export type PropSpec = { model: string, fwd: number, right: number, dz: number, dh: number }
+-- Verified GTA VI 1.0.2.1 & VicePlus 2048px PBR Walk-In 3D Architectural Office Kits (`tools/office_assets/build_offices.py`)
+-- ZERO outdoor beach umbrellas, ZERO random folding chairs, ZERO bare outdoor desks!
+export type PropSpec = {
+	model: string, fwd: number, right: number, dz: number, dh: number,
+	no_snap: boolean?, is_desk: boolean?, invisible: boolean?,
+}
+
+-- Compiled VicePlus Walk-In 3D Architectural Office drawables & solid wall box collisions
+local OFF_LUXURY_GLASS  = "0x74E21C291F835530" -- vise-validate: model-hash (vf_off_luxury_glass)
+local OFF_COASTAL_CEDAR = "0xE33B783528DE76F2" -- vise-validate: model-hash (vf_off_coastal_cedar)
+local OFF_RANCH_CABIN   = "0xB559882271F3B052" -- vise-validate: model-hash (vf_off_ranch_cabin)
+local OFF_SURF_SHOP     = "0x58B45DABA5BB312C" -- vise-validate: model-hash (vf_off_surf_shop)
+local OFF_PET_BOUTIQUE  = "0x4127C313B6E73359" -- vise-validate: model-hash (vf_off_pet_boutique)
+local OFF_MOTEL_OFFICE  = "0xC488438E79AEDC7F" -- vise-validate: model-hash (vf_off_motel_office)
+
+local COL_BACK_LG = "0xB7AA54D4BFBF60A4" -- vise-validate: model-hash (vf_off_col_back_lg)
+local COL_SIDE_LG = "0x8616A2746890990F" -- vise-validate: model-hash (vf_off_col_side_lg)
+local COL_PIER_LG = "0x7A6F2CF5CC140C4F" -- vise-validate: model-hash (vf_off_col_pier_lg)
+local COL_BACK_SM = "0xFFA6F81FB2AAA45F" -- vise-validate: model-hash (vf_off_col_back_sm)
+local COL_SIDE_SM = "0x10F4F75CA52584B3" -- vise-validate: model-hash (vf_off_col_side_sm)
+local COL_PIER_SM = "0xD236D258083A2CE0" -- vise-validate: model-hash (vf_off_col_pier_sm)
+
+local function build_office_kit(
+	shell_model: string, w: number, d: number, compact: boolean,
+	desk_model: string, desk_h: number, extras: { PropSpec }?
+): { PropSpec }
+	local hw = w * 0.5
+	local y_back = -d * 0.44
+	local y_front = d * 0.56
+	local y_mid = 0.5 * (y_back + y_front)
+	local col_back = if compact then COL_BACK_SM else COL_BACK_LG
+	local col_side = if compact then COL_SIDE_SM else COL_SIDE_LG
+	local col_pier = if compact then COL_PIER_SM else COL_PIER_LG
+	local pier_off = if compact then (hw - 0.51) else (hw - 0.775)
+	local kit: { PropSpec } = {
+		-- Walk-in architectural 3D office pavilion anchored flush at grade (foundation sinks -0.35m on slopes)
+		{ model = shell_model, fwd = 0.00, right = 0.00, dz = 0.00, dh = 0.00, no_snap = true },
+		-- Matching invisible solid wall box collisions (wide central doorway stays 100% open!)
+		{ model = col_back, fwd = y_back - 0.10, right =  0.00,      dz = 0.00, dh = 0.00, no_snap = true, invisible = true },
+		{ model = col_side, fwd = y_mid,         right = -(hw - 0.1),dz = 0.00, dh = 0.00, no_snap = true, invisible = true },
+		{ model = col_side, fwd = y_mid,         right =  (hw - 0.1),dz = 0.00, dh = 0.00, no_snap = true, invisible = true },
+		{ model = col_pier, fwd = y_front - 0.10,right = -pier_off,  dz = 0.00, dh = 0.00, no_snap = true, invisible = true },
+		{ model = col_pier, fwd = y_front - 0.10,right =  pier_off,  dz = 0.00, dh = 0.00, no_snap = true, invisible = true },
+		-- Reception desk, laptop & desk phone cleanly inside the office (resting on +0.04m floor slab!)
+		{ model = desk_model,           fwd = 0.96, right =  0.00, dz = 0.04, dh = 3.14, no_snap = true, is_desk = true },
+		{ model = "0x5541C19936A3746B", fwd = 0.96, right = -0.30, dz = desk_h, dh = 3.14 }, -- vise-validate: model-hash (prop_am_laptop_01a)
+		{ model = "0x4B2CDD1DAED389E9", fwd = 0.93, right =  0.36, dz = desk_h, dh = 2.80 }, -- vise-validate: model-hash (prop_am_phone_desk_01a)
+	}
+	if extras ~= nil then
+		for _, e in ipairs(extras) do table.insert(kit, e) end
+	end
+	return kit
+end
+
+local DESK_EXEC   = "0xAAC43A02DBE9BFBB" -- vise-validate: model-hash (prop_am_desk_office_12a)
+local DESK_OFFICE = "0xEA5365DE0016B457" -- vise-validate: model-hash (prop_am_desk_office_10a)
+local DESK_OAK    = "0xCA8C55FFFE5B7334" -- vise-validate: model-hash (prop_am_desk_cheap_02a)
 
 local VENUE_PROP_KITS: { [string]: { PropSpec } } = {
-	-- Outdoor luxury concierge desk (Realty / Tallaloko Resort VIP / Yachts / Boatworks)
-	-- Clean mahogany desk + lit coastal parasol + flush laptop & desk phone (zero pop-up tent walls!)
-	exec_pavilion = {
-		{ model = "0xAAC43A02DBE9BFBB", fwd = 1.05, right =  0.00, dz = 0.00, dh = 3.14 }, -- vise-validate: model-hash (prop_am_desk_office_12a)
-		{ model = "0xDDAEDD0D1E169759", fwd = -0.35, right =  1.38, dz = 0.00, dh = 0.00 }, -- vise-validate: model-hash (prop_am_parasol_03a_lights)
-		{ model = "0x5541C19936A3746B", fwd = 1.05, right = -0.34, dz = 0.76, dh = 3.14 }, -- vise-validate: model-hash (prop_am_laptop_01a)
-		{ model = "0x4B2CDD1DAED389E9", fwd = 1.02, right =  0.42, dz = 0.76, dh = 2.80 }, -- vise-validate: model-hash (prop_am_phone_desk_01a)
-	},
-	-- Outdoor sunlit dealership / hospital triage / airfield desk (clean grounded desk + laptop + phone)
-	open_desk = {
-		{ model = "0xEA5365DE0016B457", fwd = 1.08, right =  0.00, dz = 0.00,  dh = 3.14 }, -- vise-validate: model-hash (prop_am_desk_office_10a)
-		{ model = "0x5541C19936A3746B", fwd = 1.06, right = -0.26, dz = 0.745, dh = 3.14 }, -- vise-validate: model-hash (prop_am_laptop_01a)
-		{ model = "0x4B2CDD1DAED389E9", fwd = 1.04, right =  0.34, dz = 0.745, dh = 2.80 }, -- vise-validate: model-hash (prop_am_phone_desk_01a)
-	},
-	-- Street / Raceway / Tow Yard / Sanctuary rugged metal desk + shade parasol + folding chair
-	pit_booth = {
-		{ model = "0x7D5DE258D75FE468", fwd = 1.05, right =  0.00, dz = 0.00, dh = 3.14 }, -- vise-validate: model-hash (prop_am_desk_metal_01a)
-		{ model = "0x34D5CBBD0AFFB61F", fwd = -0.35, right =  1.35, dz = 0.00, dh = 0.00 }, -- vise-validate: model-hash (prop_am_parasol_01a)
-		{ model = "0xEDF0F24D868DB247", fwd = -0.82, right = -0.65, dz = 0.00, dh = 0.20 }, -- vise-validate: model-hash (prop_am_chair_fold_01a)
-		{ model = "0x5541C19936A3746B", fwd = 1.05, right = -0.28, dz = 0.76, dh = 3.14 }, -- vise-validate: model-hash (prop_am_laptop_01a)
-	},
-	-- Roadside motel wooden check-in desk (grounded warm oak wood desk + flush laptop + desk phone + folding chair)
-	counter_kiosk = {
-		{ model = "0xCA8C55FFFE5B7334", fwd = 1.02, right =  0.00, dz = 0.00,  dh = 3.14 }, -- vise-validate: model-hash (prop_am_desk_cheap_02a)
-		{ model = "0x5541C19936A3746B", fwd = 1.02, right = -0.18, dz = 0.735, dh = 3.14 }, -- vise-validate: model-hash (prop_am_laptop_01a)
-		{ model = "0x4B2CDD1DAED389E9", fwd = 1.00, right =  0.24, dz = 0.735, dh = 2.85 }, -- vise-validate: model-hash (prop_am_phone_desk_01a)
-		{ model = "0xEDF0F24D868DB247", fwd = -0.85, right =  0.55, dz = 0.00,  dh = 0.25 }, -- vise-validate: model-hash (prop_am_chair_fold_01a)
-	},
-	-- Pet Care & Adoption Boutique (parasol + clean vet reception desk + dog bed, bowls, food tray & doghouse!)
-	pet_pavilion = {
-		{ model = "0xEA5365DE0016B457", fwd = 0.92, right =  0.00, dz = 0.00,  dh = 3.14 }, -- vise-validate: model-hash (prop_am_desk_office_10a)
-		{ model = "0x2A26C771CB137E82", fwd = -0.35, right =  1.40, dz = 0.00,  dh = 0.00 }, -- vise-validate: model-hash (prop_am_parasol_03a)
-		{ model = "0x5541C19936A3746B", fwd = 0.92, right = -0.26, dz = 0.745, dh = 3.14 }, -- vise-validate: model-hash (prop_am_laptop_01a)
-		{ model = "0x4B2CDD1DAED389E9", fwd = 0.90, right =  0.34, dz = 0.745, dh = 2.80 }, -- vise-validate: model-hash (prop_am_phone_desk_01a)
-		{ model = "0x791CD8BE171477CA", fwd = 0.75, right = -1.80, dz = 0.00,  dh = 0.30 }, -- vise-validate: model-hash (prop_am_dog_bed_01a)
-		{ model = "0xC7416B1DE292F417", fwd = 1.55, right = -1.45, dz = 0.00,  dh = 0.00 }, -- vise-validate: model-hash (prop_am_dog_bowl_01a)
-		{ model = "0xF550BEC851EB750D", fwd = 1.55, right = -1.95, dz = 0.00,  dh = 0.20 }, -- vise-validate: model-hash (prop_am_dog_foodtray_01a)
-		{ model = "0x6C344F26EE71545E", fwd = -0.95, right = -2.10, dz = 0.00,  dh = 0.35 }, -- vise-validate: model-hash (prop_am_doghouse_01a)
-	},
-	-- Coastal Surf & Skate Beach Stand (beach parasol + wooden counter + folding beach chair + coolbox)
-	surf_shack = {
-		{ model = "0xCA8C55FFFE5B7334", fwd = 1.05, right =  0.00, dz = 0.00,  dh = 3.14 }, -- vise-validate: model-hash (prop_am_desk_cheap_02a)
-		{ model = "0x6AACAC9783AC0C9F", fwd = -0.35, right =  1.38, dz = 0.00,  dh = 0.00 }, -- vise-validate: model-hash (prop_am_parasol_02a)
-		{ model = "0xEDF0F24D868DB247", fwd = -0.82, right =  0.65, dz = 0.00,  dh = -0.25 }, -- vise-validate: model-hash (prop_am_chair_fold_01a)
-		{ model = "0x9CF160FC793C0153", fwd = 0.95, right = -1.25, dz = 0.00,  dh = 0.20 }, -- vise-validate: model-hash (prop_am_coolbox_01a)
-		{ model = "0x5541C19936A3746B", fwd = 1.05, right = -0.20, dz = 0.735, dh = 3.14 }, -- vise-validate: model-hash (prop_am_laptop_01a)
-	},
-	-- Equestrian Stable & Turf Club Steward Stand (warm oak ranch desk + saddle rack + parasol + folding chair)
-	stable_booth = {
-		{ model = "0xCA8C55FFFE5B7334", fwd = 1.05, right =  0.00, dz = 0.00,  dh = 3.14 }, -- vise-validate: model-hash (prop_am_desk_cheap_02a)
-		{ model = "0x34D5CBBD0AFFB61F", fwd = -0.35, right = -1.35, dz = 0.00,  dh = 0.00 }, -- vise-validate: model-hash (prop_am_parasol_01a)
-		{ model = "0xAE49C27000BB7FD5", fwd = -0.65, right =  1.65, dz = 0.00,  dh = 0.45 }, -- vise-validate: model-hash (prefab_am_saddlerack_01)
-		{ model = "0xEDF0F24D868DB247", fwd = -0.82, right = -0.60, dz = 0.00,  dh = 0.20 }, -- vise-validate: model-hash (prop_am_chair_fold_01a)
-		{ model = "0x5541C19936A3746B", fwd = 1.05, right = -0.18, dz = 0.735, dh = 3.14 }, -- vise-validate: model-hash (prop_am_laptop_01a)
-	},
+	-- 1. Luxury Glass, Calacatta Travertine & Fluted Walnut Showroom / Brokerage Pavilion
+	luxury_office  = build_office_kit(OFF_LUXURY_GLASS, 5.4, 4.4, false, DESK_EXEC, 0.76, nil),
+	exec_pavilion  = build_office_kit(OFF_LUXURY_GLASS, 5.4, 4.4, false, DESK_EXEC, 0.76, nil),
+	open_desk      = build_office_kit(OFF_LUXURY_GLASS, 5.4, 4.4, false, DESK_EXEC, 0.76, nil),
+
+	-- 2. Coastal Cedar & Glass Harbormaster / Airfield / Dispatch Office
+	coastal_office = build_office_kit(OFF_COASTAL_CEDAR, 5.2, 4.0, false, DESK_EXEC, 0.76, nil),
+	pit_booth      = build_office_kit(OFF_COASTAL_CEDAR, 5.2, 4.0, false, DESK_OFFICE, 0.745, nil),
+
+	-- 3. Classic Vice City Art Deco Roadside Motel Front Office Cabin
+	counter_kiosk  = build_office_kit(OFF_MOTEL_OFFICE, 3.8, 3.2, true, DESK_OFFICE, 0.745, nil),
+
+	-- 4. Pet Care & Adoption Boutique Cabin (compact 3.8m x 3.2m + cozy pet corner neatly beside entry!)
+	pet_pavilion   = build_office_kit(OFF_PET_BOUTIQUE, 3.8, 3.2, true, DESK_OFFICE, 0.745, {
+		{ model = "0x791CD8BE171477CA", fwd = 1.15, right = -1.18, dz = 0.04, dh = 0.25, no_snap = true }, -- vise-validate: model-hash (prop_am_dog_bed_01a)
+		{ model = "0xC7416B1DE292F417", fwd = 1.48, right = -0.95, dz = 0.04, dh = 0.00, no_snap = true }, -- vise-validate: model-hash (prop_am_dog_bowl_01a)
+		{ model = "0xF550BEC851EB750D", fwd = 1.48, right = -1.35, dz = 0.04, dh = 0.20, no_snap = true }, -- vise-validate: model-hash (prop_am_dog_foodtray_01a)
+	}),
+
+	-- 5. Coastal Boardwalk Surf & Skate Shop Cabin
+	surf_shack     = build_office_kit(OFF_SURF_SHOP, 4.8, 3.8, false, DESK_OAK, 0.735, {
+		{ model = "0x9CF160FC793C0153", fwd = 1.65, right = -1.65, dz = 0.04, dh = 0.20, no_snap = true }, -- vise-validate: model-hash (prop_am_coolbox_01a)
+	}),
+
+	-- 6. River-Stone & Timber Equestrian Steward Ranch Cabin
+	stable_booth   = build_office_kit(OFF_RANCH_CABIN, 5.2, 4.0, false, DESK_OAK, 0.735, {
+		{ model = "0xAE49C27000BB7FD5", fwd = 0.15, right =  1.75, dz = 0.04, dh = -0.45, no_snap = true }, -- vise-validate: model-hash (prefab_am_saddlerack_01)
+	}),
 }
 
 local voice_mode = "native_first" -- "native_first" | "native_only" | "studio_custom" | "muted"
@@ -184,6 +212,7 @@ type PendingProp = {
 	heading: number,
 	ground_snap: boolean,
 	is_anchor_desk: boolean,
+	invisible: boolean,
 	age: number,
 }
 type WaitingTabletopProp = {
@@ -200,6 +229,7 @@ local venue_props_pending: { PendingProp } = {}
 local venue_props_started: { [string]: boolean } = {}
 local venue_tabletop_wait: { WaitingTabletopProp } = {}
 local venue_desk_z: { [string]: number } = {}
+local venue_lights: { [string]: { x: number, y: number, z: number } } = {}
 
 local function ncall(name: string, sig: string, ...: any): any
 	local ok, r = pcall(vise.native.call, name, sig, ...)
@@ -443,12 +473,16 @@ function Talk.ensure_venue_props(venue_id: string, kit_name: string?, x: number,
 	venue_props_started[venue_id] = true
 	venue_props[venue_id] = {}
 	venue_desk_z[venue_id] = nil
-	local has_anchor_desk = (#kit > 0 and kit[1].dz <= 0.05)
-	for idx, p in ipairs(kit) do
+	venue_lights[venue_id] = { x = x + fx * 0.45, y = y + fy * 0.45, z = base_gz + 2.65 }
+	local has_anchor_desk = false
+	for _, p in ipairs(kit) do
+		if p.is_desk == true then has_anchor_desk = true; break end
+	end
+	for _, p in ipairs(kit) do
 		local px = x + fx * p.fwd + rx * p.right
 		local py = y + fy * p.fwd + ry * p.right
-		if p.dz > 0.05 and has_anchor_desk then
-			-- Wait for the ground-snapped anchor desk to settle so tabletop items sit millimeter-flush at ANY terrain slope!
+		if p.dz > 0.15 and has_anchor_desk then
+			-- Wait for the interior anchor desk to settle so tabletop items sit millimeter-flush!
 			table.insert(venue_tabletop_wait, {
 				venue_id = venue_id,
 				model = p.model,
@@ -459,8 +493,8 @@ function Talk.ensure_venue_props(venue_id: string, kit_name: string?, x: number,
 				age = 0.0,
 			})
 		else
-			local spot_gz = local_ground_z(px, py, base_gz)
-			local pz = if p.dz > 0.05 then (spot_gz + p.dz) else spot_gz
+			local no_snap = p.no_snap == true
+			local pz = if no_snap then (base_gz + p.dz) else (local_ground_z(px, py, base_gz) + p.dz)
 			local req = ncall("VISE::_CREATE_OBJECT_TRACKED", "u64,v3,b->u32", p.model, px, py, pz, false)
 			if type(req) == "number" and req > 0 then
 				table.insert(venue_props_pending, {
@@ -468,8 +502,9 @@ function Talk.ensure_venue_props(venue_id: string, kit_name: string?, x: number,
 					req_id = req,
 					model = p.model,
 					heading = heading + p.dh,
-					ground_snap = (p.dz <= 0.05),
-					is_anchor_desk = (idx == 1 and p.dz <= 0.05),
+					ground_snap = (not no_snap and p.dz <= 0.05),
+					is_anchor_desk = (p.is_desk == true),
+					invisible = (p.invisible == true),
 					age = 0.0,
 				})
 			else
@@ -494,6 +529,9 @@ local function poll_pending_venue_props(dt: number)
 					if job.ground_snap then
 						ncall("OBJECT::PLACE_OBJECT_ON_GROUND_PROPERLY", "h,b,b->b", os, false, false)
 					end
+					if job.invisible then
+						ncall("ENTITY::SET_ENTITY_VISIBLE", "h,b,b->", os, false, false)
+					end
 					ncall("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", os, true)
 					ncall("ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", os, true)
 					if job.is_anchor_desk then
@@ -516,7 +554,7 @@ local function poll_pending_venue_props(dt: number)
 		end
 	end
 
-	-- Spawn waiting tabletop props once their venue's ground-snapped anchor desk has settled!
+	-- Spawn waiting tabletop props once their venue's anchor desk has settled!
 	if #venue_tabletop_wait > 0 then
 		for i = #venue_tabletop_wait, 1, -1 do
 			local w = venue_tabletop_wait[i]
@@ -539,6 +577,7 @@ local function poll_pending_venue_props(dt: number)
 								heading = w.heading,
 								ground_snap = false,
 								is_anchor_desk = false,
+								invisible = false,
 								age = 0.0,
 							})
 						else
@@ -555,6 +594,7 @@ end
 function Talk.release_venue_props(venue_id: string)
 	venue_props_started[venue_id] = nil
 	venue_desk_z[venue_id] = nil
+	venue_lights[venue_id] = nil
 	for i = #venue_tabletop_wait, 1, -1 do
 		if venue_tabletop_wait[i].venue_id == venue_id then
 			ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", venue_tabletop_wait[i].model)
@@ -905,6 +945,10 @@ function Talk.tick(dt: number)
 	if dt <= 0 or dt >= 1.0 then return end
 	now_s += dt
 	poll_pending_venue_props(dt)
+	-- Warm high-output architectural interior illumination inside every active walk-in office pavilion!
+	for _, lp in pairs(venue_lights) do
+		ncall("GRAPHICS::DRAW_LIGHT_WITH_RANGE", "v3,i32,i32,i32,f32,f32->", lp.x, lp.y, lp.z, 255, 234, 198, 10.5, 9.5)
+	end
 	routine_gc_t += dt
 	if routine_gc_t >= 12.0 then
 		routine_gc_t = 0.0

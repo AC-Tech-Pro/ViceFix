@@ -802,12 +802,13 @@ local function start_indoor_living_routine(ped: string?, is_tomas: boolean)
 	local hdg = tonumber(ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", p)) or 0.0
 	if is_tomas then
 		tomas_cycle += 1
-		local pool = { Talk.SCENARIOS.WAIT, Talk.SCENARIOS.SIT_SOFA, Talk.SCENARIOS.CHEER }
+		-- Standing living routines only (no phantom air-sitting when no chair exists under spawn point!)
+		local pool = { Talk.SCENARIOS.WAIT, Talk.SCENARIOS.CHEER, Talk.SCENARIOS.LEAN_PHONE }
 		local sc = pool[(tomas_cycle % #pool) + 1]
 		ncall("TASK::TASK_START_SCENARIO_IN_PLACE_HASH", "h,u32,i32,b,u32,f32,b->", p, sc, -1, false, 0, hdg, false)
 	else
 		partner_cycle += 1
-		local pool = { Talk.SCENARIOS.LEAN_PHONE, SCEN_DRINK_COFFEE, Talk.SCENARIOS.SIT_SOFA, Talk.SCENARIOS.SIT_CHAIR_READ, Talk.SCENARIOS.TABLET }
+		local pool = { Talk.SCENARIOS.LEAN_PHONE, SCEN_DRINK_COFFEE, Talk.SCENARIOS.TABLET, Talk.SCENARIOS.ARMS_CROSSED, Talk.SCENARIOS.WAIT }
 		local sc = pool[(partner_cycle % #pool) + 1]
 		ncall("TASK::TASK_START_SCENARIO_IN_PLACE_HASH", "h,u32,i32,b,u32,f32,b->", p, sc, -1, false, 0, hdg, false)
 	end
@@ -1116,6 +1117,55 @@ vise.events.on("leonida:homestead_owned", function(p: any)
 		end
 	end
 	if changed then save_safehouses() end
+end)
+
+-- Remote property purchase & Main Safehouse toggle from the `Realty` 3D Phone App
+vise.events.on("leonida:buy_property_remote", function(p: any)
+	if type(p) ~= "table" or type(p.id) ~= "string" then return end
+	local want = string.lower(p.id)
+	local target: HomeDef? = nil
+	for _, h in ipairs(HOMES) do
+		if string.lower(h.id) == want then target = h; break end
+	end
+	if target == nil then return end
+	local h = target :: HomeDef
+	if owned_homes[h.id] then return end
+	local ask = if type(p.price) == "number" and p.price > 0 then math.floor(p.price) else home_price(h)
+	if not charge_player(ask) then
+		hint("Realty", "Need " .. Catalog.fmt_price(ask) .. " in BuckMe or Cash to close on " .. h.name .. ".", 5)
+		return
+	end
+	owned_homes[h.id] = true
+	if main_safehouse_id == "" and h.interior ~= nil then
+		main_safehouse_id = h.id
+		pcall(vise.events.emit, "leonida:main_safehouse", { id = h.id, name = h.name })
+	end
+	save_safehouses()
+	unlock_deeded_home_doors(h)
+	sync_homestead_ledger_buy(h, ask)
+	emit_owned_homestead_sync({ h.id })
+	local ax = if h.interior ~= nil then h.interior.x elseif #h.bays > 0 then h.bays[1].x else nil
+	local ay = if h.interior ~= nil then h.interior.y elseif #h.bays > 0 then h.bays[1].y else nil
+	if ax ~= nil and ay ~= nil then
+		ncall("HUD::_SET_NEW_WAYPOINT_AT_COORD", "f32,f32->", ax, ay)
+	end
+	play_snd("select")
+	hint("Deed Closed", h.name .. " is now yours — doors & garage bays unlocked. GPS pinned!", 6)
+end)
+
+vise.events.on("leonida:set_main_safehouse_remote", function(p: any)
+	if type(p) ~= "table" or type(p.id) ~= "string" then return end
+	local want = string.lower(p.id)
+	for _, h in ipairs(HOMES) do
+		if string.lower(h.id) == want and owned_homes[h.id] then
+			main_safehouse_id = h.id
+			save_safehouses()
+			pcall(vise.events.emit, "leonida:main_safehouse", { id = h.id, name = h.name })
+			play_snd("select")
+			hint("Main Safehouse", h.name .. " set as your primary residence.", 4)
+			return
+		end
+	end
 end)
 
 local near_bed_from_sleep = false

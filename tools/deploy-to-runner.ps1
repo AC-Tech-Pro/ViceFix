@@ -57,15 +57,15 @@ foreach ($dup in @('vicegarageboats_hoes.luau', 'vicegarageboats_shop.luau')) {
 }
 Write-Host "[Deploy] Synced $($luauMain.Count + $luauLib.Count) Luau scripts & libraries."
 
-# 3. Exact 4 Unified Sunshine-Grammar 3D Phone Apps (Sunshine [Homes+Garages] + Motors + Marine + Aviation)
-# Remove retired/duplicate tiles (`leonida-realty`, `vicegarageboats_hoes`, `vicegarageboats_shop`) cleanly!
-foreach ($staleApp in @('leonida-realty', 'vicegarageboats_hoes', 'vicegarageboats_shop')) {
+# 3. Exact 5 Unified 1:1 Sunshine-Grammar 3D Phone Apps (Sunshine [Garages] + Realty [Properties] + Motors + Marine + Aviation)
+# Remove retired/duplicate third-party boat tiles cleanly!
+foreach ($staleApp in @('vicegarageboats_hoes', 'vicegarageboats_shop')) {
   $stalePath = Join-Path $appsDst $staleApp
   if (Test-Path $stalePath) {
     Remove-Item $stalePath -Recurse -Force -ErrorAction SilentlyContinue
   }
 }
-foreach ($app in @('leonida-motors', 'leonida-marine', 'leonida-aviation')) {
+foreach ($app in @('leonida-realty', 'leonida-motors', 'leonida-marine', 'leonida-aviation')) {
   $srcApp = Join-Path $RepoRoot "src\phone\apps\$app"
   $dstApp = Join-Path $appsDst $app
   $dstPics = Join-Path $dstApp 'pics'
@@ -79,16 +79,16 @@ $sunPics = Join-Path $sunshineDir 'pics'
 New-Item -ItemType Directory -Force -Path $sunPics | Out-Null
 $hasRgvi = (Test-Path (Join-Path $pluginsDst 'rgvi-phone.asi')) -or (Test-Path (Join-Path $pluginsDst 'rgvi-phone\rgvi-phone.asi'))
 if ($hasRgvi -and (Test-Path (Join-Path $sunshineDir 'marv.png'))) {
-  # Real Garages VI installed alongside ViceFix: keep coexistence patch!
+  # Real Garages VI installed alongside VicePlus: keep coexistence patch!
   Copy-Item (Join-Path $RepoRoot 'src\phone\apps\sunshine\pics\*.jpg') $sunPics -Force -ErrorAction SilentlyContinue
   Copy-Item (Join-Path $RepoRoot 'src\phone\apps\sunshine-patch\index.html') (Join-Path $sunshineDir 'index.html') -Force
-  Write-Host "[Deploy] Applied unified 4-app Sunshine suite (Real Garages VI coexistence mode)."
+  Write-Host "[Deploy] Applied unified 5-app Sunshine suite (Real Garages VI coexistence mode)."
 } else {
-  # 100% Standalone ViceFix Sunshine app (zero third-party mod dependencies!)
+  # 100% Standalone VicePlus 5-App Suite (zero third-party mod dependencies!)
   $srcSun = Join-Path $RepoRoot 'src\phone\apps\sunshine'
   Copy-Item (Join-Path $srcSun 'app.json'), (Join-Path $srcSun 'icon.png'), (Join-Path $srcSun 'index.html') $sunshineDir -Force
   Copy-Item (Join-Path $srcSun 'pics\*.jpg') $sunPics -Force -ErrorAction SilentlyContinue
-  Write-Host "[Deploy] Applied standalone 4-app ViceFix Sunshine suite (Sunshine, Motors, Marine, Aviation)."
+  Write-Host "[Deploy] Applied standalone 5-app VicePlus Sunshine suite (Sunshine, Realty, Motors, Marine, Aviation)."
 }
 
 # 4. Custom map icons & fallback studio voices (prune retired orphan PNGs first)
@@ -201,6 +201,20 @@ if (Test-Path (Join-Path $boardStreamSrc 'stream\addon')) {
   Copy-Item (Join-Path $boardStreamSrc 'stream\addon\vf_board*') $dstAddon -Force
   Copy-Item (Join-Path $boardStreamSrc 'textures\vicefix_boards\*.dgtex') $dstTex -Force
   Write-Host "[Deploy] Synced custom wheeled Skateboard 3D drawables & $($bTexFiles.Count) textures -> $RunnerDir\mods\"
+}
+
+# 9. Compiled Walk-In 3D Architectural Offices Pack (6x 2048px PBR offices + box collisions)
+$officeStreamSrc = Join-Path $RepoRoot 'build\office_stream'
+if (Test-Path (Join-Path $officeStreamSrc 'stream\addon')) {
+  $dstAddon = Join-Path $RunnerDir 'mods\stream\addon'
+  $dstTex   = Join-Path $RunnerDir 'mods\textures\vicefix_offices'
+  New-Item -ItemType Directory -Force -Path $dstAddon, $dstTex | Out-Null
+  Get-ChildItem $dstAddon -Filter 'vf_off_*' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+  Get-ChildItem $dstTex   -Filter '*.dgtex'  -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+  $oTexFiles = @(Get-ChildItem (Join-Path $officeStreamSrc 'textures\vicefix_offices\*.dgtex') -ErrorAction SilentlyContinue)
+  Copy-Item (Join-Path $officeStreamSrc 'stream\addon\vf_off_*') $dstAddon -Force
+  Copy-Item (Join-Path $officeStreamSrc 'textures\vicefix_offices\*.dgtex') $dstTex -Force
+  Write-Host "[Deploy] Synced Walk-In 3D Architectural Offices & $($oTexFiles.Count) PBR BC7 textures -> $RunnerDir\mods\"
 }
 
 Write-Host "[ViceFix] Deployment to $RunnerDir complete."

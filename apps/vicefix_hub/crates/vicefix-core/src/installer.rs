@@ -349,8 +349,8 @@ pub fn stage_engine_from_source(hub: &HubPaths, source_dir: &Path, version: &str
             copy_tree_filtered(&voices_src, &tmp_stage.join("scripts").join("leonida_voices"), &|_| true)?;
         }
 
-        // 5. Exact 4 standalone 3D Phone Apps (`sunshine`, `leonida-motors`, `leonida-marine`, `leonida-aviation`)
-        for app in ["sunshine", "leonida-motors", "leonida-marine", "leonida-aviation"] {
+        // 5. Exact 5 standalone 1:1 Sunshine-grammar 3D Phone Apps (`sunshine`, `leonida-realty`, `leonida-motors`, `leonida-marine`, `leonida-aviation`)
+        for app in ["sunshine", "leonida-realty", "leonida-motors", "leonida-marine", "leonida-aviation"] {
             let src_app = source_dir.join("src").join("phone").join("apps").join(app);
             if src_app.is_dir() {
                 let dst_app = tmp_stage
@@ -388,6 +388,13 @@ pub fn stage_engine_from_source(hub: &HubPaths, source_dir: &Path, version: &str
         }
         if board_src.join("textures").is_dir() {
             copy_tree_filtered(&board_src.join("textures"), &tmp_stage.join("mods").join("textures"), &|_| true)?;
+        }
+        let office_src = source_dir.join("build").join("office_stream");
+        if office_src.join("stream").is_dir() {
+            copy_tree_filtered(&office_src.join("stream"), &tmp_stage.join("mods").join("stream"), &|_| true)?;
+        }
+        if office_src.join("textures").is_dir() {
+            copy_tree_filtered(&office_src.join("textures"), &tmp_stage.join("mods").join("textures"), &|_| true)?;
         }
     } else {
         // Pre-structured engine bundle directory (`plugins/`, `scripts/`, `mods/`, `_coexistence/`)
@@ -731,7 +738,7 @@ fn cleanup_legacy_duplicates(bin_dir: &Path) {
         .join("scripts")
         .join("real_garages_phone")
         .join("apps");
-    for stale in ["leonida-realty", "vicegarageboats_hoes", "vicegarageboats_shop"] {
+    for stale in ["vicegarageboats_hoes", "vicegarageboats_shop"] {
         let p = apps_dir.join(stale);
         if p.is_dir() {
             let _ = fs::remove_dir_all(&p);
@@ -1493,6 +1500,8 @@ pub fn uninstall_port(hub: &HubPaths, port: &DiscoveredPort) -> Result<(usize, u
         "scripts/leonida_voices",
         "scripts/real_garages_phone/apps/sunshine/pics",
         "scripts/real_garages_phone/apps/sunshine",
+        "scripts/real_garages_phone/apps/leonida-realty/pics",
+        "scripts/real_garages_phone/apps/leonida-realty",
         "scripts/real_garages_phone/apps/leonida-motors/pics",
         "scripts/real_garages_phone/apps/leonida-motors",
         "scripts/real_garages_phone/apps/leonida-marine/pics",
@@ -1506,10 +1515,19 @@ pub fn uninstall_port(hub: &HubPaths, port: &DiscoveredPort) -> Result<(usize, u
         "mods/stream",
         "mods/textures/vicefix_casino",
         "mods/textures/vicefix_boards",
+        "mods/textures/vicefix_offices",
         "mods/textures",
         "mods",
         "plugins/i18n",
         "plugins/locales",
+        "licenses/VicePlus/src/plugins/classic_mode_vise",
+        "licenses/VicePlus/src/plugins/native_first_person",
+        "licenses/VicePlus/src/plugins/native_quit",
+        "licenses/VicePlus/src/plugins",
+        "licenses/VicePlus/src",
+        "licenses/VicePlus/third_party/vise-sdk",
+        "licenses/VicePlus/third_party",
+        "licenses/VicePlus",
         "licenses/ViceFix/src/plugins/classic_mode_vise",
         "licenses/ViceFix/src/plugins/native_first_person",
         "licenses/ViceFix/src/plugins/native_quit",

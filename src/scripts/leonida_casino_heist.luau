@@ -285,7 +285,7 @@ local function build_security_blueprint()
 	add_sec_local("mgr_display", P.bank_display,      25.4, -17.6, 0.0, 1.5708, false)
 	add_sec_local("mgr_sofa",    P.sofa_vip_l,        24.8, -13.6, 0.0, 1.5708, false)
 	add_sec_local("mgr_ctbl",    P.coffee_tbl_a,      23.2, -13.6, 0.0, 1.5708, false)
-	add_sec_local("mgr_palm",    P.palm_lamp,         16.1, -18.5, 0.0, 0.0, false)
+	add_sec_local("mgr_palm",    Cat.CUSTOM.deco_torchiere, 16.1, -18.5, 0.0, 0.0, false)
 	add_sec_local("mgr_ceil",    P.chandelier_flush,  20.5, -15.6, 4.10, 0.0, false)
 
 	-- 4 Physical Swinging/Lockable Security & Cashier Staff Double Doors (`CA-02`, `CA-13` — ZERO open naked holes!)

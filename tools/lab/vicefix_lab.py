@@ -253,8 +253,12 @@ def start_background_game(background: bool = True, mute: bool = True, wait_s: fl
             plugins = LAB_BIN / "plugins"
             for directory in (plugins, plugins / "rgvi-phone"):
                 (directory / "rgvi-phone.asi").unlink(missing_ok=True)
-            sun_idx = LAB_BIN / "scripts" / "real_garages_phone" / "apps" / "sunshine" / "index.html"
-            shutil.copy2(REPO_ROOT / "src" / "phone" / "apps" / "sunshine" / "index.html", sun_idx)
+            # Also remove third-party Real Garages phone bridge script when simulating a clean
+            # VicePlus standalone install (zero RGVI), and stage our standalone Sunshine icon!
+            (LAB_BIN / "scripts" / "real_garages_phone.luau").unlink(missing_ok=True)
+            sun_dir = LAB_BIN / "scripts" / "real_garages_phone" / "apps" / "sunshine"
+            shutil.copy2(REPO_ROOT / "src" / "phone" / "apps" / "sunshine" / "index.html", sun_dir / "index.html")
+            shutil.copy2(REPO_ROOT / "src" / "phone" / "apps" / "sunshine" / "icon.png", sun_dir / "icon.png")
         _patch_vise_ini_for_lab()
     except OSError:
         stop_background_game()
@@ -1577,7 +1581,7 @@ def run_suite_world() -> dict[str, Any]:
 
     # Warm up from the street. The agent samples ground 4m above the
     # requested point. Keep that ray below the roof (~8.6m).
-    pipe_rpc({"cmd": "world", "op": "teleport", "x": 1939.5, "y": 1525.6, "z": 5.5, "heading": 0.0})
+    pipe_rpc({"cmd": "world", "op": "teleport", "x": 1936.8, "y": 1526.8, "z": 5.5, "heading": 0.0})
     time.sleep(3.2)
     pipe_rpc({"cmd": "world", "op": "teleport", "x": 1959.5, "y": 1586.25, "z": 4.34, "heading": 0.0})
     time.sleep(4.2)
@@ -1620,7 +1624,7 @@ def run_suite_world() -> dict[str, Any]:
         return finalize()
 
     # 4. Vice City Pet Care & Adoption Shop (Dr. Sofia + live Labrador & French Bulldog showcase beside Y Hotel)
-    pipe_rpc({"cmd": "world", "op": "teleport", "x": 1939.5, "y": 1525.6, "z": 3.85, "heading": 0.0})
+    pipe_rpc({"cmd": "world", "op": "teleport", "x": 1936.8, "y": 1526.8, "z": 3.85, "heading": 0.0})
     time.sleep(3.6)
     pet_targets = wait_focus(lambda t: t.get("id") == "petshop_vice_pet_boutique" and
                              float(t.get("dist", 999)) <= 4.5 and t.get("actions"), 8.5)
@@ -1702,7 +1706,7 @@ def run_suite_dealers() -> dict[str, Any]:
 
     expected = ["vice_dock_yachts", "key_lento_boatworks", "autograph_exec_air", "southpoint_bush_air",
                 "sunrise_luxury_autos", "salton_street_autos", "gellhorn_motorsports",
-                "vice_premier_realty", "south_leonida_realty"]
+                "vice_premier_realty"]
     try:
         sellers = _showroom_positions(LAB_BIN / "scripts" / "lib" / "leonida_catalog.luau")
         if set(sellers) != set(expected):
@@ -1716,15 +1720,17 @@ def run_suite_dealers() -> dict[str, Any]:
         fname = f"{index:02d}_{sr_id}"
         fx, fy = -math.sin(sh), math.cos(sh)
         rx, ry = math.cos(sh), math.sin(sh)
-        px, py = sx + fx * 3.4, sy + fy * 3.4
+        # Position player cleanly inside/at doorway approach (2.8m straight ahead through 2.2m open entry)
+        px, py = sx + fx * 2.8, sy + fy * 2.8
         ph = (sh + math.pi) % (2.0 * math.pi)
         pipe_rpc({"cmd": "world", "op": "teleport", "x": px, "y": py, "z": sz + 0.35, "heading": ph})
-        time.sleep(3.2)
+        time.sleep(3.5)
         targets = wait_focus(lambda t, sid=sr_id: t.get("id") == f"dealer_{sid}" and
                              0 <= float(t.get("dist", -1)) <= 4.5 and t.get("live_entity")
                              and any(t.get("enabled", [])), 9.0)
-        cam_x = sx + fx * 4.9 + rx * 2.0
-        cam_y = sy + fy * 4.9 + ry * 2.0
+        # Wide architectural framing shot showing the full walk-in 3D office facade, fascia sign & broker inside!
+        cam_x = sx + fx * 6.4 + rx * 1.4
+        cam_y = sy + fy * 6.4 + ry * 1.4
         def clear_path(x, y, z):
             if not targets:
                 return False
@@ -1736,14 +1742,14 @@ def run_suite_dealers() -> dict[str, Any]:
 
         pose = pipe_rpc({"cmd": "world", "op": "inspect"})
         direct = pose.get("ok") and clear_path(pose["x"], pose["y"], pose["z"] + .42)
-        view = clear_path(cam_x, cam_y, sz + 1.95)
+        view = clear_path(cam_x, cam_y, sz + 2.10)
         cap = ""
         try:
             camera = pipe_rpc({
                 "cmd": "world", "op": "camera",
-                "cam_x": cam_x, "cam_y": cam_y, "cam_z": sz + 1.95,
-                "look_x": sx + fx * .5, "look_y": sy + fy * .5, "look_z": sz + .95,
-                "fov": 52.0,
+                "cam_x": cam_x, "cam_y": cam_y, "cam_z": sz + 2.10,
+                "look_x": sx + fx * .4, "look_y": sy + fy * .4, "look_z": sz + 1.35,
+                "fov": 58.0,
             })
             if camera.get("ok"):
                 time.sleep(.7)
@@ -2006,13 +2012,43 @@ def run_suite_standalone_phone(background: bool = True, mute: bool = True, wait_
         pipe_rpc({"cmd": "world", "op": "set_env", "hour": 13, "minute": 30, "weather": "EXTRASUNNY"})
         home = _standalone_home()
         home_cap = snap("01_standalone_phone_home.png")
-        if home.get("ok"):
-            open_res = pipe_rpc({"cmd": "phone", "op": "open_app", "app": "sunshine"})
-        else:
-            open_res = home
-        # Wait for the phone host to upload its first frame.
-        time.sleep(3.5)
-        sun_cap = snap("02_standalone_phone_sunshine.png")
+        p1_apps = list(home.get("apps") or [])
+        # Swipe cleanly to Page 2 so we can visually verify all 5 VicePlus app icons side-by-side!
+        p2_state = home
+        for _ in range(6):
+            if int(p2_state.get("page_index") or 0) > 0:
+                break
+            pipe_rpc({"cmd": "phone", "op": "page_next"})
+            time.sleep(0.45)
+            p2_state = pipe_rpc({"cmd": "phone", "op": "list"})
+        p2_apps = list(p2_state.get("apps") or [])
+        p2_cap = snap("01b_standalone_phone_page2.png")
+
+        apps_to_check = [
+            ("sunshine", "02_standalone_phone_sunshine.png"),
+            ("leonida-realty", "03_standalone_phone_realty.png"),
+            ("leonida-motors", "04_standalone_phone_motors.png"),
+            ("leonida-marine", "05_standalone_phone_marine.png"),
+            ("leonida-aviation", "06_standalone_phone_aviation.png"),
+        ]
+        opened_apps: dict[str, Any] = {}
+        first_open_res = home
+        sun_cap = ""
+        for app_slug, fname in apps_to_check:
+            if home.get("ok"):
+                res = pipe_rpc({"cmd": "phone", "op": "open_app", "app": app_slug})
+            else:
+                res = home
+            time.sleep(3.0 if app_slug == "sunshine" else 2.4)
+            cap = snap(fname)
+            diff = _images_meaningfully_differ(home_cap, cap)
+            opened_apps[app_slug] = {"ok": res.get("ok") is True and bool(cap) and diff, "res": res, "diff": diff, "capture": cap}
+            if app_slug == "sunshine":
+                first_open_res = res
+                sun_cap = cap
+            # Return cleanly to phone home grid between apps
+            pipe_rpc({"cmd": "phone", "op": "close"})
+            time.sleep(0.8)
 
         # A player session may have a separate phone host.
         ps_out = subprocess.run(
@@ -2025,10 +2061,12 @@ def run_suite_standalone_phone(background: bool = True, mute: bool = True, wait_
         host_alive = ps_out.isdigit() and int(ps_out) >= 1
         vis_diff = _images_meaningfully_differ(home_cap, sun_cap)
         rec("standalone_phone_host_process_running", host_alive, {"vicefix_phone_host_count": ps_out})
-        rec("standalone_phone_sunshine_render", bool(sun_cap) and open_res.get("ok") is True and vis_diff, {
-            "home_tiles": len(home.get("apps") or []), "open_res": open_res,
-            "visual_diff": vis_diff, "capture": sun_cap,
+        rec("standalone_phone_sunshine_render", bool(sun_cap) and first_open_res.get("ok") is True and vis_diff, {
+            "p1_tiles": len(p1_apps), "p2_tiles": len(p2_apps), "p2_names": [a.get("name") for a in p2_apps],
+            "open_res": first_open_res, "visual_diff": vis_diff, "capture": sun_cap, "p2_capture": p2_cap,
         })
+        all_five_ok = all(v["ok"] for v in opened_apps.values())
+        rec("standalone_phone_all_5_apps_render", all_five_ok, opened_apps)
         passed = sum(1 for c in checks if c["passed"])
         report = {"ok": passed == len(checks), "passed": passed, "failed": len(checks) - passed, "checks": checks, "captures": captures}
         (cap_dir / "suite_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")

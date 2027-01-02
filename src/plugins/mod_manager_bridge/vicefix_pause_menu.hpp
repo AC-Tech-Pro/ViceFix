@@ -1012,34 +1012,10 @@ inline bool tick_phone_settings_order_seh(uint32_t page_index, uint32_t page_cou
 
         bool modified = false;
 
-        if (is_multipage && !is_last_page && has_settings_clone) {
-            // Multi-page non-final page (e.g. Page 1 of 2): VISE's native `phone_app_add_clone`
-            // already placed Settings at the VERY LAST slot of the final page (Page 2), so
-            // cleanly hide the duplicate stock Settings tile on Page 1 by shifting the trailing
-            // custom tiles left into its slot and blanking the tail slot (zero middle gap!).
-            if (settings_idx >= 0 && last_vis >= settings_idx && count >= 2) {
-                for (uint32_t i = 0; i < count; ++i) g_st.orig_grid_snaps[i] = snaps[i];
-                g_st.orig_grid_count = count;
-                g_st.orig_grid_sig = sig;
-
-                for (int i = settings_idx; i < last_vis; ++i) {
-                    write_phone_tile_and_notify(bases[i], snaps[i + 1]);
-                }
-                PhoneTileSnapshot blank{};
-                blank.app_id = 0;
-                blank.label_hash = 0;
-                blank.icon_key = 0;
-                blank.enabled = 0;
-                blank.visible = 0;
-                blank.faded = 1;
-                write_phone_tile_and_notify(bases[last_vis], blank);
-                modified = true;
-            }
-        } else if (is_multipage && is_last_page && has_settings_clone) {
-            // Final page of a multi-page phone (e.g. Page 2 of 2): our `phone_app_add_clone`
-            // natively sits at `last_vis`, leaving VISE's grid 100% untouched & valid!
-            // Defensive guard: only rotate if another custom app somehow landed after our clone.
-            if (settings_idx >= 0 && settings_idx < last_vis && count >= 2) {
+        if (is_multipage) {
+            // Multi-page phone: NEVER blank a tile on Page 1 (leaves an empty Row 4 Col 4 hole!).
+            // Keep Page 1 100% full (16 contiguous tiles) and Page 2 cleanly populated.
+            if (is_last_page && has_settings_clone && settings_idx >= 0 && settings_idx < last_vis && count >= 2) {
                 for (uint32_t i = 0; i < count; ++i) g_st.orig_grid_snaps[i] = snaps[i];
                 g_st.orig_grid_count = count;
                 g_st.orig_grid_sig = sig;

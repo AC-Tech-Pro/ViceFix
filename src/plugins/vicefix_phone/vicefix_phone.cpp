@@ -801,9 +801,9 @@ void scan_and_register_apps() {
         "vicefix_phone/apps",
     };
 
-    // Exact 4-app order on the 3D phone home grid
+    // Exact 5-app order on the 3D phone home grid (Garages, Properties, Motors, Marine, Aviation)
     const std::vector<std::string> preferred = {
-        "sunshine", "leonida-motors", "leonida-marine", "leonida-aviation"
+        "sunshine", "leonida-realty", "leonida-motors", "leonida-marine", "leonida-aviation"
     };
 
     std::vector<RegisteredApp> found;
@@ -820,8 +820,8 @@ void scan_and_register_apps() {
             if (!ent.is_directory(ec)) continue;
             std::string id = ent.path().filename().string();
             if (id.empty() || id[0] == '.' || seen_id(id)) continue;
-            // Skip retired duplicates if leftover
-            if (id == "leonida-realty" || id == "vicegarageboats_hoes" || id == "vicegarageboats_shop") continue;
+            // Skip retired boat-shop duplicates if leftover
+            if (id == "vicegarageboats_hoes" || id == "vicegarageboats_shop") continue;
             fs::path manifest = ent.path() / "app.json";
             if (!fs::exists(manifest, ec)) continue;
 

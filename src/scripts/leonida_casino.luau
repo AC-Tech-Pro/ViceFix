@@ -550,7 +550,6 @@ local function build_blueprint()
 
 		elseif td.game == "pool" then
 			add_prop(td.id .. "_tbl", P.pool_table, tr.x, tr.y, tr.z, tr.h, 3, td.id, "table")
-			add_prop(td.id .. "_pend", P.pendant_pool, tr.x, tr.y, tr.z + 3.45, tr.h, 4)
 			local tgx, tgy, tgz = Cat.table_local_to_world(tr.x, tr.y, tr.z, tr.h, 1.05, 0.45, 0.86)
 			add_prop(td.id .. "_tri", P.pool_triangle, tgx, tgy, tgz, tr.h, 4)
 			local cuex, cuey, cuez = Cat.table_local_to_world(tr.x, tr.y, tr.z, tr.h, -0.85, 0.0, 0.90)
@@ -570,7 +569,8 @@ local function build_blueprint()
 					add_prop(td.id .. "_ball_" .. tostring(bid), Cat.POOL_BALLS[bid], bx, by, bz, tr.h, 3, td.id, "pool_ball", bid)
 				end
 			end
-			local sfx, sfy, sfz = Cat.table_local_to_world(tr.x, tr.y, tr.z, tr.h, 3.3, 0.0, 0.0)
+			-- Place Pool Parlor lounge sofa well behind the standing sharks (zero NPC clipping!)
+			local sfx, sfy, sfz = Cat.table_local_to_world(tr.x, tr.y, tr.z, tr.h, 4.05, 0.0, 0.0)
 			add_prop(td.id .. "_sofa", P.sofa_vip_l, sfx, sfy, sfz, tr.h + 1.5708, 4)
 
 		else
@@ -584,10 +584,6 @@ local function build_blueprint()
 				else C.col_tbl_game
 			add_prop(td.id .. "_tbl", tbl_m, tr.x, tr.y, tr.z, tr.h, 3, td.id, "table")
 			add_prop(td.id .. "_col", col_m, tr.x, tr.y, tr.z + 0.420, tr.h, 3)
-
-			if td.tier ~= "billionaire" then
-				add_prop(td.id .. "_pend", P.pendant_pool, tr.x, tr.y, tr.z + 3.70, tr.h, 4)
-			end
 
 			if td.game == "roulette" then
 				local rx, ry, rz = Cat.table_local_to_world(tr.x, tr.y, tr.z, tr.h, -0.84, 0.0, 0.892)
@@ -604,6 +600,7 @@ local function build_blueprint()
 				add_prop(td.id .. "_puck", C.craps_puck, pkx, pky, pkz, tr.h, 3, td.id, "craps_puck")
 			end
 
+			-- Spawn ALL gaming chairs at Priority 3 right with their tables so seated NPCs & player NEVER sit in thin air!
 			local chair_m = if td.tier == "billionaire" or td.tier == "vip" then P.chair_ornate_b
 				elseif td.game == "poker" then P.chair_leather
 				else P.chair_ornate
@@ -615,37 +612,39 @@ local function build_blueprint()
 					local cx, cy, cz = Cat.table_local_to_world(tr.x, tr.y, tr.z, tr.h, math.cos(ang) * rx_rad, math.sin(ang) * ry_rad, 0.0)
 					-- These dining props face local -Y. Seated peds face +Y.
 					local ch = math.atan2(-(tr.x - cx), tr.y - cy) + math.pi
-					add_prop(td.id .. "_ch_" .. tostring(si), chair_m, cx, cy, cz, ch, 4)
+					add_prop(td.id .. "_ch_" .. tostring(si), chair_m, cx, cy, cz, ch, 3)
 				end
 			elseif td.game ~= "craps" then
-				for si, ox in ipairs({ -0.58, 0.58 }) do
-					local cx, cy, cz = Cat.table_local_to_world(tr.x, tr.y, tr.z, tr.h, ox, -1.05, 0.0)
-					add_prop(td.id .. "_ch_" .. tostring(si), chair_m, cx, cy, cz, tr.h + math.pi, 4)
+				-- Center seat (player seat!) + twin flanking seats so player ALWAYS sits on a real physical chair!
+				local cx0, cy0, cz0 = Cat.table_local_to_world(tr.x, tr.y, tr.z, tr.h, 0.0, -1.08, 0.0)
+				add_prop(td.id .. "_ch_center", chair_m, cx0, cy0, cz0, tr.h + math.pi, 3)
+				for si, ox in ipairs({ -0.74, 0.74 }) do
+					local cx, cy, cz = Cat.table_local_to_world(tr.x, tr.y, tr.z, tr.h, ox, -1.08, 0.0)
+					add_prop(td.id .. "_ch_" .. tostring(si), chair_m, cx, cy, cz, tr.h + math.pi, 3)
 				end
 			end
 		end
 	end
 
 	-- PRIORITY 4: Luxury Interior Decor, Crystal Chandeliers, Bar Stools, Bottles, ATMs, Velvet Ropes!
-	local function add_local(tag: string, model: string, lx: number, ly: number, dz: number, rel_h: number)
+	local function add_local(tag: string, model: string, lx: number, ly: number, dz: number, rel_h: number, prio: number?)
 		local wx, wy, wz, wh = Cat.local_to_world(lx, ly, dz, rel_h)
-		add_prop(tag, model, wx, wy, wz, wh, 4)
+		add_prop(tag, model, wx, wy, wz, wh, prio or 4)
 	end
 
-	-- Room 1: Grand Entry Foyer (Ornate gilded Louis XV console, Art Deco marble vase, velvet lounge & golden palm lamps!)
-	add_local("foyer_podium",  P.table_louisxv, 5.25, -1.80, 0.0, 1.5708)
-	add_local("foyer_vase_1",  P.art_vase,      5.25, -1.80, 0.78, 0.0)
-	add_local("foyer_menu",    P.menu_stand,    4.30, -0.4, 0.0, 1.5708)
+	-- Room 1: Grand Entry Foyer (flanking the unobstructed central "VICE CITY CASINO" marble medallion at 6.8,-1.6!)
+	add_local("foyer_podium",  P.table_louisxv, 3.85, -5.85, 0.0, 1.5708)
+	add_local("foyer_vase_1",  P.art_vase,      3.85, -5.85, 0.78, 0.0)
+	add_local("foyer_menu",    P.menu_stand,    4.10, -2.10, 0.0, 1.5708)
 	if Cat.PIER then
-		-- Welcoming beachfront Porte-Cochere golden palm lamps & red velvet stanchions
-		add_local("pier_palm_s",   P.palm_lamp,    -1.6, -9.2, 0.0, 0.0)
-		add_local("pier_palm_n",   P.palm_lamp,    -1.6,  4.4, 0.0, 3.14159)
-		add_local("pier_rope_s",   P.rope_gold,    -2.2, -5.0, 0.0, 0.0)
-		add_local("pier_rope_n",   P.rope_gold,    -2.2,  0.8, 0.0, 0.0)
+		add_local("pier_palm_s",   C.deco_torchiere, -1.6, -9.2, 0.0, 0.0)
+		add_local("pier_palm_n",   C.deco_torchiere, -1.6,  4.4, 0.0, 3.14159)
+		add_local("pier_rope_s",   P.rope_gold,      -2.2, -5.0, 0.0, 0.0)
+		add_local("pier_rope_n",   P.rope_gold,      -2.2,  0.8, 0.0, 0.0)
 	end
-	add_local("foyer_sculp",   P.sculpture_a,   8.2,  -5.8, 0.0, 0.0)
-	add_local("foyer_palm_1",  P.palm_lamp,     10.6, -7.8, 0.0, 0.0)
-	add_local("foyer_palm_2",  P.palm_lamp,     10.6,  3.2, 0.0, 3.14159)
+	add_local("foyer_sculp",   P.sculpture_a,    8.2,  -5.8, 0.0, 0.0)
+	add_local("foyer_palm_1",  C.deco_torchiere, 10.6, -7.8, 0.0, 0.0)
+	add_local("foyer_palm_2",  C.deco_torchiere, 10.6,  3.2, 0.0, 3.14159)
 	-- Keep the staff entrance and both ATM approaches clear of the lounge.
 	add_local("foyer_sofa_1",  P.sofa_vip_l,   10.45, -9.85, 0.0, 1.5708)
 	add_local("foyer_ctbl_1",  P.coffee_tbl_a,  9.10, -9.85, 0.0, 1.5708)
@@ -662,9 +661,9 @@ local function build_blueprint()
 	add_local("cage_rope",     P.rope_velvet,  3.2, 2.2, 0.0, 0.0)
 	add_local("cage_rope2",    P.rope_velvet,  8.6, 2.2, 0.0, 0.0)
 
-	-- Room 3: Built-In Luxury Cocktail Bar Stools (brass/velvet Art Deco!), Spirits, Neon, Champagne Cooler & Whiskey
+	-- Room 3: Built-In Luxury Cocktail Bar Stools (Priority 3!), Spirits, Neon, Champagne Cooler & Whiskey
 	for i, bx in ipairs(MAIN_STOOLS) do
-		add_local("bar_stool_" .. tostring(i), P.stool_gold, bx, 5.35, 0.0, 0.0)
+		add_local("bar_stool_" .. tostring(i), P.stool_gold, bx, 5.35, 0.0, 0.0, 3)
 	end
 	add_local("bar_spirits_1", P.bar_spirits_a,    16.5, 10.1, 1.02, 3.14159)
 	add_local("bar_spirits_2", P.bar_spirits_b,    21.5, 10.1, 1.02, 3.14159)
@@ -672,32 +671,23 @@ local function build_blueprint()
 		add_local("shelf_low_" .. tostring(i), P.bar_spirits_b, bx, 10.42, 1.63, math.pi)
 		add_local("shelf_high_" .. tostring(i), P.bar_spirits_a, bx, 10.42, 2.23, math.pi)
 	end
-	for i, bx in ipairs({ 15.8, 17.9, 20.1, 22.2 }) do
-		add_local("bar_pendant_" .. tostring(i), P.pendant_pool, bx, 6.5, 3.7, 0)
-	end
-	add_local("vip_pendant", P.pendant_pool, 44.5, 8.2, 3.7, 0)
 	add_local("bar_neon",      P.neon_cocktail,    19.0, 10.08, 3.1, 0.0)
 	add_local("bar_cooler_1",  P.champagne_cooler, 16.4, 6.6,  1.15, 0.0)
 	add_local("bar_whiskey_1", P.whiskey_macbeth,  21.65, 6.6,  1.15, 0.0)
 	add_local("bar_glass_1",   P.glass_champagne,  21.4, 6.5,  1.15, 0.0)
 
-	-- Both banks share their light rail along the spine of the machines.
-	for i, by in ipairs({ -7.5, -3.5, 0.5 }) do
-		add_local("reel_east_" .. tostring(i), P.pendant_pool, 15.95, by, 3.20, 0)
-		add_local("reel_west_" .. tostring(i), P.pendant_pool, 12.85, by, 3.20, 0)
-	end
-
-	-- Room 4: Velvet-Roped Sovereign VIP Archway, Private Mini-Bar & Billionaires' Lounge
+	-- Room 4: Velvet-Roped Sovereign VIP Archway, Private Mini-Bar & Unobstructed NE Billionaires' Lounge
 	add_local("vip_rope_1",   P.rope_gold,        38.9, -5.0, 0.0, 1.5708)
 	add_local("vip_rope_2",   P.rope_gold,        38.9,  0.0, 0.0, 1.5708)
-	add_local("vip_palm_1",   P.palm_lamp,        40.6, -6.2, 0.0, 0.0)
-	add_local("vip_palm_2",   P.palm_lamp,        40.6,  1.2, 0.0, 3.14159)
+	add_local("vip_palm_1",   C.deco_torchiere,   40.6, -6.2, 0.0, 0.0)
+	add_local("vip_palm_2",   C.deco_torchiere,   40.6,  1.2, 0.0, 3.14159)
 	for i, bx in ipairs(VIP_STOOLS) do
-		add_local("vip_stool" .. tostring(i), P.stool_gold, bx, 7.2, 0.0, 0.0)
+		add_local("vip_stool" .. tostring(i), P.stool_gold, bx, 7.2, 0.0, 0.0, 3)
 	end
 	add_local("vip_cooler",   P.champagne_cooler, 44.5,  8.2, 1.13, 0.0)
-	add_local("vip_sofa",     P.sofa_vip_l,       51.8, -2.5, 0.0, 1.5708)
-	add_local("vip_ctbl",     P.coffee_tbl_b,     50.2, -2.5, 0.0, 1.5708)
+	-- Placed cleanly in the open North-East VIP Salon corner (zero overlap with poker_billionaire chairs!)
+	add_local("vip_sofa",     P.sofa_vip_l,       51.2,  9.2, 0.0, 3.14159)
+	add_local("vip_ctbl",     P.coffee_tbl_b,     51.2,  7.7, 0.0, 0.0)
 
 	-- Grand Crystal Chandeliers hanging cleanly from the 6.80m Coffered Ceiling (5 signature fixtures!)
 	for i, ch in ipairs({
@@ -894,6 +884,7 @@ type PendingSit = {
 	reissue_t: number,
 	table_rt: TableRuntime?,
 	scen_hash: number?,
+	stool_tag: string?,
 }
 local pending_sit: PendingSit? = nil
 type BarOrder = {
@@ -1707,10 +1698,26 @@ local function launch_seated_game(tr: TableRuntime)
 	do
 		ncall("TASK::TASK_TURN_PED_TO_FACE_COORD", "h,v3,i32->", ped, tr.x, tr.y, tr.z + 0.85, 700)
 		if td.game == "poker" or td.game == "blackjack" or td.game == "roulette" or td.game == "baccarat" then
-			local px, py = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, true)
-			local fh = if px and py then math.atan2(-(tr.x - px), tr.y - py) else tr.h
-			ncall("TASK::TASK_START_SCENARIO_IN_PLACE_HASH", "h,u32,i32,b,u32,f32,b->",
-				ped, SCEN_SIT_TABLE, -1, true, 0, fh, false)
+			-- Seat the player solidly ON the physical chair cushion (suppress chair depenetration — ZERO air-sitting!)
+			local seat_tag = if td.game == "poker" then (td.id .. "_ch_1") else (td.id .. "_ch_center")
+			local ch_ent = prop_by_tag[seat_tag]
+			if ch_ent ~= nil and exists(ch_ent) then
+				ncall("ENTITY::SET_ENTITY_NO_COLLISION_ENTITY", "h,h,b->", ped, ch_ent, false)
+				ncall("ENTITY::SET_ENTITY_NO_COLLISION_ENTITY", "h,h,b->", ch_ent, ped, false)
+				local chx, chy, chz = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ch_ent, false)
+				if chx and chy and chz then
+					local fh = math.atan2(-(tr.x - chx), tr.y - chy)
+					ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", ped, chx, chy, chz + 0.44, false, false, false, 0.0)
+					ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", ped, fh)
+					ncall("TASK::TASK_START_SCENARIO_IN_PLACE_HASH", "h,u32,i32,b,u32,f32,b->",
+						ped, SCEN_SIT_TABLE, -1, true, 0, fh, false)
+				end
+			else
+				local px, py = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, true)
+				local fh = if px and py then math.atan2(-(tr.x - px), tr.y - py) else tr.h
+				ncall("TASK::TASK_START_SCENARIO_IN_PLACE_HASH", "h,u32,i32,b,u32,f32,b->",
+					ped, SCEN_SIT_TABLE, -1, true, 0, fh, false)
+			end
 		end
 		ncall("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", ped, true)
 	end
@@ -1973,7 +1980,13 @@ local function tick_pending_sit(dt: number)
 		if ps.kind == "table" and ps.table_rt ~= nil then
 			launch_seated_game(ps.table_rt)
 		elseif ps.kind == "barstool" then
-			ncall("TASK::TASK_TURN_PED_TO_FACE_COORD", "h,v3,i32->", ped, ps.face_x, ps.face_y, ps.face_z, 650)
+			local st_ent = if ps.stool_tag then prop_by_tag[ps.stool_tag] else nil
+			if st_ent ~= nil and exists(st_ent) then
+				ncall("ENTITY::SET_ENTITY_NO_COLLISION_ENTITY", "h,h,b->", ped, st_ent, false)
+				ncall("ENTITY::SET_ENTITY_NO_COLLISION_ENTITY", "h,h,b->", st_ent, ped, false)
+			end
+			ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", ped, ps.target_x, ps.target_y, ps.target_z + 0.08, false, false, false, 0.0)
+			ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", ped, ps.face_h)
 			ncall("TASK::TASK_START_SCENARIO_IN_PLACE_HASH", "h,u32,i32,b,u32,f32,b->",
 				ped, ps.scen_hash or SCEN_SIT_BARSTOOL, -1, true, 0, ps.face_h, false)
 		end
@@ -2176,18 +2189,26 @@ local function sit_at_barstool(stools: { number }, prefix: string, ly: number, b
 	local px, py = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, true)
 	if not px or not py then return end
 	local nearest: number? = nil
+	local nearest_tag: string? = nil
 	local distance = math.huge
 	for i, x in ipairs(stools) do
-		if not exists(prop_by_tag[prefix .. tostring(i)]) then continue end
+		local tag = prefix .. tostring(i)
+		if not exists(prop_by_tag[tag]) then continue end
 		local wx, wy = Cat.local_to_world(x, ly, 0.0, 0.0)
 		local d = dist2d(px, py, wx, wy)
-		if d < distance then nearest = x; distance = d end
+		if d < distance then nearest = x; nearest_tag = tag; distance = d end
 	end
 	if nearest == nil then return end
 	local sx, sy, sz, sh = Cat.local_to_world(nearest, ly, 0.0, 0.0)
 	local fx, fy, fz = Cat.local_to_world(nearest, bar_ly, 1.15, 0.0)
 	if distance <= 0.65 then
-		ncall("TASK::TASK_TURN_PED_TO_FACE_COORD", "h,v3,i32->", ped, fx, fy, fz, 650)
+		local st_ent = if nearest_tag then prop_by_tag[nearest_tag] else nil
+		if st_ent ~= nil and exists(st_ent) then
+			ncall("ENTITY::SET_ENTITY_NO_COLLISION_ENTITY", "h,h,b->", ped, st_ent, false)
+			ncall("ENTITY::SET_ENTITY_NO_COLLISION_ENTITY", "h,h,b->", st_ent, ped, false)
+		end
+		ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", ped, sx, sy, sz + 0.08, false, false, false, 0.0)
+		ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", ped, sh)
 		ncall("TASK::TASK_START_SCENARIO_IN_PLACE_HASH", "h,u32,i32,b,u32,f32,b->",
 			ped, SCEN_SIT_BARSTOOL, -1, true, 0, sh, false)
 	else
@@ -2202,6 +2223,7 @@ local function sit_at_barstool(stools: { number }, prefix: string, ly: number, b
 			reissue_t = 0.85,
 			table_rt = nil,
 			scen_hash = SCEN_SIT_BARSTOOL,
+			stool_tag = nearest_tag,
 		}
 	end
 	play_snd("select")
@@ -2576,6 +2598,17 @@ local function tick_npc_queue(dt: number)
 
 	local item = npc_queue[npc_queue_cursor]
 	npc_queue_cursor += 1
+
+	-- NEVER spawn a seated poker rival before their physical chair exists underneath them (ZERO air-sitting!)
+	if item.scen == SCEN_SIT_TABLE and item.chair_tag ~= nil then
+		local ch_ready = prop_by_tag[item.chair_tag]
+		if ch_ready == nil or not exists(ch_ready) then
+			if #npc_queue < 220 then
+				table.insert(npc_queue, item)
+			end
+			return
+		end
+	end
 
 	npc_cast:spawn_async({
 		model = item.model,

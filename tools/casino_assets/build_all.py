@@ -108,9 +108,14 @@ import zdr_slots  # noqa: E402
 import zmap_inspect  # noqa: E402
 from rhash import joaat, mm3_64  # noqa: E402
 
+# Crisp 2048x2048 mips=10 mode=0 BC7_UNORM_SRGB template in ttdb_props_3_3.ttpf
+# (streamed to full mip-0 via `vicefix_hd_textures.hpp` tier-3 residency!)
+TPL_2048_KEY = 0x2FFB26EDA9932FF7
 # Crisp 1024x1024 mips=9 mode=0 BC7_UNORM_SRGB template in ttdb_props_3_3.ttpf
-# (65536-byte piece 0 base mip + full 1024x1024 high-res mip streaming!)
 TPL_1024_KEY = 0x003F0BA287560DB3
+# Crisp 1024x1024 mips=9 mode=0 BC7_UNORM (linear!) template in ttdb_props_3_3.ttpf
+# for per-material BumpTex normal maps (normal_map=True) and SpecularTex PBR masks!
+TPL_1024_BC7_UNORM_KEY = 0x00312C778DE54BEB
 # Compact 128x128 BC1_UNORM (fmt=71) template in ttdb_props_3_3.ttpf for neutral flat PBR maps
 # (SpecularTex / BumpTex / 0x739E3D0D — eliminates donor `prop_am_sign_no_smoking_01a` ghosting!)
 TPL_128_BC1_KEY = 0x014227B07AADADD7
@@ -285,10 +290,19 @@ def make_consolidated_ztyp(
             fh = map_types.meta_hash(fname)
             if fh in fields:
                 struct.pack_into("<3f", m.s, at + fields[fh][0], *vals)
-        for fname, val in (("bsRadius", max(rad, 0.25)), ("lodDist", lod_dist)):
+        for fname, val in (
+            ("bsRadius", max(rad, 0.25)),
+            ("lodDist", lod_dist),
+            ("hdTextureDist", max(lod_dist, 160.0)),
+        ):
             fh = map_types.meta_hash(fname)
             if fh in fields:
                 struct.pack_into("<f", m.s, at + fields[fh][0], val)
+        # Clear tiny-prop sign flags (0x01100000) in favor of standard static architecture flag (0x80)
+        # matching stock `nm_38_strm_0.ztyp` so RAGE9's streamer prioritizes HD mips normally!
+        fh_flags = map_types.meta_hash("flags")
+        if fh_flags in fields:
+            struct.pack_into("<I", m.s, at + fields[fh_flags][0], 0x00000080)
         new_ptrs.append(p_packed)
 
     # Grow pointer list block to hold ONLY our `len(new_ptrs)` pointers!
@@ -302,7 +316,7 @@ def make_consolidated_ztyp(
 # 2. Parallel BC7_UNORM_SRGB .dgtex Encoder Worker
 # ---------------------------------------------------------------------------
 def _encode_one_dgtex(args_tuple):
-    tex_key_name, png_path, pool_path_str, tpl_key, out_tex_dir = args_tuple
+    tex_key_name, png_path, pool_path_str, tpl_key, out_tex_dir, is_normal = args_tuple
     pool_path = pathlib.Path(pool_path_str)
     pool = ttpf.read_pool_directory(pool_path)
     record = pool["records"][pool["index_of"][tpl_key]]
@@ -314,7 +328,7 @@ def _encode_one_dgtex(args_tuple):
         info["mips"],
         tile,
         size=(info["width"], info["height"]),
-        normal_map=False,
+        normal_map=is_normal,
     )
     pieces = ttpf.template_pieces(pool, record, len(raw_tex)) or ttpf.level_pieces(layout)
     pool_rel = dgtex.pool_rel_from_path(pool_path)
@@ -686,13 +700,13 @@ def main() -> int:
     for d in (tex_png_dir, obj_dir, out_addon, out_cas, out_tex):
         d.mkdir(parents=True, exist_ok=True)
 
-    # 1. Generate all 13 crisp 1024x1024 luxury textures
-    print("=== [1/5] Generating 13 procedural 1024x1024 luxury Art Deco textures ===")
+    # 1. Generate all 2048x2048 PBR diffuse textures + per-material 1024x1024 normal & specular maps
+    print("=== [1/5] Generating procedural 2048x2048 luxury Art Deco PBR textures & normal/spec maps ===")
     tex_pngs = gen_textures.generate_all_textures(str(tex_png_dir))
     print(f"  Generated {len(tex_pngs)} PNGs in {time.time() - t0:.1f}s")
 
-    # 2. Encode all 13 PNGs -> 1024x1024 BC7_UNORM_SRGB .dgtex in parallel (reuse cache if present!)
-    print("=== [2/5] Encoding 13 BC7_UNORM_SRGB .dgtex files (parallel) ===")
+    # 2. Encode all PNGs -> 2048/1024 BC7 .dgtex in parallel (reuse cache if present!)
+    print("=== [2/5] Encoding 2048/1024 BC7 PBR .dgtex files (parallel) ===")
     tex_manifest_path = work_dir / "tex_manifest.json"
     tex_map: dict[str, dict] = {}
     if args.skip_textures and tex_manifest_path.is_file():
@@ -703,23 +717,36 @@ def main() -> int:
         for old in out_tex.glob("*.dgtex"):
             old.unlink()
         pool_path = args.game / "data" / "ttdb" / "props" / "ttdb_props_3_3.ttpf"
-        jobs = [
-            (k, p, str(pool_path), TPL_128_BC1_KEY if k.startswith("vf_cas_pbr_") else TPL_1024_KEY, str(out_tex))
-            for k, p in sorted(tex_pngs.items())
-        ]
+
+        def _pick_tpl_and_norm(tex_key: str) -> tuple[int, bool]:
+            if tex_key.startswith("vf_cas_pbr_"):
+                return TPL_128_BC1_KEY, False
+            if tex_key.startswith("vf_cas_norm_"):
+                return TPL_1024_BC7_UNORM_KEY, True
+            if tex_key.startswith("vf_cas_spec_"):
+                return TPL_1024_BC7_UNORM_KEY, False
+            if tex_key == "vf_cas_tex_vault_steel":
+                return TPL_1024_KEY, False
+            # All hero Casino architectural, felt, cards, chips & roulette atlases -> full 2048x2048 BC7!
+            return TPL_2048_KEY, False
+
+        jobs = []
+        for k, p in sorted(tex_pngs.items()):
+            tpl, is_n = _pick_tpl_and_norm(k)
+            jobs.append((k, p, str(pool_path), tpl, str(out_tex), is_n))
         t_enc = time.time()
-        with concurrent.futures.ProcessPoolExecutor(max_workers=min(6, os.cpu_count() or 4)) as ex:
+        with concurrent.futures.ProcessPoolExecutor(max_workers=min(8, os.cpu_count() or 4)) as ex:
             for k, alloc_name, key64, nh, fpath, dsz in ex.map(_encode_one_dgtex, jobs):
                 tex_map[k] = {"name": alloc_name, "key64": key64, "name_hash": nh, "file": fpath, "bytes": dsz}
-                print(f"  OK {k:30s} -> {alloc_name} (key=0x{key64:016X}, {dsz//1024}KB)")
-        # Verify ZERO key collisions across all 12 allocated keys!
+                print(f"  OK {k:34s} -> {alloc_name} (key=0x{key64:016X}, {dsz//1024}KB)")
+        # Verify ZERO key collisions across all allocated keys!
         keys_seen = set()
         for k, v in tex_map.items():
             if v["key64"] in keys_seen:
                 raise RuntimeError(f"Duplicate texture key allocated for {k}")
             keys_seen.add(v["key64"])
         tex_manifest_path.write_text(json.dumps(tex_map, indent=2), encoding="utf-8")
-        print(f"  Encoded all {len(tex_map)} BC7 .dgtex files in {time.time() - t_enc:.1f}s")
+        print(f"  Encoded all {len(tex_map)} BC7 PBR .dgtex files in {time.time() - t_enc:.1f}s")
 
     # 3. Generate all 3D OBJ meshes + collision slab definitions
     print("=== [3/5] Generating 3D architectural & interactive game meshes ===")
@@ -749,11 +776,14 @@ def main() -> int:
         zdr_b = safe_transplant(donor_vis, 3392 | 0xB, 256 | 0x1, [[(0, m)]], 0, [meta["lod_dist"]])
         zdr_b = strip_bound_ptr(zdr_b)
         tinfo = tex_map[meta["tex"]]
-        # Patch ALL 4 shader-0 texture slots so ZERO donor `prop_am_sign_no_smoking_01a` textures leak!
+        stem = meta["tex"][len("vf_cas_tex_"):] if meta["tex"].startswith("vf_cas_tex_") else ""
+        ninfo = tex_map.get(f"vf_cas_norm_{stem}", pbr_norm)
+        sinfo = tex_map.get(f"vf_cas_spec_{stem}", pbr_spec)
+        # Patch ALL 4 shader-0 texture slots with per-material PBR Normal + Specular maps!
         zdr_b = zdr_slots.patch_slots(zdr_b, {
             0xC8E8C282: (tinfo["key64"], tinfo["name_hash"]),
-            0xC6F46E79: (pbr_spec["key64"], pbr_spec["name_hash"]),
-            0x1E77BF4C: (pbr_norm["key64"], pbr_norm["name_hash"]),
+            0xC6F46E79: (sinfo["key64"], sinfo["name_hash"]),
+            0x1E77BF4C: (ninfo["key64"], ninfo["name_hash"]),
             0x739E3D0D: (pbr_det["key64"], pbr_det["name_hash"]),
         })
         for sl in zdr_slots.read_slots(zdr_b):

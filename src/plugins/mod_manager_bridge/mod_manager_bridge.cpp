@@ -62,6 +62,7 @@
 #include "vicefix_controls.hpp"
 #include "vicefix_audio.hpp"
 #include "vicefix_lab.hpp"
+#include "vicefix_hd_textures.hpp"
 
 namespace fs = std::filesystem;
 
@@ -2827,7 +2828,7 @@ static bool is_stock_settings_phone_app(const vise_gameui_phone_app_v1& app) {
 
 static void tick_phone_settings_order() {
     // Retire duplicate third-party "Boat Hoes" / "ViceGarage" phone tiles so ONLY our exact
-    // 4 unified Sunshine-grammar apps (Sunshine, Motors, Marine, Aviation) ever appear on the phone.
+    // 5 unified 1:1 Sunshine-grammar apps (Sunshine, Realty, Motors, Marine, Aviation) appear on the phone.
     // All ViceGarage / ViceGarageBoats garages & marinas stay 100% live inside Sunshine & Marine!
     auto retire_redundant_phone_apps = [&](const vise_gameui_phone_home_v1& home) -> bool {
         if (!gui_has(g_gui.phone_app_remove, offsetof(vise_gameui_api_v1, phone_app_remove))) return false;
@@ -2837,7 +2838,7 @@ static void tick_phone_settings_order() {
             if (!app.custom || app.id == 0u || app.id == g_phone_settings_clone_id) continue;
             std::string nm = to_lower(app.display_name);
             if (nm == "boat hoes" || nm.find("boathoes") != std::string::npos ||
-                nm == "vicegarage" || nm == "vice garage" || nm == "realty") {
+                nm == "vicegarage" || nm == "vice garage") {
                 if (g_gui.phone_app_remove(g_gui.ctx, app.id) == VISE_OK) {
                     removed_any = true;
                     if (g_host && g_host->log) {
@@ -2943,36 +2944,10 @@ static void tick_phone_settings_order() {
                 break;
             }
 
-            // PH-04 Multi-Page Native Clone: when custom apps overflow to Page 2+, register a native
-            // VISE stock-app clone of Settings (`0xA4FEB6F7`) at the VERY END of VISE's custom app list!
-            // VISE places it natively at the VERY LAST slot of the final page (after Sunshine/Motors/
-            // Marine/Aviation), clicking it opens real stock Settings, and Page 2 needs ZERO grid edits!
-            if (g_phone_last_page_count > 1u && g_phone_settings_clone_id == 0u &&
-                gui_has(g_gui.phone_app_add_clone, offsetof(vise_gameui_api_v1, phone_app_add_clone))) {
-                uint32_t stock_tid = vicefix_pm::g_st.phone_settings_app_id.load(std::memory_order_acquire);
-                if (stock_tid == 0u) stock_tid = vicefix_pm::STOCK_PHONE_SETTINGS_TILE_ID;
-                uint64_t icon_key = vicefix_pm::g_st.phone_settings_icon_key.load(std::memory_order_acquire);
-                if (icon_key == 0ULL) icon_key = vicefix_pm::STOCK_PHONE_SETTINGS_ICON_KEY;
-                const char* lbl = g_phone_settings_label.empty() ? "Settings" : g_phone_settings_label.c_str();
-                uint32_t cid = 0;
-                if (g_gui.phone_app_add_clone(g_gui.ctx, "vf_settings_last", lbl, icon_key, stock_tid, &cid) == VISE_OK && cid != 0u) {
-                    g_phone_settings_clone_id = cid;
-                    vicefix_pm::g_st.phone_settings_clone_id.store(cid, std::memory_order_release);
-                    restore_guard.discard(); // VISE synchronously synced multipage on this live open!
-                    if (g_host && g_host->log) {
-                        char buf[220];
-                        std::snprintf(buf, sizeof(buf),
-                            "[ViceFix Phone] Registered final-page Settings clone (id=0x%08X, stock=0x%08X, icon=0x%016llX, label='%s')",
-                            cid, stock_tid, static_cast<unsigned long long>(icon_key), lbl);
-                        g_host->log(g_host->ctx, VISE_LOG_INFO, sv(buf));
-                    }
-                    if (g_gui.phone_home_apps(g_gui.ctx, &home) == VISE_OK) {
-                        g_phone_last_page_index = home.page_index;
-                        g_phone_last_page_count = std::max(1u, home.page_count);
-                    }
-                }
-            } else if (g_phone_last_page_count <= 1u && g_phone_settings_clone_id != 0u &&
-                       gui_has(g_gui.phone_app_remove, offsetof(vise_gameui_api_v1, phone_app_remove))) {
+            // PH-04: On multi-page phones, NEVER spawn a duplicate Settings clone or blank Page 1's
+            // Row 4 Col 4 tile (leaving an empty gap). Remove any legacy clone if present.
+            if (g_phone_settings_clone_id != 0u &&
+                gui_has(g_gui.phone_app_remove, offsetof(vise_gameui_api_v1, phone_app_remove))) {
                 g_gui.phone_app_remove(g_gui.ctx, g_phone_settings_clone_id);
                 g_phone_settings_clone_id = 0u;
                 vicefix_pm::g_st.phone_settings_clone_id.store(0u, std::memory_order_release);
@@ -2981,8 +2956,7 @@ static void tick_phone_settings_order() {
         }
     }
 
-    vicefix_pm::tick_phone_settings_order(g_phone_last_page_index, g_phone_last_page_count,
-                                          g_phone_settings_clone_id != 0u);
+    vicefix_pm::tick_phone_settings_order(g_phone_last_page_index, g_phone_last_page_count, false);
 }
 
 static void tick_vicefix_lab() {
@@ -3339,6 +3313,7 @@ static void VISE_CALL on_bridge_tick(void* /*user*/, double /*dt*/) {
     tick_pause_and_safety_guards();
     tick_phone_settings_order();
     tick_casino_bridge();
+    vicefix_hdtex::tick(g_host);
     tick_ui_lock_broadcast();
     tick_vicefix_lab();
     poll_homestead_ledger();
@@ -8754,6 +8729,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
             std::string uw_status;
             vicefix_uw::install_1021(base, uw_on, uw_status);
             bool pm_ok = vicefix_pm::install(host, static_cast<uint64_t>(base));
+            vicefix_hdtex::init(base, g_vise_root, host);
             if (host->log) {
                 std::string m = "[ModManagerBridge] Ultrawide fix: " + uw_status +
                                 " | Pause Menu reorder & custom icons: " + (pm_ok ? "active" : "skipped");
@@ -8934,6 +8910,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host) {
     stop_bg_maintenance_thread();
     g_bench.cancel();
     vicefix_ctrl::shutdown_xinput_hook();
+    vicefix_hdtex::shutdown();
     vicefix_pm::shutdown(host);
     vicefix_uw::shutdown();
     g_updater.launch_staged_applier_on_exit();

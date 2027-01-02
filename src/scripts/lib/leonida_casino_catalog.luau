@@ -71,9 +71,10 @@ end
 -- (Compiled via `tools/casino_assets/build_all.py` into `vf_cas_vis_types.ztyp` & `vf_cas_col_types.ztyp`)
 -- ============================================================================
 CasinoCatalog.CUSTOM = {
-	-- 9 Enclosed Multi-Room Architecture Visual Meshes (spawned at exact ANCHOR origin!)
+	-- 11 Enclosed Multi-Room Architecture Visual Meshes (spawned at exact ANCHOR origin!)
 	arch_vis = {
 		"0xA4807373483CBA2F", -- vise-validate: model-hash (vf_cas_arch_floor_foyer)
+		"0x62B0CD1503009E21", -- vise-validate: model-hash (vf_cas_arch_foyer_medallion)
 		"0x12832E149ADAD034", -- vise-validate: model-hash (vf_cas_arch_floor_main)
 		"0xBB3276938B0B5A6E", -- vise-validate: model-hash (vf_cas_arch_floor_vip)
 		"0xCA1087D238808492", -- vise-validate: model-hash (vf_cas_arch_floor_vault)
@@ -81,6 +82,7 @@ CasinoCatalog.CUSTOM = {
 		"0x047B9F24AE5B43AB", -- vise-validate: model-hash (vf_cas_arch_walls_vip)
 		"0x9CCFCC75C94AEA3C", -- vise-validate: model-hash (vf_cas_arch_walls_vault)
 		"0xD43213B21B03D184", -- vise-validate: model-hash (vf_cas_arch_ceiling)
+		"0x34C6BF1DF0D172BE", -- vise-validate: model-hash (vf_cas_arch_pendants)
 		"0xD4F2EE4D496AFEA5", -- vise-validate: model-hash (vf_cas_arch_bar_back)
 	},
 	-- 33 Compact Centered Solid Box Collision Slabs `{ m, lx, ly, dz }` matching `manifest.json` 1:1!
@@ -169,6 +171,7 @@ CasinoCatalog.CUSTOM = {
 	chip_platinum     = "0xAA96C86E271479B9", -- vise-validate: model-hash (vf_cas_chip_platinum)
 	chip_sovereign    = "0x15AE76D02BBA7D52", -- vise-validate: model-hash (vf_cas_chip_sovereign)
 	dealer_btn        = "0x4B85CBB789D0C350", -- vise-validate: model-hash (vf_cas_dealer_btn)
+	deco_torchiere    = "0x1E3A2A4FF2D79415", -- vise-validate: model-hash (vf_cas_deco_torchiere — Art Deco brass/opal uplight!)
 }
 
 -- All 53 Double-Sided Physical 3D Playing Cards ("back" + 52 faces matching C++ card_code!)

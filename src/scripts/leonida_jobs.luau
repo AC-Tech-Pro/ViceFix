@@ -1141,8 +1141,9 @@ local function register_hub_focus(hd: JobsCat.JobHub, p: string)
 end
 
 local function hub_venue_kit_for_hub(hub_id: string): string?
-	if hub_id == "hub_doctor_hsp" then return "open_desk"
-	elseif hub_id == "hub_lifeguard_ob" or hub_id == "hub_tow_buddys" then return "pit_booth"
+	-- Hospital ER doctor stands directly beside Rockstar's real Medical Center entrance (no outdoor desk!).
+	-- Outdoor Lifeguard & Tow Dispatch hubs stream walk-in coastal dispatch cabins (zero umbrellas/folding chairs).
+	if hub_id == "hub_lifeguard_ob" or hub_id == "hub_tow_buddys" then return "coastal_office"
 	else return nil end
 end
 
