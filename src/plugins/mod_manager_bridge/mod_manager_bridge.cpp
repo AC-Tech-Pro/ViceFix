@@ -63,6 +63,7 @@
 #include "vicefix_audio.hpp"
 #include "vicefix_lab.hpp"
 #include "vicefix_hd_textures.hpp"
+#include "vicefix_cnf_dstorage.hpp"
 
 namespace fs = std::filesystem;
 
@@ -8751,6 +8752,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
             vicefix_uw::install_1021(base, uw_on, uw_status);
             bool pm_ok = vicefix_pm::install(host, static_cast<uint64_t>(base));
             vicefix_hdtex::init(base, g_vise_root, host);
+            vicefix_cnf_ds::install(host);
             if (host->log) {
                 std::string m = "[ModManagerBridge] Ultrawide fix: " + uw_status +
                                 " | Pause Menu reorder & custom icons: " + (pm_ok ? "active" : "skipped");
