@@ -17,7 +17,7 @@ use vicefix_core::installer::{
     AttachSummary, HubPaths, SaveSyncSummary, UninstallSummary, VICEFIX_VERSION,
 };
 use vicefix_core::ports::{
-    build_launch_command, diagnose_port, discover_ports_with_search_roots,
+    build_launch_command, diagnose_port, discover_ports_with_search_roots, is_cnf_runner_exe,
     discover_vodka_family_dirs, inspect_port, AttachmentHealth, PortDiagnostic,
 };
 use vicefix_core::updater::{
@@ -774,6 +774,10 @@ fn cmd_launch_port(port_id: String) -> Result<(), String> {
     }
     if let Some(gdir) = game_exe.and_then(|p| p.parent()) {
         cmd.env("LARP_GAME_DIR", gdir);
+    }
+    if is_cnf_runner_exe(&launch.exe) {
+        // Same log folder as CNF's own `launch.cmd`.
+        cmd.env("CNF_LOG_DIR", port.root_dir.join("logs"));
     }
     #[cfg(target_os = "windows")]
     {

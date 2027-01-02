@@ -1295,10 +1295,17 @@ fn settings_under(dir: &Path) -> Option<PathBuf> {
     p.is_file().then_some(p)
 }
 
+/// ASCII case-insensitive suffix test on bytes: slicing the `str` would panic when the cut falls inside a
+/// multi-byte character (e.g. a folder named `Hist\u{f3}rico`), which aborts the game during plugin load.
+fn ends_with_ignore_ascii_case(name: &str, suffix: &str) -> bool {
+    let (name, suffix) = (name.as_bytes(), suffix.as_bytes());
+    name.len() > suffix.len() && name[name.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
+}
+
 fn is_save_child_name(name: &str) -> bool {
     name.eq_ignore_ascii_case("data")
         || name.eq_ignore_ascii_case("save")
-        || (name.len() > 5 && name[name.len() - 5..].eq_ignore_ascii_case("-save"))
+        || ends_with_ignore_ascii_case(name, "-save")
 }
 
 fn search_ancestors_for_settings(start: &Path, depth: usize) -> Option<PathBuf> {
@@ -1349,7 +1356,7 @@ fn resolve_settings_ini() -> Option<PathBuf> {
     for (k, v) in std::env::vars_os() {
         let is_data_dir = k
             .to_str()
-            .is_some_and(|s| s.len() > 9 && s[s.len() - 9..].eq_ignore_ascii_case("_data_dir"));
+            .is_some_and(|s| ends_with_ignore_ascii_case(s, "_data_dir"));
         if is_data_dir {
             if let Some(p) = settings_under(&PathBuf::from(v)) {
                 return Some(p);
@@ -1622,6 +1629,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn save_folder_names_with_accents_do_not_panic() {
+        assert!(!is_save_child_name("Hist\u{f3}rico"));
+        assert!(is_save_child_name("Hist\u{f3}rico-SAVE"));
+        assert!(is_save_child_name("Data"));
+        assert!(!is_save_child_name("-save"));
+        assert!(ends_with_ignore_ascii_case("LARP_DATA_DIR", "_data_dir"));
+        assert!(!ends_with_ignore_ascii_case("a\u{e9}data_dir", "_data_dir"));
     }
 
     #[test]
