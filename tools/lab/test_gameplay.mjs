@@ -295,4 +295,253 @@ assert(writes==before+4 and saved.chips==2850 and saved.heists_completed==3)
 return 16
 `)
 
+await snippet("craps throws and landing faces", `
+${slice(casino,'local DIE_FACE_ROT:', '-- Park the puck')}
+-- Face normals in vf_cas_die, in mesh order by pip count.
+local normals = {{0,0,1},{0,1,0},{1,0,0},{-1,0,0},{0,-1,0},{0,0,-1}}
+local function up(face, pitch, roll)
+    local n = normals[face]
+    return -n[1]*math.sin(roll) + math.cos(roll)*(n[2]*math.sin(pitch)+n[3]*math.cos(pitch))
+end
+local count = 0
+for i=1,2 do
+    for side=-1,1,2 do
+        for a=1,6 do
+            for b=1,6 do
+                local ox,oy,oz = dice_pose(i,-side,a,a,1.15)
+                for frame=0,138 do
+                    local x,y,z,p,r,h = dice_pose(i,side,a,b,frame/120)
+                    assert(math.abs(x)<1.228 and math.abs(y)>.03 and math.abs(y)<.11)
+                    assert(math.abs(x-ox)<.04 and math.abs(y-oy)<.003 and math.abs(z-oz)<.03)
+                    local support = math.abs(up(1,p,r))+math.abs(up(2,p,r))+math.abs(up(3,p,r))
+                    assert(z>=.8+.016*support-.000001 and z<1.19)
+                    if frame==0 or frame==138 then
+                        assert(up(if frame==0 then a else b,p,r)>.99999 and math.abs(z-.816)<.000001)
+                        assert(math.abs(math.sin(h)-math.sin(if i==1 then .32 else -.32))<.00001)
+                    end
+                    ox,oy,oz = x,y,z
+                end
+                count+=1
+            end
+        end
+    end
+end
+return count
+`)
+
+await snippet("baccarat card paths and third-card positions", `
+${slice(casino,'local function baccarat_card_pose(', '-- Decode ')}
+local count = 0
+for p=2,3 do
+    for b=2,3 do
+        for frame=0,360 do
+            local t = frame / 120
+            local visible = {0,0}
+            for side=1,2 do
+                local bank = side==2
+                local centre = if bank then .364 else -.342
+                local n = if bank then b else p
+                local previous = nil
+                for i=1,n do
+                    local x,y,z,r,h = baccarat_card_pose(bank,i,n,p,t)
+                    local floor = z-.043*math.abs(math.sin(r))-.0025*math.max(0,-math.cos(r))
+                    assert(floor>=.837999 and z<.93)
+                    assert(((math.abs(x)+.08)/1.1)^2+((math.abs(y)+.08)/.56)^2<1)
+                    if math.cos(r)>0 then visible[side]+=1 end
+                    if frame==360 then
+                        local hw = if i==3 then .060 else .043
+                        assert(math.abs(r)<.0001 and math.abs(x-centre)+hw<=.219)
+                        assert(y-.06>=-.128 and y+.06<=.063)
+                        if previous then assert(math.abs(previous-x)>.043+hw) end
+                        previous = x
+                        count+=1
+                    end
+                end
+            end
+            assert(visible[1]>=math.min(visible[2],p))
+            assert(visible[1]<=visible[2]+1)
+        end
+    end
+end
+return count
+`)
+
+const robbery = "leonida_casino_heist.luau"
+await snippet("cash stacks, interrupted work and failed credits", `
+local WALLET, dollars, cap, calls = 7, 100, 500, 0
+local Cat={ANCHOR={oz=2}}
+local player,x,dead,car,shoot="jason",0,false,false,false
+local cleared,done,unlocks=0,0,0
+local loot_bundles={}
+local function ncall(name,sig,a,b)
+    if name=="VISE::_ADD_CASH" then
+        if a~=WALLET then return 987 end
+        if b>0 then calls+=1 end
+        dollars=math.min(dollars+b,cap)
+        return dollars
+    elseif name=="PLAYER::PLAYER_PED_ID" then return player
+    elseif name=="ENTITY::IS_ENTITY_DEAD" then return dead
+    elseif name=="PED::IS_PED_IN_ANY_VEHICLE" then return car
+    elseif name=="PED::IS_PED_SHOOTING" then return shoot
+    elseif name=="TASK::CLEAR_PED_TASKS" then cleared+=1 end
+end
+local function ncall3() return x,0,2 end
+local function dist2d(u,v,s,t) return math.sqrt((u-s)^2+(v-t)^2) end
+local function exists(h) return h~=nil end
+local function play_snd() end
+local function despawn_loot_bundle(b) b.handle=nil end
+local history,fail=nil,""
+local vise={native={call=function() end}, events={emit=function() unlocks+=1 end},
+    storage={get=function(k)
+        if fail=="read" then error("read") end
+        if k=="vicefix_casino_heist_v1" then return history end
+    end, set=function(k,v)
+        if fail=="write" then error("write") end
+        if fail=="reject" then return false end
+        history=table.clone(v)
+    end}}
+local function reopen()
+${get("lib/leonida_casino_state.luau")}
+end
+local State=reopen()
+${slice(robbery,"local function wallet(","local function ped_has_weapon_drawn(")}
+${slice(robbery,"type PhysicalWork =","local function spawn_loot_bundle(")}
+local function crack() start_physical_work("safe",2,1,0,function() done+=1 end) end
+for _,reason in ipairs({"walk","car","death","shoot","switch"}) do
+    crack()
+    assert(active_work~=nil)
+    if reason=="walk" then x=3 elseif reason=="car" then car=true elseif reason=="death" then dead=true
+    elseif reason=="shoot" then shoot=true else player="lucia" end
+    advance_physical_work(1,player)
+    player,x,dead,car,shoot="jason",0,false,false,false
+    advance_physical_work(1,player)
+    assert(active_work==nil and done==0 and cleared==0, reason)
+end
+x=9
+crack()
+assert(active_work==nil)
+x=0
+crack()
+advance_physical_work(1,player)
+assert(done==0)
+advance_physical_work(1,player)
+assert(done==1 and cleared==1)
+for i=1,3 do
+    loot_bundles[i]={id=i, category="safe", amount=40+i, x=1, y=0,z=2,handle="obj"}
+end
+local b=loot_bundles[2]
+grab_loot_bundle(table.clone(b))
+x=5
+grab_loot_bundle(b)
+assert(calls==0)
+x=0
+cap=119
+grab_loot_bundle(b)
+advance_pickup(.2)
+assert(not b.looted and dollars==100 and history==nil)
+cap=500
+for _,failure in ipairs({"read","write","reject"}) do
+    fail=failure
+    grab_loot_bundle(b)
+    advance_pickup(.2)
+    assert(not b.looted and dollars==100 and history==nil and State.cooldown_remaining("safe")==0)
+end
+fail=""
+grab_loot_bundle(b)
+grab_loot_bundle(b)
+advance_pickup(.2)
+assert(b.paid and dollars==142 and history.heists_completed==1)
+State.tick_clock(1)
+grab_loot_bundle(loot_bundles[3])
+advance_pickup(.2)
+grab_loot_bundle(loot_bundles[1])
+advance_pickup(.2)
+assert(dollars==226 and history.heist_loot_total==126 and history.heists_completed==1)
+assert(State.cooldown_remaining("safe")==479 and unlocks==1)
+dollars,cap=0,500000
+local atm={id=4,category="atm",amount=32456,x=0,y=0,z=2,handle="obj"}
+loot_bundles[4]=atm
+grab_loot_bundle(atm)
+assert(dollars==32456 and not atm.paid)
+dollars=20000
+advance_pickup(.2)
+assert(dollars==32456 and not atm.paid)
+advance_pickup(.2)
+assert(atm.paid and history.heist_loot_total==32582 and history.heists_completed==2 and unlocks==2)
+return 19
+`)
+
+await snippet("consumed and replaced Focus targets", `
+local pressed,labels,count=nil,{},0
+local vise={events={on=function(k,fn) pressed=fn end,emit=function(k,p)
+    if k=="leonida_focus:reg" then labels[p.id]=p.actions[1].label
+    elseif k=="leonida_focus:unreg" then labels[p.id]=nil end
+end}}
+local function init()
+${get("lib/leonida_npc_focus.luau")}
+end
+local Focus=init()
+local function bind(label,fn)
+    Focus.register({id="item",pos={x=1,y=1,z=1},actions=function() return {{label=label,on_press=fn}} end})
+end
+local press={id="item",slot=1}
+bind("take",function() count+=1 Focus.unregister("item") end)
+pressed(press)
+pressed(press)
+assert(labels.item==nil and count==1)
+bind("open",function() bind("close",function() end) end)
+pressed(press)
+assert(labels.item=="close")
+return 2
+`)
+
+await snippet("bartender handoff and cancellations", `
+local alarm_hot,casino_streamed=false,true
+local actor,available,tipple,px,charges="player",80,0,0,0
+local staff_handles={bartender_main="staff"}
+local Cat={local_to_world=function(x,y,z) return x,y,z end,
+    BAR={main={lx=0,ly=0},vip={lx=10,ly=0},
+    drinks={{id="vice_sunset",name="Sunset",desc="",price=35,heal=12,drunk_add=.14}}}}
+local function exists(h) return h~=nil end
+local function ncall(k)
+    if k=="PLAYER::PLAYER_PED_ID" then return actor end
+end
+local function ncall3(_,_,h) return if h=="staff" then 0 else px,0,1 end
+local function dist2d(x,y,a,b) return math.sqrt((x-a)^2+(y-b)^2) end
+local function total_player_funds() return available end
+local function charge_funds(n)
+    if available<n then return false end
+    charges+=1 available-=n return true
+end
+local function play_scripted_anim() end
+local function play_snd() end
+local function casino_speak() end
+local Talk={get_protagonist=function() return "lucia" end}
+local G={start_bar_refill=function(amount) tipple+=amount end}
+local State={fmt_money=tostring}
+local bar_order=nil
+${slice(casino,'local function bar_staff_ready(','local function open_bar_drinks_menu(')}
+local function order() order_bar_drink("bartender_main",1) end
+local function wait(n) for i=1,n do tick_bar_order(.1) end end
+order_bar_drink("bartender_vip",1)
+assert(not bar_order)
+order() wait(9) px=12 wait(30)
+assert(not bar_order and charges==0)
+px=0 order() actor="other" wait(35)
+assert(not bar_order and charges==0)
+actor="player" order() staff_handles.bartender_main="substitute" wait(35)
+assert(not bar_order and charges==0)
+staff_handles.bartender_main="staff" order() alarm_hot=true wait(35)
+assert(not bar_order and charges==0)
+alarm_hot=false order() available=20 wait(35)
+assert(not bar_order and charges==0 and tipple==0)
+available=80 order() wait(10) order() wait(20)
+assert(charges==0 and tipple==0 and not bar_staff_ready("bartender_main"))
+wait(4) order() wait(18)
+assert(charges==1 and tipple==12 and available==45)
+wait(30)
+assert(bar_staff_ready("bartender_main") and charges==1)
+return 9
+`)
+
 state.destroy()

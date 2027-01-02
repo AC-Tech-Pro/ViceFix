@@ -1,22 +1,23 @@
-# VicePlus 4.0.0 Beta 7 for Windows x64 (GUI Installer & Launcher)
+# VicePlus 4.0.0 Beta 8 for Windows x64 (GUI Installer & Launcher)
 
 This is an unsigned, 100% offline Story Mode preview for GTA VI `1.0.2.1`. It ships as a single-file desktop **GUI installer & launcher (`VicePlusSetup.exe`)** with the VicePlus (`V+`) engine and official **VISE 1.3.0** compiled directly inside — zero console prompts, zero separate downloads, and zero developer tools required.
 
 Works automatically with **LMB**, **LMB Moonshot Native**, **Vodka Continued**, **Tequila**, **VIctory / ReVIctory**, **CNF 2.0**, **Darner**, **Clancy**, and **WingVIn** (including automatic Desktop & Start Menu shortcut discovery). Automatically migrates settings and backups from earlier *ViceFix* beta installs. The 3D phone uses the Microsoft Edge WebView2 Runtime (pre-installed on Windows 10/11).
 
-## Install (Opens the GUI Immediately)
+## Install or Update (Opens the GUI Immediately)
 
-1. Start unmodified GTA VI once, finish first-run screens to Story Mode, then close the game and your launcher.
-2. Paste the single line below into **PowerShell** (or download [VicePlusSetup.exe](https://github.com/AC-Tech-Pro/VicePlus/releases/download/beta-4.0.0-7/VicePlusSetup.exe) directly from the [GitHub prerelease](https://github.com/AC-Tech-Pro/VicePlus/releases/tag/beta-4.0.0-7) and double-click it). The command downloads the installer, verifies its SHA-256, and **immediately opens the VicePlus GUI** — nothing else runs in the terminal.
+1. Start unmodified GTA VI once, finish first-run screens to Story Mode, then close the game, your launcher, and any open VicePlus window.
+2. Paste the single line below into **PowerShell** (or download [VicePlusSetup.exe](https://github.com/AC-Tech-Pro/VicePlus/releases/download/beta-4.0.0-8/VicePlusSetup.exe) directly from the [GitHub prerelease](https://github.com/AC-Tech-Pro/VicePlus/releases/tag/beta-4.0.0-8) and double-click it). The command downloads the installer, verifies its SHA-256, and **immediately opens the VicePlus GUI** — nothing else runs in the terminal.
 
 ```powershell
-$f="$env:LOCALAPPDATA\VicePlusSetup.exe"; curl.exe -fL "https://github.com/AC-Tech-Pro/VicePlus/releases/download/beta-4.0.0-7/VicePlusSetup.exe" -o $f; if ($LASTEXITCODE -eq 0 -and (Get-FileHash -LiteralPath $f).Hash -eq 'BC19485720E0F3AD72BB75F092A9E45716FC0188B282FE4B35A1582CBF192DF1') { Start-Process -FilePath $f } else { throw 'VicePlus download or checksum failed' }
+$f="$env:LOCALAPPDATA\VicePlusSetup.exe"; curl.exe -fL "https://github.com/AC-Tech-Pro/VicePlus/releases/download/beta-4.0.0-8/VicePlusSetup.exe" -o $f; if ($LASTEXITCODE -eq 0 -and (Get-FileHash -LiteralPath $f).Hash -eq '9F3D5D36D044DF52FAD4A61E4EEDF08254B2121A17EC4EC767CD82414CC783FC') { Start-Process -FilePath $f } else { throw 'VicePlus download or checksum failed' }
 ```
 
-The installer SHA-256 is `bc19485720e0f3ad72bb75f092a9e45716fc0188b282fe4b35a1582cbf192df1`.
+The installer SHA-256 is `9f3d5d36d044df52fad4a61e4eedf08254b2121a17ec4ec767cd82414cc783fc`.
 
 3. Inside the **VicePlus** window:
-   - Click **Install VicePlus** for 1-click setup (saves are backed up automatically and your original game files stay untouched), or click **Custom setup** to pick features, graphics, controls, and language.
+   - **Updating from Beta 7 (or earlier):** VicePlus automatically detects your existing installation and opens the **Update VicePlus** screen — click **Install Beta 8** to upgrade in place while keeping your selected features, graphics settings, On / Off choice, and saves intact. *(Note: older Beta 7 PowerShell commands pin the Beta 7 download and checksum, so use the Beta 8 command or direct link above to update.)*
+   - **First-time install:** Click **Install VicePlus** for 1-click setup (saves are backed up automatically and your original game files stay untouched), or click **Custom setup** to pick features, graphics, controls, and language.
    - If your GTA VI install wasn't found automatically, click **Select GTA VI Folder** and choose the folder where you normally launch GTA VI from.
 4. Once setup finishes, click **Play GTA VI** right inside VicePlus — it boots straight into GTA VI directly without opening another launcher. In-game, open **Pause → Mods**, **Pause → Settings** (unified 5-tab Display/Graphics/Controls/Audio/Game), **Pause → Achievements**, visit the **Ocean Beach Casino** pier, open the **Sunshine** 3D phone app, or press **F6** for First-Person.
 
@@ -41,6 +42,14 @@ Want to play unmodified GTA VI without uninstalling?
 
 - **Repair files:** Click **Repair files** on the Home screen after any game/port update to restore missing files without overwriting your in-game graphics settings.
 - **100% Save-Safe Uninstall:** Open **VicePlus** → **Uninstall** (or Windows **Settings → Apps → Installed Apps → VicePlus**). Uninstall removes every VicePlus file, restores your original configs byte-for-byte, and **never touches your GTA VI story saves**.
+
+## What Changed in Beta 8
+
+- **1-Click In-Place Bundled Upgrade (`Install Beta 8`):** Opening a newer `VicePlusSetup.exe` over an existing Beta 7 (or earlier) installation now detects older staged/attached receipts using true semver pre-release ordering (`4.0.0-beta.8` > `4.0.0-beta.7`), presents an explicit **Update VicePlus → Install Beta 8** flow (with clean retry if the game is still running and an optional **Later** defer path), updates `%LOCALAPPDATA%\VicePlus\VicePlusHub.exe` and every attached port in place while preserving selected features, custom `.ini`/graphics settings, On / Off paused state, and saves, and eliminates duplicate archive embedding (`static EMBEDDED_PAYLOAD`, keeping `VicePlusSetup.exe` at ~60 MB).
+- **Ocean Beach Casino Table Accuracy, Lighting & Bar Service:** Smoothed roulette ball landings across all 75 wheel pockets and animated 3- and 5-reel slot spins with brighter cabinet lighting; fixed Craps line-bet locks after a point, single-stake accounting across throws, removable-chip refunds on **Finish & Leave**, true face-up dice landing, and close-up dice inspection (`Shift` / `LB` / `L1`); fixed Baccarat alternating Player/Banker dealing, sideways third cards, focused winning-box illumination, and mid-hand shoe reshuffles; adjusted Poker camera near-plane to prevent outfit/wrist clipping over hole cards; and upgraded both casino bars so bartenders pour before charging ($35 main bar / $5,000 VIP), walking away cancels without charge, and repeated presses never double-charge.
+- **Casino Heist Accounting, Prompts & Foyer Polish:** Fixed empty-wallet first-pickup settlement mismatch, counted each robbed target once (safe, cashier cage, ATM) instead of per cash stack, interrupted cracking when stepping away, removed cash prompts cleanly once picked up, rotated the Bank of Liberty foyer ATMs to face cleanly into the foyer, and repositioned the foyer lounge/guard clear of the staff doorway. *(Known issue: the manager's safe cash spawns and pays out cleanly, while the physical safe door visual animation remains under investigation.)*
+- **Marina Dealerships, Native Toast & 12-Language Polish:** Relocated **Vice Dock Yachts**, **Key Lento Boatworks**, and **South Leonida Realty** clear of poles, fences, benches, and mailboxes (verified across all 9 dealerships with player + camera sightlines); updated the VicePlus achievement toast badge to crisp `V+` / `VICEPLUS` with zero truncation; and localized `VIDEO MEMORY` and `SEARCH:` across all 12 languages.
+- **Verified End-to-End:** `29/29` live Casino checks, `9/9` live Heist checks, `10/10` live Dealership checks, `135/135` (`45 × 3` input profiles) Headless checks, `246/246` offline gameplay regression cases, `18/18` Rust `vicefix-core` tests (including real Beta 7 → Beta 8 in-place upgrade), `4/4` offline installer parity & lifecycle checks, `5/5` validation gates, and Playwright verification of the Update / Retry / Defer Hub UI with zero console errors.
 
 ## What Changed in Beta 7
 

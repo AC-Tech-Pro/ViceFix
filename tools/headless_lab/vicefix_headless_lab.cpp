@@ -231,6 +231,184 @@ int main(int argc, char** argv) {
     }
 
     {
+        using namespace vicefix_casino;
+        bool felt = true, roll = true, reels = true;
+        for (bool us : {false, true}) {
+            RouletteEngine r;
+            r.init("test", "", "public", us, 25, 5000, 10000, 31);
+            bool seen[47]{};
+            for (int i = 0; i < r.num_slots(); ++i) {
+                const int square = r.cursor;
+                if (square < 0 || square >= r.num_slots() || seen[square]) { felt = false; break; }
+                seen[square] = true;
+                r.step_cursor(+1); r.step_cursor(-1);
+                felt &= r.cursor == square;
+                r.step_cursor(+1);
+            }
+            felt &= r.cursor == 37 && seen[46] == us;
+            for (int pocket = 0; pocket < (us ? 38 : 37); ++pocket) {
+                const int number = us ? r.kAmerOrder[pocket] : r.kEuroOrder[pocket];
+                r.place_bet_at(number == 37 ? 46 : number);
+                // Use the selected pocket as the target by choosing a deterministic
+                // seed. Do not replace a target after the trajectory is planned.
+                for (unsigned seed = 1; seed <= 1024; ++seed) {
+                    r.rng.seed(seed);
+                    auto rng = r.rng;
+                    if (std::uniform_int_distribution<int>(0, us ? 37 : 36)(rng) == pocket) break;
+                }
+                r.spin();
+                for (int frame = 0; frame < 600 && r.spinning; ++frame) {
+                    const float prev = r.ball_angle;
+                    const float step = frame % 2 ? 1.f/120 : 1.f/45;
+                    r.tick(step);
+                    const float delta = std::remainder(r.ball_angle - prev, 6.283185307f);
+                    roll &= std::abs(delta) < step * 17.f && r.ball_radius >= .679f && r.ball_radius <= 1.001f;
+                }
+                roll &= !r.spinning && r.last_win_num == number && r.last_payout == 36 * r.chip_denom
+                        && std::abs(r.ball_angle - r.pocket_world_angle(pocket)) < .001f;
+                r.tick(.15f);
+            }
+        }
+        for (int from = 0; from < 8; ++from) for (int to = 0; to < 8; ++to) {
+            SlotsEngine slot;
+            slot.init("test", "", "leonida_gold", 10, 1000, 10000, 1250000, 31);
+            for (int& symbol : slot.reels) symbol = from;
+            slot.spin();
+            for (int& symbol : slot.target_reels) symbol = to;
+            for (int frame = 0; frame < 250 && slot.spinning; ++frame) {
+                float prev[5];
+                for (int i = 0; i < 5; ++i) prev[i] = slot.drum_degrees(i);
+                slot.tick(.01f);
+                for (int i = 0; i < 5; ++i) {
+                    float step = std::remainder(slot.drum_degrees(i) - prev[i], 360.f);
+                    reels &= step >= -.001f && step < 14.f;
+                    if (slot.spin_elapsed >= slot.reel_stop_t[i])
+                        reels &= slot.drum_degrees(i) == (to+.5f)*45.f;
+                }
+            }
+            reels &= !slot.spinning;
+        }
+        checks.push_back({"roulette_felt", felt, "all numbered and outside bets in both directions"});
+        checks.push_back({"roulette_trajectory", roll, "75 continuous landings and matching straight payouts"});
+        checks.push_back({"slots_trajectory", reels, "64 symbol pairs across five staggered drums"});
+    }
+
+    {
+        using vicefix_casino::CrapsEngine;
+        auto fresh_table = [](int cap = 100000) {
+            CrapsEngine c;
+            c.init("craps", "", "public", 50, cap, 5000, 71);
+            return c;
+        };
+        auto force_roll = [](CrapsEngine& c, int a, int b) {
+            c.roll_dice();
+            c.d1 = a; c.d2 = b;
+            c.tick(1.16f);
+            c.settle_roll(); // a second settlement must be a no-op
+        };
+        bool come = true, points = true, exit_ok = true;
+        // Net profit per chip for the one-roll bets, indexed by sum.
+        const int field[] = {0,0,2,1,1,-1,-1,-1,-1,1,1,1,3};
+        for (int a = 1; a <= 6; ++a) for (int b = 1; b <= 6; ++b) {
+            const int sum = a + b;
+            const bool natural = sum == 7 || sum == 11;
+            const bool bad = sum == 2 || sum == 3 || sum == 12;
+            for (int zone = 0; zone < 7; ++zone) {
+                auto c = fresh_table();
+                c.add_bet(zone);
+                force_roll(c, a, b);
+                const int profit[] = {natural - bad, (bad && sum != 12) - natural,
+                    field[sum], 0, 0, sum == 7 ? 4 : -1, bad ? 7 : -1};
+                come &= c.d1 == a && c.d2 == b && c.point == (natural || bad ? 0 : sum) &&
+                    c.net_delta() + c.on_felt() == 200 * profit[zone] &&
+                    c.total_wagered == (zone == 3 || zone == 4 ? 0 : 200);
+            }
+            for (int pt : {4,5,6,8,9,10}) for (int line : {0,1}) {
+                auto c = fresh_table();
+                c.add_bet(line);
+                force_roll(c, pt / 2, pt - pt / 2);
+                c.add_bet(0); c.add_bet(1); // no late bets on either side
+                c.step_cursor(-1);
+                points &= c.cursor == 6 && c.on_felt() == 200;
+                c.add_bet(3); c.add_bet(4);
+                force_roll(c, a, b);
+                const int line_net = (sum == pt ? 200 : sum == 7 ? -200 : 0) * (line ? -1 : 1);
+                const int place_net = sum == 7 ? -396 : sum == 6 || sum == 8 ? 231 : 0;
+                c.clear_bets();
+                points &= c.total_wagered == 596 && c.net_delta() + c.on_felt() == line_net + place_net &&
+                    c.on_felt() == (sum == pt || sum == 7 ? 0 : 200);
+                c.add_bet(4);
+                auto played = c;
+                played.clear_bets();
+                for (int n = 0; n < 128 && played.contracted(); ++n) {
+                    played.roll_dice(); played.tick(1.2f);
+                }
+                c.on_session_close(); c.on_session_close();
+                exit_ok &= !played.contracted() && c.chips == played.chips &&
+                    c.on_felt() == 0 && c.total_wagered == 596;
+            }
+        }
+        auto c = fresh_table(250);
+        c.add_bet(0); c.add_bet(3); c.add_bet(2); c.add_bet(6);
+        bool cap_ok = c.bets[0] == 200 && c.bets[3] == 0 && c.bets[2] == 50 && c.on_felt() == 250;
+        c.clear_bets(); c.denom = 50; c.add_bet(3);
+        cap_ok &= c.bets[3] == 54 && c.chips == 4946;
+        force_roll(c, 3, 3); force_roll(c, 2, 3);
+        c.add_bet(3); c.roll_dice();
+        auto inflight = c;
+        c.clear_bets(); c.add_bet(5); c.roll_dice();
+        c.on_session_close();
+        inflight.tick(2.f); inflight.clear_bets();
+        checks.push_back({"craps_come_out", come, "36 outcomes per zone, bar 12 and field multipliers"});
+        checks.push_back({"craps_point", points, "six points, both lines, exact 7:6 and no late entries"});
+        checks.push_back({"craps_departure", exit_ok && cap_ok && c.total_wagered == 108 &&
+            c.chips == inflight.chips, "table cap, removable bets, in-flight exit and auto-finish"});
+    }
+
+    {
+        using vicefix_casino::BaccaratEngine;
+        BaccaratEngine bc;
+        bc.init("bc", "", "public", 100, 500, 5000, 92);
+        bool shoe = bc.road.empty() && bc.shoe.size() == 416;
+        bool tableau = true, pay = true;
+        // One representative of each modulo-ten pair and Player third
+        // card. Force the cut card exactly after the first card.
+        for (int p = 0; p < 10; ++p) for (int b = 0; b < 10; ++b) for (int third = 0; third < 10; ++third) {
+            bc.shoe.resize(52);
+            int index = 52;
+            for (int value : {p,b,0,0,third,4})
+                bc.shoe[--index] = {value == 0 ? 10 : value == 1 ? 14 : value, 0};
+            bc.chips = 5000;
+            const int side = (p+b+third) % 3;
+            bc.add_bet(side); bc.add_bet(2);
+            bc.deal();
+            const bool natural = p >= 8 || b >= 8;
+            const bool pd = !natural && p <= 5;
+            // Banker's maximum drawing total for each Player third card.
+            const int limit[] = {3,3,4,4,5,5,6,6,2,3};
+            const bool bd = !natural && b <= (pd ? limit[third] : 5);
+            const int player = (p + (pd ? third : 0)) % 10;
+            const int banker = (b + (bd ? (pd ? 4 : third) : 0)) % 10;
+            shoe &= bc.shoe.size() == size_t(48 - pd - bd) &&
+                bc.card_pts(bc.p_cards[0]) == p && bc.card_pts(bc.b_cards[0]) == b;
+            tableau &= bc.p_cards.size() == size_t(2+pd) && bc.b_cards.size() == size_t(2+bd) &&
+                bc.hand_pts(bc.p_cards) == player && bc.hand_pts(bc.b_cards) == banker;
+            bc.tick(2.1f);
+            pay &= bc.dealing && bc.chips == 4500;
+            bc.finish_if_dealing(); bc.settle();
+            const int payout = player == banker ? (side == 2 ? 4500 : 500) :
+                (player > banker ? (side == 0 ? 1000 : 0) : (side == 1 ? 975 : 0));
+            pay &= bc.chips == 4500 + payout && !bc.dealing &&
+                bc.road.back() == (player == banker ? 'T' : player > banker ? 'P' : 'B');
+        }
+        bc.add_bet(0); bc.deal(); bc.tick(4);
+        checks.push_back({"baccarat_shoe", shoe && bc.shoe.size() >= 410 && bc.road.size() == 14,
+            "eight decks, alternating deal, cut between hands and genuine history"});
+        checks.push_back({"baccarat_tableau", tableau && pay && !bc.dealing && bc.total_wagered == 500500,
+            "1000 third-card cases, ties, commission, table limit and early departures"});
+    }
+
+    {
         vicefix_casino::SlotsEngine slots;
         slots.init("fixture", "", "leonida_gold", 10, 5000, 10000, 1250000, 47);
         auto settle = [&](std::array<int, 5> result) {
@@ -598,6 +776,19 @@ int main(int argc, char** argv) {
         bool saved = px_ok && comp.save_rgba_png(tp, tw, th, trgba);
         checks.push_back({"render_achievement_toast", saved, "560x112 luma=" + std::to_string(static_cast<int>(luma))});
         if (saved) saved_files.push_back(tp.string());
+
+        // Also render a VicePlus custom milestone toast (grade 5 -> crisp "V+" / "VICEPLUS" badge, zero truncation!)
+        std::vector<uint8_t> trgba_vp;
+        bool ok_vp = comp.render_achievement_toast(
+            "ACHIEVEMENT UNLOCKED", "BREAKING THE BANK",
+            "Crack the Vice City Casino Manager's Reinforced Safe.", 0,
+            static_cast<int>(vicefix_ach::TrophyGrade::ViceFix), "VICEPLUS", tw, th, trgba_vp);
+        double luma_vp = 0.0;
+        bool px_vp = ok_vp && pixel_non_blank_check(trgba_vp, tw, th, luma_vp);
+        fs::path tp_vp = out_dir / "achievement_toast_viceplus.png";
+        bool saved_vp = px_vp && comp.save_rgba_png(tp_vp, tw, th, trgba_vp);
+        checks.push_back({"render_achievement_toast_viceplus", saved_vp, "560x112 luma=" + std::to_string(static_cast<int>(luma_vp))});
+        if (saved_vp) saved_files.push_back(tp_vp.string());
     }
 
     // G. Localized Non-English 21:9 Visual Renders (Portuguese Achievements + Japanese CJK Settings!)
@@ -662,7 +853,8 @@ int main(int argc, char** argv) {
             vicefix_i18n::tr(vicefix_i18n::Key::TabGame),
         };
         doc.tab_idx = 1; doc.sel_idx = 1; doc.input_mode = input_mode;
-        doc.vram_bar.show = true; doc.vram_bar.used_mb = vram_mb;
+        doc.vram_bar.show = true; doc.vram_bar.label = vicefix_i18n::tr(vicefix_i18n::Key::LblVideoMemory);
+        doc.vram_bar.used_mb = vram_mb;
         doc.vram_bar.budget_mb = gpu_caps.os_budget_mb; doc.vram_bar.gpu_label = gpu_caps.name;
         doc.rows.push_back(mk_row("header", vicefix_i18n::tr(vicefix_i18n::Key::SecLightingRt)));
         doc.rows.push_back(mk_row("choice", vicefix_i18n::tr_setting_label("global_illumination_quality", "Global Illumination"), "Ultra", false, 4, 4));

@@ -238,8 +238,9 @@ if vise and vise.events and vise.events.on then
 			if not ok then
 				vise.log("[Focus] action error on " .. p.id .. ": " .. tostring(err))
 			end
-			-- Re-sync dynamic action labels (e.g., feed count, mode switch, booked nights) immediately
-			emit_target(t, false)
+			-- Callbacks can consume a pickup or replace the entire target. Never
+			-- publish the old spec again after its unregister event.
+			if targets[p.id] == t then emit_target(t, false) end
 		end
 	end)
 end

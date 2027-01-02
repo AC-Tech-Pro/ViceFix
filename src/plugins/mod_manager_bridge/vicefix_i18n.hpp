@@ -281,6 +281,8 @@ enum class Key : uint16_t {
     BrowserGameplay,
     BrowserAudioHud,
     BrowserSources,
+    LblVideoMemory,
+    LblSearchPrefix,
     Count
 };
 
@@ -729,6 +731,10 @@ inline const char* tr(Key k, Lang l) {
         {{"AUDIO & HUD", "AUDIO & ATH", "AUDIO & HUD", "AUDIO E HUD", "AUDIO Y HUD", "ÁUDIO E HUD", "AUDIO I HUD", "ЗВУК И HUD", "오디오 및 HUD", "音声とHUD", "音频与界面", "SES VE HUD"}},
         /* BrowserSources */
         {{"TRUSTED SOURCES", "SOURCES FIABLES", "VERTRAUTE QUELLEN", "FONTI AFFIDABILI", "FUENTES CONFIABLES", "FONTES APROVADAS", "ZAUFANE ŹRÓDŁA", "ИСТОЧНИКИ", "신뢰할 수 있는 출처", "承認済みソース", "可信来源", "GÜVENİLİR KAYNAKLAR"}},
+        /* LblVideoMemory */
+        {{"VIDEO MEMORY", "MÉMOIRE VIDÉO", "VIDEOSPEICHER", "MEMORIA VIDEO", "MEMORIA DE VIDEO", "MEMÓRIA DE VÍDEO", "PAMIĘĆ WIDEO", "ВИДЕОПАМЯТЬ", "비디오 메모리", "ビデオメモリ", "显存", "VİDEO BELLEĞİ"}},
+        /* LblSearchPrefix */
+        {{"SEARCH:", "RECHERCHER :", "SUCHEN:", "CERCA:", "BUSCAR:", "BUSCAR:", "SZUKAJ:", "ПОИСК:", "검색:", "検索:", "搜索:", "ARA:"}},
     };
 
     size_t idx = static_cast<size_t>(k);

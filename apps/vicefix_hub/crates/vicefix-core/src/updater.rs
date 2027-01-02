@@ -65,24 +65,15 @@ pub struct PackSummary {
     pub file_count: usize,
 }
 
-fn parse_semver(s: &str) -> (u32, u32, u32) {
-    let clean = s.trim().trim_start_matches(['v', 'V']);
-    let mut parts = clean.split('.').map(|p| {
-        p.chars()
-            .take_while(|c| c.is_ascii_digit())
-            .collect::<String>()
-            .parse::<u32>()
-            .unwrap_or(0)
-    });
-    (
-        parts.next().unwrap_or(0),
-        parts.next().unwrap_or(0),
-        parts.next().unwrap_or(0),
-    )
+fn parse_version(s: &str) -> Option<semver::Version> {
+    semver::Version::parse(s.trim().trim_start_matches(['v', 'V'])).ok()
 }
 
 pub fn is_newer_version(candidate: &str, current: &str) -> bool {
-    parse_semver(candidate) > parse_semver(current)
+    match (parse_version(candidate), parse_version(current)) {
+        (Some(a), Some(b)) => a.cmp_precedence(&b).is_gt(),
+        _ => false,
+    }
 }
 
 /// Downloads and parses a remote `release-manifest.json` so callers can enforce exact `zip_sha256`.

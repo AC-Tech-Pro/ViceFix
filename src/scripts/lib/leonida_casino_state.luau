@@ -141,6 +141,7 @@ local function load_heist(force_refresh: boolean?): HeistSave
 	local ok, raw = pcall(function()
 		return vise.storage.get(HEIST_STORAGE_KEY)
 	end)
+	if not ok and force_refresh then error("Heist history unavailable") end
 	if ok and type(raw) == "table" then
 		local r = raw :: { [string]: any }
 		if type(r.heists_completed) == "number" then def.heists_completed = math.floor(r.heists_completed) end
@@ -150,6 +151,7 @@ local function load_heist(force_refresh: boolean?): HeistSave
 		local ok_leg, leg = pcall(function()
 			return vise.storage.get(ECON_STORAGE_KEY)
 		end)
+		if not ok_leg and force_refresh then error("Legacy heist history unavailable") end
 		if ok_leg and type(leg) == "table" then
 			local lr = leg :: { [string]: any }
 			if type(lr.heists_completed) == "number" then def.heists_completed = math.floor(lr.heists_completed) end
@@ -161,8 +163,12 @@ local function load_heist(force_refresh: boolean?): HeistSave
 end
 
 local function save_heist(h: HeistSave)
+	local ok, result = pcall(vise.storage.set, HEIST_STORAGE_KEY, h)
+	if not ok or result == false then
+		heist_cache = nil
+		error("Heist history could not be saved")
+	end
 	heist_cache = h
-	pcall(vise.storage.set, HEIST_STORAGE_KEY, h)
 end
 
 function CasinoState.tick_clock(dt: number)
@@ -300,10 +306,16 @@ function CasinoState.record_pool_win()
 end
 
 -- Heist-owned persistence ONLY (`vicefix_casino_heist_v1`) — NEVER touches `vicefix_casino_v1`!
-function CasinoState.record_heist_loot(amount: number, target_kind: string)
+-- Each breached target counts on the first successful pickup only.
+-- Later bundles contribute cash without restarting the cooldown.
+function CasinoState.record_heist_loot(amount: number, target_kind: string, additional_bundle: boolean?)
+	if amount < 1 or amount ~= math.floor(amount) or amount == math.huge then error("Invalid heist amount") end
+	if target_kind ~= "safe" and target_kind ~= "cage" and target_kind ~= "atm" then error("Unknown heist target") end
 	local h = load_heist(true)
-	h.heists_completed += 1
-	h.heist_loot_total += math.max(0, math.floor(amount))
+	if not additional_bundle then h.heists_completed += 1 end
+	h.heist_loot_total += amount
+	save_heist(h)
+	if additional_bundle then return end
 	local t = sim_clock
 	if target_kind == "cage" then
 		rt_cage_cooldown_until = t + 360.0
@@ -312,7 +324,6 @@ function CasinoState.record_heist_loot(amount: number, target_kind: string)
 	elseif target_kind == "atm" then
 		rt_atm_cooldown_until = t + 300.0
 	end
-	save_heist(h)
 end
 
 function CasinoState.is_alarm_disabled(): boolean

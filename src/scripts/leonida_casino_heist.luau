@@ -18,8 +18,7 @@
 --         shot out or cut at the physical Security Ops Fuse Box (`prop_am_fuse_box_01a`).
 --       - Real grounded Security Ops & Manager's Executive Office desks (`prop_am_desk_office_12a`),
 --         Reinforced Manager Safe (`prop_am_rob_safe_reinforced_large_01a` + `SCRIPT::_SET_ROBBERY_SAFE_STATE`),
---         2 Stealable Foyer ATMs, native lootable cash bundles (`ENTITY::_REGISTER_LOOTABLE_ENTITY`,
---         `ENTITY::_SET_LOOT_CASH_AMOUNT`, `TASK::_STUFF_ROBBERY_ITEM_FROM_OBJECT`), and 2 actively
+--         2 Stealable Foyer ATMs, physical cash bundles with a single wallet writer, and 2 actively
 --         patrolling armed security shifts (`guard_patrol_main`, `guard_patrol_boh`)!
 --   * EX-12 Compliance: Unintegrated Vault Chamber and disconnected synthetic `stockade` truck loop
 --     cleanly removed because GTA VI 1.0.2.1's native `armoredcarrobbery` routes are compiled fixed
@@ -99,11 +98,13 @@ local function play_guard_native_speech(ped: string?, role_key: string): boolean
 	return false
 end
 
-local function award_cash(amount: number)
-	local a = math.floor(amount)
-	if a > 0 then
-		ncall("VISE::_ADD_CASH", "u32,i64->i64", WALLET, a)
-	end
+local function wallet(delta: number): number?
+	local balance = ncall("VISE::_ADD_CASH", "u32,i64->i64", WALLET, delta)
+	return if type(balance) == "number" and balance >= 0 then balance else nil
+end
+
+local function checking(): number?
+	return ncall("VISE::_ADD_CASH", "u32,i64->i64", 0x545AA73A, 0)
 end
 
 local function ped_has_weapon_drawn(ped: string): boolean
@@ -341,7 +342,7 @@ do
 end
 
 -- ============================================================================
--- Native GTA VI Physical Lootable Cash Bundles (`ENTITY::_REGISTER_LOOTABLE_ENTITY`)
+-- Physical cash bundles. Native Focus owns the action, the heist owns the payout.
 -- ============================================================================
 type LootBundle = {
 	id: string,
@@ -353,6 +354,8 @@ type LootBundle = {
 	handle: string?,
 	req_id: number,
 	looted: boolean,
+	paid: boolean,
+	pending_age: number,
 }
 local loot_bundles: { [string]: LootBundle } = {}
 
@@ -395,69 +398,146 @@ end
 -- Physical In-World Action Progress (Pure physical animation — ZERO popup narrator!)
 type PhysicalWork = {
 	kind: string,
+	ped: string,
+	x: number, y: number, z: number,
 	duration: number,
 	elapsed: number,
 	on_done: () -> (),
 }
 local active_work: PhysicalWork? = nil
 
+local function player_in_reach(ped: string, x: number, y: number, z: number, radius: number): boolean
+	if not exists(ped) or ncall("ENTITY::IS_ENTITY_DEAD", "h,b->b", ped, false) == true
+		or ncall("PED::IS_PED_IN_ANY_VEHICLE", "h,b->b", ped, false) == true then return false end
+	local px, py, pz = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, true)
+	if not (px and py and pz) then return false end
+	return math.abs(pz - z) < 2.25 and dist2d(px, py, x, y) <= radius
+end
+
 local function start_physical_work(kind: string, duration: number, face_x: number, face_y: number, on_done: () -> ())
 	if active_work ~= nil then return end
 	local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
-	if exists(ped) then
-		local px, py = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, true)
-		if px and py then
-			local fh = math.atan2(-(face_x - px), face_y - py)
-			ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", ped, fh)
-			ncall("TASK::TASK_START_SCENARIO_IN_PLACE_HASH", "h,u32,i32,b,u32,f32,b->",
-				ped, SCEN_TAMPER, math.floor(duration * 1000) + 400, true, 0, fh, false)
-		end
-	end
-	active_work = { kind = kind, duration = duration, elapsed = 0.0, on_done = on_done }
+	if not player_in_reach(ped, face_x, face_y, Cat.ANCHOR.oz, 3.4) then return end
+	local px, py, pz = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, true)
+	if not (px and py and pz) then return end
+	local fh = math.atan2(-(face_x - px), face_y - py)
+	ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", ped, fh)
+	ncall("TASK::TASK_START_SCENARIO_IN_PLACE_HASH", "h,u32,i32,b,u32,f32,b->",
+		ped, SCEN_TAMPER, math.floor(duration * 1000) + 400, true, 0, fh, false)
+	active_work = { kind = kind, ped = ped, x = px, y = py, z = pz,
+		duration = duration, elapsed = 0.0, on_done = on_done }
 	play_snd("select")
 end
 
-local function grab_loot_bundle(lb: LootBundle)
-	if lb.looted then return end
-	lb.looted = true
-	Focus.unregister("heist_loot_" .. lb.id)
-	local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
-	if exists(ped) and exists(lb.handle) then
-		pcall(vise.native.call, "TASK::_STUFF_ROBBERY_ITEM_FROM_OBJECT", "h,h->", ped, lb.handle)
+local function advance_physical_work(dt: number, ped: string)
+	local work = active_work
+	if work == nil then return end
+	if work.ped ~= ped or not player_in_reach(ped, work.x, work.y, work.z, 1.4)
+		or ncall("PED::IS_PED_SHOOTING", "h->b", ped) == true then
+		active_work = nil
+		return
 	end
-	award_cash(lb.amount)
-	State.record_heist_loot(lb.amount, lb.category)
+	if dt > 0 and dt < 2 then work.elapsed += dt end
+	if work.elapsed < work.duration then return end
+	active_work = nil
+	ncall("TASK::CLEAR_PED_TASKS", "h->", ped)
+	local ok, err = pcall(work.on_done)
+	if not ok then vise.log("[Casino] " .. work.kind .. " failed: " .. tostring(err)) end
+end
+
+-- A native success can be provisional. In particular, an empty wallet can
+-- settle at 20,000 after reporting the full credit on the pickup frame.
+type Pickup = {
+	stack: LootBundle, ped: string, before: number, bank: number?, observed: number?,
+	additional: boolean, wait_s: number, reconciled: boolean,
+}
+local pending_pickup: Pickup? = nil
+
+local function finish_pickup(p: Pickup, result: string)
+	pending_pickup = nil
+	local lb = p.stack
+	if result == "retry" then
+		lb.looted = false
+		return
+	end
+	despawn_loot_bundle(lb)
+	if result ~= "paid" then
+		vise.log("[Casino] Wallet could not be reconciled. Locking pickup " .. lb.id)
+		return
+	end
+	lb.paid = true
 	play_snd("select")
-	-- Unlock Milestone 110 ("Breaking the Bank") on Reinforced Manager Safe or Cashier Cage haul!
-	if lb.category == "safe" or lb.category == "cage" then
+	if not p.additional then
 		pcall(vise.events.emit, "vicefix:ach_unlock", { id = 110 })
 	end
-	if exists(lb.handle) then
-		delete_object_clean(lb.handle)
-		lb.handle = nil
+end
+
+local function advance_pickup(dt: number, closing: boolean?)
+	local p = pending_pickup
+	if p == nil then return end
+	p.wait_s -= dt
+	if p.wait_s > 0 and not closing then return end
+	if ncall("PLAYER::PLAYER_PED_ID", "->h") ~= p.ped then return finish_pickup(p, "unknown") end
+	local amount = p.stack.amount
+	local after = wallet(0)
+	if after == p.before then return finish_pickup(p, "retry") end
+	if not after or after < p.before or after > p.before + amount then return finish_pickup(p, "unknown") end
+	if after == 20000 and p.before == 0 and amount > after and not p.reconciled
+		and p.bank ~= nil and checking() == p.bank and not closing then
+		-- Only complete the known first-cash adjustment, once. Never repeat
+		-- the original credit or guess a missing balance after an error.
+		p.reconciled = true
+		p.wait_s = 0.14
+		wallet(amount - after)
+		return
 	end
+	if after == p.before + amount then
+		if pcall(State.record_heist_loot, amount, p.stack.category, p.additional) then
+			return finish_pickup(p, "paid")
+		end
+	elseif after ~= p.observed and not (after == 20000 and p.before == 0 and p.bank ~= nil and checking() == p.bank) then
+		return finish_pickup(p, "unknown")
+	end
+	-- Roll back a known partial credit or failed save before allowing retry.
+	wallet(p.before - after)
+	finish_pickup(p, if wallet(0) == p.before then "retry" else "unknown")
+end
+
+local function grab_loot_bundle(lb: LootBundle)
+	if pending_pickup or active_work or lb.looted or loot_bundles[lb.id] ~= lb or not exists(lb.handle) then return end
+	local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
+	if not player_in_reach(ped, lb.x, lb.y, lb.z, 3.0) then return end
+	local before = wallet(0)
+	if not before or lb.amount <= 0 then return end
+	local additional = false
+	for _, other in pairs(loot_bundles) do
+		if other.category == lb.category and other.paid then additional = true; break end
+	end
+	lb.looted = true
+	local bank = if before == 0 then checking() else nil
+	local observed = wallet(lb.amount)
+	pending_pickup = { stack = lb, ped = ped, before = before, bank = bank, observed = observed,
+		additional = additional, wait_s = 0.14, reconciled = false }
+	pcall(vise.native.call, "TASK::_STUFF_ROBBERY_ITEM_FROM_OBJECT", "h,h->", ped, lb.handle)
 end
 
 local function spawn_loot_bundle(id: string, label: string, category: string, model: string, x: number, y: number, z: number, h: number, amount: number)
 	if loot_bundles[id] ~= nil then despawn_loot_bundle(loot_bundles[id]) end
-	local lb: LootBundle = {
+	loot_bundles[id] = {
 		id = id, label = label, category = category, model = model,
 		x = x, y = y, z = z, h = h, amount = amount,
-		handle = nil, req_id = 0, looted = false,
+		handle = nil, req_id = 0, looted = false, paid = false, pending_age = 0,
 	}
-	loot_bundles[id] = lb
+end
+
+local function register_loot(lb: LootBundle)
 	Focus.register({
-		id = "heist_loot_" .. id,
-		pos = { x = x, y = y, z = z },
-		name = label,
-		role = "Cash",
-		max_dist = 3.0,
-		min_dot = 0.68,
-		z_offset = 0.45,
-		is_object = true,
-		allow_armed = true,
+		id = "heist_loot_" .. lb.id, entity = lb.handle,
+		pos = { x = lb.x, y = lb.y, z = lb.z },
+		name = lb.label, role = "Cash", max_dist = 3.0, min_dot = 0.68,
+		z_offset = 0.45, is_object = true, allow_armed = true,
 		actions = function()
-			if lb.looted then return {} end
+			if lb.looted or not exists(lb.handle) then return {} end
 			return {
 				{ label = tr_cas("loot_take"), on_press = function() grab_loot_bundle(lb) end },
 			}
@@ -465,10 +545,12 @@ local function spawn_loot_bundle(id: string, label: string, category: string, mo
 	})
 end
 
-local function tick_loot_bundles()
+local function tick_loot_bundles(dt: number)
 	for _, lb in pairs(loot_bundles) do
 		if not lb.looted and not exists(lb.handle) then
+			if lb.handle ~= nil then despawn_loot_bundle(lb) end
 			if lb.req_id > 0 then
+				lb.pending_age += dt
 				local ok, st, h = pcall(vise.native.call, "VISE::_CREATE_RESULT", "u32->i32,h", lb.req_id)
 				if ok and st == 2 and exists(h) then
 					local hs = h :: string
@@ -479,10 +561,10 @@ local function tick_loot_bundles()
 					ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", hs, lb.x, lb.y, lb.z, false, false, false, 0.0)
 					ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", hs, lb.h)
 					ncall("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", hs, true)
-					pcall(vise.native.call, "ENTITY::_REGISTER_LOOTABLE_ENTITY", "h->", hs)
-					pcall(vise.native.call, "ENTITY::_SET_LOOT_CASH_AMOUNT", "h,i32->", hs, lb.amount)
-					Focus.prepare_object(hs, 3.0)
-				elseif ok and (st == 0 or st == 3) then
+					-- A second native Cash prompt can consume the same physical stack.
+					-- Keep the object and the pickup animation, with one interaction owner.
+					register_loot(lb)
+				elseif (ok and (st == 0 or st == 3)) or lb.pending_age > 7.0 then
 					ncall("VISE::_CREATE_RELEASE", "u32->b", lb.req_id)
 					ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", lb.model)
 					lb.req_id = 0
@@ -490,7 +572,7 @@ local function tick_loot_bundles()
 			else
 				if ncall("STREAMING::HAS_MODEL_LOADED", "u64->b", lb.model) == true then
 					local req = ncall("VISE::_CREATE_OBJECT_TRACKED", "u64,v3,b->u32", lb.model, lb.x, lb.y, lb.z, false)
-					if type(req) == "number" and req > 0 then lb.req_id = req end
+					if type(req) == "number" and req > 0 then lb.req_id = req; lb.pending_age = 0 end
 				else
 					ncall("STREAMING::REQUEST_MODEL", "u64->", lb.model)
 				end
@@ -529,6 +611,20 @@ local cctv_alert_meter = 0.0
 local weapon_sight_meter = 0.0
 local cage_holdup_done = false
 local safe_cracked = false
+
+-- Service counters live in a separate VM. Mirror availability only when
+-- it changes. Recheck distance and state here on every incoming request.
+local last_cage_ready: boolean? = nil
+local last_atm_ready: boolean? = nil
+local function sync_robbery_actions()
+	local free = sec_streamed and active_work == nil
+	local cage = free and not cage_holdup_done and State.cooldown_remaining("cage") <= 0
+	local cassette = loot_bundles.atm_cass
+	local atm = free and (cassette == nil or cassette.paid) and State.cooldown_remaining("atm") <= 0
+	if cage == last_cage_ready and atm == last_atm_ready then return end
+	local ok = pcall(vise.events.emit, "vicefix:casino_target_state", { cage = cage, atm = atm })
+	if ok then last_cage_ready, last_atm_ready = cage, atm end
+end
 local floor_ready = false
 local floor_wait_t = 0.0
 
@@ -582,10 +678,12 @@ local function trigger_casino_alarm(star_target: number, player_ped: string?)
 		end
 		pcall(vise.events.emit, "vicefix:casino_alarm_state", { active = true })
 	end
+	alarm_pending_stars = math.max(alarm_pending_stars, star_target)
+	alarm_grace_left = 0.0
 	if exists(ped) then
 		make_guards_hostile(ped :: string)
 		local okw, cur_w = ViseHelpers.get_wanted_level(ped :: string)
-		local want = math.max(star_target, if okw then cur_w else 0)
+		local want = math.max(alarm_pending_stars, if okw then cur_w else 0)
 		if want > 0 then
 			ViseHelpers.set_wanted_level(ped :: string, want)
 			alarm_wanted_applied = true
@@ -605,7 +703,12 @@ local function trigger_silent_breach_response(star_target: number, player_ped: s
 		alarm_cooldown_reset_t = 120.0
 		pcall(vise.events.emit, "vicefix:casino_alarm_state", { active = true, silent = true, star_target = star_target })
 	else
-		alarm_pending_stars = math.max(alarm_pending_stars, math.clamp(math.floor(star_target), 2, 5))
+		local severity = math.clamp(math.floor(star_target), 2, 5)
+		if severity > alarm_pending_stars then
+			alarm_pending_stars = severity
+			-- A more serious second breach after dispatch escalates immediately.
+			alarm_wanted_applied = false
+		end
 	end
 	if exists(ped) then
 		make_guards_hostile(ped :: string)
@@ -630,10 +733,10 @@ local function trigger_cage_robbery(player_ped: string)
 	local P = Cat.MODELS.props
 	local S = Cat.SECURITY
 	local tot = math.random(S.cashier_cage.loot_min, S.cashier_cage.loot_max)
-	local l1x, l1y, l1z, l1h = Cat.local_to_world(4.8, 3.25, 1.14, 0.0)
-	local l2x, l2y, l2z, l2h = Cat.local_to_world(6.8, 3.25, 1.14, 0.0)
+	local l1x, l1y, l1z, l1h = Cat.local_to_world(4.8, 3.47, 1.14, 0.0)
+	local l2x, l2y, l2z, l2h = Cat.local_to_world(6.8, 3.47, 1.14, 0.0)
 	spawn_loot_bundle("cage_1", "Cashier Cash Stack", "cage", P.cash_stack_1, l1x, l1y, l1z, l1h, math.floor(tot * 0.5))
-	spawn_loot_bundle("cage_2", "Cashier Reserve Strap", "cage", P.cash_stack_2, l2x, l2y, l2z, l2h, math.floor(tot * 0.5))
+	spawn_loot_bundle("cage_2", "Cashier Reserve Strap", "cage", P.cash_stack_2, l2x, l2y, l2z, l2h, tot - math.floor(tot * 0.5))
 	if State.is_alarm_disabled() then
 		trigger_silent_breach_response(4, player_ped)
 	else
@@ -729,6 +832,7 @@ local function register_heist_focus()
 					on_press = function()
 						start_physical_work("alarm", 3.0, fbx, fby, function()
 							State.disable_security(360.0)
+							set_native_alarm_sirens(false)
 							unlock_all_security_doors()
 							cctv_alert_meter = 0.0
 							play_snd("select")
@@ -765,7 +869,7 @@ local function register_heist_focus()
 							local stack_ms = { P.cash_stack_1, P.cash_stack_2, P.cash_stack_3 }
 							for i = 1, 3 do
 								local lx, ly, lz, lh = Cat.local_to_world(S.manager_safe.lx - 0.5 + (i - 1) * 0.45, S.manager_safe.ly + 0.85, 0.05, 0.0)
-								spawn_loot_bundle("safe_" .. tostring(i), "Safe Cash Bundle", "safe", stack_ms[i], lx, ly, lz, lh, each)
+								spawn_loot_bundle("safe_" .. tostring(i), "Safe Cash Bundle", "safe", stack_ms[i], lx, ly, lz, lh, if i == 3 then tot - 2 * each else each)
 							end
 							play_snd("select")
 							local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
@@ -790,16 +894,21 @@ vise.events.on("vicefix:casino_heist_trigger", function(ev: any)
 	local P = Cat.MODELS.props
 	local S = Cat.SECURITY
 	local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
+	if not sec_streamed or active_work or pending_pickup or not G.is_story_mode() then return end
 	if ev.target == "cage" then
-		if exists(ped) then trigger_cage_robbery(ped :: string) end
+		local cx, cy, cz = Cat.local_to_world(S.cashier_cage.lx, S.cashier_cage.ly, 0, 0)
+		if player_in_reach(ped, cx, cy, cz, 4.0) then trigger_cage_robbery(ped) end
 	elseif ev.target == "atm" then
-		if State.cooldown_remaining("atm") > 0 then return end
-		local atm = S.atms[1]
+		local pending = loot_bundles.atm_cass
+		if (pending and not pending.paid) or State.cooldown_remaining("atm") > 0 then return end
+		local atm = nil
 		for _, a in ipairs(S.atms) do
 			if a.id == ev.atm_id then atm = a; break end
 		end
+		if not atm then return end
 		local ax, ay, az, ah = Cat.local_to_world(atm.lx, atm.ly + 0.65, 0.05, atm.rel_h)
-		if exists(ped) then make_guards_hostile(ped :: string) end
+		if not player_in_reach(ped, ax, ay, az, 3.2) then return end
+		make_guards_hostile(ped)
 		start_physical_work("atm", 3.0, ax, ay, function()
 			local loot = math.random(atm.loot_min, atm.loot_max)
 			spawn_loot_bundle("atm_cass", "ATM Cash Cassette", "atm", P.cash_cassette, ax, ay, az, ah, loot)
@@ -1233,8 +1342,6 @@ local function tick_alarm(dt: number, player_ped: string, d_cas_now: number)
 		if alarm_cooldown_reset_t <= 0.0 and d_cas_now > 120.0 then
 			alarm_active = false
 			guards_hostile = false
-			cage_holdup_done = false
-			safe_cracked = false
 			set_native_alarm_sirens(false)
 			ensure_security_rel_group(player_ped, false)
 			pcall(vise.events.emit, "vicefix:casino_alarm_state", { active = false })
@@ -1244,7 +1351,9 @@ end
 
 local function despawn_security_world()
 	if not sec_streamed then return end
+	advance_pickup(0, true)
 	sec_streamed = false
+	sync_robbery_actions()
 	guards_spawned = false
 	guards_hostile = false
 	cage_holdup_done = false
@@ -1255,12 +1364,10 @@ local function despawn_security_world()
 	floor_wait_t = 0.0
 	native_robbery_site_id = 0
 	active_work = nil
+	Focus.clear_all()
 	has_security_keycard = false
 	clear_all_loot()
-	Focus.unregister("heist_alarm_fuse")
-	Focus.unregister("heist_mgr_safe")
 	for _, dr in ipairs(SECURITY_DOORS) do
-		Focus.unregister("heist_door_" .. dr.id)
 		dr.left_ent = nil; dr.right_ent = nil
 		dr.locked = true; dr.cur_open = 0.0; dr.target_open = 0.0; dr.guard_pass_t = 0.0
 	end
@@ -1297,31 +1404,21 @@ vise.on_tick(function(dt: number)
 		despawn_security_world()
 		return
 	end
-	Focus.tick(dt, active_work ~= nil or G.is_other_ui_active("casino_heist"))
+	advance_pickup(dt)
+	Focus.tick(dt, pending_pickup ~= nil or active_work ~= nil or G.is_other_ui_active("casino_heist"))
 
 	if sec_boot_grace_t < 6.0 then
 		sec_boot_grace_t += dt
 		return
 	end
 
-	-- Advance any physical safe-crack / fuse-cut / ATM-pry animation
-	if active_work ~= nil then
-		active_work.elapsed += dt
-		if active_work.elapsed >= active_work.duration then
-			local done_fn = active_work.on_done
-			active_work = nil
-			local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
-			if exists(ped) then ncall("TASK::CLEAR_PED_TASKS", "h->", ped) end
-			pcall(done_fn)
-		end
-	end
-
 	local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
+	advance_physical_work(dt, ped)
 	if not exists(ped) then return end
 	local px, py, pz = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, true)
 	if not (px and py and pz) then return end
 
-	tick_loot_bundles()
+	tick_loot_bundles(dt)
 
 	local d_cas = dist2d(px, py, Cat.ANCHOR.ox + 22.0, Cat.ANCHOR.oy - 8.0)
 	tick_alarm(dt, ped, d_cas)
@@ -1347,6 +1444,7 @@ vise.on_tick(function(dt: number)
 	tick_security_doors(dt, ped, px, py, pz)
 	tick_guard_patrols(dt)
 	tick_bank_security_ai(dt, ped, px, py, pz)
+	sync_robbery_actions()
 end)
 
 vise.on_unload(function()

@@ -1070,7 +1070,11 @@ pub fn attach_port_with_options(
         // User-mutable INI configs should be copied (not hardlinked) so per-port tweaks don't mutate central engine/
         let is_ini = rel.to_lowercase().ends_with(".ini");
         let linked = if is_ini {
-            copy_file_mkparent(&src, &dst)?;
+            // During repair or a bundled upgrade, retain per-port edits.
+            // apply_plugin_configs below still merges managed preferences.
+            if apply_graphics_preset || !dst.is_file() {
+                copy_file_mkparent(&src, &dst)?;
+            }
             false
         } else {
             link_or_copy(&src, &dst)?
@@ -1265,6 +1269,80 @@ pub fn attach_port(
         all_ports_for_vise_harvest,
         true,
     )
+}
+
+/// Compare both the staged engine and each installation. If an upgrade
+/// stopped after staging, an older receipt must still offer a retry.
+pub fn bundled_update_available(
+    version: &str,
+    staged: Option<&str>,
+    ports: &[DiscoveredPort],
+) -> bool {
+    use crate::updater::is_newer_version;
+    if staged.is_some_and(|v| is_newer_version(v, version)) {
+        return false;
+    }
+    let mut older = false;
+    for port in ports {
+        let current = match &port.health {
+            AttachmentHealth::NotAttached => continue,
+            AttachmentHealth::Healthy { version, .. }
+            | AttachmentHealth::Disabled { version, .. }
+            | AttachmentHealth::NeedsRepair { version, .. } => version,
+        };
+        if current == version {
+            continue;
+        }
+        if !is_newer_version(version, current) {
+            return false; // newer install or unreadable receipt
+        }
+        older = true;
+    }
+    older
+}
+
+/// Reinstall from the downloaded GUI's own archive. Never enroll an
+/// unrelated runner, replay a graphics preset or synchronize saves here.
+pub fn upgrade_installed_ports(
+    hub: &HubPaths,
+    version: &str,
+    payload: &[u8],
+    scan: &crate::SystemScan,
+    exe: &Path,
+) -> Result<PathBuf> {
+    ensure_no_game_processes_running()?;
+    if payload.is_empty()
+        || !bundled_update_available(version, scan.engine_version.as_deref(), &scan.ports)
+    {
+        return Err(ViceFixError::Other("No older VicePlus installation found.".into()));
+    }
+    // Fail before replacing the engine if the installed Hub is still open.
+    let canonical = install_canonical_hub_exe(hub, exe)?;
+    stage_engine_from_zip_bytes(hub, payload, version)?;
+    let dlss5 = scan.game.as_ref().and_then(|g| g.dlss5_path.as_deref());
+    for port in &scan.ports {
+        if matches!(port.health, AttachmentHealth::NotAttached) {
+            continue;
+        }
+        let path = port.bin_dir.join(".vicefix-attached.json");
+        let receipt: PortReceipt = serde_json::from_slice(&fs::read(&path).map_err(|e| io_err(&path, e))?)?;
+        let mut profile = scan.profile.clone();
+        profile.enabled_modules = receipt.enabled_modules;
+        let paused = receipt.disabled || port.bin_dir.join(DISABLED_XINPUT_FILENAME).is_file();
+        let result = repair_port(hub, port, &profile, &scan.hardware, dlss5, &scan.ports);
+        if paused {
+            set_port_enabled(hub, port, false)?;
+        }
+        result?;
+        match inspect_port_health(&port.bin_dir) {
+            AttachmentHealth::Healthy { version: v, .. } if !paused && v == version => (),
+            AttachmentHealth::Disabled { version: v, .. } if paused && v == version => (),
+            _ => return Err(ViceFixError::Port(format!(
+                "Could not verify the update for {}. Use Repair files.", port.display_name
+            ))),
+        }
+    }
+    Ok(canonical)
 }
 
 /// Repairs an attached port after a port update wipes or drifts files.

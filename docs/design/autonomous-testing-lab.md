@@ -65,7 +65,23 @@ The lab agent records the native close events for the nine tables and machines e
 
 A missing receipt, duplicate table, unexpected order or unreadable save fails this check. Run without unrelated income or purchases. A pass covers this sequence within one session.
 
+The table check scores the blackjack stand, red bets on both wheels and the baccarat Player bet from the final scene. For craps it follows the whole Pass Line through a natural, craps, point or seven-out. A held line must produce exactly one stake in the session total. The lab holds the same virtual shoulder button used for a poker peek and captures both dice. Check the pips against the throws in the report. The slot check reads the stopped angles, converts the centre row into symbols and calculates the payline independently of the native receipt. These checks read scene data and still require visual review of the actual captures.
+
+The casino suite stages the player by the manager's safe briefly and then returns to the public floor. Leaving a disposable session unattended in the office can attract security and interfere with subsequent suites.
+
+The bar checks run after table settlement. The lab walks away during the first pour, checks the wallet and checking account, then submits duplicate orders at the main and VIP counters. A completed order should take $35 or $5,000 once, after the pour. Each counter must become available again.
+
+The heist suite checks a door, the fuse box and an interrupted safe attempt before testing the safe, cage and ATM. It requires six in-range cash props with live entities and enabled Focus actions. It compares each wallet change with the heist record in the disposable runner, checks that checking remains unchanged, and attempts duplicate pickups. A complete run adds three heists. A screenshot or a dispatch receipt alone cannot pass these checks.
+
+The dealer suite reads the nine seller locations from the staged catalog. Each seller must resolve to a live entity with an enabled action within 4.5 metres. Static sightlines from the player and from the inspection camera must both be clear. Review the screenshots as well. A narrow pole can miss a ray and still intersect a desk.
+
+The lab uses scripted staging and dispatches Focus actions by ID. Physical input, manual aiming and a continuous escape under pursuit still need playtesting. The test copy omits the optional MFG Unlocker panel so the capture shows the whole game. The source runner keeps the panel.
+
 Run `python tools/lab/test_casino_reload.py` separately with no other runner active and enough funds in the copied profile for the quick purchase. It starts two disposable sessions, seeds a synthetic legacy record into the first one and repeats the exchange with the saved casino record in a fresh process. Only that mod record carries over. The underlying game story is copied afresh each time. This test does not validate native story autosaves.
+
+### Installer parity
+
+With the game closed, run `python tools/beta/test_setup.py <console-fixture.exe> --gui <VicePlusSetup.exe> --payload <runtime.zip>`. The first executable is the console test harness. Both executables must contain the same archive. The check validates the Windows subsystem of each binary, runs the console installer against a disposable runner, compares the installed scripts, plugins and streams to the archive and checks repair and uninstall. This does not exercise the desktop window or the game launcher.
 
 ### Quick Commands
 ```powershell
@@ -77,6 +93,10 @@ python .\tools\lab\vicefix_lab.py run-all --suite list4
 
 # Stage casino rooms and test live games. Review every capture after the run.
 python .\tools\lab\vicefix_lab.py run-all --suite casino --wait 160
+
+# Start with fresh cooldowns for robberies. Verify sellers separately.
+python .\tools\lab\vicefix_lab.py run-all --suite heist --wait 160
+python .\tools\lab\vicefix_lab.py run-all --suite dealers --wait 160
 
 # Check the standalone host in a new disposable copy.
 python .\tools\lab\vicefix_lab.py run-all --suite standalone_phone --wait 160

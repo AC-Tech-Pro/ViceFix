@@ -44,7 +44,7 @@ enum class CasKey : uint16_t {
     SpinWheel, RebetLast, NextBetSpot,
     RoulGreen, RoulRed, RoulBlack, RoulEven, RoulOdd, RoulLow, RoulHigh, RoulD1, RoulD2, RoulD3,
     FreeSpin, PullLever, RaiseBet, LeaveMachine,
-    RollDice, NextBetZone, LeaveTable,
+    RollDice, NextBetZone, LeaveTable, FinishAndLeave,
     CrapsPass, CrapsDontPass, CrapsField, CrapsPlace6, CrapsPlace8, CrapsAny7, CrapsAnyCraps,
     BetPlayer, BetBanker, BetTie81,
     Rematch, BreakRack, RaiseWager, LowerWager, PlaceCueBall, StrikeCueBall, MorePower, SofterShot,
@@ -93,9 +93,10 @@ inline const char* cas_tr(CasKey k) {
         /* RollDice */     {{"Roll Dice", "Lancer les dés", "Würfeln", "Lancia i dadi", "Tirar dados", "Jogar Dados", "Rzuć kośćmi", "Бросить кости", "주사위 굴리기", "サイコロを振る", "掷骰子", "Zar At"}},
         /* NextBetZone */  {{"Next Bet Zone", "Zone suivante", "Nächste Zone", "Prossima zona", "Siguiente zona", "Próxima Zona", "Następna strefa", "Следующая зона", "다음 베팅 구역", "次のベットゾーン", "下一投注区", "Sonraki Bahis Bölgesi"}},
         /* LeaveTable */   {{"Leave Table", "Quitter la table", "Tisch verlassen", "Lascia il tavolo", "Dejar la mesa", "Sair da Mesa", "Odejdź od stołu", "Покинуть стол", "테이블 떠나기", "テーブルを離れる", "离开牌桌", "Masadan Ayrıl"}},
+        /* FinishAndLeave */ {{"Finish & Leave", "Terminer et partir", "Beenden und gehen", "Concludi ed esci", "Terminar y salir", "Concluir e sair", "Dokończ i odejdź", "Завершить и уйти", "마치고 나가기", "決着をつけて退出", "结算并离开", "Bitir ve ayrıl"}},
         /* CrapsPass */    {{"PASS LINE (1:1)", "PASSE (1:1)", "PASS LINE (1:1)", "PASS LINE (1:1)", "LÍNEA DE PASE (1:1)", "PASS LINE (1:1)", "PASS LINE (1:1)", "ПАСС-ЛАЙН (1:1)", "패스 라인 (1:1)", "パスライン (1:1)", "过关线 (1:1)", "PASS LINE (1:1)"}},
         /* CrapsDontPass */{{"DON'T PASS (1:1)", "NE PASSE PAS (1:1)", "DON'T PASS (1:1)", "DON'T PASS (1:1)", "NO PASE (1:1)", "DON'T PASS (1:1)", "DON'T PASS (1:1)", "ДОНТ-ПАСС (1:1)", "돈트 패스 (1:1)", "ドントパス (1:1)", "不过关线 (1:1)", "DON'T PASS (1:1)"}},
-        /* CrapsField */   {{"FIELD (2:1)", "CHAMP (2:1)", "FIELD (2:1)", "FIELD (2:1)", "CAMPO (2:1)", "FIELD (2:1)", "POLE (2:1)", "ПОЛЕ (2:1)", "필드 (2:1)", "フィールド (2:1)", "场地注 (2:1)", "ALAN (2:1)"}},
+        /* CrapsField */   {{"FIELD (1:1 / 2×2 / 12×3)", "CHAMP (1:1 / 2×2 / 12×3)", "FIELD (1:1 / 2×2 / 12×3)", "FIELD (1:1 / 2×2 / 12×3)", "CAMPO (1:1 / 2×2 / 12×3)", "FIELD (1:1 / 2×2 / 12×3)", "POLE (1:1 / 2×2 / 12×3)", "ПОЛЕ (1:1 / 2×2 / 12×3)", "필드 (1:1 / 2×2 / 12×3)", "フィールド (1:1 / 2×2 / 12×3)", "场地注 (1:1 / 2×2 / 12×3)", "ALAN (1:1 / 2×2 / 12×3)"}},
         /* CrapsPlace6 */  {{"PLACE 6 (7:6)", "PLACÉ 6 (7:6)", "PLACE 6 (7:6)", "PLACE 6 (7:6)", "PLAZA 6 (7:6)", "PLACE 6 (7:6)", "PLACE 6 (7:6)", "ПЛЕЙС 6 (7:6)", "플레이스 6 (7:6)", "プレイス 6 (7:6)", "位置注 6 (7:6)", "PLACE 6 (7:6)"}},
         /* CrapsPlace8 */  {{"PLACE 8 (7:6)", "PLACÉ 8 (7:6)", "PLACE 8 (7:6)", "PLACE 8 (7:6)", "PLAZA 8 (7:6)", "PLACE 8 (7:6)", "PLACE 8 (7:6)", "ПЛЕЙС 8 (7:6)", "플레이스 8 (7:6)", "プレイス 8 (7:6)", "位置注 8 (7:6)", "PLACE 8 (7:6)"}},
         /* CrapsAny7 */    {{"ANY 7 (4:1)", "TOUT 7 (4:1)", "BELIEBIGE 7 (4:1)", "QUALSIASI 7 (4:1)", "CUALQUIER 7 (4:1)", "QUALQUER 7 (4:1)", "DOWOLNA 7 (4:1)", "ЛЮБАЯ 7 (4:1)", "애니 7 (4:1)", "エニー 7 (4:1)", "任意 7 (4:1)", "HERHANGİ 7 (4:1)"}},
@@ -182,7 +183,6 @@ struct CasinoUiController {
     bool poker_peeking = false;
     float cam_orbit_yaw = 0.0f;
     float cam_orbit_pitch = 0.0f;
-    float slot_reel_ang[5]{};
 
     std::string last_tell_banner;
     bool force_scene_emit = false;
@@ -262,9 +262,6 @@ struct CasinoUiController {
         cam_orbit_pitch = 0.0f;
         last_tell_banner.clear();
         force_scene_emit = true;
-        for (int i = 0; i < 5; ++i) {
-            slot_reel_ang[i] = ((static_cast<float>(slots.reels[i]) + 0.5f) / 8.0f) * 360.0f;
-        }
         prev_l = prev_r = prev_u = prev_d = false;
         prev_lb = prev_rb = prev_lt = false;
         prev_a = prev_b = true; // prevent open-key bleed!
@@ -400,17 +397,17 @@ struct CasinoUiController {
             out.push_back({kActB, cas_tr(CasKey::LeaveMachine)});
         } else if (active == ActiveGame::Craps) {
             if (!craps.rolling) {
-                out.push_back({kActA, std::string(cas_tr(CasKey::Bet)) + " " + craps_slot_label(craps.cursor) + " (" + PokerEngine::fmt_chips(craps.denom) + ")"});
-                int64_t tot = 0; for (auto b : craps.bets) tot += b;
-                if (tot > 0) out.push_back({kActY, cas_tr(CasKey::RollDice)});
+                if (auto a = craps.quote(craps.cursor))
+                    out.push_back({kActA, std::string(cas_tr(CasKey::Bet)) + " " + craps_slot_label(craps.cursor) + " (" + PokerEngine::fmt_chips(a) + ")"});
+                if (craps.can_roll()) out.push_back({kActY, cas_tr(CasKey::RollDice)});
                 out.push_back({kActX, cas_tr(CasKey::NextBetZone)});
             }
-            out.push_back({kActB, cas_tr(CasKey::LeaveTable)});
+            out.push_back({kActB, cas_tr(craps.contracted() || craps.rolling ? CasKey::FinishAndLeave : CasKey::LeaveTable)});
         } else if (active == ActiveGame::Baccarat) {
-            if (!baccarat.dealing) {
-                out.push_back({kActA, std::string(cas_tr(CasKey::BetPlayer)) + " (" + PokerEngine::fmt_chips(baccarat.denom) + ")"});
-                out.push_back({kActX, std::string(cas_tr(CasKey::BetBanker)) + " (" + PokerEngine::fmt_chips(baccarat.denom) + ")"});
-                out.push_back({kActY, std::string(cas_tr(CasKey::BetTie81)) + " (" + PokerEngine::fmt_chips(baccarat.denom) + ")"});
+            if (!baccarat.dealing && baccarat.quote() >= baccarat.min_bet) {
+                out.push_back({kActA, std::string(cas_tr(CasKey::BetPlayer)) + " (" + PokerEngine::fmt_chips(baccarat.quote()) + ")"});
+                out.push_back({kActX, std::string(cas_tr(CasKey::BetBanker)) + " (" + PokerEngine::fmt_chips(baccarat.quote()) + ")"});
+                out.push_back({kActY, std::string(cas_tr(CasKey::BetTie81)) + " (" + PokerEngine::fmt_chips(baccarat.quote()) + ")"});
             }
             out.push_back({kActB, cas_tr(CasKey::StandUp)});
         } else if (active == ActiveGame::Pool) {
@@ -486,13 +483,7 @@ struct CasinoUiController {
                     if (!roulette.bets.empty()) roulette.spin();
                     else if (!roulette.last_bets.empty()) roulette.rebet();
                 } else if (act == kActX) {
-                    static constexpr int kOrderEu[] = {37, 38, 39, 40, 41, 42, 43, 44, 45, 0, 7, 17, 23, 32};
-                    static constexpr int kOrderUs[] = {37, 38, 39, 40, 41, 42, 43, 44, 45, 0, 46, 7, 17, 23, 32};
-                    const int* ord = roulette.american ? kOrderUs : kOrderEu;
-                    int cnt = roulette.american ? 15 : 14;
-                    int cur_i = -1;
-                    for (int i = 0; i < cnt; ++i) if (ord[i] == roulette.cursor) { cur_i = i; break; }
-                    roulette.cursor = ord[(cur_i + 1) % cnt];
+                    roulette.step_cursor(+1);
                 }
             }
         } else if (active == ActiveGame::Slots) {
@@ -505,7 +496,7 @@ struct CasinoUiController {
             if (!craps.rolling) {
                 if (act == kActA) craps.add_bet(craps.cursor);
                 else if (act == kActY) craps.roll_dice();
-                else if (act == kActX) craps.cursor = (craps.cursor + 1) % 7;
+                else if (act == kActX) craps.step_cursor(1);
             }
         } else if (active == ActiveGame::Baccarat) {
             if (!baccarat.dealing) {
@@ -703,9 +694,8 @@ struct CasinoUiController {
                 if (edge_rb && bj.can_double()) bj.double_down();
                 if (edge_a) trigger_prompt_action(kActA);
             } else if (active == ActiveGame::Roulette) {
-                int ns = roulette.num_slots();
-                if (edge_r) roulette.cursor = (roulette.cursor + 1) % ns;
-                if (edge_l) roulette.cursor = (roulette.cursor + ns - 1) % ns;
+                if (edge_r) roulette.step_cursor(+1);
+                if (edge_l) roulette.step_cursor(-1);
                 if (edge_u || edge_rb) roulette.cycle_denom(+1);
                 if (edge_d) roulette.cycle_denom(-1);
                 if (edge_lt) roulette.clear_bets();
@@ -715,8 +705,9 @@ struct CasinoUiController {
                 if (edge_l || edge_d) slots.adjust_bet(-1);
                 if (edge_a) trigger_prompt_action(kActA);
             } else if (active == ActiveGame::Craps) {
-                if (edge_r) craps.cursor = (craps.cursor + 1) % 7;
-                if (edge_l) craps.cursor = (craps.cursor + 6) % 7;
+                craps.inspecting = cur_lb && !craps.rolling;
+                if (edge_r) craps.step_cursor(1);
+                if (edge_l) craps.step_cursor(-1);
                 if (edge_u || edge_rb) craps.denom = std::clamp(craps.denom * 2, craps.min_bet, craps.max_bet);
                 if (edge_d) craps.denom = std::clamp(craps.denom / 2, craps.min_bet, craps.max_bet);
                 if (edge_lt) craps.clear_bets();
@@ -782,16 +773,6 @@ struct CasinoUiController {
             roulette.tick(dt);
         } else if (active == ActiveGame::Slots) {
             slots.tick(dt);
-            // Smooth physical 3D cylindrical reel drum rotation for ALL 5 reels!
-            // Exact 8-symbol center alignment: ((sym + 0.5) / 8.0) * 360.0 deg!
-            for (int i = 0; i < slots.num_reels && i < 5; ++i) {
-                float target_a = ((static_cast<float>(slots.reels[i]) + 0.5f) / 8.0f) * 360.0f;
-                if (slots.spinning && slots.spin_elapsed < slots.reel_stop_t[i]) {
-                    slot_reel_ang[i] = std::fmod(slot_reel_ang[i] + dt * (720.0f + i * 85.0f), 360.0f);
-                } else {
-                    slot_reel_ang[i] = target_a;
-                }
-            }
         } else if (active == ActiveGame::Craps) {
             craps.tick(dt);
         } else if (active == ActiveGame::Baccarat) {
@@ -899,11 +880,14 @@ struct CasinoUiController {
             std::snprintf(buf, sizeof(buf),
                 "\"game\":\"slots\",\"nr\":%d,\"spin\":%s,\"lever\":%.2f,\"a0\":%.1f,\"a1\":%.1f,\"a2\":%.1f,\"a3\":%.1f,\"a4\":%.1f,\"win\":%lld}",
                 slots.num_reels, slots.spinning ? "true" : "false", slots.lever_anim,
-                slot_reel_ang[0], slot_reel_ang[1], slot_reel_ang[2], slot_reel_ang[3], slot_reel_ang[4],
+                slots.drum_degrees(0), slots.drum_degrees(1), slots.drum_degrees(2), slots.drum_degrees(3), slots.drum_degrees(4),
                 static_cast<long long>(slots.last_win));
             ss << buf;
         } else if (active == ActiveGame::Craps) {
-            char buf[320];
+            ss << "\"from1\":" << craps.from1 << ",\"from2\":" << craps.from2
+               << ",\"side\":" << craps.side << ",\"net\":" << craps.net_delta()
+               << ",\"peek\":" << (craps.inspecting ? "true" : "false") << ",";
+            char buf[384];
             std::snprintf(buf, sizeof(buf),
                 "\"game\":\"craps\",\"roll\":%s,\"t\":%.3f,\"d1\":%d,\"d2\":%d,\"pt\":%d,\"cur\":%d,\"bets\":[%lld,%lld,%lld,%lld,%lld,%lld,%lld]}",
                 craps.rolling ? "true" : "false", craps.roll_t, craps.d1, craps.d2, craps.point, craps.cursor,
@@ -914,6 +898,8 @@ struct CasinoUiController {
             ss << buf;
         } else if (active == ActiveGame::Baccarat) {
             ss << "\"game\":\"baccarat\",\"deal\":" << (baccarat.dealing ? "true" : "false")
+               << ",\"t\":" << baccarat.deal_t
+               << ",\"winner\":\"" << (baccarat.dealing || baccarat.road.empty() ? '-' : baccarat.road.back()) << "\""
                << ",\"bp\":" << baccarat.bet_player << ",\"bb\":" << baccarat.bet_banker << ",\"bt\":" << baccarat.bet_tie
                << ",\"p\":[";
             for (size_t i = 0; i < baccarat.p_cards.size(); ++i) {

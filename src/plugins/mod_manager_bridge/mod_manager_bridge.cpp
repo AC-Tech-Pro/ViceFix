@@ -1250,7 +1250,16 @@ static void tick_focus_coordinator() {
         }
         if (!suppressed) {
             snap.reserve(g_focus.targets.size());
-            for (const auto& kv : g_focus.targets) snap.push_back(kv.second);
+            for (const auto& kv : g_focus.targets) {
+                const auto& target = kv.second;
+                // A depleted safe or closed cashier must never win a native
+                // lock over its cash. Only consider slots we can display.
+                const size_t limit = std::min<size_t>(target.keep_native_pet ? 1 : 4, target.actions.size());
+                if (std::any_of(target.actions.begin(), target.actions.begin() + limit,
+                                [](const FocusActionSpec& action) { return action.enabled && !action.label.empty(); })) {
+                    snap.push_back(target);
+                }
+            }
         }
     }
 
@@ -3254,7 +3263,9 @@ static void tick_vicefix_lab() {
                     const auto& t = kv.second;
                     float tx = t.fx, ty = t.fy, tz = t.fz;
                     bool has_p = t.has_pos;
-                    if ((t.ent_lo || t.ent_hi) && native_ent_exists(t.ent_lo, t.ent_hi) && native_ent_coords(t.ent_lo, t.ent_hi, tx, ty, tz)) {
+                    const bool live_entity = (t.ent_lo || t.ent_hi) && native_ent_exists(t.ent_lo, t.ent_hi)
+                        && native_ent_coords(t.ent_lo, t.ent_hi, tx, ty, tz);
+                    if (live_entity) {
                         has_p = true;
                     }
                     float dist = (has_me && has_p) ? std::sqrt((tx - px) * (tx - px) + (ty - py) * (ty - py) + (tz - pz) * (tz - pz)) : -1.0f;
@@ -3262,7 +3273,13 @@ static void tick_vicefix_lab() {
                     first = false;
                     out << "{\"id\":\"" << vicefix_lab::json_esc(t.id) << "\",\"dist\":" << dist
                         << ",\"x\":" << tx << ",\"y\":" << ty << ",\"z\":" << tz
-                        << ",\"actions\":[";
+                        << ",\"live_entity\":" << (live_entity ? "true" : "false")
+                        << ",\"enabled\":[";
+                    for (size_t i = 0; i < t.actions.size(); ++i) {
+                        if (i > 0) out << ",";
+                        out << (t.actions[i].enabled ? "true" : "false");
+                    }
+                    out << "],\"actions\":[";
                     for (size_t i = 0; i < t.actions.size(); ++i) {
                         if (i > 0) out << ",";
                         out << "\"" << vicefix_lab::json_esc(t.actions[i].label) << "\"";
@@ -7138,6 +7155,7 @@ static void draw_gfx_settings_overlay(const vise_draw_api_v1* d) {
 
     if (cur_tab == 1) {
         doc.vram_bar.show = true;
+        doc.vram_bar.label = vicefix_i18n::tr(vicefix_i18n::Key::LblVideoMemory);
         doc.vram_bar.used_mb = est_vram_mb;
         doc.vram_bar.budget_mb = budget_vram_mb;
         doc.vram_bar.gpu_label = gpu_label_out;
@@ -7522,6 +7540,7 @@ static void draw_mods_browser_overlay(const vise_draw_api_v1* d) {
     doc.input_mode = resolve_input_mode(using_pad);
     doc.toast = toast_now; doc.toast_col = 0xFD8AB4u;
     doc.search_bar.show = true;
+    doc.search_bar.prefix = vicefix_i18n::tr(vicefix_i18n::Key::LblSearchPrefix);
     doc.search_bar.typing = typing_any;
     doc.search_bar.query = search_shown;
     doc.search_bar.placeholder = (cur_tab == 5)

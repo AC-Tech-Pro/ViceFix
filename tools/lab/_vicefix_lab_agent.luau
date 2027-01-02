@@ -123,8 +123,8 @@ local function handle_action(p: any)
 		local int_id = ncall("INTERIOR::GET_INTERIOR_FROM_ENTITY", "h->i32", ped) or 0
 		local hp = ncall("ENTITY::GET_ENTITY_HEALTH", "h->i32", ped) or 0
 		local in_veh = ncall("PED::IS_PED_IN_ANY_VEHICLE", "h,b->b", ped, false) == true
-		local bm = ncall("VISE::_ADD_CASH", "u32,i64->i64", 0x545AA73A, 0) or 0
-		local wl = ncall("VISE::_ADD_CASH", "u32,i64->i64", 0x96F2DE61, 0) or 0
+		local bm = ncall("VISE::_ADD_CASH", "u32,i64->i64", 0x545AA73A, 0)
+		local wl = ncall("VISE::_ADD_CASH", "u32,i64->i64", 0x96F2DE61, 0)
 		local pid = ncall("PLAYER::PLAYER_ID", "->i32") or 0
 		local ctrl_on = ncall("PLAYER::IS_PLAYER_CONTROL_ON", "i32->b", pid) == true
 		local loading_scr = ncall("DLC::GET_IS_LOADING_SCREEN_ACTIVE", "->b") == true

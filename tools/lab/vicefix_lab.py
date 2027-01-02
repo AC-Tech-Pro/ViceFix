@@ -241,7 +241,7 @@ def start_background_game(background: bool = True, mute: bool = True, wait_s: fl
         LAB_CFG.unlink()
         raise
     try:
-        shutil.copytree(RUNNER_DIR, LAB_BIN, ignore=shutil.ignore_patterns("*.log", "*.dmp", ".vise-hot"))
+        shutil.copytree(RUNNER_DIR, LAB_BIN, ignore=shutil.ignore_patterns("*.log", "*.dmp", ".vise-hot", "MFGUnlocker.dll"))
         for config in RUNNER_ROOT.iterdir():
             if config.is_file() and config.suffix.lower() in {".ini", ".toml", ".txt"}:
                 shutil.copy2(config, LAB_ROOT / config.name)
@@ -450,10 +450,15 @@ def run_all_suite(suite_name: str = "list4", background: bool = True, mute: bool
             suite = run_suite_casino()
         elif suite_name == "world":
             suite = run_suite_world()
+        elif suite_name == "dealers":
+            suite = run_suite_dealers()
+        elif suite_name == "heist":
+            suite = run_suite_heist()
         elif suite_name == "all":
             res_map = {}
             all_ok = True
-            for nm, fn in (("casino", run_suite_casino), ("world", run_suite_world), ("list5", run_suite_list5), ("list4", run_suite_list4)):
+            for nm, fn in (("casino", run_suite_casino), ("world", run_suite_world), ("list5", run_suite_list5), ("list4", run_suite_list4),
+                           ("dealers", run_suite_dealers), ("heist", run_suite_heist)):
                 r = fn()
                 res_map[nm] = r
                 if not r.get("ok"):
@@ -995,6 +1000,87 @@ def _casino_reconcile(before: dict, after: dict, rows: list) -> tuple[bool, dict
     return tables == order and not errors, {"tables": tables, "differences": errors}
 
 
+def _payline_value(symbols: list[int], stake: int, pool: int) -> int:
+    """Read one settled line from the drum strip. 6 is sevens and 7 is wild."""
+    wild = symbols.count(7)
+    if len(symbols) == 3:
+        plain = set(symbols) - {7}
+        if not plain:
+            return 250 * stake
+        if symbols.count(6) == 3:
+            return pool
+        if len(plain) == 1 and 6 not in plain:
+            return (8, 12, 20, 35, 75, 150)[next(iter(plain))] * stake
+        if wild:
+            return (5 if max(plain) >= 4 else 2) * stake
+        if len(plain) == 2:
+            pair = next(s for s in plain if symbols.count(s) == 2)
+            return stake * (3 if pair >= 4 else 2 if pair == 0 else 0)
+        return stake if 0 in plain else 0
+    if symbols.count(6) >= 4:
+        return pool
+    matches, best = max((symbols.count(s) + (wild if s != 6 else 0), s) for s in range(7))
+    if wild >= 4:
+        matches, best = wild, 7
+    if matches >= 3:
+        return stake * {3: 4, 4: 25, 5: 120}[matches] * (1 + best // 2)
+    return 3 * stake // 2 if wild or symbols.count(0) >= 2 or symbols.count(4) >= 2 else 0
+
+
+def _casino_round_differences(rounds: dict, receipts: list, opening_pool: int) -> list[str]:
+    """Score the lab's single stand, red, pass and Player bets from scene data."""
+    rows = {r["id"]: r for r in receipts}
+    red = {1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36}
+
+    def score(cards, blackjack=False):
+        ranks = [card[:-1] for card in cards]
+        total = sum(int(v) if v.isdigit() else 1 if v == "a" else 10 for v in ranks)
+        if not blackjack:
+            return total % 10
+        if "a" in ranks and total <= 11:
+            total += 10
+        return (22 if total == 21 and len(cards) == 2 else total if total <= 21 else -1)
+
+    errors = []
+    pool = opening_pool
+    for row in receipts:
+        if not row["id"].startswith("slot_") and row["wager"] > 0:
+            pool = min(50000000, pool + max(10, row["wager"] // 50))
+    for tid in ("bj_public", "roulette_eu", "roulette_us", "craps_main", "baccarat_main", "slot_6", "slot_8"):
+        if tid not in rounds or tid not in rows:
+            errors.append(tid + " missing")
+            continue
+        sc = rounds[tid]
+        stake = sc["wagered"]
+        if tid == "bj_public":
+            p, b = score(sc["hands"][0]["cards"], True), score(sc["dealer"], True)
+            net = 0 if p == b else -stake if p < b else (stake * 3 // 2 if p == 22 else stake)
+        elif tid.startswith("roulette"):
+            net = stake if sc["num"] in red else -stake
+        elif tid == "craps_main":
+            net = sc["net"]  # independently checked against every throw by play_round
+        elif tid == "baccarat_main":
+            p, b = score(sc["p"]), score(sc["b"])
+            net = stake * ((p > b) - (p < b))
+            if sc.get("winner") != ("P" if p > b else "B" if b > p else "T"):
+                errors.append(tid + " winner")
+        else:
+            # Recover the payline from whole physical drum angles.
+            angles = [sc[f"a{i}"] for i in range(sc["nr"])]
+            if any(not 0 <= angle < 360 or abs(angle % 45 - 22.5) > .1 for angle in angles):
+                errors.append(tid + " alignment")
+                continue
+            line = [int(angle // 45) for angle in angles]
+            value = _payline_value(line, stake, pool + max(25, stake // 20))
+            if sc["win"] != value:
+                errors.append(tid + " payline")
+            net = value - stake
+            pool = min(50000000, rows[tid]["jackpot"])
+        if stake <= 0 or rows[tid]["wager"] != stake or rows[tid]["delta"] != net:
+            errors.append(tid)
+    return errors
+
+
 def run_suite_casino() -> dict[str, Any]:
     """Stage the rooms and exercise real table sessions in the background lab."""
     cap_dir = WORKBENCH / "captures" / "lab_casino"
@@ -1252,6 +1338,8 @@ def run_suite_casino() -> dict[str, Any]:
 
     # Each game must actually deal or move, settle and release control.
     # Test both wheel layouts and both reel counts on their own machines.
+    rounds = {}
+
     def play_round(tid: str, flag: str, variant: int, number: int) -> tuple[bool, dict]:
         def action(key: str):
             # Respect the production 180 ms action debounce even if RPC
@@ -1285,6 +1373,10 @@ def run_suite_casino() -> dict[str, Any]:
             start = table_state(tid, lambda sc: sc.get(flag) is True, 2)
             if not start:
                 return False, {"stage": "start " + flag}
+            if flag == "deal":
+                mid = table_state(tid, lambda sc: sc.get("deal") and .97 < sc.get("t", 0) < 1.65, 2)
+                if not mid or not snap("18_casino_deal.png"):
+                    return False, {"stage": "alternating deal"}
             end = table_state(tid, lambda sc: sc.get(flag) is False, 10)
             if not end:
                 return False, {"stage": "settle"}
@@ -1294,10 +1386,43 @@ def run_suite_casino() -> dict[str, Any]:
                 valid = end["nr"] == variant and any(
                     start[f"a{i}"] != end[f"a{i}"] for i in range(variant))
             elif flag == "roll":
-                valid = all(1 <= end[die] <= 6 for die in ("d1", "d2"))
+                point, stake = 0, start["bets"][0]
+                throws = []
+                for attempt in range(32):
+                    if not start or not end:
+                        return False, {"stage": "missing roll", "throws": throws}
+                    dice = [end["d1"], end["d2"]]
+                    if (not all(1 <= die <= 6 for die in dice) or dice != [start["d1"], start["d2"]]
+                            or end["wagered"] != stake or end["side"] != (-1)**attempt):
+                        return False, {"stage": "dice or duplicate stake", "result": end}
+                    throws.append(dice)
+                    total = sum(dice)
+                    won = total == point if point else total in (7, 11)
+                    lost = total == 7 if point else total in (2, 3, 12)
+                    if won or lost:
+                        valid = end["pt"] == 0 and not any(end["bets"]) and end["net"] == (stake if won else -stake)
+                        break
+                    point = point or total
+                    if end["pt"] != point or end["cur"] < 2 or end["bets"][0] != stake:
+                        return False, {"stage": "locked line", "result": end}
+                    if not attempt:
+                        time.sleep(.4)
+                        snap("17_casino_point.png")
+                    action("y")
+                    start = table_state(tid, lambda sc: sc.get("roll"), 2)
+                    end = table_state(tid, lambda sc: sc.get("roll") is False, 4)
+                else:
+                    return False, {"stage": "roll limit", "throws": throws}
+                pipe_rpc({"cmd": "control", "action": "0xE885EF16", "frames": 90})
+                peek = table_state(tid, lambda sc: sc.get("peek"), 1.5)
+                time.sleep(.6)
+                detail = {"throws": throws, "capture": snap("17_casino_dice.png")}
+                released = table_state(tid, lambda sc: not sc.get("peek"), 4)
+                rec("casino_craps_dice_inspection", bool(peek and detail["capture"] and released), detail)
             else:
                 valid = all(2 <= len(end[key]) <= 3 for key in ("p", "b"))
         time.sleep(.65)
+        rounds[tid] = end
         cap = snap(f"{number:02d}_casino_{tid}.png")
         return bool(valid and cap), {"capture": cap, "result": end}
 
@@ -1332,6 +1457,8 @@ def run_suite_casino() -> dict[str, Any]:
     receipts = pipe_rpc({"cmd": "world", "op": "casino_receipts"})
     try:
         rows = receipts.get("receipts") or []
+        differences = _casino_round_differences(rounds, rows, ledger_start["jackpot_pool"])
+        rec("casino_visible_outcomes_match_receipts", not differences, differences)
         for attempt in range(6):
             passed, detail = _casino_reconcile(ledger_start, _casino_ledger(), rows)
             if passed or attempt == 5:
@@ -1340,6 +1467,48 @@ def run_suite_casino() -> dict[str, Any]:
         rec("casino_saved_session_totals", passed, detail)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         rec("casino_saved_session_totals", False, {"error": type(exc).__name__})
+
+    # Cancel at the main bar, then order once at each staffed counter.
+    # Confirm that queued button presses and walking away do not add a tab.
+    def stage_bar(x, y):
+        wx, wy, wz = _casino_local_to_world(x, y, .25)
+        pipe_rpc({"cmd": "world", "op": "teleport", "x": wx, "y": wy, "z": wz, "heading": 5.95, "exact": True})
+        time.sleep(1)
+
+    def order_ready(key, available, timeout=3):
+        return bool(wait_focus(lambda t: t["id"] == key and 0 <= t["dist"] < 4.4
+                              and len(t.get("enabled", [])) >= 2 and t["enabled"][1] is available, timeout))
+
+    def order(key):
+        return pipe_rpc({"cmd": "focus", "op": "trigger", "id": key, "slot": 2}).get("ok") is True
+
+    def funds():
+        r = pipe_rpc({"cmd": "world", "op": "inspect"})
+        return r["wallet"] + r["buckme"] if r.get("ok") and all(
+            type(r.get(k)) is int for k in ("wallet", "buckme")) else None
+
+    stage_bar(19, 4.9)
+    start_cash = funds()
+    main_bar = "casino_bar_main"
+    pouring = order_ready(main_bar, True) and order(main_bar) and order_ready(main_bar, False, 2)
+    stage_bar(19, -2.5)
+    time.sleep(2.6)
+    rec("casino_bar_cancel_walk_away", pouring and start_cash is not None and funds() == start_cash,
+        {"pour_started": pouring})
+    for kind, x, y, cost in [("main", 19, 4.9, 35), ("vip", 44.5, 6.9, 5000)]:
+        stage_bar(x, y)
+        key = "casino_bar_" + kind
+        before = funds()
+        started = order_ready(key, True) and order(key) and order_ready(key, False, 2)
+        held = started and before is not None and funds() == before
+        if started:
+            order(key)
+            room_view("pour_" + kind + ".png", (x-1.85, y-.75, 1.65), (x, y+2.1, 1.22))
+        ready = started and order_ready(key, True, 10)
+        now = funds()
+        debit = before - now if before is not None and now is not None else None
+        rec("casino_bar_service_" + kind, held and ready and debit == cost,
+            {"pour_started": started, "no_early_debit": held, "debit": debit, "ready_again": ready})
 
     # 7. Room 6A/6B: Back-of-House Security Ops & Manager's Executive Office Reinforced Safe (EX-12 compliant!)
     hx, hy, hz = _casino_local_to_world(20.5, -15.6, 0.25)
@@ -1352,6 +1521,9 @@ def run_suite_casino() -> dict[str, Any]:
         "sample_targets": heist_targets[:5],
     })
 
+    # Waiting for the next suite inside the restricted office can leave
+    # the test actor in a pursuit or a respawn sequence.
+    stage_bar(19, -2.5)
     pipe_rpc({"cmd": "world", "op": "cleanup"})
     return finalize()
 
@@ -1463,6 +1635,310 @@ def run_suite_world() -> dict[str, Any]:
     pipe_rpc({"cmd": "world", "op": "camera", "reset": True})
     rec("pet_shop_adoption_hub_focusable", bool(pet_cap) and len(pet_targets) > 0, pet_targets[:3])
 
+    pipe_rpc({"cmd": "world", "op": "cleanup"})
+    return finalize()
+
+
+def _showroom_positions(catalog: pathlib.Path):
+    """Read the tested runner's seller locations. Never execute a user script."""
+    source = catalog.read_text(encoding="utf-8-sig").split("Catalog.SHOWROOMS = {", 1)[-1]
+    source = source.partition("} :: { ShowroomSpec }")[0]
+    rows = re.findall(r'^\s*id\s*=\s*"(\w+)",\s*$.*?^\s*seller\s*=\s*\{([^}]+)\}', source, re.M | re.S)
+    locations = {}
+    for key, fields in rows:
+        values = dict(re.findall(r"\b([xyzh])\s*=\s*(-?\d+(?:\.\d+)?)", fields))
+        if len(values) != 4 or key in locations:
+            raise ValueError("invalid seller coordinates")
+        locations[key] = tuple(float(values[k]) for k in "xyzh")
+    return locations
+
+
+def run_suite_dealers() -> dict[str, Any]:
+    """Wave A: Unattended visual & focus audit of ALL 9 physical Dealerships & Brokerages (`LW-05–11`)."""
+    cap_dir = WORKBENCH / "captures" / "lab_dealers"
+    cap_dir.mkdir(parents=True, exist_ok=True)
+    checks: list[dict[str, Any]] = []
+    captures: list[str] = []
+
+    def rec(name: str, passed: bool, detail: Any):
+        checks.append({"name": name, "passed": bool(passed), "detail": detail})
+
+    def snap(fname: str) -> str:
+        if _check_active_proc_dead() is not None:
+            return ""
+        out = str(cap_dir / fname)
+        r = pipe_rpc({"cmd": "capture", "path": out}, timeout_s=6.0)
+        if r.get("ok"):
+            captures.append(out)
+        return out if r.get("ok") else ""
+
+    def wait_focus(pred, timeout_s: float = 9.0) -> list[dict[str, Any]]:
+        end_t = time.time() + timeout_s
+        while time.time() < end_t:
+            if _check_active_proc_dead() is not None:
+                return []
+            fl = pipe_rpc({"cmd": "focus", "op": "list"})
+            if not fl.get("ok"):
+                return []
+            matches = [t for t in (fl.get("targets") or []) if pred(t)]
+            if matches:
+                return matches
+            time.sleep(0.45)
+        return []
+
+    def finalize() -> dict[str, Any]:
+        passed = sum(1 for c in checks if c["passed"])
+        failed = len(checks) - passed
+        report = {"ok": failed == 0 and _check_active_proc_dead() is None, "passed": passed, "failed": failed, "checks": checks, "captures": captures}
+        (cap_dir / "suite_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        return report
+
+    p0 = pipe_rpc({"cmd": "ping"})
+    rec("lab_pipe_alive", p0.get("ok", False), p0)
+    if not p0.get("ok"):
+        return finalize()
+
+    pipe_rpc({"cmd": "world", "op": "set_env", "hour": 13, "minute": 30, "weather": "EXTRASUNNY"})
+
+    expected = ["vice_dock_yachts", "key_lento_boatworks", "autograph_exec_air", "southpoint_bush_air",
+                "sunrise_luxury_autos", "salton_street_autos", "gellhorn_motorsports",
+                "vice_premier_realty", "south_leonida_realty"]
+    try:
+        sellers = _showroom_positions(LAB_BIN / "scripts" / "lib" / "leonida_catalog.luau")
+        if set(sellers) != set(expected):
+            raise ValueError("incomplete showroom list")
+    except (OSError, ValueError) as exc:
+        rec("dealer_catalog", False, type(exc).__name__)
+        return finalize()
+
+    for index, sr_id in enumerate(expected, 1):
+        sx, sy, sz, sh = sellers[sr_id]
+        fname = f"{index:02d}_{sr_id}"
+        fx, fy = -math.sin(sh), math.cos(sh)
+        rx, ry = math.cos(sh), math.sin(sh)
+        px, py = sx + fx * 3.4, sy + fy * 3.4
+        ph = (sh + math.pi) % (2.0 * math.pi)
+        pipe_rpc({"cmd": "world", "op": "teleport", "x": px, "y": py, "z": sz + 0.35, "heading": ph})
+        time.sleep(3.2)
+        targets = wait_focus(lambda t, sid=sr_id: t.get("id") == f"dealer_{sid}" and
+                             0 <= float(t.get("dist", -1)) <= 4.5 and t.get("live_entity")
+                             and any(t.get("enabled", [])), 9.0)
+        cam_x = sx + fx * 4.9 + rx * 2.0
+        cam_y = sy + fy * 4.9 + ry * 2.0
+        def clear_path(x, y, z):
+            if not targets:
+                return False
+            seller = targets[0]
+            ray = pipe_rpc({"cmd": "world", "op": "probe_path", "x": x, "y": y, "z": z,
+                            "tx": seller["x"], "ty": seller["y"], "tz": seller["z"] + .42,
+                            "layer": "world", "solid": True})
+            return ray.get("ok") is True and ray.get("hit") is False
+
+        pose = pipe_rpc({"cmd": "world", "op": "inspect"})
+        direct = pose.get("ok") and clear_path(pose["x"], pose["y"], pose["z"] + .42)
+        view = clear_path(cam_x, cam_y, sz + 1.95)
+        cap = ""
+        try:
+            camera = pipe_rpc({
+                "cmd": "world", "op": "camera",
+                "cam_x": cam_x, "cam_y": cam_y, "cam_z": sz + 1.95,
+                "look_x": sx + fx * .5, "look_y": sy + fy * .5, "look_z": sz + .95,
+                "fov": 52.0,
+            })
+            if camera.get("ok"):
+                time.sleep(.7)
+                cap = snap(f"{fname}.png")
+        finally:
+            pipe_rpc({"cmd": "world", "op": "camera", "reset": True})
+            pipe_rpc({"cmd": "discovery", "op": "hide"})
+        rec(f"dealer_{sr_id}_focusable", direct and view and cap,
+            {"player_clear": direct, "view_clear": view, "seller": targets[:1]})
+        if _check_active_proc_dead() is not None:
+            return finalize()
+
+    pipe_rpc({"cmd": "world", "op": "cleanup"})
+    return finalize()
+
+
+def run_suite_heist() -> dict[str, Any]:
+    """Wave B: Full End-to-End Live Vice City Casino Heist Audit (`CA-11, CA-12, CA-15`)."""
+    cap_dir = WORKBENCH / "captures" / "lab_heist"
+    cap_dir.mkdir(parents=True, exist_ok=True)
+    checks: list[dict[str, Any]] = []
+    captures: list[str] = []
+
+    def rec(name: str, passed: bool, detail: Any):
+        checks.append({"name": name, "passed": bool(passed), "detail": detail})
+
+    def snap(fname: str) -> str:
+        if _check_active_proc_dead() is not None:
+            return ""
+        out = str(cap_dir / fname)
+        r = pipe_rpc({"cmd": "capture", "path": out}, timeout_s=6.0)
+        if r.get("ok"):
+            captures.append(out)
+        return out if r.get("ok") else ""
+
+    def finalize() -> dict[str, Any]:
+        passed = sum(1 for c in checks if c["passed"])
+        failed = len(checks) - passed
+        report = {"ok": failed == 0 and _check_active_proc_dead() is None, "passed": passed, "failed": failed, "checks": checks, "captures": captures}
+        (cap_dir / "suite_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        return report
+
+    p0 = pipe_rpc({"cmd": "ping"})
+    rec("lab_pipe_alive", p0.get("ok", False), p0)
+    if not p0.get("ok"):
+        return finalize()
+
+    pipe_rpc({"cmd": "world", "op": "set_env", "hour": 22, "minute": 30, "weather": "EXTRASUNNY"})
+
+    # Warm up Casino architecture & security props from main foyer
+    fx0, fy0, fz0 = _casino_local_to_world(7.0, -4.0, 0.25)
+    pipe_rpc({"cmd": "world", "op": "teleport", "x": fx0, "y": fy0, "z": fz0, "heading": 4.38, "exact": True})
+    time.sleep(6.5)
+
+    def focus_state():
+        response = pipe_rpc({"cmd": "focus", "op": "list"})
+        if response.get("ok") and isinstance(response.get("targets"), list):
+            return {t["id"]: t for t in response["targets"]}
+        return None
+
+    def wait_for(predicate, timeout=7.0):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline and _check_active_proc_dead() is None:
+            targets = focus_state()
+            if targets is not None and predicate(targets):
+                return targets
+            time.sleep(.18)
+        return None
+
+    def ready(t, slot=1, enabled=True, radius=3.4):
+        return bool(t and 0 <= t.get("dist", -1) <= radius
+                    and len(t.get("actions", [])) >= slot and len(t.get("enabled", [])) >= slot
+                    and t["enabled"][slot-1] is enabled)
+
+    def press(tid, slot=1):
+        return pipe_rpc({"cmd": "focus", "op": "trigger", "id": tid, "slot": slot}).get("ok") is True
+
+    def move(x, y, heading=2.80):
+        wx, wy, wz = _casino_local_to_world(x, y, .25)
+        result = pipe_rpc({"cmd": "world", "op": "teleport", "x": wx, "y": wy, "z": wz,
+                           "heading": heading, "exact": True})
+        time.sleep(1.2)
+        return result.get("ok") is True
+
+    def accounts():
+        snapshot = pipe_rpc({"cmd": "world", "op": "inspect"})
+        if snapshot.get("ok") and all(type(snapshot.get(k)) is int and snapshot[k] >= 0 for k in ("wallet", "buckme")):
+            return snapshot["wallet"], snapshot["buckme"]
+        return None
+
+    def history():
+        path = LAB_BIN / "scripts" / ".data" / "leonida_casino_heist.json"
+        try:
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
+            record = data["vicefix_casino_heist_v1"]
+            return record["heists_completed"], record["heist_loot_total"]
+        except FileNotFoundError:
+            return 0, 0
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    def check_panel(tid, x, y, name, shot):
+        moved = move(x, y)
+        start = wait_for(lambda ts: ready(ts.get(tid)))
+        before = start[tid]["actions"] if start else []
+        sent = bool(start and press(tid, len(before)))
+        # A dispatch receipt alone says nothing about the animation finishing.
+        after = wait_for(lambda ts: ready(ts.get(tid), enabled=tid != "heist_alarm_fuse")
+                         and ts[tid]["actions"] != before) if sent else None
+        captured = snap(shot)
+        rec(name, moved and sent and after and captured, {
+            "before": before, "after": after[tid]["actions"] if after else []})
+
+    check_panel("heist_door_boh_west", 7.0, -10.5, "heist_boh_security_door_hacked", "01_heist_boh_door_unlocked.png")
+    check_panel("heist_alarm_fuse", 13.4, -17.4, "heist_security_fuse_box_disabled", "02_heist_security_ops_fuse_cut.png")
+
+    safe = "heist_mgr_safe"
+    prior = history()
+    starting = accounts()
+    move(21.5, -16.8)
+    available = wait_for(lambda ts: ready(ts.get(safe)))
+    started = available and press(safe) and wait_for(lambda ts: ready(ts.get(safe), enabled=False), 2)
+    moved = move(17.1, -14.0)
+    time.sleep(3.5)
+    reset = wait_for(lambda ts: ready(ts.get(safe), radius=10) and ts[safe]["dist"] > 3.5
+                     and not any(k.startswith("heist_loot_") for k in ts), 2)
+    rec("heist_leave_mid_crack_cancels", bool(started and moved and reset and starting and accounts() == starting),
+        {"started": bool(started), "reset": bool(reset)})
+
+    def collect(kind, tid, slot, x, y, parts, low, high, shot):
+        moved = move(x, y, 5.95 if kind == "cage" else 2.80)
+        ids = ["heist_loot_" + part for part in parts]
+        start = wait_for(lambda ts: ready(ts.get(tid), slot) and not set(ids).intersection(ts))
+        before = accounts()
+        sent = bool(start and moved and press(tid, slot))
+        loot = wait_for(lambda ts: all(ready(ts.get(i), radius=3) and ts[i].get("live_entity")
+                                        for i in ids) and ready(ts.get(tid), slot, False), 11) if sent else None
+        capture = snap(shot)
+        deltas = []
+        matches = []
+        removed = True
+        if loot:
+            for part in ids:
+                cash = accounts()
+                previous = history()
+                if not cash or not press(part) or not wait_for(lambda ts: part not in ts, 3):
+                    removed = False
+                    break
+                time.sleep(.35)
+                after = accounts()
+                if not after or after[1] != cash[1]:
+                    break
+                delta = after[0] - cash[0]
+                deltas.append(delta)
+                desired = (previous[0] + int(len(deltas) == 1), previous[1] + delta) if previous else None
+                deadline = time.monotonic() + 1.5
+                while time.monotonic() < deadline and history() != desired:
+                    time.sleep(.1)
+                matches.append(bool(desired and history() == desired))
+        final = accounts()
+        if loot and removed:
+            press(ids[0])  # duplicate delivery after consumption
+            press(tid, slot)  # same target on cooldown
+            time.sleep(.7)
+        observed = focus_state()
+        gone = bool(observed and not set(ids).intersection(observed) and ready(observed.get(tid), slot, False))
+        total = sum(deltas)
+        rec("heist_" + kind + "_physical_payout", sent and loot and capture and removed and gone
+            and before and final and final == accounts() and final == (before[0] + total, before[1])
+            and len(deltas) == len(ids) and min(deltas) > 0 and all(matches) and low <= total <= high,
+            {"trigger": sent, "live_stacks": bool(loot), "deltas": deltas, "saved": matches,
+             "removed_and_disabled": gone})
+        return total
+
+    haul = collect("safe", safe, 1, 21.5, -16.8, ["safe_1", "safe_2", "safe_3"],
+                   180000, 450000, "03_heist_manager_safe_loot.png")
+    haul += collect("cage", "casino_cashier_cage", 3, 5.8, 1.8, ["cage_1", "cage_2"],
+                    25000, 95000, "04_heist_cashier_cage_holdup.png")
+    haul += collect("atm", "casino_atm_foyer_1", 3, 3.2, -9.4, ["atm_cass"],
+                    14000, 38000, "05_heist_foyer_atm_jackpot.png")
+    end = accounts()
+    expected = (prior[0] + 3, prior[1] + haul) if prior else None
+    deadline = time.monotonic() + 4
+    while time.monotonic() < deadline and history() != expected:
+        time.sleep(.2)
+    saved = history()
+    rec("heist_three_targets_six_bundles", expected and saved == expected and starting and end
+        and end == (starting[0] + haul, starting[1]), {"collected": haul,
+        "saved_delta": [a-b for a, b in zip(saved, prior)] if saved and prior else None})
+
+    pipe_rpc({"cmd": "world", "op": "teleport", "x": 1985.0, "y": 415.0, "z": 4.5, "heading": 0.0})
+    clear = wait_for(lambda ts: not any(k.startswith("heist_") for k in ts))
+    after_esc = pipe_rpc({"cmd": "world", "op": "inspect"})
+    rec("heist_clean_escape_no_ui_lock", clear is not None and after_esc.get("ok") and after_esc.get("ui_locked") is False,
+        {"cleared": clear is not None, "ui_locked": after_esc.get("ui_locked")})
     pipe_rpc({"cmd": "world", "op": "cleanup"})
     return finalize()
 
@@ -1590,10 +2066,10 @@ def main() -> int:
     p_r.add_argument("--timeout", type=float, default=8.0)
 
     p_u = sub.add_parser("suite", help="Run declarative unattended verification suite against running GTA VI")
-    p_u.add_argument("name", choices=["list4", "list5", "casino", "world"])
+    p_u.add_argument("name", choices=["list4", "list5", "casino", "world", "dealers", "heist"])
 
     p_a = sub.add_parser("run-all", help="Unattended single-process silent boot -> suite -> guaranteed clean stop")
-    p_a.add_argument("--suite", default="list4", choices=["list4", "list5", "casino", "world", "all", "standalone_phone"])
+    p_a.add_argument("--suite", default="list4", choices=["list4", "list5", "casino", "world", "dealers", "heist", "all", "standalone_phone"])
     p_a.add_argument("--visible", action="store_true")
     p_a.add_argument("--audio", action="store_true")
     p_a.add_argument("--wait", type=float, default=120.0)
@@ -1616,6 +2092,10 @@ def main() -> int:
             res = run_suite_list5()
         elif args.name == "world":
             res = run_suite_world()
+        elif args.name == "dealers":
+            res = run_suite_dealers()
+        elif args.name == "heist":
+            res = run_suite_heist()
         else:
             res = run_suite_casino()
     elif args.cmd == "run-all":

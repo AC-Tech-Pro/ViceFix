@@ -8,7 +8,7 @@ VicePlus (formerly *ViceFix*) is a community mod for GTA VI 1.0.2.1 with VISE 1.
 
 ---
 
-**Windows beta** · [GUI installer, PowerShell command, diagnostics, toggle and removal](docs/beta.md) · [GitHub prerelease (`beta-4.0.0-7`)](https://github.com/AC-Tech-Pro/VicePlus/releases/tag/beta-4.0.0-7)
+**Windows beta** · [GUI installer, PowerShell command, diagnostics, toggle and removal](docs/beta.md) · [GitHub prerelease (`beta-4.0.0-8`)](https://github.com/AC-Tech-Pro/VicePlus/releases/tag/beta-4.0.0-8)
 
 The standalone beta ships as a single-file desktop GUI installer (`VicePlusSetup.exe`) with the Ocean Beach pier casino, official **VISE 1.3.0**, LMB v0.9 Moonshot Native + Vodka/VIctory/CNF 2.0 support, live game-load diagnostics, 1-click Disable/Enable vanilla toggle, and save-safe uninstall built in.
 
@@ -57,6 +57,7 @@ The standalone beta ships as a single-file desktop GUI installer (`VicePlusSetup
 | Pause Screens (`Game` / `Mods` / `Settings` / `Achievements` / `Quit`) | `Esc` | `Start` / `Options` |
 | Total First Person Toggle | `F6` (configurable) | `LB + View` / Camera Menu `Y` |
 | Universal World / NPC / Pet / Casino Focus | Hold `RMB` | Hold `LT` / `L2` |
+| Inspect hole cards at poker or settled dice at craps | Hold `Shift` | Hold `LB` / `L1` |
 | Primary Action / Select | `Space` / `LMB` | `A` / `×` |
 | Talk / Story Dialogue | `F` | `X` / `□` |
 | World Interact (Bed / Fridge / Minibar / Wardrobe / On-Foot Bay) | `E` | `Y` / `△` |
@@ -69,6 +70,14 @@ The standalone beta ships as a single-file desktop GUI installer (`VicePlusSetup
 | Back / Cancel | `Esc` / `Ctrl` | `B` / `○` |
 
 ---
+
+## Ocean Beach tables
+
+- **Craps** opens with the black OFF puck. Put a line bet down before the first throw. Once a point is set, look for the white ON puck above its number. Pass wins if the point repeats before a seven. Don't Pass wins on the seven. A come-out twelve pushes Don't Pass.
+- **Place 6 and 8** sit out the come-out roll. These stakes use multiples of six so the table pays exactly 7 to 6. Field pays even money on 3, 4, 9, 10 and 11, double on 2 and triple on 12.
+- **Clearing bets** returns removable stakes between throws. Finish & Leave settles the current throw, returns removable chips and rolls out any locked line through the end of the round.
+- **Baccarat** deals Player then Banker on each pass. Third cards land sideways. The winning box lights up after the final card turns. A tie returns both main bets and pays 8 to 1 on Tie.
+- **Roulette** uses Next Bet Spot to reach every outside bet and number, including 00 on the American wheel. Look for the winning number on the felt after the ball settles.
 
 ## Building, Validating & Testing
 

@@ -26,7 +26,7 @@ use vicefix_core::updater::{
 };
 use vicefix_core::{scan_system_with_roots, SystemScan};
 
-const EMBEDDED_PAYLOAD: &[u8] = include!(concat!(env!("OUT_DIR"), "/payload.rs"));
+static EMBEDDED_PAYLOAD: &[u8] = include!(concat!(env!("OUT_DIR"), "/payload.rs"));
 
 fn display_version() -> &'static str {
     option_env!("VICEFIX_DISPLAY_VERSION").unwrap_or(VICEFIX_VERSION)
@@ -38,6 +38,7 @@ struct StartupPayload {
     scan: SystemScan,
     local_source_detected: Option<String>,
     has_embedded_payload: bool,
+    bundled_update: bool,
     display_version: String,
 }
 
@@ -312,9 +313,13 @@ fn cmd_startup_mode() -> Result<StartupPayload, String> {
     let scan = run_scan(&hub);
     let args: Vec<String> = std::env::args().collect();
 
+    let bundled_update = !EMBEDDED_PAYLOAD.is_empty()
+        && vicefix_core::installer::bundled_update_available(
+            display_version(), scan.engine_version.as_deref(), &scan.ports,
+        );
     let mode = if args.iter().any(|a| a.eq_ignore_ascii_case("--uninstall")) {
         "uninstall".to_string()
-    } else if scan.engine_staged
+    } else if bundled_update || scan.engine_staged
         && scan
             .ports
             .iter()
@@ -331,6 +336,7 @@ fn cmd_startup_mode() -> Result<StartupPayload, String> {
         scan,
         local_source_detected,
         has_embedded_payload: !EMBEDDED_PAYLOAD.is_empty(),
+        bundled_update,
         display_version: display_version().to_string(),
     })
 }
@@ -385,6 +391,22 @@ fn cmd_add_custom_port(path: String) -> Result<SystemScan, String> {
         save_profile(&hub.user_dir, &prof).map_err(|e| e.to_string())?;
     }
     Ok(run_scan(&hub))
+}
+
+#[tauri::command]
+async fn cmd_install_bundled_update() -> Result<SystemScan, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let hub = hub_paths()?;
+        let scan = run_scan(&hub);
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let canonical = vicefix_core::installer::upgrade_installed_ports(
+            &hub, display_version(), EMBEDDED_PAYLOAD, &scan, &exe,
+        ).map_err(|e| e.to_string())?;
+        register_windows_uninstall(&canonical, display_version()).map_err(|e| e.to_string())?;
+        Ok(run_scan(&hub))
+    })
+    .await
+    .map_err(|e| format!("Update task failed: {e}"))?
 }
 
 #[tauri::command]
@@ -833,6 +855,7 @@ fn main() {
             cmd_verify_game,
             cmd_add_custom_port,
             cmd_install,
+            cmd_install_bundled_update,
             cmd_sync_config,
             cmd_diagnose_port,
             cmd_toggle_port,

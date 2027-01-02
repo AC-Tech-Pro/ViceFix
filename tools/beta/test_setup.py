@@ -1,11 +1,11 @@
 """Exercise the actual embedded setup offline on a disposable Windows runner."""
 from pathlib import Path
+import argparse
 import hashlib
 import json
 import os
 import struct
 import subprocess
-import sys
 import tempfile
 import zipfile
 
@@ -15,7 +15,25 @@ def snapshot(root):
             for p in root.rglob("*") if p.is_file()}
 
 
-def test(setup):
+def verify_embedded_payload(setup, gui, payload):
+    """Guard against testing yesterday's installer or shipping the console harness."""
+    with zipfile.ZipFile(payload) as z:
+        assert z.testzip() is None
+        names = {p.filename for p in z.infolist()}
+        assert "plugins/mod_manager_bridge.asi" in names and "scripts/leonida_casino.luau" in names
+        assert not any("_vicefix_lab_agent" in name or name.startswith("scripts/_qa_") for name in names)
+    blob = payload.read_bytes()
+    for binary, subsystem in [(setup, 3), (gui, 2)]:
+        exe = binary.read_bytes()
+        pe = struct.unpack_from("<I", exe, 60)[0]
+        assert exe[:2] == b"MZ" and exe[pe:pe+4] == b"PE\0\0"
+        assert struct.unpack_from("<H", exe, pe+4)[0] == 0x8664, "expected Windows x64"
+        assert struct.unpack_from("<H", exe, pe+24+68)[0] == subsystem, "wrong Windows subsystem"
+        assert exe.count(blob) == 1, f"{binary.name} does not embed the expected payload exactly once"
+    print(f"PASS Windows GUI and console fixture both embed the tested {len(names)}-file archive")
+
+
+def test(setup, payload=None):
     with tempfile.TemporaryDirectory(prefix="VicePlus beta ") as d:
         root = Path(d)
         runner = root / "larp-more-better"
@@ -68,6 +86,11 @@ def test(setup):
         run(stdin="1\ny\n")
         assert receipt.exists()
         assert len(json.loads(receipt.read_text())["created"]) > 400
+        if payload:
+            with zipfile.ZipFile(payload) as z:
+                for name in z.namelist():
+                    if name.endswith((".luau", ".asi", ".zdr", ".ztyp")):
+                        assert (bin_dir / name).read_bytes() == z.read(name), name
         for name, digest in before.items():
             assert hashlib.sha256((root / name).read_bytes()).hexdigest() == digest
         backups = list((root/"VicePlus/backups/pre-install-saves").glob("*.zip"))
@@ -109,4 +132,13 @@ def test(setup):
 
 
 if __name__ == "__main__":
-    test(Path(sys.argv[1]).resolve())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("setup", type=Path, help="console fixture executable")
+    parser.add_argument("--gui", type=Path, help="actual graphical installer for comparison")
+    parser.add_argument("--payload", type=Path, help="ZIP used to build both executables")
+    args = parser.parse_args()
+    if bool(args.gui) != bool(args.payload):
+        parser.error("--gui and --payload must be supplied together")
+    if args.gui:
+        verify_embedded_payload(args.setup, args.gui, args.payload)
+    test(args.setup.resolve(), args.payload)

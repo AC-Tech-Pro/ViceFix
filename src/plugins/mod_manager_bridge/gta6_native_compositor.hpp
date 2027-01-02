@@ -160,6 +160,7 @@ struct UiVramBar {
     bool show = false;
     float used_mb = 0.0f;
     float budget_mb = 8192.0f;
+    std::string label = "VIDEO MEMORY";
     std::string gpu_label;
     std::string status_note;
 };
@@ -167,6 +168,7 @@ struct UiVramBar {
 struct UiSearchBar {
     bool show = false;
     bool typing = false;
+    std::string prefix = "SEARCH:";
     std::string query;
     std::string placeholder = "Press / to search mods...";
     std::string filter_badge;
@@ -680,9 +682,9 @@ public:
         // Right-aligned Gamerscore / Grade badge pill
         float right_room = 18.0f;
         if (gamerscore > 0 || !grade_lbl.empty()) {
-            std::string badge_top = (gamerscore > 0) ? (std::to_string(gamerscore) + "G") : grade_lbl;
+            std::string badge_top = (gamerscore > 0) ? (std::to_string(gamerscore) + "G") : (grade == 5 ? "V+" : grade_lbl);
             std::string badge_sub = (gamerscore > 0) ? grade_lbl : "VICEPLUS";
-            const float bw = 88.0f, bh = 54.0f;
+            const float bw = 96.0f, bh = 54.0f;
             const float bx = W - bw - 18.0f, by = (H - bh) * 0.5f;
             brush_->SetColor(col_f(255, 255, 255, 0.07f));
             rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx, by, bx + bw, by + bh), 4.0f, 4.0f), brush_);
@@ -1796,7 +1798,7 @@ private:
 
         char top_r[96];
         std::snprintf(top_r, sizeof(top_r), "%.0f / %.0f MB", vb.used_mb, vb.budget_mb);
-        draw_text_cond(L"VIDEO MEMORY", bx, by, 14.5f * u, DWRITE_FONT_WEIGHT_BOLD,
+        draw_text_cond(utf8_to_w(vb.label.empty() ? "VIDEO MEMORY" : vb.label), bx, by, 14.5f * u, DWRITE_FONT_WEIGHT_BOLD,
                        col_f(240, 240, 248, 0.96f * ea), bw * 0.50f, DWRITE_TEXT_ALIGNMENT_LEADING);
         draw_text_cond(utf8_to_w(top_r), bx + bw, by, 15.0f * u, DWRITE_FONT_WEIGHT_BOLD,
                        col_hex(txt_col, ea), bw * 0.55f, DWRITE_TEXT_ALIGNMENT_TRAILING);
@@ -1832,7 +1834,8 @@ private:
         rt_->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx, by, bx + bw, by + bh), 3.0f, 3.0f), brush_, sb.typing ? 1.8f : 1.0f);
         std::string txt = sb.query.empty() ? (sb.typing ? "|" : sb.placeholder) : (sb.query + (sb.typing ? "|" : ""));
         D2D1_COLOR_F fg = sb.typing ? col_f(26, 24, 36, ea) : (sb.query.empty() ? col_f(184, 182, 198, 0.86f * ea) : col_f(249, 249, 249, ea));
-        draw_text_body(utf8_to_w("SEARCH:  " + txt), bx + 14.0f * u, by + 7.5f * u, 16.5f * u,
+        std::string pfx = sb.prefix.empty() ? "SEARCH:" : sb.prefix;
+        draw_text_body(utf8_to_w(pfx + "  " + txt), bx + 14.0f * u, by + 7.5f * u, 16.5f * u,
                        sb.typing ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_REGULAR,
                        fg, bw - 180.0f * u, DWRITE_TEXT_ALIGNMENT_LEADING);
         if (!sb.filter_badge.empty()) {

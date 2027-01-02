@@ -762,6 +762,10 @@ CasinoCatalog.LIGHTS = {
 	-- Sovereign VIP Salon outer table & wall-sconce fill lights
 	{ lx = 43.2, ly = -8.6, dz = 3.20, r = 255, g = 216, b = 152, range = 8.5, intensity = 20.0 },
 	{ lx = 49.5, ly =  3.8, dz = 3.20, r = 255, g = 216, b = 152, range = 8.5, intensity = 20.0 },
+	-- Short throws on the counter lip, the ATM apron and the safe dial.
+	{ lx =  5.8, ly =   2.8, dz = 1.95, r = 255, g = 218, b = 161, range = 2.5, intensity = 3.5 },
+	{ lx =  3.9, ly =  -9.4, dz = 2.10, r = 171, g = 215, b = 255, range = 3.1, intensity = 5.5 },
+	{ lx = 21.5, ly = -17.3, dz = 1.95, r = 255, g = 221, b = 176, range = 2.9, intensity = 6.0 },
 	-- Back-of-House Room 6A Security Ops (crisp cool tactical monitors + ceiling semi-flush) & Room 6B Manager Office (warm brass desk + safe spotlight)
 	{ lx =  8.5, ly = -15.6, dz = 3.8, r = 205, g = 236, b = 255, range = 16.0, intensity = 28.0 },
 	{ lx = 20.5, ly = -15.6, dz = 3.8, r = 255, g = 234, b = 190, range = 16.0, intensity = 30.0 },
@@ -785,10 +789,10 @@ CasinoCatalog.SECURITY = {
 		lx = 5.8, ly = 3.5, dz = 0.0, rel_h = 3.14159,
 		loot_min = 25000, loot_max = 95000,
 	},
-	-- 2 Indoor Bank of Liberty ATMs mounted along South Foyer Wall
+	-- 2 Indoor Bank of Liberty ATMs mounted flush along South Foyer Wall facing NORTH (+Y) into the Foyer!
 	atms = {
-		{ id = "atm_foyer_1", lx = 3.2, ly = -11.0, rel_h = 0.0, loot_min = 14000, loot_max = 38000 },
-		{ id = "atm_foyer_2", lx = 4.7, ly = -11.0, rel_h = 0.0, loot_min = 14000, loot_max = 38000 },
+		{ id = "atm_foyer_1", lx = 3.2, ly = -10.82, rel_h = 3.14159, loot_min = 14000, loot_max = 38000 },
+		{ id = "atm_foyer_2", lx = 4.7, ly = -10.82, rel_h = 3.14159, loot_min = 14000, loot_max = 38000 },
 	},
 	-- Room 6A: Security Operations Room (lx=2.3..15.0, ly=-19.3..-12.0)
 	security_room = {
@@ -845,7 +849,7 @@ CasinoCatalog.SECURITY = {
 	},
 	-- 7 Armed, Killable, Fearless Casino Security & Bank Guards (including 2 active shift patrols!)
 	guard_posts = {
-		{ id = "guard_foyer",       lx =  9.2, ly =  -9.8, rel_h =  0.50,    model = CasinoCatalog.MODELS.peds.security_m,   role = "floor_guard" },
+		{ id = "guard_foyer",       lx =  8.6, ly =  -7.25, rel_h =  0.95,    model = CasinoCatalog.MODELS.peds.security_m,   role = "floor_guard" },
 		{ id = "guard_cage",        lx = 10.2, ly =   6.2, rel_h =  3.14159, model = CasinoCatalog.MODELS.peds.security_f,   role = "cage_guard" },
 		{ id = "guard_vip_door",    lx = 38.6, ly =  -5.6, rel_h =  1.5708,  model = CasinoCatalog.MODELS.peds.bouncer_m,    role = "vip_guard" },
 		{ id = "guard_vip_in",      lx = 41.2, ly =   6.5, rel_h = -1.5708,  model = CasinoCatalog.MODELS.peds.vip_sec_a,    role = "vip_guard" },

@@ -22,6 +22,9 @@ class IsolationTests(unittest.TestCase):
         assets = self.runner / "bin"
         (assets / "scripts").mkdir(parents=True)
         (assets / "larp.exe").touch()
+        self.overlay = assets / "mfg" / "MFGUnlocker.dll"
+        self.overlay.parent.mkdir()
+        self.overlay.write_bytes(b"optional panel")
         (assets / "game.exe").touch()
         self.ini = assets / "vise.ini"
         self.ini.write_bytes(b"auto_skip_intro = false\r\n")
@@ -42,6 +45,7 @@ class IsolationTests(unittest.TestCase):
     def check_clean(self):
         self.assertEqual(self.story.read_bytes(), b"original")
         self.assertEqual(self.ini.read_bytes(), b"auto_skip_intro = false\r\n")
+        self.assertEqual(self.overlay.read_bytes(), b"optional panel")
         self.assertEqual(self.data.read_bytes(), b"original")
         self.assertFalse((self.runner / "bin" / "scripts" / lab.LAB_AGENT_DST.name).exists())
         for path in (lab.LAB_CFG, lab.LAB_AGENT_DST, lab.LAB_ROOT, lab.LAB_DATA):
@@ -55,6 +59,7 @@ class IsolationTests(unittest.TestCase):
             env = kwargs["env"]
             self.assertEqual(Path(kwargs["cwd"]), lab.LAB_BIN)
             self.assertEqual(Path(args[0][0]), lab.LAB_BIN / "larp.exe")
+            self.assertFalse((lab.LAB_BIN / "mfg" / "MFGUnlocker.dll").exists())
             self.assertTrue(lab.LAB_AGENT_DST.is_file())
             self.assertIn("auto_skip_intro = true", lab.VISE_INI.read_text())
             (lab.LAB_BIN / "scripts" / ".data" / "test.json").write_bytes(b"mutated")
@@ -174,6 +179,32 @@ class CasinoReceiptTests(unittest.TestCase):
             self.assertEqual(detail["differences"], {field: -1})
             self.assertNotIn("balance", detail)
 
+    def test_round_check_catches_balanced_but_wrong_results(self):
+        rounds = {
+            "bj_public": dict(hands=[dict(cards=["as", "kh"])], dealer=["5h", "6h", "10c"]),
+            "roulette_eu": dict(num=36), "roulette_us": dict(num=37),
+            "craps_main": dict(net=-100), "baccarat_main": dict(p=["ah", "3c"], b=["kd", "4d"], winner="T"),
+            "slot_6": dict(nr=3, a0=22.5, a1=67.5, a2=112.5, win=100),
+            "slot_8": dict(nr=5, a0=22.5, a1=112.5, a2=112.5, a3=112.5, a4=67.5, win=800),
+        }
+        for row, sc, delta in zip(self.rows[2:], rounds.values(), (150, 100, -100, -100, 0, 0, 700)):
+            row.update(wager=100, delta=delta)
+            sc.update(wagered=100)
+        check = lambda: lab._casino_round_differences(rounds, self.rows, 1250000)
+        self.assertEqual(check(), [])
+        self.rows[3]["delta"], self.rows[4]["delta"] = -100, 100
+        self.assertEqual(check(), ["roulette_eu", "roulette_us"])
+        rounds["slot_6"]["a2"] = 22.5
+        self.assertIn("slot_6 payline", check())
+        rounds["slot_6"]["a2"] = 25
+        self.assertIn("slot_6 alignment", check())
+
+    def test_wilds_and_progressives(self):
+        for symbols, expected in [([7, 7, 7], 25000), ([6, 6, 6], 1300000), ([6, 7, 6], 500),
+                                  ([1, 7, 1], 1200), ([4, 4, 2], 300), ([6, 6, 6, 6, 1], 1300000),
+                                  ([7, 7, 7, 7, 7], 48000), ([5, 5, 7, 2, 1], 1200)]:
+            self.assertEqual(lab._payline_value(symbols, 100, 1300000), expected)
+
     def test_chip_exchange_is_not_a_win(self):
         import json
         with tempfile.TemporaryDirectory() as work, patch.object(lab, "LAB_BIN", Path(work)), \
@@ -185,6 +216,23 @@ class CasinoReceiptTests(unittest.TestCase):
             p.write_text(json.dumps({"vicefix_casino_v1": {"chips": 8000}}))
             inspect.return_value = {"buckme": 1000, "wallet": 1000}
             self.assertEqual(before, lab._casino_ledger())
+
+
+class DealerPositionsTests(unittest.TestCase):
+    def test_positions_come_from_runner_catalog(self):
+        catalog = lab.REPO_ROOT / "src" / "scripts" / "lib" / "leonida_catalog.luau"
+        positions = lab._showroom_positions(catalog)
+        self.assertEqual(len(positions), 9)
+        self.assertIn("key_lento_boatworks", positions)
+        self.assertIn("vice_dock_yachts", positions)
+
+    def test_ambiguous_showroom_location_is_rejected(self):
+        row = 'id = "boat",\nseller = { x = 15, y = 9, z = 1, h = 0 },\n'
+        with tempfile.TemporaryDirectory() as work:
+            catalog = Path(work) / "test.luau"
+            catalog.write_text("Catalog.SHOWROOMS = {\n" + row * 2 + "} :: { ShowroomSpec }")
+            with self.assertRaises(ValueError):
+                lab._showroom_positions(catalog)
 
 
 if __name__ == "__main__":

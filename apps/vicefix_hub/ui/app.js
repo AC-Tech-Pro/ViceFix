@@ -56,6 +56,7 @@
   let wizStep = 0;
   let activeTab = 'overview';
   let updateInfo = null;
+  let bundledUpdate = false;
   let busy = false;
   let displayVersion = '4.0.0';
   let activeDiag = null;
@@ -94,7 +95,7 @@
       const best = [...scan.ports].sort((a, b) => (b.save_file_count || 0) - (a.save_file_count || 0))[0];
       syncSourcePort = best ? best.id : '';
     }
-    $('top-version').textContent = 'v' + (displayVersion || scan.vicefix_version);
+    $('top-version').textContent = 'v' + (scan.engine_version || displayVersion || scan.vicefix_version);
   }
 
   function modInfo(m) {
@@ -368,6 +369,7 @@
       });
       $('prog-fill').style.width = '100%';
       applyScan(await invoke('cmd_scan'));
+      bundledUpdate = false;
       toast('VicePlus is installed and ready.');
       activeTab = 'overview';
       showMode('dashboard');
@@ -395,7 +397,50 @@
     else if (activeTab === 'uninstall') renderTabUninstall($('tab-uninstall'), false);
   }
 
-  function renderTabOverview() {
+  function renderBundledUpdate(container) {
+    const beta = /-beta\.(\d+)$/.exec(displayVersion);
+    const label = beta ? 'Beta ' + beta[1] : 'v' + displayVersion;
+    const installed = scan.ports.filter(p => p.health && p.health.status !== 'not_attached');
+    container.innerHTML = `
+      <div class="panel stack">
+        <h2>Update VicePlus</h2>
+        <div class="muted">This installer includes v${esc(displayVersion)}. Close GTA VI and any other VicePlus windows first.</div>
+        ${installed.map(p => `<div class="port-row"><strong>${esc(friendlyInstallName(p))}</strong><span class="muted">v${esc(p.health.version)}</span></div>`).join('')}
+        <div class="muted">Keeps your selected features, graphics and On / Off choices. Saves stay in place.</div>
+        <div class="btn-row">
+          <button class="btn primary lg" data-install-bundle>Install ${esc(label)}</button>
+          <button class="btn" data-defer-bundle>Later</button>
+        </div>
+      </div>`;
+    container.querySelector('[data-defer-bundle]').onclick = () => {
+      activeTab = 'overview';
+      renderTabOverview(true);
+    };
+    container.querySelector('[data-install-bundle]').onclick = async () => {
+      if (busy) return;
+      busy = true;
+      $('view-dashboard').inert = true;
+      const button = container.querySelector('[data-install-bundle]');
+      button.textContent = 'Updating VicePlus…';
+      try {
+        applyScan(await invoke('cmd_install_bundled_update'));
+        bundledUpdate = false;
+        updateInfo = activeDiag = null;
+        activeTab = 'overview';
+        renderDashboard();
+        toast('VicePlus ' + label + ' installed.');
+      } catch (e) {
+        button.textContent = 'Retry update';
+        toast(String(e), true);
+      } finally {
+        $('view-dashboard').inert = false;
+        busy = false;
+      }
+    };
+  }
+
+  function renderTabOverview(deferred = false) {
+    if (bundledUpdate && !deferred) return renderBundledUpdate($('tab-overview'));
     const primaryPort = scan.ports.find((p) => p.health && p.health.status === 'healthy' && p.runner_exe)
       || scan.ports.find((p) => p.runner_exe)
       || scan.ports[0];
@@ -542,7 +587,10 @@
         } catch (e) { toast(String(e), true); }
       };
     }
-    if ($('ov-repair-all') && primaryPort) {
+    if ($('ov-repair-all') && bundledUpdate) {
+      $('ov-repair-all').textContent = 'Update VicePlus';
+      $('ov-repair-all').onclick = () => renderTabOverview();
+    } else if ($('ov-repair-all') && primaryPort) {
       $('ov-repair-all').onclick = async () => {
         try {
           for (const p of scan.ports) {
@@ -752,6 +800,7 @@
   }
 
   function renderTabUpdates() {
+    if (bundledUpdate) return renderBundledUpdate($('tab-updates'));
     let statusHtml = `<span class="muted">Installed version: v${esc(scan.engine_version || displayVersion)}</span>`;
     if (updateInfo) {
       if (updateInfo.status === 'up_to_date') {
@@ -840,6 +889,7 @@
         activeDiagPortId = null;
         applyScan(await invoke('cmd_scan'));
         toast('VicePlus uninstalled cleanly. Your saves are untouched.');
+        bundledUpdate = false;
         showMode('setup');
       } catch (e) { toast(String(e), true); }
     };
@@ -894,6 +944,7 @@
       });
       const boot = await invoke('cmd_startup_mode');
       displayVersion = boot.display_version || boot.scan.vicefix_version;
+      bundledUpdate = boot.bundled_update === true;
       applyScan(boot.scan);
       showMode(boot.mode);
     } catch (err) {

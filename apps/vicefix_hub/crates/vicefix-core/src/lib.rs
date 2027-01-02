@@ -602,6 +602,98 @@ abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789 *VISE-Runner-Bu
     }
 
     #[test]
+    fn bundled_beta_is_ordered_by_prerelease_and_installed_receipts() {
+        use crate::installer::bundled_update_available;
+        use crate::updater::is_newer_version;
+        assert!(is_newer_version("4.0.0-beta.10", "v4.0.0-beta.9"));
+        assert!(!is_newer_version("4.0.0-beta.8", "4.0.0"));
+        assert!(!is_newer_version("4.0.0-beta.8", "unknown"));
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path().join("larp-more-better");
+        make_mock_port(&root, false, b"save", b"settings");
+        let mut ports = vec![inspect_port(&root).unwrap()];
+        let next = "4.0.0-beta.8";
+        assert!(!bundled_update_available(next, None, &ports));
+        ports[0].health = AttachmentHealth::Healthy {
+            version: "4.0.0-beta.7".into(),
+            attached_files: 1,
+        };
+        assert!(bundled_update_available(next, Some(next), &ports));
+        assert!(!bundled_update_available(next, Some("4.0.0-beta.9"), &ports));
+        assert!(!bundled_update_available("4.0.0-beta.6", None, &ports));
+    }
+
+    /// Run with the previous release's extracted ZIP and both new release artifacts.
+    #[test]
+    #[ignore = "uses the two actual offline installer archives"]
+    fn upgrade_published_beta_in_place() {
+        use crate::installer::{bundled_update_available, upgrade_installed_ports};
+        let previous = fs::read(std::env::var_os("VICEPLUS_PREVIOUS_ZIP").unwrap()).unwrap();
+        let payload = fs::read(std::env::var_os("VICEFIX_SETUP_ZIP").unwrap()).unwrap();
+        let gui = PathBuf::from(std::env::var_os("VICEPLUS_GUI").unwrap());
+        let version = std::env::var("VICEFIX_DISPLAY_VERSION").unwrap();
+        let prior_version = std::env::var("VICEPLUS_PREVIOUS_VERSION").unwrap();
+        let tmp = TempDir::new().unwrap();
+        let hub = HubPaths::from_root(tmp.path().join("VicePlus"));
+        let local = tmp.path().join("AppData");
+        let first = local.join("larp-more-better");
+        let second = local.join("victory");
+        let other = local.join("larp");
+        for root in [&first, &second, &other] {
+            make_mock_port(root, false, b"save", b"settings");
+        }
+        let roots = [&first, &second, &other];
+        let inspect = || roots.map(|r| inspect_port(r).unwrap()).to_vec();
+        let mut scan = scan_system(&hub, Some(&local));
+        // Never operate on an automatically discovered port during this test.
+        scan.ports = inspect();
+        scan.game = None;
+        scan.profile = UserProfile::default();
+        scan.profile.enabled_modules = catalog().into_iter().map(|m| m.id).collect();
+        scan.hardware = mock_nvidia_hw();
+        stage_engine_from_zip_bytes(&hub, &previous, &prior_version).unwrap();
+        for port in &scan.ports[..2] {
+            attach_port(&hub, port, &scan.profile, &scan.hardware, None, &scan.ports).unwrap();
+        }
+        set_port_enabled(&hub, &scan.ports[1], false).unwrap();
+        let script = first.join("bin/scripts/leonida_casino.luau");
+        let prior_script = fs::read(&script).unwrap();
+        let settings = first.join("data/7952987A/settings.ini");
+        let save = first.join("data/7952987A/saves/0009000000000001/SARC0015");
+        let custom = first.join("bin/plugins/mod_manager_bridge.ini");
+        let old_config = fs::read_to_string(&custom).unwrap();
+        fs::write(&custom, format!("{old_config}\n; my custom setting\n")).unwrap();
+        fs::write(&settings, b"my graphics").unwrap();
+        fs::write(&save, b"my progress").unwrap();
+        scan.profile.enabled_modules = vec!["core_engine".into()];
+        scan.profile.auto_sync_saves = true;
+        scan.ports = inspect();
+        scan.engine_version = Some(prior_version);
+        let installed = upgrade_installed_ports(&hub, &version, &payload, &scan, &gui).unwrap();
+        assert_eq!(sha256_file(&installed).unwrap(), sha256_file(&gui).unwrap());
+        scan.ports = inspect();
+        assert!(matches!(scan.ports[0].health, AttachmentHealth::Healthy { .. }));
+        assert!(matches!(scan.ports[1].health, AttachmentHealth::Disabled { .. }));
+        assert!(matches!(scan.ports[2].health, AttachmentHealth::NotAttached));
+        assert!(!bundled_update_available(&version, Some(&version), &scan.ports));
+        assert!(!other.join("bin/xinput1_4.dll").exists());
+        assert_ne!(prior_script, fs::read(&script).unwrap());
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&payload)).unwrap();
+        for name in ["scripts/leonida_casino.luau", "scripts/leonida_casino_heist.luau",
+                     "scripts/lib/leonida_catalog.luau", "plugins/mod_manager_bridge.asi"] {
+            let mut expected = Vec::new();
+            std::io::copy(&mut zip.by_name(name).unwrap(), &mut expected).unwrap();
+            for root in [&first, &second] {
+                assert_eq!(fs::read(root.join("bin").join(name)).unwrap(), expected, "{name}");
+            }
+        }
+        assert!(fs::read_to_string(custom).unwrap().contains("; my custom setting"));
+        assert_eq!(fs::read(settings).unwrap(), b"my graphics");
+        assert_eq!(fs::read(save).unwrap(), b"my progress");
+        assert_eq!(fs::read(second.join("data/7952987A/saves/0009000000000001/SARC0015")).unwrap(), b"save");
+    }
+
+    #[test]
     fn modules_native_quit_ini_and_coexistence_filtering() {
         let with_classic = vec!["core_engine".into(), "classic_fp_quit".into()];
         let without_classic = vec!["core_engine".into()];

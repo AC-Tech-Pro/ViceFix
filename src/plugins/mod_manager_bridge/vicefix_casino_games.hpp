@@ -362,6 +362,8 @@ struct RouletteEngine {
     float wheel_angle = 0.0f;
     float ball_angle = 0.0f;
     float ball_radius = 1.0f;
+    float launch_wheel = 0.0f;
+    float relative_travel = 0.0f;
     int target_num = 0;
     int target_slot = 0;
     int last_win_num = -1;
@@ -387,7 +389,9 @@ struct RouletteEngine {
         chip_denom = std::clamp(min_bet * 4, min_bet, max_bet);
         rng.seed(seed ? seed : 0x524F554C4554ULL);
         bets.clear(); last_bets.clear();
-        history = {17, 32, 0, 23, 8, 14};
+        history.clear();
+        spin_t = wheel_angle = ball_angle = 0.0f;
+        ball_radius = 1.0f;
         spinning = false; last_win_num = -1; last_payout = 0;
         cursor = 37;
         banner = american ? "American Roulette (0 & 00) — Place your chips and Spin."
@@ -406,8 +410,24 @@ struct RouletteEngine {
         chip_denom = std::clamp(kSteps[best], min_bet, max_bet);
     }
 
-    void place_bet_at(int slot_idx) {
+    void step_cursor(int dir) {
         if (spinning) return;
+        // Outside bets, green pockets, then each column of the numbered felt.
+        if (dir > 0) {
+            if (cursor == 45) cursor = 0;
+            else if (american && cursor == 0) cursor = 46;
+            else if (cursor == 46) cursor = 1;
+            else ++cursor;
+        } else {
+            if (cursor == 0) cursor = 45;
+            else if (american && cursor == 1) cursor = 46;
+            else if (cursor == 46) cursor = 0;
+            else --cursor;
+        }
+    }
+
+    void place_bet_at(int slot_idx) {
+        if (spinning || slot_idx < 0 || slot_idx >= num_slots()) return;
         int64_t amt = std::min(chip_denom, chips);
         if (amt < min_bet) { banner = "Not enough chips for this stake."; return; }
         int kind = 0;
@@ -463,6 +483,13 @@ struct RouletteEngine {
         }
         spinning = true;
         spin_t = 0.0f;
+        // Plan the path relative to the moving rotor. The ball starts at
+        // its last azimuth and brakes into the chosen pocket without a cut.
+        constexpr float turn = 6.283185307f;
+        launch_wheel = std::fmod(wheel_angle, turn);
+        wheel_angle = launch_wheel;
+        float offset = std::fmod(ball_angle - pocket_world_angle(target_slot), turn);
+        relative_travel = 3.0f * turn + (offset < 0.0f ? offset + turn : offset);
         ball_radius = 1.0f;
         banner = "No more bets! Ball is spinning...";
     }
@@ -514,17 +541,21 @@ struct RouletteEngine {
         }
         spin_t += dt;
         float u = std::clamp(spin_t / spin_dur, 0.0f, 1.0f);
-        float ease = 1.0f - std::pow(1.0f - u, 3.0f);
-        wheel_angle += dt * (2.6f * (1.0f - ease * 0.85f));
-        float slot_rad = pocket_world_angle(target_slot);
-        if (u < 0.78f) {
-            ball_angle -= dt * (9.5f * (1.0f - u));
-            ball_radius = 1.0f - std::max(0.0f, (u - 0.55f) / 0.23f) * 0.28f;
-        } else {
-            float k = (u - 0.78f) / 0.22f;
-            ball_angle = slot_rad + std::sin(k * 18.0f) * (1.0f - k) * 0.14f;
-            ball_radius = 0.72f - k * 0.04f;
-        }
+        const float v = 1.0f - u;
+        // Integrate rotor speed analytically so a dropped frame cannot
+        // change the landing. Ball rolls against the wheel, then rattles
+        // between the two dividers of one pocket before coming to rest.
+        wheel_angle = launch_wheel + spin_dur * 2.6f *
+            (0.15f * u + 0.2125f * (1.0f - v*v*v*v));
+        const float pocket = pocket_world_angle(target_slot);
+        const float coast = std::max(0.0f, 1.0f - u / 0.80f);
+        const float drop = std::clamp((u - 0.52f) / 0.36f, 0.0f, 1.0f);
+        const float bounce = std::max(0.0f, (u - 0.80f) * 5.0f);
+        const float envelope = (1.0f - bounce) * (1.0f - bounce);
+        ball_angle = pocket + relative_travel * coast * coast
+            + 0.065f * std::sin(bounce * 21.0f) * envelope;
+        ball_radius = 1.0f - 0.32f * drop * drop * (3.0f - 2.0f * drop)
+            + 0.036f * std::abs(std::sin(bounce * 16.0f)) * envelope;
         if (spin_t >= spin_dur) settle();
     }
 
@@ -548,6 +579,7 @@ struct SlotsEngine {
     //   0=CHERRY, 1=PALM, 2=BAR, 3=BELL, 4=DIAMOND, 5=CROWN, 6=777 (Jackpot!), 7=WILD!
     int reels[5] = {6, 5, 6, 4, 6};
     int target_reels[5] = {6, 5, 6, 4, 6};
+    int launch_reels[5]{};
     float reel_stop_t[5]{};
     float spin_elapsed = 0.0f;
     float lever_anim = 0.0f;
@@ -587,6 +619,24 @@ struct SlotsEngine {
         bet = std::clamp(bet + dir * step, min_bet, std::min(max_bet, std::max(min_bet, chips)));
     }
 
+    // Positive pitch centres strip band s at (s + .5) * 45 degrees.
+    // Choose complete turns before launch, then integrate a trapezoidal
+    // velocity profile with zero speed on both ends of each drum's travel.
+    float drum_degrees(int i) const {
+        if (!spinning || i >= num_reels) return (reels[i] + 0.5f) * 45.0f;
+        const float duration = reel_stop_t[i];
+        if (spin_elapsed >= duration) return (target_reels[i] + 0.5f) * 45.0f;
+        constexpr float accel = 0.13f, brake = 0.28f;
+        const float travel_time = duration - (accel + brake) * 0.5f;
+        const float offset = ((target_reels[i] - launch_reels[i] + 8) % 8) * 45.0f;
+        const float turns = std::max(1.0f, std::round((travel_time * 900.0f - offset) / 360.0f));
+        const float left = duration - spin_elapsed;
+        const float area = spin_elapsed < accel ? spin_elapsed * spin_elapsed / (2 * accel) :
+            left < brake ? travel_time - left * left / (2 * brake) : spin_elapsed - accel * .5f;
+        const float deg = (launch_reels[i] + .5f) * 45.0f + (turns * 360.0f + offset) * (area / travel_time);
+        return std::fmod(deg, 360.0f);
+    }
+
     int roll_weighted_symbol() {
         // Draw from the eight symbols in the physical reel strip.
         std::uniform_int_distribution<int> d(0, 99);
@@ -616,6 +666,7 @@ struct SlotsEngine {
         last_win = 0;
         lever_anim = 1.0f;
         for (int i = 0; i < num_reels; ++i) {
+            launch_reels[i] = reels[i];
             target_reels[i] = roll_weighted_symbol();
             reel_stop_t[i] = 0.72f + i * 0.30f;
         }
@@ -715,7 +766,7 @@ struct SlotsEngine {
         for (int i = 0; i < num_reels; ++i) {
             if (spin_elapsed < reel_stop_t[i]) {
                 all_stopped = false;
-                reels[i] = static_cast<int>(spin_elapsed * 22.0f + i * 3) % 8;
+                reels[i] = static_cast<int>(drum_degrees(i) / 45.0f) % 8;
             } else {
                 reels[i] = target_reels[i];
             }
@@ -740,7 +791,10 @@ struct CrapsEngine {
     int64_t bets[7]{};
     int cursor = 0;
     int point = 0; // 0 = Come-Out (OFF), else 4/5/6/8/9/10 (ON)
-    int d1 = 4, d2 = 3;
+    int d1 = 4, d2 = 3, from1 = 4, from2 = 3;
+    int side = -1;
+    bool inspecting = false;
+    int64_t fresh[7]{}; // chips awaiting their first working roll
     bool rolling = false;
     float roll_t = 0.0f;
     std::string banner;
@@ -754,53 +808,86 @@ struct CrapsEngine {
         total_wagered = 0;
         denom = std::clamp(min_bet * 4, min_bet, max_bet);
         for (auto& b : bets) b = 0;
-        point = 0; rolling = false; cursor = 0;
+        for (auto& b : fresh) b = 0;
+        point = 0; rolling = inspecting = false; cursor = 0;
+        roll_t = 0; side = -1; d1 = from1 = 4; d2 = from2 = 3;
         rng.seed(seed ? seed : 0x435241505336ULL);
         banner = "Come-Out Roll — Place bets on Pass Line, Field, or Place 6/8 and Roll Dice!";
     }
 
+    int64_t on_felt() const {
+        int64_t total = 0;
+        for (auto b : bets) total += b;
+        return total;
+    }
+
+    bool contracted() const { return point && (bets[0] || bets[1]); }
+
+    void step_cursor(int dir) {
+        if (rolling) return;
+        const int first = point ? 2 : 0;
+        const int n = 7 - first;
+        cursor = first + (cursor - first + n + (dir < 0 ? -1 : 1)) % n;
+    }
+
+    int64_t quote(int idx) const {
+        if (rolling || idx < (point ? 2 : 0) || idx >= 7) return 0;
+        const auto room = std::min(chips, max_bet - on_felt());
+        auto amount = std::min(denom, room);
+        // Never short-pay the advertised 7:6. Prefer the next multiple
+        // when rounding down would drop us below the table minimum.
+        if (idx == 3 || idx == 4) {
+            amount -= amount % 6;
+            if (amount < min_bet && amount + 6 <= room) amount += 6;
+        }
+        return amount >= min_bet ? amount : 0;
+    }
+
     void add_bet(int idx) {
-        if (rolling || idx < 0 || idx >= 7) return;
-        int64_t a = std::min(denom, chips);
-        if (a < min_bet) { banner = "Not enough chips."; return; }
-        chips -= a; bets[idx] += a;
+        const auto a = quote(idx);
+        if (!a) return;
+        chips -= a; bets[idx] += a; fresh[idx] += a;
     }
 
     void clear_bets() {
         if (rolling) return;
-        if (point > 0) {
-            // Contract Pass / Don't Pass bets cannot be pulled down mid-point!
-            for (int i : {2, 5, 6}) { chips += bets[i]; bets[i] = 0; }
-            return;
+        for (int i = point ? 2 : 0; i < 7; ++i) {
+            chips += bets[i];
+            bets[i] = fresh[i] = 0;
         }
-        for (auto& b : bets) { chips += b; b = 0; }
     }
 
     void on_session_close() {
         if (rolling) settle_roll();
-        if (point == 0) {
-            for (auto& b : bets) { chips += b; b = 0; }
-        } else {
-            // Anti-exit-scum lock: active Pass/Don't Pass/Place contract bets forfeit on mid-round walk-away!
-            for (int i : {2, 5, 6}) { chips += bets[i]; bets[i] = 0; }
-            for (int i : {0, 1, 3, 4}) { bets[i] = 0; }
-        }
+        clear_bets();
+        // Finish a locked line with the same throws as a player staying
+        // at the table. All removable stakes have already been returned.
+        while (contracted()) { roll_dice(); settle_roll(); }
     }
 
+    bool can_roll() const { return !rolling && (point || on_felt()); }
+
     void roll_dice() {
-        if (rolling) return;
-        int64_t tot = 0; for (auto b : bets) tot += b;
-        if (tot <= 0) { banner = "Place at least one bet first!"; return; }
-        total_wagered += tot;
+        if (!can_roll()) return;
+        for (int i = 0; i < 7; ++i) {
+            if (!point && (i == 3 || i == 4)) continue; // place bets are off on come-out
+            total_wagered += fresh[i];
+            fresh[i] = 0;
+        }
+        std::uniform_int_distribution<int> die(1, 6);
+        from1 = d1; from2 = d2; side = -side;
+        d1 = die(rng); d2 = die(rng);
+        inspecting = false;
         rolling = true; roll_t = 0.0f;
         banner = "Shooter throws the dice...";
     }
 
     void settle_roll() {
+        if (!rolling) return;
         rolling = false;
-        std::uniform_int_distribution<int> die(1, 6);
-        d1 = die(rng); d2 = die(rng);
-        int sum = d1 + d2;
+        roll_t = 1.15f;
+        const int previous_point = point;
+        const int sum = d1 + d2;
         int64_t won = 0;
 
         // One-roll Field bet
@@ -821,8 +908,8 @@ struct CrapsEngine {
             bets[6] = 0;
         }
         // Place 6 & Place 8 (7:6)
-        if (bets[3] > 0 && sum == 6) { won += bets[3] + (bets[3] * 7) / 6; bets[3] = 0; }
-        if (bets[4] > 0 && sum == 8) { won += bets[4] + (bets[4] * 7) / 6; bets[4] = 0; }
+        if (point && bets[3] > 0 && sum == 6) { won += bets[3] + (bets[3] * 7) / 6; bets[3] = 0; }
+        if (point && bets[4] > 0 && sum == 8) { won += bets[4] + (bets[4] * 7) / 6; bets[4] = 0; }
 
         if (point == 0) {
             // Come-out roll
@@ -855,6 +942,8 @@ struct CrapsEngine {
                 banner = "Rolled " + std::to_string(sum) + " — Point remains " + std::to_string(point) + ".";
             }
         }
+        if (point && cursor < 2) cursor = 2;
+        if (previous_point && !point) cursor = 0;
         chips += won;
         if (won > 0) banner += "  (+" + PokerEngine::fmt_chips(won) + ")";
     }
@@ -862,8 +951,6 @@ struct CrapsEngine {
     void tick(float dt) {
         if (!rolling) return;
         roll_t += dt;
-        d1 = (static_cast<int>(roll_t * 28.0f) % 6) + 1;
-        d2 = (static_cast<int>(roll_t * 33.0f + 2) % 6) + 1;
         if (roll_t >= 1.15f) settle_roll();
     }
 
@@ -910,7 +997,6 @@ struct BaccaratEngine {
     }
 
     Card draw() {
-        if (shoe.size() < 52) refill_shoe();
         Card c = shoe.back();
         shoe.pop_back();
         return c;
@@ -925,16 +1011,20 @@ struct BaccaratEngine {
         denom = std::clamp(min_bet * 5, min_bet, max_bet);
         bet_player = bet_banker = bet_tie = 0;
         p_cards.clear(); b_cards.clear();
-        road = {'B','P','B','B','T','P','B'};
-        dealing = false;
+        road.clear();
+        dealing = false; deal_t = 0;
         rng.seed(seed ? seed : 0x424143434152ULL);
         refill_shoe();
         banner = "Punto Banco — Back Player (1:1), Banker (0.95:1), or Tie (8:1).";
     }
 
+    int64_t quote() const {
+        return std::min({denom, chips, max_bet - bet_player - bet_banker - bet_tie});
+    }
+
     void add_bet(int side) {
-        if (dealing) return;
-        int64_t a = std::min(denom, chips);
+        if (dealing || side < 0 || side > 2) return;
+        const auto a = quote();
         if (a < min_bet) { banner = "Not enough chips."; return; }
         chips -= a;
         if (side == 0) bet_player += a;
@@ -957,8 +1047,14 @@ struct BaccaratEngine {
         int64_t tot = bet_player + bet_banker + bet_tie;
         if (tot <= 0) { banner = "Place chips on Player, Banker, or Tie first!"; return; }
         total_wagered += tot;
-        p_cards = {draw(), draw()};
-        b_cards = {draw(), draw()};
+        // Cut between coups only. The two opening passes alternate
+        // Player and Banker in the same order as the physical deal.
+        if (shoe.size() < 52) refill_shoe();
+        p_cards.clear(); b_cards.clear();
+        for (int pass = 0; pass < 2; ++pass) {
+            p_cards.push_back(draw());
+            b_cards.push_back(draw());
+        }
         int pp = hand_pts(p_cards), bp = hand_pts(b_cards);
         // Official Las Vegas / Macau Baccarat 3rd-card tableau
         if (pp < 8 && bp < 8) {
@@ -982,6 +1078,7 @@ struct BaccaratEngine {
     }
 
     void settle() {
+        if (!dealing) return;
         dealing = false;
         int pp = hand_pts(p_cards), bp = hand_pts(b_cards);
         int64_t pay = 0;
@@ -1009,7 +1106,8 @@ struct BaccaratEngine {
     void tick(float dt) {
         if (!dealing) return;
         deal_t += dt;
-        if (deal_t >= 1.35f) settle();
+        // Allow the last card to turn fully before collecting chips.
+        if (deal_t >= .52f + .44f * float(p_cards.size() + b_cards.size())) settle();
     }
 
     int64_t net_delta() const { return chips - initial_chips; }
