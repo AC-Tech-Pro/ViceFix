@@ -397,6 +397,7 @@
         return;
       }
       for (const sec of secs) {
+        if (sec.back) box.append(makeBtn('Back a Level', 'ghost', () => pressGarage(sec, { key: 'back', index: 0 })));
         const rows = list(sec.rows);
         rows.forEach((rw, idx) => {
           const label = typeof rw === 'string' ? rw : (rw.label || rw.text || rw.name || 'Marina Option');
@@ -404,11 +405,10 @@
           const el = document.createElement('button'); el.className = 'row';
           el.innerHTML = '<span class="ic teal" data-svg="boat"></span><div class="tx"><div class="t"></div><div class="d"></div></div><span class="chip owned"></span>';
           setText(el.querySelector('.t'), label);
-          setText(el.querySelector('.d'), sec.title || 'Marina');
-          setText(el.querySelector('.chip'), val || 'OPEN');
-          el.addEventListener('click', async () => {
-            try { vgBoats = await call('marine.vg_press', sec.mod, idx, 'enter'); render(true); } catch (e) { toast(String(e), true); }
-          });
+          setText(el.querySelector('.d'), rw.help || sec.title || 'Marina');
+          setText(el.querySelector('.chip'), val || (rw.key ? 'OPEN' : ''));
+          el.disabled = !rw.key;
+          el.addEventListener('click', () => pressGarage(sec, rw));
           hydrate(el); box.append(el);
         });
       }
@@ -488,9 +488,42 @@
     }
   }
 
-  let vgBoats = null, vgBoatsLoaded = false;
+  let vgBusy = false;
+  async function pressGarage(sec, rw) {
+    if (vgBusy || !rw.key) return;
+    vgBusy = true;
+    try {
+      const question = String(rw.ask || '');
+      if (question && !await confirmSheet({ k: sec.title || sec.mod, t: rw.label, d: question, danger: true })) return;
+      if (route().name !== 'marinas') return;
+      const next = await call('marine.vg_press', sec.mod, rw.index, rw.key, sec.page, rw.label || '', question);
+      if (next && route().name === 'marinas') { vgBoats = next; render(true); }
+    } catch (e) {
+      toast(String(e), true);
+    } finally {
+      vgBusy = false;
+    }
+  }
+
+  let vgBoats = null, vgBoatsLoaded = false, vgLoading = false;
   async function loadVgBoats() {
-    try { vgBoats = await call('marine.vg_boats'); vgBoatsLoaded = true; render(true); } catch (_) { vgBoatsLoaded = true; render(true); }
+    if (vgLoading) return;
+    vgLoading = true;
+    try {
+      vgBoats = await call('marine.vg_boats');
+      for (const sec of list(vgBoats && vgBoats.sections)) {
+        if (sec.pages && route().name === 'marinas') {
+          vgBoats = await call('marine.vg_press', sec.mod, 0, 'open', sec.page);
+        }
+      }
+    } catch (e) {
+      vgBoats = null;
+      toast(String(e), true);
+    } finally {
+      vgLoading = false;
+      vgBoatsLoaded = true;
+      if (route().name === 'marinas') render(true);
+    }
   }
   $('to-small').addEventListener('click', () => go('small'));
   $('to-sport').addEventListener('click', () => go('sport'));

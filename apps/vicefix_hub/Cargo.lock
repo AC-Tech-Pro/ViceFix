@@ -3986,8 +3986,14 @@ name = "vicefix-ctl"
 version = "4.0.0"
 dependencies = [
  "clap",
+ "hex",
+ "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
  "vicefix-core",
+ "walkdir",
+ "zip",
 ]
 
 [[package]]

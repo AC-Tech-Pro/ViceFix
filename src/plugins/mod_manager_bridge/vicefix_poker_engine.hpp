@@ -410,6 +410,10 @@ struct PokerEngine {
     int64_t player_raise_amt = 200; // UI slider value
     int64_t initial_player_stack = 0;
     int hands_played = 0;
+    int hands_won = 0;
+    int64_t total_wagered = 0;
+    bool reveal_hands = false;
+    float deal_duration = 0.0f;
 
     bool peek_cards = false;  // RDR2 hole card peek toggle/hold
     bool fast_forward = false;
@@ -452,7 +456,8 @@ struct PokerEngine {
         }
 
         dealer_idx = 0;
-        hands_played = 0;
+        hands_played = hands_won = 0;
+        total_wagered = 0;
         out_events.clear();
         start_new_hand();
     }
@@ -495,6 +500,7 @@ struct PokerEngine {
         s.bet_round += pay;
         s.bet_hand += pay;
         pot += pay;
+        if (s.is_player) total_wagered += pay;
         if (s.stack == 0) s.all_in = true;
     }
 
@@ -532,6 +538,7 @@ struct PokerEngine {
         min_raise = big_blind;
         fast_forward = false;
         peek_cards = false;
+        reveal_hands = false;
         deal_anim = 0.0f;
         tell_banner.clear();
 
@@ -581,7 +588,9 @@ struct PokerEngine {
 
         acting_idx = next_active_seat(bb_idx >= 0 ? bb_idx : dealer_idx, true);
         phase = PokerPhase::Dealing;
-        phase_timer = 0.55f;
+        // Two passes, one card every 160 ms, plus time for the last slide.
+        deal_duration = (2 * in_cnt - 1) * 0.16f + 0.38f;
+        phase_timer = deal_duration;
         ai_think_timer = 0.75f;
         status_banner = "New hand dealt — Blinds posted.";
         reset_player_slider();
@@ -605,16 +614,23 @@ struct PokerEngine {
         return (v < 0 ? "-$" : "$") + o;
     }
 
+    bool can_raise(int idx) const {
+        const auto& s = seats[idx];
+        // A short all-in does not reopen betting to players who have acted
+        // until the cumulative increase is at least one full raise.
+        return s.active && !s.folded && !s.all_in && count_can_act() > 1 &&
+               s.bet_round + s.stack > current_bet &&
+               (!s.acted_this_round || current_bet - s.bet_round >= min_raise);
+    }
+
     bool betting_round_complete() const {
         if (count_in_hand() <= 1) return true;
-        int can = 0;
+        const bool lone = count_can_act() <= 1;
         for (const auto& s : seats) {
             if (!s.active || s.folded || s.all_in) continue;
-            ++can;
-            if (!s.acted_this_round) return false;
-            if (s.bet_round != current_bet) return false;
+            if (s.bet_round < current_bet || (!lone && !s.acted_this_round)) return false;
         }
-        return (can <= 1) || true;
+        return true;
     }
 
     void advance_street() {
@@ -664,6 +680,8 @@ struct PokerEngine {
 
     // Exact multi-way All-In side-pot settlement!
     void resolve_showdown(bool reveal_cards) {
+        if (phase == PokerPhase::Showdown || phase == PokerPhase::HandEnd) return;
+        reveal_hands = reveal_cards && count_in_hand() > 1;
         phase = PokerPhase::Showdown;
         phase_timer = 4.2f;
         acting_idx = -1;
@@ -710,11 +728,14 @@ struct PokerEngine {
             std::vector<int> winners;
             for (int idx : eligible) if (seats[idx].showdown_eval.score == best) winners.push_back(idx);
 
+            // Award odd chips clockwise from the button, one per tied winner.
+            auto first = std::upper_bound(winners.begin(), winners.end(), dealer_idx);
+            std::rotate(winners.begin(), first, winners.end());
             int64_t share = sub_pot / static_cast<int64_t>(winners.size());
             int64_t rem = sub_pot % static_cast<int64_t>(winners.size());
             for (size_t wi = 0; wi < winners.size(); ++wi) {
                 int widx = winners[wi];
-                int64_t add = share + (wi == 0 ? rem : 0);
+                int64_t add = share + (wi < static_cast<size_t>(rem) ? 1 : 0);
                 seats[widx].stack += add;
                 seats[widx].is_winner = true;
                 seats[widx].won_amount += add;
@@ -748,6 +769,9 @@ struct PokerEngine {
                 out_events.push_back({"hand_lost", ws.id, "cheer", ws.quip_win.empty() ? winner_summary : ws.quip_win, 0});
             }
         }
+        // Settlement can occur in a player action or the AI tick. Count it
+        // here exactly once, excluding pushes and uncalled chips returned.
+        if (!seats.empty() && player_won > seats[0].bet_hand) ++hands_won;
         status_banner = winner_summary;
         pot = 0;
     }
@@ -755,13 +779,15 @@ struct PokerEngine {
     void apply_action(int idx, const std::string& act, int64_t target_total = 0) {
         if (idx < 0 || idx >= static_cast<int>(seats.size())) return;
         auto& s = seats[idx];
+        if (idx != acting_idx || !s.active || s.folded || s.all_in) return;
+        const bool may_raise = can_raise(idx);
         s.acted_this_round = true;
 
         if (act == "fold") {
             s.folded = true;
             s.last_action = "FOLD";
             if (!s.is_player) out_events.push_back({"npc_react", s.id, "fold", "", 0});
-        } else if (act == "check" || act == "call") {
+        } else if (act == "check" || act == "call" || !may_raise) {
             int64_t need = std::max<int64_t>(0, current_bet - s.bet_round);
             if (need == 0) {
                 s.last_action = "CHECK";
@@ -771,19 +797,15 @@ struct PokerEngine {
             }
         } else if (act == "raise" || act == "allin") {
             int64_t max_tot = s.bet_round + s.stack;
-            int64_t wanted = (act == "allin") ? max_tot : std::clamp(target_total, current_bet + big_blind, max_tot);
+            int64_t wanted = (act == "allin") ? max_tot : std::clamp(target_total, std::min(current_bet + min_raise, max_tot), max_tot);
             int64_t delta = std::max<int64_t>(0, wanted - s.bet_round);
             int64_t raise_size = wanted - current_bet;
             post_chips(idx, delta);
             if (s.bet_round > current_bet) {
                 if (raise_size >= min_raise) min_raise = raise_size;
                 current_bet = s.bet_round;
-                // Re-open action for all other active non-all-in players!
-                for (int j = 0; j < static_cast<int>(seats.size()); ++j) {
-                    if (j != idx && seats[j].active && !seats[j].folded && !seats[j].all_in) {
-                        seats[j].acted_this_round = false;
-                    }
-                }
+                // Keep previous action flags. Outstanding calls are detected by
+                // bet_round and can_raise() handles full and cumulative raises.
             }
             s.last_action = s.all_in ? ("ALL-IN " + fmt_chips(s.bet_round)) : ("RAISE " + fmt_chips(s.bet_round));
             if (!s.is_player && s.all_in) {
@@ -897,7 +919,7 @@ struct PokerEngine {
     bool is_player_turn() const {
         return (phase == PokerPhase::PreFlop || phase == PokerPhase::Flop ||
                 phase == PokerPhase::Turn || phase == PokerPhase::River) &&
-               acting_idx == 0 && !seats.empty() && seats[0].active && !seats[0].folded && !seats[0].all_in;
+               deal_anim >= 1.0f && acting_idx == 0 && !seats.empty() && seats[0].active && !seats[0].folded && !seats[0].all_in;
     }
 
     EvalResult player_live_eval() const {
@@ -908,11 +930,15 @@ struct PokerEngine {
     }
 
     void tick(float dt) {
-        deal_anim = std::min(1.0f, deal_anim + dt * 2.8f);
+        const float duration = (phase == PokerPhase::Dealing) ? deal_duration :
+                               (phase == PokerPhase::Flop ? 0.72f : 0.40f);
+        deal_anim = std::min(1.0f, deal_anim + dt / std::max(0.01f, duration));
         if (phase == PokerPhase::Dealing) {
             phase_timer -= dt;
             if (phase_timer <= 0.0f) {
                 phase = PokerPhase::PreFlop;
+                deal_anim = 1.0f;
+                if (betting_round_complete()) { advance_street(); return; }
                 if (acting_idx == 0) status_banner = "Your turn — Peek your cards or act.";
                 else if (acting_idx > 0) status_banner = seats[acting_idx].name + " is thinking...";
             }

@@ -14,3 +14,13 @@ path = "src/main.rs"
 vicefix-core = { path = "../vicefix-core" }
 clap.workspace = true
 serde_json.workspace = true
+serde.workspace = true
+sha2.workspace = true
+hex.workspace = true
+tempfile.workspace = true
+zip.workspace = true
+walkdir.workspace = true
+
+[[bin]]
+name = "ViceFixSetup"
+path = "src/setup.rs"

@@ -701,7 +701,7 @@
     const nSale = s && s.lots ? s.lots.filter((l) => !l.owned).length : 0;
     const titles = { 's-market': `${nSale} Lot${nSale === 1 ? '' : 's'} for Sale`, 's-tools': 'About', 's-settings': 'Settings',
       's-letter': 'Tolliver & Associates', 's-thread': 'Messages', 's-car': 'My Vehicle', 's-lot': 'My Lot', 's-spend': 'Spending',
-      's-vg': 'Mega-Lots & Marinas' };
+      's-vg': garageTitle() };
     const t = titles[screenId];
     show($('bar-word'), !t); show($('bar-title'), !!t);
     setText($('bar-title'), t || '');
@@ -1108,7 +1108,7 @@
   $('to-re-storage').addEventListener('click', () => { go('re-storage'); refreshRealty(); });
   $('to-hotels').addEventListener('click', () => { go('re-hotels'); refreshRealty(); });
   $('to-enc').addEventListener('click', () => { go('re-enc'); refreshRealty(); });
-  $('to-vg').addEventListener('click', () => { go('vg'); refreshVg(); });
+  $('to-vg').addEventListener('click', () => { go('vg'); });
   $('to-market').addEventListener('click', () => go('market'));
   $('to-mail').addEventListener('click', () => go('mail'));
   $('to-settings').addEventListener('click', () => go('settings'));
@@ -1357,13 +1357,36 @@
   // Unified ViceGarage Mega-Lots & Marinas panel (reuses Sunshine's exact .row & dialog.sheet!)
   let vgData = { sections: [] };
   let vgActiveMod = '';
+  let vgBusy = false;
+  let vgRevision = 0;
+  async function pressGarage(sec, rw) {
+    if (vgBusy || !rw.key) return;
+    vgBusy = true;
+    // A status read started before this input must never overwrite the response.
+    ++vgRevision;
+    try {
+      const question = String(rw.ask || '');
+      if (question && !await confirmSheet({ k: sec.title || sec.mod, t: rw.label, d: question, danger: true })) return;
+      if (route().name !== 'vg' || $('s-vg').hidden) return;
+      const next = await call('ssr.vg_press', sec.mod, rw.index, rw.key, sec.page, rw.label || '', question);
+      if (next && route().name === 'vg') { vgData = next; renderVg(); }
+    } catch (e) {
+      toast(String(e), true);
+    } finally {
+      vgBusy = false;
+    }
+  }
+  function garageTitle() {
+    const secs = list(vgData && vgData.sections);
+    return vgActiveMod ? (secs.find((x) => x.mod === vgActiveMod)?.title || vgActiveMod) : 'Mega-Lots & Marinas';
+  }
   function renderVg() {
     const r = route();
     const secs = list(vgData && vgData.sections);
     setText($('vg-d'), secs.length ? `${secs.length} Mega-Lots, Marinas & Boat Docks` : 'Parking towers, marinas & boat docks');
-    if (r.name !== 'vg') return;
-    show($('s-vg'), true);
-    setText($('bar-title'), vgActiveMod ? (secs.find((x) => x.mod === vgActiveMod)?.title || vgActiveMod) : 'Mega-Lots & Marinas');
+    // draw() owns visibility, including the closed and pre-introduction screens.
+    if (r.name !== 'vg' || $('s-vg').hidden) return;
+    setText($('bar-title'), garageTitle());
     show($('bar-word'), false); show($('bar-title'), true);
     const box = $('vg-sections');
     box.textContent = '';
@@ -1374,7 +1397,7 @@
       for (const sec of secs) {
         const el = row(sec.mod.toLowerCase().includes('boat') ? 'boat' : 'car', () => {
           vgActiveMod = sec.mod;
-          call('ssr.vg_press', sec.mod, 0, 'open').then((d) => { vgData = d || vgData; renderVg(); }, () => renderVg());
+          if (sec.pages) pressGarage(sec, { key: 'open', index: 0 }); else renderVg();
         });
         setText(el.querySelector('.t'), sec.title || sec.mod);
         setText(el.querySelector('.d'), sec.subtitle || `${list(sec.rows).length} options`);
@@ -1393,7 +1416,7 @@
     backBtn.textContent = cur && cur.back ? 'Back a level' : 'All Mega-Lot Modules';
     backBtn.addEventListener('click', () => {
       if (cur && cur.back) {
-        call('ssr.vg_press', vgActiveMod, 0, 'back').then((d) => { vgData = d || vgData; renderVg(); }, () => {});
+        pressGarage(cur, { key: 'back', index: 0 });
       } else {
         vgActiveMod = '';
         renderVg();
@@ -1407,17 +1430,9 @@
         const label = typeof rw === 'string' ? rw : (rw.label || rw.text || rw.name || 'Option');
         const val = typeof rw === 'object' && rw.value != null ? String(rw.value) : '';
         const desc = typeof rw === 'object' && rw.help ? String(rw.help) : '';
-        const el = row(cur.mod.toLowerCase().includes('boat') ? 'boat' : 'car', async () => {
-          if (typeof rw === 'object' && rw.ask) {
-            const ok = await confirmSheet({ k: cur.title || cur.mod, t: label, d: String(rw.ask), yes: 'Confirm' });
-            if (!ok) return;
-          }
-          const d = await call('ssr.vg_press', cur.mod, idx, 'enter');
-          vgData = d || vgData;
-          renderVg();
-        });
+        const el = row(cur.mod.toLowerCase().includes('boat') ? 'boat' : 'car', rw.key ? () => pressGarage(cur, rw) : null);
         setText(el.querySelector('.t'), label);
-        setText(el.querySelector('.d'), desc || (val ? `Current: ${val}` : 'Press to open or toggle'));
+        setText(el.querySelector('.d'), desc || (val ? String(val) : ''));
         if (val) chipOn(el, 'with_you', val);
         hydrate(el);
         box.appendChild(el);
@@ -1425,9 +1440,19 @@
     }
   }
   async function refreshVg() {
+    if (vgBusy) return;
+    const revision = ++vgRevision;
     try {
+      if (route().name !== 'vg') {
+        const summary = await call('ssr.vg_state', 'summary');
+        if (summary && revision === vgRevision && route().name !== 'vg') {
+          const count = Number(summary.count || 0);
+          setText($('vg-d'), count ? count + ' Mega-Lots, Marinas & Boat Docks' : 'Parking towers, marinas & boat docks');
+        }
+        return;
+      }
       const d = await call('ssr.vg_state');
-      if (d) { vgData = d; renderVg(); }
+      if (d && revision === vgRevision) { vgData = d; renderVg(); }
     } catch (_) {}
   }
   window.addEventListener('hashchange', () => {
@@ -1439,7 +1464,7 @@
 
   // Only a call that fails means the script is gone; a mistake in drawing the page is logged, not shown as that.
   const poll = () => call('ssr.status').then((s) => {
-    try { take(s); if (route().name === 'vg') renderVg(); if (route().name.startsWith('re-')) renderRealty(); } catch (e) { phone.log('render: ' + why(e)); }
+    try { take(s); if (route().name === 'vg' && !$('vg-sections').childElementCount) renderVg(); if (route().name.startsWith('re-')) renderRealty(); } catch (e) { phone.log('render: ' + why(e)); }
   }, () => { try { take(null); } catch (e) { phone.log('render: ' + why(e)); } });
   setInterval(poll, 1500);
   setTimeout(refreshVg, 800);

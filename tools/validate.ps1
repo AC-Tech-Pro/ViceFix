@@ -156,7 +156,7 @@ if ($validator -and (Test-Path $validator)) {
 }
 # Mechanical regression guard: forbid legacy broken protagonist hashes & leaking _DELETE_ENTITY_DEFERRED!
 $luauGuard = python -c @"
-import glob, os, sys
+import glob, os, re, sys
 root = r'$RepoRoot'
 bad = 0
 FORBIDDEN = [
@@ -169,6 +169,11 @@ for fp in sorted(glob.glob(os.path.join(root, 'src', 'scripts', '**', '*.luau'),
     rel = os.path.relpath(fp, root)
     for ln_no, raw_line in enumerate(open(fp, encoding='utf-8'), 1):
         code_part = raw_line.split('--', 1)[0]
+        # Director.cleanup accepts a disposal mode only. Passing a tag
+        # silently destroys every clerk managed by the same director.
+        if re.search(r'\b\w+_cast:cleanup_all\s*\(|\b\w+_cast:cleanup\s*\(\s*["\'](?!delete["\']|release["\'])', code_part):
+            print(f'FAIL: invalid director cleanup in {rel}:{ln_no}')
+            bad += 1
         for token, hint in FORBIDDEN:
             if token.lower() in code_part.lower():
                 print(f'FAIL: forbidden token {token} in {rel}:{ln_no} ({hint})')

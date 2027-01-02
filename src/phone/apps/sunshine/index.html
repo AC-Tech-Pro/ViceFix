@@ -224,6 +224,25 @@
   let last = null;
   let vgData = { sections: [] };
   let vgActiveMod = '';
+  let vgBusy = false;
+  let vgRevision = 0;
+  async function pressGarage(sec, rw) {
+    if (vgBusy || !rw.key) return;
+    vgBusy = true;
+    // A status read started before this input must never overwrite the response.
+    ++vgRevision;
+    try {
+      const question = String(rw.ask || '');
+      if (question && !await confirmSheet({ k: sec.title || sec.mod, t: rw.label, d: question, danger: true })) return;
+      if (route().name !== 'vg') return;
+      const next = await call('ssr.vg_press', sec.mod, rw.index, rw.key, sec.page, rw.label || '', question);
+      if (next && route().name === 'vg') { vgData = next; render(true); }
+    } catch (e) {
+      toast(String(e), true);
+    } finally {
+      vgBusy = false;
+    }
+  }
   let lastSig = '';
   let focused = null;
   let sheetDone = null;
@@ -307,7 +326,7 @@
   function render(force) {
     const s = last;
     const r = route();
-    const vgCount = list(vgData && vgData.sections).length;
+    const vgCount = vgData.count ?? list(vgData.sections).length;
     const sig = !s ? 'closed' : `${r.name}/${r.id}|${s.bank}|${s.props.filter(x=>x.owned).length}|${s.facilities.filter(f=>f.owned).length}|${s.hotels.map(h=>h.nights).join(',')}|${s.enclosures.filter(e=>e.built).length}|${s.fleet.map(v=>v.uid+':'+v.fac_id).join(',')}|${vgCount}|${vgActiveMod}`;
     if (!force && sig === lastSig) return;
     lastSig = sig;
@@ -438,14 +457,14 @@
             setText(el.querySelector('.d'), sec.subtitle || `${list(sec.rows).length} options`);
             el.addEventListener('click', () => {
               vgActiveMod = sec.mod;
-              call('ssr.vg_press', sec.mod, 0, 'open').then((d) => { vgData = d || vgData; render(true); }, () => render(true));
+              if (sec.pages) pressGarage(sec, { key: 'open', index: 0 }); else render(true);
             });
             hydrate(el); box.append(el);
           }
         } else {
           const cur = secs.find((x) => x.mod === vgActiveMod);
           box.append(makeBtn(cur && cur.back ? 'Back a Level' : 'All Modules', 'ghost', () => {
-            if (cur && cur.back) call('ssr.vg_press', vgActiveMod, 0, 'back').then((d) => { vgData = d || vgData; render(true); }, () => {});
+            if (cur && cur.back) pressGarage(cur, { key: 'back', index: 0 });
             else { vgActiveMod = ''; render(true); }
           }));
           if (cur) {
@@ -455,11 +474,9 @@
               const el = document.createElement('button'); el.className = 'row';
               el.innerHTML = '<span class="ic" data-svg="garage"></span><div class="tx"><div class="t"></div><div class="d"></div></div>';
               setText(el.querySelector('.t'), label);
-              setText(el.querySelector('.d'), (typeof rw === 'object' && rw.help) ? String(rw.help) : (val ? `Current: ${val}` : 'Press to select'));
-              el.addEventListener('click', async () => {
-                const d = await call('ssr.vg_press', cur.mod, idx, 'enter');
-                vgData = d || vgData; render(true);
-              });
+              setText(el.querySelector('.d'), (typeof rw === 'object' && rw.help) ? String(rw.help) : (val ? `Current: ${val}` : ''));
+              el.disabled = !rw.key;
+              el.addEventListener('click', () => pressGarage(cur, rw));
               hydrate(el); box.append(el);
             });
           }
@@ -580,8 +597,8 @@
   $('to-storage').addEventListener('click', () => go('storage'));
   $('to-hotels').addEventListener('click', () => go('hotels'));
   $('to-enc').addEventListener('click', () => go('enc'));
-  $('to-vg').addEventListener('click', () => { go('vg'); refreshVg(); });
-  window.addEventListener('hashchange', () => { if (route().name !== 'vg') vgActiveMod = ''; scrollTo(0, 0); render(true); });
+  $('to-vg').addEventListener('click', () => { go('vg'); });
+  window.addEventListener('hashchange', () => { if (route().name !== 'vg') vgActiveMod = ''; else refreshVg(); scrollTo(0, 0); render(true); });
 
   const STICK_PX_S = 700;
   let stickWant = 0, stickNow = 0, stickAt = 0, stickRaf = 0, stickLast = 0;
@@ -601,9 +618,21 @@
   });
 
   async function refreshVg() {
+    if (vgBusy) return;
+    const revision = ++vgRevision;
     try {
+      if (route().name !== 'vg') {
+        const summary = await call('ssr.vg_state', 'summary');
+        if (summary && revision === vgRevision && route().name !== 'vg') {
+          const count = Number(summary.count || 0);
+          show($('to-vg'), count > 0);
+          vgData = { count, sections: [] };
+          if (count) setText($('vg-d'), count + ' connected garage & marina extension(s)');
+        }
+        return;
+      }
       const d = await call('ssr.vg_state');
-      if (d) { vgData = d; render(false); }
+      if (d && revision === vgRevision) { vgData = d; render(route().name === 'vg'); }
     } catch (_) {}
   }
   const poll = () => call('realty.status').then((s) => { last = unpack(s); render(false); }, () => { last = null; render(false); });

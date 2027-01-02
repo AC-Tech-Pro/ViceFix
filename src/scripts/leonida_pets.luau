@@ -318,7 +318,7 @@ local pet_prev_ent: string? = nil
 local pet_prev_spec_id: string? = nil
 local pet_prev_want: PetSpec? = nil
 local pet_prev_cast = NpcDirector.Director.new({ auto_cleanup_on_unload = true, default_cleanup_mode = "delete" })
-local adopt_cin_pending: { is_domestic: boolean, name: string? }? = nil
+local adopt_cin_pending: { uid: string, is_domestic: boolean, name: string? }? = nil
 
 local function ncall(name: string, sig: string, ...: any): any
 	local ok, r = pcall(vise.native.call, name, sig, ...)
@@ -587,7 +587,7 @@ end
 local pet_handle: string? = nil
 local pet_blip: any = nil
 local pet_mode = "follow" -- "follow" | "stay" | "guard"
-local pet_spawn_job: { rec: OwnedPet, spec: PetSpec, waited: number, phase: string, x: number, y: number, z: number }? = nil
+local pet_spawn_job: { rec: OwnedPet, spec: PetSpec, waited: number, request: number?, x: number, y: number, z: number }? = nil
 local rel_initialized = false
 local hunger_warned = false
 local hunger_crit_warned = false
@@ -618,12 +618,23 @@ local function clear_pet_blip()
 	if pet_blip ~= nil then Icons.remove_blip(pet_blip); pet_blip = nil end
 end
 
-local function despawn_active_pet()
-	Focus.unregister("active_pet")
+local function release_pet_request()
 	if pet_spawn_job ~= nil then
+		if pet_spawn_job.request then
+			ncall("VISE::_CREATE_RELEASE", "u32->b", pet_spawn_job.request)
+		end
 		ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", pet_spawn_job.spec.model)
 		pet_spawn_job = nil
 	end
+end
+
+local function despawn_active_pet()
+	Focus.unregister("active_pet")
+	release_pet_request()
+	pet_fleeing = false
+	pet_flee_t = 0
+	pet_trapped_starving = false
+	pet_riding_veh = nil
 	if pet_handle ~= nil and exists(pet_handle) then
 		Cleanup.delete_ped(pet_handle)
 	end
@@ -829,6 +840,7 @@ local function do_pet_praise(rec: OwnedPet, sp: PetSpec, handle: string?)
 	play_snd("select")
 end
 
+local home_pet_fleeing: { [string]: boolean } = {}
 local function do_pet_feed(rec: OwnedPet, sp: PetSpec, handle: string?): boolean
 	local have = if sp.food_kind == "meat" then food_meat else food_kibble
 	local fname = if sp.food_kind == "meat" then "Prime Raw Meat" else "Gourmet Kibble"
@@ -841,10 +853,18 @@ local function do_pet_feed(rec: OwnedPet, sp: PetSpec, handle: string?): boolean
 	rec.hunger = 100
 	rec.bond = math.min(100, rec.bond + 5)
 	rec.starve_s = 0
-	hunger_warned = false
-	hunger_crit_warned = false
+	local active = rec.uid == active_pet_uid
+	if active then
+		hunger_warned = false
+		hunger_crit_warned = false
+	end
 	if exists(handle) then
-		if pet_fleeing or pet_trapped_starving then
+		if not active then ncall("ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", handle, true) end
+		if not active and home_pet_fleeing[rec.uid] then
+			home_pet_fleeing[rec.uid] = nil
+			ncall("TASK::CLEAR_PED_TASKS", "h->", handle)
+			configure_loyal_pet(handle :: string, sp, false)
+		elseif active and (pet_fleeing or pet_trapped_starving) then
 			pet_fleeing = false
 			pet_trapped_starving = false
 			pet_flee_t = 0
@@ -913,8 +933,7 @@ type EncEntry = {
 local spawned_enc_objs: { [string]: { EncEntry } } = {}
 local home_pet_handles: { [string]: string } = {}
 local home_pet_cast = NpcDirector.Director.new({ auto_cleanup_on_unload = true, default_cleanup_mode = "delete" })
-local home_pet_spawning: { [string]: boolean } = {}
-local home_pet_fleeing: { [string]: boolean } = {}
+local home_pet_spawning: { [string]: {} } = {}
 
 local function cleanup_enclosure_key(key: string)
 	local list = spawned_enc_objs[key]
@@ -934,9 +953,8 @@ end
 
 local function cleanup_all_enclosures()
 	for k in pairs(spawned_enc_objs) do cleanup_enclosure_key(k) end
-	for uid, h in pairs(home_pet_handles) do
+	for uid in pairs(home_pet_handles) do
 		Focus.unregister("home_pet_" .. uid)
-		if exists(h) then Cleanup.delete_ped(h) end
 	end
 	table.clear(home_pet_handles)
 	table.clear(home_pet_spawning)
@@ -1031,20 +1049,23 @@ local function tick_world_enclosures_and_home_pets(step: number, px: number, py:
 			local d = dist2d(px, py, anchor.x, anchor.y)
 			local hh = home_pet_handles[rec.uid]
 			if is_active or d > 105.0 then
+				home_pet_spawning[rec.uid] = nil
 				if hh ~= nil then
 					Focus.unregister("home_pet_" .. rec.uid)
-					if exists(hh) then Cleanup.delete_ped(hh) end
+					if exists(hh) then home_pet_cast:delete(hh) else home_pet_cast:untrack(hh) end
 					home_pet_handles[rec.uid] = nil
-					home_pet_spawning[rec.uid] = nil
 					home_pet_fleeing[rec.uid] = nil
 				end
 			elseif hh ~= nil then
-				if not exists(hh) or ncall("ENTITY::IS_ENTITY_DEAD", "h,b->b", hh, false) == true then
+				local present = exists(hh)
+				if not present or ncall("ENTITY::IS_ENTITY_DEAD", "h,b->b", hh, false) == true then
+					-- Streaming out does not establish a death.
+					if present then home_pet_cast:release(hh) else home_pet_cast:untrack(hh) end
+					home_pet_fleeing[rec.uid] = nil
 					Focus.unregister("home_pet_" .. rec.uid)
 					home_pet_handles[rec.uid] = nil
 					home_pet_spawning[rec.uid] = nil
-					if cfg.hunger_enabled and rec.hunger <= 0.1 then
-						home_pet_fleeing[rec.uid] = nil
+					if present and cfg.hunger_enabled and rec.hunger <= 0.1 then
 						remove_owned_pet_by_uid(rec.uid)
 						hint(nm .. " Lost at Home", nm .. " starved while left unfed at home.", 7)
 					end
@@ -1063,7 +1084,7 @@ local function tick_world_enclosures_and_home_pets(step: number, px: number, py:
 						local ax, ay = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", hh, true)
 						if ax and ay and dist2d(anchor.x, anchor.y, ax, ay) >= 75.0 then
 							Focus.unregister("home_pet_" .. rec.uid)
-							ncall("ENTITY::SET_ENTITY_AS_NO_LONGER_NEEDED", "buf->", buffer.fromstring(hh))
+							home_pet_cast:release(hh)
 							home_pet_handles[rec.uid] = nil
 							home_pet_fleeing[rec.uid] = nil
 							remove_owned_pet_by_uid(rec.uid)
@@ -1079,13 +1100,23 @@ local function tick_world_enclosures_and_home_pets(step: number, px: number, py:
 				local hy = anchor.y + off_y + math.sin(angle) * 1.4
 				local hz = local_ground_z(hx, hy, anchor.z)
 				if hz ~= nil then
-					home_pet_spawning[rec.uid] = true
+					local request = {}
+					home_pet_spawning[rec.uid] = request
 					home_pet_cast:spawn_async({
 						model = sp.model, x = hx, y = hy, z = hz, heading = angle,
 						snap_ground = false, invincible = (rec.hunger > 0), block_non_temp_events = true,
 						mission_entity = true, behavior = "none", tag = "home_" .. rec.uid,
 					}, function(ped, _err)
-						if ped ~= nil and exists(ped) and rec.uid ~= active_pet_uid then
+						if home_pet_spawning[rec.uid] ~= request then
+							if ped and exists(ped) then home_pet_cast:delete(ped) end
+							return
+						end
+						home_pet_spawning[rec.uid] = nil
+						if ped and exists(ped) and (rec.uid == active_pet_uid or find_pet_rec(rec.uid) ~= rec or rec.home_prop_id ~= prop.id) then
+							home_pet_cast:delete(ped)
+							return
+						end
+						if ped ~= nil and exists(ped) then
 							home_pet_handles[rec.uid] = ped
 							configure_loyal_pet(ped, sp, false)
 							if rec.coat_idx ~= nil then
@@ -1112,7 +1143,7 @@ local function tick_world_enclosures_and_home_pets(step: number, px: number, py:
 												label = "Bring With Me",
 												on_press = function()
 													Focus.unregister("home_pet_" .. rec.uid)
-													if exists(ped) then Cleanup.delete_ped(ped) end
+													if exists(ped) then home_pet_cast:delete(ped) end
 													home_pet_handles[rec.uid] = nil
 													home_pet_spawning[rec.uid] = nil
 													summon_pet(rec)
@@ -1126,7 +1157,7 @@ local function tick_world_enclosures_and_home_pets(step: number, px: number, py:
 											label = "Bring With Me",
 											on_press = function()
 												Focus.unregister("home_pet_" .. rec.uid)
-												if exists(ped) then Cleanup.delete_ped(ped) end
+												if exists(ped) then home_pet_cast:delete(ped) end
 												home_pet_handles[rec.uid] = nil
 												home_pet_spawning[rec.uid] = nil
 												summon_pet(rec)
@@ -1138,8 +1169,6 @@ local function tick_world_enclosures_and_home_pets(step: number, px: number, py:
 									}
 								end,
 							})
-						else
-							home_pet_spawning[rec.uid] = nil
 						end
 					end)
 				end
@@ -1151,12 +1180,14 @@ end
 summon_pet = function(rec: OwnedPet)
 	local spec = PET_BY_ID[rec.spec_id]
 	if spec == nil then return end
+	if adopt_cin_pending and adopt_cin_pending.uid ~= rec.uid then adopt_cin_pending = nil end
+	home_pet_spawning[rec.uid] = nil
+	home_pet_fleeing[rec.uid] = nil
 	-- Remove home copy if present
 	if home_pet_handles[rec.uid] ~= nil then
 		Focus.unregister("home_pet_" .. rec.uid)
-		if exists(home_pet_handles[rec.uid]) then Cleanup.delete_ped(home_pet_handles[rec.uid]) end
+		if exists(home_pet_handles[rec.uid]) then home_pet_cast:delete(home_pet_handles[rec.uid]) end
 		home_pet_handles[rec.uid] = nil
-		home_pet_spawning[rec.uid] = nil
 	end
 	despawn_active_pet()
 	active_pet_uid = rec.uid
@@ -1170,7 +1201,7 @@ summon_pet = function(rec: OwnedPet)
 	if not (px and py and pz) then return end
 	local sx = px - math.sin(ph) * 2.2
 	local sy = py + math.cos(ph) * 2.2
-	pet_spawn_job = { rec = rec, spec = spec, waited = 0, phase = "load", x = sx, y = sy, z = pz }
+	pet_spawn_job = { rec = rec, spec = spec, waited = 0, request = nil, x = sx, y = sy, z = pz }
 	ncall("STREAMING::REQUEST_MODEL", "u64->", spec.model)
 end
 
@@ -1201,6 +1232,7 @@ local shop_blips: { any } = {}
 local blips_built = false
 local npc_cast = NpcDirector.Director.new({ auto_cleanup_on_unload = true, default_cleanup_mode = "delete" })
 local npc_spawned: { [string]: boolean } = {}
+local clerk_request: { [string]: number } = {}
 local npc_handles: { [string]: string } = {}
 local npc_wait_t: { [string]: number } = {}
 
@@ -1244,13 +1276,10 @@ local function clear_pet_preview()
 		ncall("CAMERA::DESTROY_CAM", "i32,b->", pet_prev_cam, false)
 		pet_prev_cam = nil
 	end
-	if pet_prev_ent ~= nil and exists(pet_prev_ent) then
-		Cleanup.delete_ped(pet_prev_ent)
-	end
 	pet_prev_ent = nil
 	pet_prev_spec_id = nil
 	pet_prev_want = nil
-	pcall(function() pet_prev_cast:cleanup("pet_preview") end)
+	pcall(function() pet_prev_cast:cleanup() end)
 end
 
 -- Live 3D Animal Showcase while browsing Pet Shop in native GameUI.menu (uses local_ground_z + snap_ground=false!)
@@ -1264,11 +1293,8 @@ local function update_pet_preview(dt: number, sh: PetShopDef, spec: PetSpec?)
 	local hdg = sh.h + math.pi
 
 	if pet_prev_spec_id ~= spec.id then
-		if pet_prev_ent ~= nil and exists(pet_prev_ent) then
-			Cleanup.delete_ped(pet_prev_ent)
-			pet_prev_ent = nil
-		end
-		pcall(function() pet_prev_cast:cleanup("pet_preview") end)
+		pet_prev_ent = nil
+		pcall(function() pet_prev_cast:cleanup() end)
 		pet_prev_spec_id = spec.id
 		pet_prev_want = spec
 		local target_id = spec.id
@@ -1279,7 +1305,7 @@ local function update_pet_preview(dt: number, sh: PetShopDef, spec: PetSpec?)
 		}, function(ent: string?)
 			if ent ~= nil and exists(ent) then
 				if menu_mode ~= "shop" or pet_prev_spec_id ~= target_id then
-					Cleanup.delete_ped(ent)
+					pet_prev_cast:delete(ent)
 					return
 				end
 				pet_prev_ent = ent
@@ -1397,7 +1423,7 @@ local function open_pet_confirm_adopt(sh: PetShopDef, pt: PetSpec)
 					table.insert(owned_pets, rec)
 					save_state()
 					Talk.speak(npc_handles[sh.id], sh.npc_name, sh.voice_pack, "adopt", "Respect the beast and keep 'em fed raw meat!", 4200)
-					adopt_cin_pending = { is_domestic = false, name = pt.name }
+					adopt_cin_pending = { uid = rec.uid, is_domestic = false, name = pt.name }
 					close_menu(false)
 					summon_pet(rec)
 				else
@@ -1416,7 +1442,7 @@ local function open_pet_confirm_adopt(sh: PetShopDef, pt: PetSpec)
 					table.insert(owned_pets, rec)
 					save_state()
 					Talk.speak(npc_handles[sh.id], sh.npc_name, sh.voice_pack, "adopt", "Take great care of your new companion!", 3200)
-					adopt_cin_pending = { is_domestic = (NATIVE_PETTABLE_IDS[pt.id] == true), name = pt.name }
+					adopt_cin_pending = { uid = rec.uid, is_domestic = (NATIVE_PETTABLE_IDS[pt.id] == true), name = pt.name }
 					close_menu(false)
 					summon_pet(rec)
 				else
@@ -1999,59 +2025,46 @@ vise.on_tick(function(dt: number)
 	if pet_spawn_job ~= nil then
 		local j = pet_spawn_job
 		j.waited += step
-		if j.phase == "load" then
+		-- Same-species animals may stand next to one another. Only bind
+		-- the exact handle created by this request, including after retries.
+		if j.request == nil then
 			if ncall("STREAMING::HAS_MODEL_LOADED", "u64->b", j.spec.model) == true then
-				if ncall("VISE::_CREATE_PED", "u64,v3,f32->i32", j.spec.model, j.x, j.y, j.z, 0.0) == 1 then
-					j.phase = "find"
+				local request = ncall("VISE::_CREATE_PED_TRACKED", "u64,v3,f32->u32", j.spec.model, j.x, j.y, j.z, 0.0)
+				if type(request) == "number" and request > 0 then
+					j.request = request
 					j.waited = 0
 				else
-					ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", j.spec.model)
-					pet_spawn_job = nil
+					release_pet_request()
 				end
 			elseif j.waited > 6.0 then
-				ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", j.spec.model)
-				pet_spawn_job = nil
+				release_pet_request()
 			end
-		elseif j.phase == "find" then
-			local target = string.upper(j.spec.model)
-			local found: string? = nil
-			local best_d2 = 25.0 * 25.0
-			for _, h in ipairs(World.get_all_peds(120)) do
-				if exists(h) then
-					local m = ncall("ENTITY::GET_ENTITY_MODEL", "h->u64", h)
-					if type(m) == "string" and string.upper(m) == target then
-						local vx, vy, vz = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", h, true)
-						if vx and vy and vz then
-							local d2 = (vx - j.x) * (vx - j.x) + (vy - j.y) * (vy - j.y)
-							if d2 < best_d2 then best_d2 = d2; found = h end
-						end
-					end
-				end
-			end
-			if found ~= nil then
+		else
+			local ok, status, found = pcall(vise.native.call, "VISE::_CREATE_RESULT", "u32->i32,h", j.request)
+			if ok and status == 2 and exists(found) then
+				release_pet_request()
 				pet_handle = found
+				ncall("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", found, true, true)
 				configure_loyal_pet(found, j.spec, true)
 				if j.rec.coat_idx ~= nil then
 					ncall("PED::_SET_PRESET_OUTFIT_FOR_PED", "h,u32->b", found, j.rec.coat_idx)
 				end
 				register_active_pet_focus(j.rec, j.spec, found)
 				local player = ncall("PLAYER::PLAYER_PED_ID", "->h")
-				if adopt_cin_pending ~= nil then
+				if adopt_cin_pending ~= nil and adopt_cin_pending.uid == j.rec.uid then
 					local cin = adopt_cin_pending
 					adopt_cin_pending = nil
 					Cinematics.play_pet_adoption(found, cin.is_domestic, function()
 						local p2 = ncall("PLAYER::PLAYER_PED_ID", "->h")
-						if exists(p2) and exists(found) then command_follow(found, p2) end
+						if pet_handle ~= found or not exists(found) then return end
+						if exists(p2) then command_follow(found, p2) end
 						hint("Companion Adopted", (cin.name or pet_display_name(j.rec, j.spec)) .. " is now at your side! Focus (LT / Right-Click) to pet, feed, or command.", 6)
 					end)
 				elseif exists(player) then
 					command_follow(found, player)
 				end
-				ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", j.spec.model)
-				pet_spawn_job = nil
-			elseif j.waited > 3.5 then
-				ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", j.spec.model)
-				pet_spawn_job = nil
+			elseif (ok and (status == 0 or status == 3)) or j.waited >= 6.0 then
+				release_pet_request()
 			end
 		end
 	end
@@ -2375,11 +2388,17 @@ vise.on_tick(function(dt: number)
 					if (gz ~= nil and npc_wait_t[s.id] >= 1.5) or (d < 40.0 and npc_wait_t[s.id] >= 2.0) then
 						local spawn_z = gz or s.z
 						npc_spawned[s.id] = true
+						local request = (clerk_request[s.id] or 0) + 1
+						clerk_request[s.id] = request
 						npc_cast:spawn_async({
 							model = s.npc_model, x = s.x, y = s.y, z = spawn_z, heading = s.h,
 							snap_ground = false, invincible = true, block_non_temp_events = true,
 							mission_entity = true, behavior = "none", tag = s.id,
 						}, function(p2, _err)
+							if clerk_request[s.id] ~= request then
+								if p2 and exists(p2) then npc_cast:delete(p2) end
+								return
+							end
 							if p2 ~= nil and exists(p2) then
 								npc_handles[s.id] = p2
 								Talk.setup_living_npc(p2, s.npc_scenario, s.h)
@@ -2390,7 +2409,14 @@ vise.on_tick(function(dt: number)
 						end)
 					end
 				end
-			elseif d >= 85.0 then
+			elseif d >= 85.0 or (npc_handles[s.id] ~= nil and not exists(npc_handles[s.id])) then
+				if npc_spawned[s.id] then
+					clerk_request[s.id] = (clerk_request[s.id] or 0) + 1
+					Focus.unregister("petshop_" .. s.id)
+					Talk.release_venue_staff("petshop_" .. s.id, npc_cast, npc_handles[s.id])
+					npc_handles[s.id] = nil
+					npc_spawned[s.id] = false
+				end
 				npc_wait_t[s.id] = 0.0
 			elseif do_tether and d < 60.0 and npc_handles[s.id] ~= nil then
 				local gz = local_ground_z(s.x, s.y, s.z) or s.z

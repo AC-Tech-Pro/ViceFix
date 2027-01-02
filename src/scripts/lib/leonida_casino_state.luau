@@ -33,6 +33,10 @@ export type CasinoSave = {
 }
 
 type EconSave = {
+	-- Keep old fields for players who buy chips before their first heist
+	-- on a split save. Only the heist script writes the new storage key.
+	heists_completed: number?,
+	heist_loot_total: number?,
 	chips: number,
 	total_won: number,
 	total_wagered: number,
@@ -94,8 +98,13 @@ local function load_econ(force_refresh: boolean?): EconSave
 	local ok, raw = pcall(function()
 		return vise.storage.get(ECON_STORAGE_KEY)
 	end)
+	-- A failed read is not a new player. Never overwrite their balance
+	-- with the starting stack if storage is temporarily unavailable.
+	if not ok and force_refresh then error("Casino balance unavailable") end
 	if ok and type(raw) == "table" then
 		local r = raw :: { [string]: any }
+		if type(r.heists_completed) == "number" then def.heists_completed = r.heists_completed end
+		if type(r.heist_loot_total) == "number" then def.heist_loot_total = r.heist_loot_total end
 		if type(r.chips) == "number" and r.chips >= 0 then def.chips = math.floor(r.chips) end
 		if type(r.total_won) == "number" then def.total_won = math.floor(r.total_won) end
 		if type(r.total_wagered) == "number" then def.total_wagered = math.floor(r.total_wagered) end
@@ -107,14 +116,18 @@ local function load_econ(force_refresh: boolean?): EconSave
 		if type(r.rival_bankrolls) == "table" then def.rival_bankrolls = r.rival_bankrolls end
 	end
 	def.vip_tier = compute_vip_tier(def)
-	econ_cache = def
+	if ok then econ_cache = def end
 	return def
 end
 
 local function save_econ(e: EconSave)
 	e.vip_tier = compute_vip_tier(e)
+	local ok, result = pcall(vise.storage.set, ECON_STORAGE_KEY, e)
+	if not ok or result == false then
+		econ_cache = nil
+		error("Casino balance could not be saved")
+	end
 	econ_cache = e
-	pcall(vise.storage.set, ECON_STORAGE_KEY, e)
 end
 
 local function load_heist(force_refresh: boolean?): HeistSave
@@ -190,22 +203,51 @@ function CasinoState.save()
 	save_econ(load_econ(false))
 end
 
--- Atomic chip adjustment (re-reads fresh econ blob first; NEVER overwrites heist storage!)
-function CasinoState.add_chips(delta: number, wagered: number?): number
-	local e = load_econ(true)
+local function adjust_chips(e: EconSave, delta: number, wagered: number?, hands: number?)
 	local d = math.floor(delta)
 	e.chips = math.max(0, e.chips + d)
-	if d > 0 then
+	if d > 0 and ((wagered or 0) > 0 or (hands or 0) > 0) then
 		e.total_won += d
 	end
+	e.hands_played += if hands and hands > 0 then math.floor(hands) elseif (wagered or 0) > 0 then 1 else 0
 	if type(wagered) == "number" and wagered > 0 then
 		local w = math.floor(wagered)
 		e.total_wagered += w
-		e.hands_played += 1
 		e.jackpot_pool = math.min(50000000, e.jackpot_pool + math.max(10, math.floor(w * 0.02)))
 	end
+end
+
+function CasinoState.add_chips(delta: number, wagered: number?, hands: number?): number
+	local e = load_econ(true)
+	adjust_chips(e, delta, wagered, hands)
 	save_econ(e)
 	return e.chips
+end
+
+-- Commit the whole table result together. Slots already contributed on
+-- each paid spin, so their final pool replaces the generic contribution.
+function CasinoState.settle(delta: number, wagered: number, hands: number, poker_wins: number,
+	pool_won: boolean, slot_pool: number?)
+	if delta == 0 and wagered <= 0 and hands <= 0 and poker_wins <= 0 and not pool_won and not slot_pool then return end
+	local e = load_econ(true)
+	adjust_chips(e, delta, wagered, hands)
+	if slot_pool and slot_pool >= 1250000 then
+		e.jackpot_pool = math.clamp(math.floor(slot_pool), 1250000, 50000000)
+	end
+	e.poker_hands_won += math.max(0, math.floor(poker_wins))
+	if pool_won then e.pool_matches_won += 1 end
+	save_econ(e)
+end
+
+-- Read and remove the same stack, even if the menu snapshot is stale.
+function CasinoState.take_stack(): number
+	local e = load_econ(true)
+	local amount = e.chips
+	if amount > 0 then
+		e.chips = 0
+		save_econ(e)
+	end
+	return amount
 end
 
 function CasinoState.set_jackpot(v: number)

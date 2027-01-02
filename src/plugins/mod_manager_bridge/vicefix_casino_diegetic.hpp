@@ -40,7 +40,7 @@ namespace vicefix_casino {
 // Exact language order matches `vicefix_i18n::Lang`: En, Fr, De, It, Es, Pt, Pl, Ru, Ko, Ja, Zh, Tr
 enum class CasKey : uint16_t {
     DealNextHand, Check, Call, AllIn, Raise, Bet, Fold, SkipHand, StandUp,
-    Deal, IncreaseBet, LowerBet, Hit, Stand, SplitPair, Insure, Insurance, DoubleDown,
+    Deal, IncreaseBet, LowerBet, Hit, Stand, SplitPair, DeclineInsurance, Insurance, DoubleDown,
     SpinWheel, RebetLast, NextBetSpot,
     RoulGreen, RoulRed, RoulBlack, RoulEven, RoulOdd, RoulLow, RoulHigh, RoulD1, RoulD2, RoulD3,
     FreeSpin, PullLever, RaiseBet, LeaveMachine,
@@ -70,7 +70,7 @@ inline const char* cas_tr(CasKey k) {
         /* Hit */          {{"Hit", "Carte", "Karte", "Carta", "Pedir", "Pedir Carta", "Dobierz", "Ещё", "히트", "ヒット", "要牌", "Kart Çek"}},
         /* Stand */        {{"Stand", "Rester", "Halten", "Stai", "Plantarse", "Parar", "Pas", "Хватит", "스탠드", "スタンド", "停牌", "Kal"}},
         /* SplitPair */    {{"Split Pair", "Séparer", "Teilen", "Dividi coppia", "Dividir par", "Dividir Par", "Rozdziel parę", "Сплит", "스플릿", "スプリット", "分牌", "Çifti Böl"}},
-        /* Insure */       {{"Insure", "Assurer", "Versichern", "Assicura", "Asegurar", "Seguro", "Ubezpiecz", "Страховка", "보험", "保険", "买保险", "Sigorta"}},
+        /* DeclineInsurance */ {{"No insurance", "Sans assurance", "Ohne Versicherung", "Senza assicurazione", "Sin seguro", "Sem seguro", "Bez ubezpieczenia", "Без страховки", "보험 거절", "保険なし", "不买保险", "Sigorta alma"}},
         /* Insurance */    {{"Insurance", "Assurance", "Versicherung", "Assicurazione", "Seguro", "Seguro", "Ubezpieczenie", "Страховка", "보험", "インシュランス", "保险", "Sigorta"}},
         /* DoubleDown */   {{"Double Down", "Doubler", "Verdoppeln", "Raddoppia", "Doblar", "Dobrar Aposta", "Podwój stawkę", "Удвоить", "더블 다운", "ダブルダウン", "加倍下注", "İkiye Katla"}},
         /* SpinWheel */    {{"Spin Wheel", "Lancer la roue", "Rad drehen", "Gira la ruota", "Girar ruleta", "Girar Roleta", "Zakręć kołem", "Крутить колесо", "룰렛 돌리기", "ホイールを回す", "转动轮盘", "Çarkı Çevir"}},
@@ -138,7 +138,8 @@ struct CasinoSessionResult {
     int64_t chip_delta = 0;
     int64_t total_wagered = 0;
     int32_t poker_hands_won = 0;
-    int64_t jackpot_pool = 1250000;
+    int32_t poker_hands_played = 0;
+    int64_t jackpot_pool = 0; // Only slots provide a replacement for the shared pool.
     bool hit_jackpot = false;
     bool poker_billionaire_win = false;
     bool pool_won = false;
@@ -183,10 +184,6 @@ struct CasinoUiController {
     float cam_orbit_pitch = 0.0f;
     float slot_reel_ang[5]{};
 
-    // Track Poker cumulative stats across the session (without editing vicefix_poker_engine.hpp)
-    int64_t poker_total_wagered = 0;
-    int32_t poker_hands_won = 0;
-    PokerPhase prev_poker_phase = PokerPhase::Idle;
     std::string last_tell_banner;
     bool force_scene_emit = false;
 
@@ -263,9 +260,6 @@ struct CasinoUiController {
         poker_peeking = false;
         cam_orbit_yaw = 0.0f;
         cam_orbit_pitch = 0.0f;
-        poker_total_wagered = 0;
-        poker_hands_won = 0;
-        prev_poker_phase = PokerPhase::Idle;
         last_tell_banner.clear();
         force_scene_emit = true;
         for (int i = 0; i < 5; ++i) {
@@ -330,7 +324,7 @@ struct CasinoUiController {
 
     int64_t current_total_wagered() const {
         switch (active) {
-            case ActiveGame::Poker:     return poker_total_wagered;
+            case ActiveGame::Poker:     return poker.total_wagered;
             case ActiveGame::Blackjack: return bj.total_wagered;
             case ActiveGame::Roulette:  return roulette.total_wagered;
             case ActiveGame::Slots:     return slots.total_wagered;
@@ -347,15 +341,15 @@ struct CasinoUiController {
         if (active == ActiveGame::Poker) {
             bool my_turn = poker.is_player_turn();
             if (poker.phase == PokerPhase::Idle || poker.phase == PokerPhase::HandEnd || poker.phase == PokerPhase::Showdown) {
-                out.push_back({kActA, cas_tr(CasKey::DealNextHand)});
+                if (!poker.seats.empty() && poker.seats[0].stack > 0) out.push_back({kActA, cas_tr(CasKey::DealNextHand)});
             } else if (my_turn) {
                 int64_t to_call = std::max<int64_t>(0, poker.current_bet - poker.seats[0].bet_round);
                 int64_t max_tot = poker.seats[0].bet_round + poker.seats[0].stack;
                 if (to_call <= 0) out.push_back({kActA, cas_tr(CasKey::Check)});
                 else out.push_back({kActA, std::string(cas_tr(CasKey::Call)) + " " + PokerEngine::fmt_chips(std::min(to_call, poker.seats[0].stack))});
-                if (poker.player_raise_amt >= max_tot && poker.seats[0].stack > 0) {
+                if (poker.can_raise(0) && poker.player_raise_amt >= max_tot) {
                     out.push_back({kActY, std::string(cas_tr(CasKey::AllIn)) + " " + PokerEngine::fmt_chips(poker.seats[0].stack)});
-                } else {
+                } else if (poker.can_raise(0)) {
                     out.push_back({kActY, std::string(cas_tr(to_call > 0 ? CasKey::Raise : CasKey::Bet)) + " " + PokerEngine::fmt_chips(poker.player_raise_amt)});
                 }
                 out.push_back({kActX, cas_tr(CasKey::Fold)});
@@ -369,14 +363,13 @@ struct CasinoUiController {
                 out.push_back({kActA, std::string(cas_tr(CasKey::Deal)) + " (" + PokerEngine::fmt_chips(bj.current_wager) + ")"});
                 out.push_back({kActY, cas_tr(CasKey::IncreaseBet)});
                 out.push_back({kActX, cas_tr(CasKey::LowerBet)});
+            } else if (bj.phase == 4) {
+                out.push_back({kActY, std::string(cas_tr(CasKey::Insurance)) + " (" + PokerEngine::fmt_chips(bj.player_hands[0].bet / 2) + ")"});
+                out.push_back({kActX, cas_tr(CasKey::DeclineInsurance)});
             } else if (bj.phase == 1) {
                 out.push_back({kActA, cas_tr(CasKey::Hit)});
                 out.push_back({kActX, cas_tr(CasKey::Stand)});
-                if (bj.can_split() && bj.can_insure()) {
-                    out.push_back({kActY, std::string(cas_tr(CasKey::SplitPair)) + " / [RB] " + cas_tr(CasKey::Insure)});
-                } else if (bj.can_insure()) {
-                    out.push_back({kActY, std::string(cas_tr(CasKey::Insurance)) + " (" + PokerEngine::fmt_chips(bj.player_hands[0].bet / 2) + ")"});
-                } else if (bj.can_split()) {
+                if (bj.can_split()) {
                     out.push_back({kActY, cas_tr(CasKey::SplitPair)});
                 } else if (bj.can_double()) {
                     out.push_back({kActY, cas_tr(CasKey::DoubleDown)});
@@ -399,8 +392,10 @@ struct CasinoUiController {
                 out.push_back({kActA, slots.free_spins > 0
                     ? (std::string(cas_tr(CasKey::FreeSpin)) + " (" + std::to_string(slots.free_spins) + ")")
                     : (std::string(cas_tr(CasKey::PullLever)) + " (" + PokerEngine::fmt_chips(slots.bet) + ")")});
-                out.push_back({kActY, cas_tr(CasKey::RaiseBet)});
-                out.push_back({kActX, cas_tr(CasKey::LowerBet)});
+                if (slots.free_spins == 0) {
+                    out.push_back({kActY, cas_tr(CasKey::RaiseBet)});
+                    out.push_back({kActX, cas_tr(CasKey::LowerBet)});
+                }
             }
             out.push_back({kActB, cas_tr(CasKey::LeaveMachine)});
         } else if (active == ActiveGame::Craps) {
@@ -454,11 +449,11 @@ struct CasinoUiController {
         }
         if (active == ActiveGame::Poker) {
             if (poker.phase == PokerPhase::Idle || poker.phase == PokerPhase::HandEnd || poker.phase == PokerPhase::Showdown) {
-                if (act == kActA) poker.start_new_hand();
+                if (act == kActA && !poker.seats.empty() && poker.seats[0].stack > 0) poker.start_new_hand();
             } else if (poker.is_player_turn()) {
                 if (act == kActA) {
                     poker.player_check_or_call();
-                } else if (act == kActY) {
+                } else if (act == kActY && poker.can_raise(0)) {
                     int64_t max_tot = poker.seats[0].bet_round + poker.seats[0].stack;
                     if (poker.player_raise_amt >= max_tot) poker.player_allin();
                     else poker.player_raise();
@@ -473,12 +468,13 @@ struct CasinoUiController {
                 if (act == kActA) bj.deal_hand();
                 else if (act == kActY) bj.adjust_wager(+1);
                 else if (act == kActX) bj.adjust_wager(-1);
+            } else if (bj.phase == 4) {
+                if (act == kActY || act == kActX) bj.decide_insurance(act == kActY);
             } else if (bj.phase == 1) {
                 if (act == kActA) bj.hit();
                 else if (act == kActX) bj.stand();
                 else if (act == kActY) {
                     if (bj.can_split()) bj.split();
-                    else if (bj.can_insure()) bj.take_insurance();
                     else if (bj.can_double()) bj.double_down();
                 }
             }
@@ -550,18 +546,15 @@ struct CasinoUiController {
         pending_result.dirty = true;
         pending_result.session_closed = true;
         if (active == ActiveGame::Poker) {
-            // Preserve mid-hand wagered volume if player stands up before Showdown (`[P1-8]`)
-            if (poker.phase != PokerPhase::Idle && poker.phase != PokerPhase::Showdown &&
-                poker.phase != PokerPhase::HandEnd && !poker.seats.empty()) {
-                poker_total_wagered += poker.seats[0].bet_hand;
-            }
             pending_result.game = "poker";
             pending_result.table_id = poker.table_id;
             pending_result.chip_delta = poker.net_session_delta();
-            pending_result.total_wagered = poker_total_wagered;
-            pending_result.poker_hands_won = poker_hands_won;
+            pending_result.total_wagered = poker.total_wagered;
+            pending_result.poker_hands_won = poker.hands_won;
+            pending_result.poker_hands_played = poker.hands_played;
             pending_result.poker_billionaire_win = (poker.tier == "billionaire" && poker.net_session_delta() >= 10000000);
         } else if (active == ActiveGame::Blackjack) {
+            bj.finish_round();
             pending_result.game = "blackjack";
             pending_result.table_id = bj.table_id;
             pending_result.chip_delta = bj.net_delta();
@@ -680,7 +673,8 @@ struct CasinoUiController {
             }
             if (active == ActiveGame::Poker) {
                 // Hold LB / L1 / Shift to peek 3D hole cards
-                poker_peeking = cur_lb;
+                poker_peeking = cur_lb && poker.phase != PokerPhase::Dealing &&
+                                !poker.seats.empty() && !poker.seats[0].folded;
                 poker.peek_cards = poker_peeking;
                 // Right stick / Mouse: RDR2 free camera orbit around the oval poker felt!
                 if (std::fabs(rx) > 0.05f) {
@@ -705,11 +699,8 @@ struct CasinoUiController {
             } else if (active == ActiveGame::Blackjack) {
                 if (edge_r || edge_u) bj.adjust_wager(+1);
                 if (edge_l || edge_d) bj.adjust_wager(-1);
-                // RB shortcut: takes Insurance when Split Pair occupies Y, else Double Down (`[P1-8]`)
-                if (edge_rb && bj.phase == 1) {
-                    if (bj.can_insure()) bj.take_insurance();
-                    else if (bj.can_double()) bj.double_down();
-                }
+                // Split can occupy Y while Double Down is also legal.
+                if (edge_rb && bj.can_double()) bj.double_down();
                 if (edge_a) trigger_prompt_action(kActA);
             } else if (active == ActiveGame::Roulette) {
                 int ns = roulette.num_slots();
@@ -764,16 +755,7 @@ struct CasinoUiController {
 
         // Step active simulation engine
         if (active == ActiveGame::Poker) {
-            PokerPhase before_ph = poker.phase;
             poker.tick(dt);
-            // Track exact wagered & hand wins when transitioning into Showdown
-            if (before_ph != PokerPhase::Showdown && poker.phase == PokerPhase::Showdown && !poker.seats.empty()) {
-                poker_total_wagered += poker.seats[0].bet_hand;
-                if (poker.seats[0].is_winner && poker.seats[0].won_amount > 0) {
-                    ++poker_hands_won;
-                }
-            }
-            prev_poker_phase = poker.phase;
 
             // Wire physical RDR2 rival tells (`poker.tell_banner` -> NPC gesture event!)
             if (!poker.tell_banner.empty() && poker.tell_banner != last_tell_banner) {
@@ -848,9 +830,11 @@ struct CasinoUiController {
             std::snprintf(obuf, sizeof(obuf), "%.3f,\"oyaw\":%.3f,\"opit\":%.3f", poker.deal_anim, cam_orbit_yaw, cam_orbit_pitch);
             ss << "\"game\":\"poker\",\"phase\":" << static_cast<int>(poker.phase)
                << ",\"pot\":" << poker.pot
+               << ",\"turn\":" << (poker.is_player_turn() ? "true" : "false")
+               << ",\"hand\":" << poker.hands_played
                << ",\"dealer\":" << poker.dealer_idx
                << ",\"acting\":" << poker.acting_idx
-               << ",\"poker_wins\":" << poker_hands_won
+               << ",\"poker_wins\":" << poker.hands_won
                << ",\"peek\":" << (poker_peeking ? "true" : "false")
                << ",\"deal\":" << obuf
                << ",\"board\":[";
@@ -859,13 +843,14 @@ struct CasinoUiController {
                 ss << "\"" << card_code(poker.board[i]) << "\"";
             }
             ss << "],\"seats\":[";
-            bool show_all = (poker.phase == PokerPhase::Showdown || poker.phase == PokerPhase::HandEnd);
+            bool show_all = poker.reveal_hands;
             for (size_t i = 0; i < poker.seats.size(); ++i) {
                 if (i) ss << ",";
                 const auto& st = poker.seats[i];
                 bool face_up = (i == 0 && poker_peeking) || (show_all && !st.folded);
                 ss << "{\"i\":" << i << ",\"id\":\"" << jesc(st.id) << "\",\"stack\":" << st.stack
-                   << ",\"bet\":" << st.bet_round
+                   << ",\"bet\":" << (poker.phase == PokerPhase::Showdown || poker.phase == PokerPhase::HandEnd ? 0 : st.bet_round)
+                   << ",\"won\":" << st.won_amount
                    << ",\"fold\":" << (st.folded ? "true" : "false")
                    << ",\"up\":" << (face_up ? "true" : "false")
                    << ",\"c0\":\"" << (face_up ? card_code(st.hole[0]) : "back")

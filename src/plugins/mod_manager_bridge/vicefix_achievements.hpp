@@ -174,7 +174,7 @@ struct Manager {
     std::map<int, AchProgress> progress;
     bool initialized = false;
     bool show_secrets = false;
-    bool cross_port_sync = true;
+    bool cross_port_sync = false;
     bool override_port_toasts = true;
     uint64_t last_poll_ms = 0;
     uint64_t last_file_sig = 0;

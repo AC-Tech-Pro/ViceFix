@@ -65,7 +65,7 @@ struct BlackjackEngine {
     BjHand dealer;
     bool dealer_hole_hidden = true;
 
-    // 0=Betting, 1=PlayerTurn, 2=DealerTurn, 3=Settled
+    // 0=Betting, 1=PlayerTurn, 2=DealerTurn, 3=Settled, 4=Insurance
     int phase = 0;
     float anim_t = 0.0f;
     float dealer_step_t = 0.0f;
@@ -95,6 +95,9 @@ struct BlackjackEngine {
         max_bet = std::max(min_bet, mx);
         chips = std::max<int64_t>(0, ch);
         initial_chips = chips;
+        insurance_bet = 0;
+        active_hand = 0;
+        dealer_hole_hidden = true;
         total_wagered = 0;
         current_wager = std::clamp(min_bet * 2, min_bet, std::min(max_bet, std::max(min_bet, chips)));
         rng.seed(seed ? seed : 0x424C41434B4AULL);
@@ -114,6 +117,7 @@ struct BlackjackEngine {
     }
 
     void deal_hand() {
+        if (phase != 0 && phase != 3) return;
         if (chips < min_bet) { banner = "Not enough chips — visit the Cashier Cage."; return; }
         int64_t w = std::clamp(current_wager, min_bet, std::min(max_bet, chips));
         current_wager = w;
@@ -138,7 +142,17 @@ struct BlackjackEngine {
         dealer.is_blackjack = d_bj;
         player_hands.push_back(h);
 
-        if (p_bj || d_bj) {
+        // Offer the same decision for *every* eligible ace up. Settling a
+        // natural first meant insurance could only be bought on losing bets.
+        if (dealer.cards[0].rank == 14 && chips >= w / 2) {
+            phase = 4;
+            return;
+        }
+        resolve_opening();
+    }
+
+    void resolve_opening() {
+        if (player_hands[0].is_blackjack || dealer.is_blackjack) {
             dealer_hole_hidden = false;
             settle_all();
         } else {
@@ -160,18 +174,22 @@ struct BlackjackEngine {
         return h.cards.size() == 2 && v(h.cards[0].rank) == v(h.cards[1].rank) && chips >= h.bet;
     }
 
-    bool can_insure() const {
-        if (phase != 1 || insurance_bet > 0 || player_hands.size() != 1) return false;
-        return dealer_hole_hidden && !dealer.cards.empty() && dealer.cards[0].rank == 14 &&
-               player_hands[0].cards.size() == 2 && chips >= player_hands[0].bet / 2;
+    void decide_insurance(bool accept) {
+        if (phase != 4) return;
+        if (accept) {
+            insurance_bet = player_hands[0].bet / 2;
+            chips -= insurance_bet;
+            total_wagered += insurance_bet;
+        }
+        resolve_opening();
     }
 
-    void take_insurance() {
-        if (!can_insure()) return;
-        insurance_bet = player_hands[0].bet / 2;
-        chips -= insurance_bet;
-        total_wagered += insurance_bet;
-        banner = "Insurance placed (" + PokerEngine::fmt_chips(insurance_bet) + ").";
+    // Leaving is stand on all remaining hands, including split hands.
+    // Finish the pending draw before the bridge reads the session ledger.
+    void finish_round() {
+        if (phase == 4) decide_insurance(false);
+        while (phase == 1) stand();
+        while (phase == 2) tick(1.f);
     }
 
     void advance_or_dealer() {
@@ -244,6 +262,7 @@ struct BlackjackEngine {
     }
 
     void settle_all() {
+        if (phase == 3) return;
         phase = 3;
         int dv = dealer.value();
         bool dbust = (dv > 21);
@@ -560,14 +579,16 @@ struct SlotsEngine {
     }
 
     void adjust_bet(int dir) {
-        if (spinning) return;
+        // A bonus sequence uses the original stake, even if the balance
+        // fell below it after the qualifying spin.
+        if (spinning || free_spins > 0) return;
         int64_t step = (bet < min_bet * 10) ? min_bet : (bet / 5);
         step = std::max(min_bet, (step / min_bet) * min_bet);
         bet = std::clamp(bet + dir * step, min_bet, std::min(max_bet, std::max(min_bet, chips)));
     }
 
     int roll_weighted_symbol() {
-        // Authentic generous casino reel weighting across all 8 strip symbols (RTP ~97.2%)
+        // Draw from the eight symbols in the physical reel strip.
         std::uniform_int_distribution<int> d(0, 99);
         int v = d(rng);
         if (v < 22) return 0; // Cherry
@@ -591,7 +612,7 @@ struct SlotsEngine {
         } else {
             --free_spins;
         }
-        hit_jackpot = false;
+        // hit_jackpot is a session achievement, committed on leaving.
         last_win = 0;
         lever_anim = 1.0f;
         for (int i = 0; i < num_reels; ++i) {
@@ -626,7 +647,7 @@ struct SlotsEngine {
                     win = jackpot_pool;
                     jackpot_pool = 1250000;
                     banner = "MEGA VICE JACKPOT!! +" + PokerEngine::fmt_chips(win) + "!!";
-                } else if (all_match_non7 && non_wild >= 0) {
+                } else if (all_match_non7 && non_wild >= 0 && non_wild != 6) {
                     static constexpr int64_t kMult[8] = {8, 12, 20, 35, 75, 150, 200, 250};
                     win = bet * kMult[non_wild];
                     banner = std::string("TRIPLE ") + symbol_name(non_wild) + "! YOU WIN " + PokerEngine::fmt_chips(win) + "!";
@@ -648,7 +669,8 @@ struct SlotsEngine {
             int cnt[8]{};
             for (int i = 0; i < 5; ++i) cnt[std::clamp(reels[i], 0, 7)]++;
             int wilds = cnt[7];
-            if (cnt[5] + wilds >= 3 && cnt[5] >= 2) free_spins += 3;
+            const bool bonus = cnt[5] + wilds >= 3 && cnt[5] >= 2;
+            if (bonus) free_spins += 3;
             if (cnt[6] >= 4) {
                 hit_jackpot = true;
                 win = jackpot_pool;
@@ -665,7 +687,7 @@ struct SlotsEngine {
                     int64_t mult = (best_cnt >= 5) ? 120 : (best_cnt == 4 ? 25 : 4);
                     win = bet * mult * (1 + best_sym / 2);
                     banner = std::to_string(best_cnt) + "x " + symbol_name(best_sym) + "! WIN " + PokerEngine::fmt_chips(win) +
-                             (cnt[5] >= 3 ? " + 3 FREE SPINS!" : "!");
+                             (bonus ? " + 3 FREE SPINS!" : "!");
                 } else if (cnt[0] >= 2 || cnt[4] >= 2 || wilds >= 1) {
                     win = (bet * 3) / 2;
                     banner = "Bonus line hit — +" + PokerEngine::fmt_chips(win);

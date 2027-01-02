@@ -21,6 +21,11 @@ from __future__ import annotations
 import math
 import os
 
+if __package__:
+    from .gen_textures import AMER_ORDER, EURO_ORDER
+else:
+    from gen_textures import AMER_ORDER, EURO_ORDER
+
 
 class ObjBuilder:
     def __init__(self):
@@ -143,7 +148,451 @@ def _wall_with_opening(ob: ObjBuilder, axis: str, fixed_c: float, thick: float,
     emit_seg(cur, s1, 0.0, h_total)
 
 
-def generate_all_meshes(out_dir: str) -> dict:
+# Single-line engraved capitals. The texture streamer often holds the
+# 1024px table atlas at a small mip. Keep the type in the same drawable
+# as the felt so it stays legible at the seated camera distance.
+_LETTERS = {
+    "A":"002640/1232", "B":"00063645443303/3342413000", "C":"4536160501103041",
+    "D":"00062645413000", "E":"46060040/0333", "F":"460600/0333", "G":"45361605011030414323",
+    "H":"0006/0343/4046", "I":"062646/2620/002040", "J":"4641301001", "K":"0006/0146/1340",
+    "L":"060040", "M":"0006234640", "N":"00064046", "O":"103041453616050110", "P":"00063645443303",
+    "R":"00063645443303/2340", "S":"453616050413334241301001", "T":"0646/2620", "U":"060110304146",
+    "V":"062046", "W":"0610233046", "X":"0640/0046", "Y":"062346/2320",
+    "Z":"06460040", "-":"0343", "+":"0343/2125", "0":"103041453616050110", "1":"042620/0040", "2":"05163645440040",
+    "3":"05163645443313/334241301001", "4":"30360242", "5":"460603334241301001",
+    "6":"4536160501103041423303", "7":"064610", "8":"13334445361605041302011030414233",
+    "9":"01304145361605041343", "'":"2625", " ":"",
+}
+
+
+def inscription(ob: ObjBuilder, text, origin, height, *, side=0, pitch=.96, ink=None, angle=0.):
+    # Positive X and Y on felt. On the arch the viewer sees Y and Z
+    # with Y reversed on the west face. Wind both sides outwards.
+    x, y, z = origin
+    normal = (0,-1,0) if side == "south" else (side,0,0) if side else (0,0,1)
+    u, v = ink or ((160, 884) if side else (980, 409))
+    uv = [((u+a)/1024, (v+b)/1024) for a, b in [(-4,4),(4,4),(4,-4),(-4,-4)]]
+
+    co, si = math.cos(angle), math.sin(angle)
+
+    def point(a, b):
+        if side == "south":
+            return (x+a, y, z+b)
+        if side:
+            return (x, y+side*a, z+b)
+        return (x+co*a-si*b, y+si*a+co*b, z)
+
+    for i, ch in enumerate(text):
+        ox = (i - (len(text)-1)/2) * pitch * height
+        for stroke in _LETTERS[ch].split("/"):
+            path = [(ox+(int(a)-2)*height*.15, (int(b)-3)*height/6)
+                    for a,b in zip(stroke[::2],stroke[1::2])]
+            for (ax, ay), (bx, by) in zip(path, path[1:]):
+                k = height*.061 / math.hypot(bx-ax, by-ay)
+                dx, dy = (bx-ax)*k, (by-ay)*k
+                ax, ay, bx, by = ax-dx*.65, ay-dy*.65, bx+dx*.65, by+dy*.65
+                ob.quad(point(ax+dy,ay-dx), point(bx+dy,by-dx),
+                        point(bx-dy,by+dx), point(ax-dy,ay+dx), normal, *uv)
+
+
+_INK = tuple((u/1024,v/1024) for u,v in ((976,405),(984,405),(984,413),(976,413)))
+
+
+def rule(ob, x0, y0, x1, y1, z, width=.005, uv=_INK):
+    """Fine inlaid rules use the same tiny ivory patch as the lettering."""
+    scale = width*.5/math.hypot(x1-x0, y1-y0)
+    dx, dy = (x1-x0)*scale, (y1-y0)*scale
+    ob.quad((x0+dy,y0-dx,z), (x1+dy,y1-dx,z),
+            (x1-dy,y1+dx,z), (x0-dy,y0+dx,z), (0,0,1), *uv)
+
+
+def border(ob, x0, y0, x1, y1, z, uv=_INK):
+    for y in (y0, y1):
+        rule(ob, x0,y,x1,y,z,uv=uv)
+    for x in (x0, x1):
+        rule(ob, x,y0,x,y1,z,uv=uv)
+
+
+def fillet(ob, x, y, rx, ry, z, width=.005, count=36, uv=_INK):
+    for j in range(count):
+        a = j*math.tau/count
+        b = (j+1)*math.tau/count
+        rule(ob, x+rx*math.cos(a), y+ry*math.sin(a),
+             x+rx*math.cos(b), y+ry*math.sin(b), z, width, uv)
+
+
+def inlay_uv(u, v):
+    return tuple(((u+dx)/1024, (v+dy)/1024) for dx,dy in [(-4,-4),(4,-4),(4,4),(-4,4)])
+
+
+def chip_tray(ob, x, y, z, poker=False):
+    """Seven wells with inlaid dividers and stacked checks. No extra entities."""
+    dark = (.12,.908,.14,.933) if poker else (.52,.465,.54,.49)
+    uv = inlay_uv(510,1008) if poker else _INK
+    ob.box(x-.28, y-.084, z, x+.28, y+.084, z+.042, uv_rect=dark)
+    border(ob, x-.27, y-.077, x+.27, y+.077, z+.044, uv)
+    for j, u in enumerate([.71,.575,.28,.574,.14,.71,.28]):
+        cx = x + (j-3)*.074
+        v = .26 if u < .5 else .912 if u > .7 else .827
+        if poker:
+            u, v = (22+42*min(j,6-j))/1024, 22/1024
+        face = (u-.014, v-.014, u+.014, v+.014)
+        for dy in (-.034,.034):
+            height = .058 + .007*((j+round(dy*100))%4)
+            ob.cylinder(cx, y+dy, z+.042, z+height, .031, .031, segs=12,
+                        top_uv=face, side_uv=face, cap_bot=False)
+            fillet(ob,cx,y+dy,.022,.022,z+height+.001,.003,12,uv)
+        if j != 3:
+            rule(ob,cx+.037,y-.071,cx+.037,y+.071,z+.045,.003,uv)
+
+
+def sphere(ob, x, y, z, r, material, sectors=16, rings=10):
+    """Small faceted spheres. Use triangle fans at the poles."""
+    u, v, u1, v1 = material
+    def point(a, b):
+        return (x+r*math.cos(a)*math.cos(b), y+r*math.sin(a)*math.cos(b), z+r*math.sin(b))
+
+    for i in range(sectors):
+        a, b = math.tau*i/sectors, math.tau*(i+1)/sectors
+        for j in range(rings):
+            lo, hi = math.pi*(j/rings-.5), math.pi*((j+1)/rings-.5)
+            mid = (lo+hi)*.5
+            normal = (math.cos((a+b)*.5)*math.cos(mid), math.sin((a+b)*.5)*math.cos(mid), math.sin(mid))
+            p, q, t, w = point(a,lo), point(b,lo), point(b,hi), point(a,hi)
+            if j:
+                ob.tris.append((p,q,t,normal,(u,v1),(u1,v1),(u1,v)))
+            if j < rings-1:
+                ob.tris.append((p,t,w,normal,(u,v1),(u1,v),(u,v)))
+
+
+def roulette_wheel(order, ivory, gold):
+    """The printed face, markings and turret turn together as a single object."""
+    ob = ObjBuilder()
+    brass = tuple((a+delta)/1024 for delta in (-6,6) for a in gold)
+    gilt = inlay_uv(*gold)
+    ob.cylinder(0,0,0,.055,.36,.36,segs=76,top_uv=(.02,.02,.48,.48),side_uv=brass)
+    for r, w in [(.183,.005),(.257,.004),(.333,.005),(.354,.003)]:
+        fillet(ob,0,0,r,r,.056,w,96,gilt)
+    step = math.tau/len(order)
+    for i, number in enumerate(order):
+        edge = math.pi*.5-i*step
+        x,y = math.cos(edge),math.sin(edge)
+        rule(ob,.183*x,.183*y,.333*x,.333*y,.056,.003,gilt)
+        a = edge-step*.5
+        inscription(ob, "00" if number == 37 else str(number),
+                    (.293*math.cos(a),.293*math.sin(a),.0565), .0215,
+                    angle=a-math.pi*.5, ink=ivory, pitch=.89)
+    # Stepped central bearing and swept handles stay clear of the ball path.
+    for low, high, radius in [(.055,.065,.088),(.065,.079,.063),(.079,.129,.027),(.129,.136,.035)]:
+        ob.cylinder(0,0,low,high,radius,radius,segs=24,top_uv=brass,side_uv=brass,cap_bot=False)
+    ob.box(-.129,-.008,.108,.129,.008,.122,uv_rect=brass)
+    ob.box(-.008,-.129,.108,.008,.129,.122,uv_rect=brass)
+    for sign in (-1,1):
+        sphere(ob,sign*.129,0,.115,.014,brass,10,6)
+        sphere(ob,0,sign*.129,.115,.014,brass,10,6)
+    sphere(ob,0,0,.147,.021,brass)
+    return ob
+
+
+def add_roulette_print(ob: ObjBuilder, american: bool):
+    """Draw the felt numbers in the table mesh so they survive low atlas mips.
+
+    Centre lines in a 6 x 10 type grid. A single ivory patch supplies the
+    ink. The table and its lettering remain a single streamed drawable.
+    """
+    digits = [
+        [(1,1),(3,0),(5,1),(6,3),(6,7),(5,9),(3,10),(1,9),(0,7),(0,3),(1,1)],
+        [(0,7),(3,10),(3,0),None,(0,0),(6,0)],
+        [(0,7),(1,9),(3,10),(5,9),(6,7),(5,5),(0,0),(6,0)],
+        [(0,9),(2,10),(4,10),(6,8),(5,6),(3,5),(5,5),(6,3),(5,1),(3,0),(1,0),(0,1)],
+        [(5,0),(5,10),(0,3),(6,3)],
+        [(6,10),(1,10),(0,5),(3,6),(5,5),(6,3),(5,1),(3,0),(1,0),(0,1)],
+        [(5,10),(3,10),(1,8),(0,5),(0,2),(2,0),(4,0),(6,2),(6,4),(4,6),(2,6),(0,4)],
+        [(0,10),(6,10),(2,0)],
+        [(3,5),(0,7),(0,9),(2,10),(4,10),(6,9),(6,7),(3,5),(0,3),(0,1),(2,0),(4,0),(6,1),(6,3),(3,5)],
+        [(1,0),(3,0),(5,2),(6,5),(6,8),(4,10),(2,10),(0,8),(0,6),(2,4),(4,4),(6,6)],
+    ]
+    grid = 558 if american else 556
+    uv = [(u/1024, v/1024) for u, v in ((976,405),(984,405),(984,413),(976,413))]
+    def col(u):
+        return -.35 + (u/1024-.51)*1.57/.48
+    def row(v):
+        return .52 - (v/1024-.01)*1.04/.44
+    for i in range(13):
+        x = col(grid+i*32)
+        rule(ob,x,row(68),x,row(358 if i%4 == 0 else 260),.828)
+    for i in (2,6,10):
+        x = col(grid+i*32)
+        rule(ob,x,row(306),x,row(358),.828)
+    for y in (68,132,196,260,306,358):
+        rule(ob,col(grid),row(y),col(grid+384),row(y),.828)
+    border(ob,-.344,row(260),col(grid),row(68),.828)
+    if american:
+        rule(ob,-.344,row(164),col(grid),row(164),.828)
+    for i, title in enumerate(("1ST 12","2ND 12","3RD 12")):
+        inscription(ob,title,(col(grid+64+i*128),row(283),.828),.043)
+    for i, title in enumerate(("1-18","EVEN","RED","BLK","ODD","19-36")):
+        inscription(ob,title,(col(grid+32+i*64),row(332),.828),.037)
+    border(ob,-.349,-.52,1.218,.52,.828)
+    fillet(ob,-.84,0,.391,.391,.932,.009,56)
+    fillet(ob,-.84,0,.369,.369,.932,.005,56)
+    for num in range(38 if american else 37):
+        if num in (0, 37):
+            x = grid - (20 if american else 19)
+            y = (116 if num == 0 else 212) if american else 164
+        else:
+            x = grid + 16 + 32*((num-1)//3)
+            y = 228 - 64*((num-1)%3)
+        cx = -.35 + (x/1024-.51)*1.57/.48
+        cy = .52 - (y/1024-.01)*1.04/.44
+        label = "00" if num == 37 else str(num)
+        for idx, ch in enumerate(label):
+            origin = cx + (idx-(len(label)-1)*.5)*.033
+            path = digits[int(ch)]
+            for a, b in zip(path, path[1:]):
+                if a is None or b is None:
+                    continue
+                ax, ay = origin + (a[0]-3)*.0038, cy + (a[1]-5)*.0053
+                bx, by = origin + (b[0]-3)*.0038, cy + (b[1]-5)*.0053
+                k = .0032 / math.hypot(bx-ax, by-ay)
+                dx, dy = (bx-ax)*k, (by-ay)*k
+                ax, ay, bx, by = ax-dx*.54, ay-dy*.54, bx+dx*.54, by+dy*.54
+                ob.quad((ax+dy,ay-dx,.827), (bx+dy,by-dx,.827),
+                        (bx-dy,by+dx,.827), (ax-dy,ay+dx,.827), (0,0,1), *uv)
+
+
+def add_art_deco_trim(ob: ObjBuilder, ceiling: float):
+    """Permanent trim shares the overhead drawable. No extra script objects."""
+    def swatch(index):
+        return ((64 * index + 4)/1024, .76, (64 * index + 60)/1024, .99)
+
+    gold, ebony, glass, jade = (swatch(i) for i in range(4))
+
+    def trim(x, y, bottom, w, d, height, uv=gold):
+        ob.box(x-w/2, y-d/2, bottom, x+w/2, y+d/2, bottom+height, uv_rect=uv)
+
+    # Stepped proscenium on each side of the main aisle. The spans sit
+    # outside the existing collision cutouts, with a clear walking line.
+    for x, y, half, h, sign in [(11.5, -2.1, 4.9, 4.8, 1), (39.5, -2.5, 3.0, 4.5, 0)]:
+        for side in (-1, 1):
+            for k in range(3):
+                trim(x, y+side*(half+.08+.13*k), .04, .76-.09*k, .10, h+.19*k)
+            for k in range(4):
+                trim(x, y+side*(half-.16*k-.08), h-.19*(4-k), .57, .16, .19*(4-k), gold)
+        trim(x, y, h, .86, half*2+.90, .94, ebony)
+        for z in (h-.04, h+.92):
+            trim(x, y, z, .93, half*2+1.0, .068)
+        for side in (-1, 1):
+            # Each inscribed face uses the appropriate wall normal.
+            fascia = (.252, .751+.125*sign, .998, .874+.125*sign)
+            trim(x+.45*side, y, h+.05, .036, 5.1, .85, fascia)
+            inscription(ob, "VICE CITY CASINO" if sign else "THE SOVEREIGN",
+                        (x+.476*side, y, h+.47), .254 if sign else .274,
+                        side=side, pitch=1.01)
+            for end in (-1, 1):
+                for k in range(3):
+                    length = half-2.36-.09*k
+                    trim(x+.46*side, y+end*(2.63+length/2), h+.25+k*.17, .06, length, .052)
+
+    # Tiered suspended canopies over the chandelier chain. Their broad,
+    # shallow profiles soften the hall without lowering the playable space.
+    for x, y, radius in [(6,-3,2.05), (20.5,-2.5,2.28), (26,-2.5,2.48),
+                         (31.5,-2.5,2.28), (47,-2.5,3.35)]:
+        for k, (scale, uv) in enumerate([(1, gold), (.96, ebony), (.89, glass),
+                                          (.85, jade), (.67, gold), (.63, ebony)]):
+            z = ceiling-.17-.10*k
+            ob.cylinder(x, y, z, z+.12, radius*scale, radius*scale*.86,
+                        segs=40, top_uv=uv, side_uv=uv, cap_top=False)
+        ob.cylinder(x, y, 5.58, ceiling-.66, .115, .115, segs=12,
+                    top_uv=gold, side_uv=gold, cap_top=False)
+
+        # Nested waterfalls of fluted prisms surround the existing lamp.
+        # Orient each face in the ring's own tangent frame. Different facet
+        # normals catch the light as the camera moves through the aisle.
+        for ring, count, top, drop in [(.64, 36, 6.14, .63), (.46, 24, 6.11, .91)]:
+            r = radius*ring
+            for i in range(count):
+                a = (i+.5)*math.tau/count
+                co, si = math.cos(a), math.sin(a)
+                cx, cy = x+r*co, y+r*.86*si
+                bottom = top - drop - .33*(.5+.5*math.cos(6*a)) - (.25 if x == 47 else 0)
+                width = r*math.pi/count*.78
+                for j in range(4):
+                    th = j*math.pi/2 + a
+                    nx, ny = math.cos(th), math.sin(th)
+                    def edge(w, z):
+                        return (cx+width*(nx-w*ny)*.68, cy+width*(ny+w*nx)*.68, z)
+                    u0, v0, u1, v1 = gold if j == 0 and i % 3 == 0 else glass
+                    ob.quad(edge(-1,bottom), edge(1,bottom), edge(1,top), edge(-1,top),
+                            (nx,ny,0), (u0,v1), (u1,v1), (u1,v0), (u0,v0))
+                # Gold ferrule closes the visible base of each prism.
+                corners = [(cx+width*math.cos(a+t*math.pi/2+math.pi/4)*.962,
+                            cy+width*math.sin(a+t*math.pi/2+math.pi/4)*.962,
+                            bottom) for t in (3,2,1,0)]
+                ob.quad(*corners, (0,0,-1), (.01,.8), (.05,.8), (.05,.95), (.01,.95))
+
+    # The cashier window faces south. Its lintel, cage, and counter lip
+    # share the same brass as the arches. The grille openings stay clear.
+    trim(5.75, 3.23, 2.55, 6.9, .32, .89, ebony)
+    trim(5.75, 3.04, 2.61, 6.72, .09, .75, jade)
+    for z in (.14, 1.04, 2.54, 3.38):
+        trim(5.75, 3.21, z, 6.94, .54, .079)
+    for x in (3.2, 4.2, 5.2, 6.2, 7.2, 8.2):
+        trim(x, 3.44, 1.12, .096, .14, 1.42)
+        for z in (1.13, 2.41):
+            trim(x, 3.42, z, .17, .18, .12)
+    inscription(ob, "CASHIER", (5.75, 2.98, 2.99), .32, side="south", pitch=1.25)
+    for sign in (-1, 1):
+        for j in range(3):
+            trim(5.75+sign*(2.31+.065*j), 2.98, 2.81+j*.15, 1.57-.13*j, .05, .044)
+
+    # A pair of continuous inlaid borders tie the public aisle to the
+    # salon. They are top faces only and add no collision or script props.
+    def inlay(x0, x1, y, w, uv):
+        u0, v0, u1, v1 = uv
+        ob.quad((x0,y-w,.005), (x1,y-w,.005), (x1,y+w,.005), (x0,y+w,.005),
+                (0,0,1), (u0,v0), (u0,v1), (u1,v1), (u1,v0))
+
+    for sign in (-1, 1):
+        for y, w, uv in [(1.06,.022,gold), (1.155,.067,ebony), (1.25,.018,gold)]:
+            inlay(16.8, 40.1, -2.5+sign*y, w, uv)
+        for i in range(39):
+            x, y = 17.05+i*.6, -2.5+sign*1.155
+            ob.quad((x-.21,y,.009), (x,y-.055,.009), (x+.21,y,.009),
+                    (x,y+.055,.009), (0,0,1), (.01,.8), (.03,.82), (.05,.9), (.03,.96))
+
+    # Anchor the shaded table and bar lights without placing loose rods
+    # through the main aisle chandeliers or the Sovereign centrepiece.
+    for xs, ys, z in [((20.5, 26, 31.5, 36.2), (.5, -5.5), 3.7),
+                      ((43.2, 49.5), (3.6, -8.2), 3.7),
+                      ((15.8, 17.9, 20.1, 22.2), (6.5,), 3.7), ((44.5,), (8.2,), 3.7),
+                      ((15.95, 12.85), (-7.5, -3.5, .5), 3.2), ((32.5,), (7.8,), 3.45)]:
+        for y in ys:
+            for x in xs:
+                trim(x, y, ceiling-.22, .38, .38, .14, ebony)
+                trim(x, y, ceiling-.255, .31, .31, .045)
+                trim(x, y, z-.06, .035, .035, ceiling-z-.18)
+                trim(x, y, z-.05, .094, .094, .12)
+
+    # Wrap the existing square piers with brass collars and uplight fins.
+    for x in (16.5, 24., 31.5, 38.5):
+        for y in (-9.6, 4.2):
+            for z, w in [(.45, 1.03), (.55, .9), (4.78, .9), (4.92, 1.04), (5.1, 1.18)]:
+                trim(x, y, z, w, w, .064)
+            for side in (-1, 1):
+                for dx in (-.28, .28):
+                    trim(x+dx, y+side*.40, .60, .055, .072, 4.18)
+                trim(x, y+side*.406, 1.58, .19, .10, 1.56)
+                trim(x, y+side*.458, 1.69, .136, .060, 1.34, glass)
+
+            # Fan sconces on each pier's approach face.
+            for k in range(-3, 4):
+                span = 1.54 - abs(k)*.26
+                trim(x-.414, y+.091*k, 2.75-span*.5, .065, .075, span, glass if k%2 else gold)
+            for z in (2.36,3.09):
+                trim(x-.455, y, z, .046, .71, .045, gold)
+
+    # Ribbed mirror panels and bottle silhouettes are static parts of
+    # the cabinetry. The native counter props remain available for play.
+    for x, length, rear in ((19., 9.08, 10.63), (44.5, 5.42, 10.58)):
+        bays = 7 if x == 19. else 5
+        for j in range(bays):
+            center = x+length*((j+.5)/bays-.5)
+            h = 2.76-.135*abs(j-bays//2)
+            trim(center, rear, 1.04, length/bays-.03, .14, h, jade)
+            trim(center, rear-.09, 1.04+h, length/bays, .21, .06, gold)
+            for sign in (-1,1):
+                trim(center+sign*(length/bays-.07)*.5, rear-.09, 1.04, .046, .2, h)
+            if j == bays//2:
+                continue
+            for k in range(5):
+                bx = center+(k-2)*.174
+                by, z = rear-.30, 1.03 if x == 19 else 1.02
+                height = .235+.022*((3*j+7*k)%5)
+                uv = (ebony,jade,gold)[(k+j)%3]
+                for low, high, radius, material in [
+                    (0,height,.065,uv), (height,height+.115,.029,uv),
+                    (height+.084,height+.125,.031,gold)]:
+                    ob.cylinder(bx,by,z+low,z+high,radius,radius,segs=7,
+                                top_uv=material, side_uv=material, cap_bot=False)
+                trim(bx, by-.063, z+.055, .081, .008, height*.51, glass if k%2 else gold)
+        for z in (1.01, 3.87, 3.97):
+            trim(x, rear-.29, z, length+.12, .50, .068, gold if z < 3.94 else ebony)
+        if x > 40:
+            inscription(ob, "SOVEREIGN", (x, rear-.172, 2.85), .29, side="south", pitch=1.22)
+
+    # Continuous recessed cornice, stepped VIP back wall and shelf edging.
+    for y in (-11.46, 10.60):
+        for k, uv in enumerate([gold, ebony, glass, gold]):
+            trim(32.5, y, 4.96+k*.11, 41.3, .36+.11*k, .11, uv)
+    for k in range(-8, 9):
+        h = 3.1 + 1.4*math.cos(k*.70)
+        trim(53.19, -2.5+k*.59, 1.0, .18, .106, h, gold)
+    for x, y, length in [(19., 6.21, 9.95), (44.5, 7.86, 5.95)]:
+        for z in (.10, .96):
+            trim(x, y, z, length, .095, .055)
+        for i in range(-int(length)+1, int(length)):
+            trim(x+i*.5, y, .155, .038, .070, .805)
+    for z in (1.55, 2.15, 2.75):
+        trim(19., 10.22, z, 9.22, .086, .084)
+        trim(19., 10.16, z, 9.14, .042, .035, glass)
+
+
+def add_pier_facade(ob: ObjBuilder, h: float):
+    """Freestanding Ocean Beach pavilion. Both walks meet the sand, no city edits."""
+    def band(x0, x1, y0, y1, z0, z1, slot=0):
+        u = slot*64
+        ob.box(x0, y0, z0, x1, y1, z1, uv_rect=((u+5)/1024, .76, (u+59)/1024, .99))
+
+    # Continuous shadow line and deep piles under the tide-facing deck.
+    band(-6.46, 54.06, -12.42, 11.54, -.87, -.185, 1)
+    band(2.04, 26.8, -19.78, -12.4, -.87, -.185, 1)
+    for x in (0, 6, 14, 22, 30, 38, 46, 53):
+        for y in (-11.4, 0., 10.4):
+            band(x-.47,x+.47,y-.47,y+.47,-7.,-.75,1)
+            band(x-.69,x+.69,y-.69,y+.69,-1.34,-.85,3)
+    for z in (-.34, h+.21, h+.47):
+        band(-.1,54.15,11.53,11.67,z,z+.086)
+        band(26.72,54.15,-12.59,-12.45,z,z+.086)
+        band(54.06,54.20,-12.57,11.67,z,z+.086)
+    # Art Deco fins and recessed dark panels along the ocean elevation.
+    for y in range(-11,12,2):
+        band(54.04,54.2,y-.90,y+.9,.04,h+.15,3)
+        band(54.06,54.42,y-.085,y+.085,.02,h+.25)
+    for x in range(2,54,3):
+        band(x-.15,x+.15,11.2,11.62,0,h+.24,1)
+        band(x-.06,x+.06,11.62,11.66,.1,h+.21)
+        if x>27:
+            band(x-.15,x+.15,-12.55,-12.35,0,h+.24,1)
+            band(x-.06,x+.06,-12.59,-12.55,.1,h+.21)
+    # Cantilevered canopy, inscribed marquee and stepped lighthouse crown.
+    band(-4.90,2.14,-10.15,6.3,3.48,3.95,1)
+    for z in (3.48,3.72,3.94):
+        band(-4.96,-4.89,-10.20,6.35,z,z+.053)
+        for y in (-10.2,6.31):
+            band(-4.90,2.12,y,y+.06,z,z+.053)
+    for y in (-9.60,-5.78,3.25,5.91):
+        band(-.14,.33,y-.24,y+.24,0,h+.44,1)
+        for d in (-.14,0,.14):
+            band(-.22,-.14,y+d-.032,y+d+.032,.06,h+.46)
+    for level in range(3):
+        w=8.1-level*.68
+        band(-.40-.12*level,2.0,-2-w,-2+w,4.06+level*.34,7.38+level*.46,1)
+        band(-.43-.12*level,2.04,-2-w,-2+w,7.38+level*.46,7.48+level*.46)
+    band(-.7,-.65,-8.6,4.6,4.81,7.97,3)
+    band(-.74,-.70,-8.34,4.34,4.98,7.78,1)
+    inscription(ob,"VICE CITY",(-.77,-2,7.11),.69,side=-1,pitch=1.1)
+    inscription(ob,"CASINO",(-.77,-2,5.83),1.03,side=-1,pitch=1.12)
+    for side in (-1,1):
+        for k in range(4):
+            y=-2+side*(4.1+.48*k)
+            band(-.84,-.74,y-.052,y+.052,5.14+.27*k,7.57-.27*k)
+    for j in range(-20,21):
+        y=-1.91+.396*j
+        band(-4.99,-4.958,y-.047,y+.047,3.80,3.89,2)
+
+
+def generate_all_meshes(out_dir: str, *, pier=False) -> dict:
     """Generates ALL Casino architectural visual OBJs, 3D game prop OBJs, and solid box
     collision specs. Returns manifest dict mapping model_name -> metadata."""
     os.makedirs(out_dir, exist_ok=True)
@@ -176,7 +625,9 @@ def generate_all_meshes(out_dir: str) -> dict:
 
     # 1. Floor: Grand Entry Foyer (u=0.35..11.5, v=-3.5..+11.5 -> Y=-11.5..+3.5)
     ob = ObjBuilder()
-    ob.box(0.35, -11.50, -0.18, 11.50, 3.50, 0.0, u_tile=5.5, v_tile=5.5, skip_faces=("bottom",))
+    ob.box(-6.47 if pier else .35, -11.50, -0.18, 11.50, 3.50, 0.0, u_tile=5.5, v_tile=5.5, skip_faces=("bottom",))
+    if pier:
+        ob.box(-6.47,3.50,-.18,2.20,11.0,0.,u_tile=5.5,v_tile=5.5)
     save_vis("vf_cas_arch_floor_foyer", ob, "vf_cas_tex_marble_foyer", 220.0)
 
     # 2. Floor: Main Gaming Hall + Cocktail Bar + 8-Ball Pool Parlor (u=11.5..39.5, v=-11.0..+12.0 -> Y=-12.0..+11.0)
@@ -225,8 +676,8 @@ def generate_all_meshes(out_dir: str) -> dict:
             ob.box(col_u - 0.50, col_y - 0.50, 0.0, col_u + 0.50, col_y + 0.50, 0.45, u_tile=2.0, v_tile=2.0)
             ob.box(col_u - 0.50, col_y - 0.50, H - 0.45, col_u + 0.50, col_y + 0.50, H, u_tile=2.0, v_tile=2.0)
     # Grand Entry Foyer Columns
-    for col_y in (-7.2, 3.0):
-        ob.box(6.2 - 0.35, col_y - 0.35, 0.0, 6.2 + 0.35, col_y + 0.35, H, u_tile=2.0, v_tile=H)
+    # The matching north pier would run through the middle of the cashier window.
+    ob.box(5.85, -7.55, 0., 6.55, -6.85, H, u_tile=2., v_tile=H)
     # Full-span solid East, North-VIP & South-VIP light-tight architectural backing walls inside `vf_cas_arch_walls_main`:
     # placed 15cm OUTSIDE `vf_cas_arch_walls_vip` (zero Z-fighting inside VIP!) so viewing East from the Entry Foyer
     # ALWAYS has 100% solid architectural enclosure with ZERO exterior night-sky/horizon slit past the colonnade!
@@ -276,6 +727,11 @@ def generate_all_meshes(out_dir: str) -> dict:
     ob.box(0.00, -12.15, H - 0.08, 54.00, 11.50, H + 0.55, u_tile=5.5, v_tile=5.5)
     # Lower solid ceiling over Back-of-House wing (Room 6A Security Ops + Room 6B Manager Office, u=2.00..26.80)
     ob.box(2.00, -19.75, H_LOW - 0.06, 26.80, -11.70, H_LOW + 0.35, u_tile=4.5, v_tile=4.5)
+    # Tile only the coffered part of the atlas. Keep the trim UVs separate.
+    ob.tris = [(*tri[:4], *((u, .746*v) for u, v in tri[4:])) for tri in ob.tris]
+    add_art_deco_trim(ob, H)
+    if pier:
+        add_pier_facade(ob, H)
     save_vis("vf_cas_arch_ceiling", ob, "vf_cas_tex_ceiling_gold", 220.0)
 
     # 9. Luxury Built-In Casino Cocktail Bar Counter & Backlit Bottle Shelving (u=13.5..24.5, Y=+6.2..+10.5)
@@ -308,7 +764,9 @@ def generate_all_meshes(out_dir: str) -> dict:
         collisions[cname] = ((cx, cy, cz), (hx, hy, hz))
 
     # 5 Compact Floor Slabs covering the entire enclosed footprint cleanly at z=0.00!
-    add_col_box("vf_cas_col_floor_foyer",  (0.30,  -11.60, -0.35), (11.60,  11.10, 0.00))
+    # The pavement ends at u=0.25 below the signed doorway. Overlap
+    # both it and the hall slab without changing the collision box size.
+    add_col_box("vf_cas_col_floor_foyer",  (-6.47 if pier else .17, -11.60, -0.35), (11.47,  11.10, 0.00))
     add_col_box("vf_cas_col_floor_main1",  (11.40, -12.00, -0.35), (25.60,  11.10, 0.00))
     add_col_box("vf_cas_col_floor_main2",  (25.40, -12.00, -0.35), (39.60,  11.10, 0.00))
     add_col_box("vf_cas_col_floor_vip",    (39.40, -12.00, -0.35), (53.70,  11.10, 0.00))
@@ -378,8 +836,29 @@ def generate_all_meshes(out_dir: str) -> dict:
         # Actually put felt flat quad/oval at z = h_top + 0.049 (inner rx-0.14, ry-0.14)
         ob.cylinder(0.0, 0.0, h_top - 0.02, h_top + 0.050, rx - 0.13, ry - 0.13, segs=32,
                     top_uv=(0.02, 0.02, 0.98, 0.69), side_uv=(0.05, 0.74, 0.95, 0.86), cap_bot=False)
-        # Dealer chip tray recessed box at back edge (+Y)
-        ob.box(-0.24, ry - 0.24, h_top + 0.045, 0.24, ry - 0.12, h_top + 0.085, uv_rect=(0.1, 0.90, 0.9, 0.97))
+        # Thin brass reveal along the outer rail and a wood apron underneath.
+        for z, uv in [(0.71, (.1, .979, .9, .991)), (.736, (.1, .89, .9, .954)),
+                      (.812, (.1, .979, .9, .991))]:
+            ob.cylinder(0., 0., z, z+(.07 if z == .736 else .012), rx+.003, ry+.003,
+                        segs=32, side_uv=uv, cap_top=False, cap_bot=False)
+        # Match the centre and pitch of the physical cards. Leave room above
+        # the flop for the three pot stacks and the dealer's hand.
+        gilt = inlay_uv(512,1008)
+        for k in (-2,-1,0,1,2):
+            x = k*.135
+            border(ob, x-.054, -.021, x+.054, .121, .851, gilt)
+        for side in (-1,1):
+            for k in range(3):
+                x = side*(.35+.022*k)
+                h = .044-.012*k
+                rule(ob,x,.05-h,x,.05+h,.851,.009,gilt)
+        inscription(ob, "THE SOVEREIGN" if is_vip else "VICE CITY CASINO",
+                    (0, ry-.302, .851), .051, pitch=1.1, ink=(512,1008))
+        inscription(ob, "NO LIMIT   TEXAS HOLD'EM", (0,-.105,.851), .033,
+                    pitch=1.02, ink=(512,1008))
+        for inset, w in [(.04,.004),(.15,.006),(.165,.0025)]:
+            fillet(ob,0.,0.,rx-inset,ry-inset,.847 if inset < .13 else .851,w,72,gilt)
+        chip_tray(ob,0.,ry-.115,.85,poker=True)
         name = "vf_cas_tbl_poker_vip" if is_vip else "vf_cas_tbl_poker"
         tex = "vf_cas_tex_felt_poker_vip" if is_vip else "vf_cas_tex_felt_poker"
         save_vis(name, ob, tex, 140.0)
@@ -392,9 +871,21 @@ def generate_all_meshes(out_dir: str) -> dict:
     # Rail + crisp printed Blackjack top felt (2.1m x 1.2m)
     ob.box(-1.05, -0.60, 0.72, 1.05, 0.60, 0.82, uv_rect=(0.02, 0.46, 0.48, 0.498))
     ob.box(-0.96, -0.52, 0.818, 0.96, 0.52, 0.826, uv_rect=(0.01, 0.01, 0.49, 0.45), skip_faces=("bottom",))
+    inscription(ob, "BLACKJACK PAYS 3 TO 2", (0, .083, .828), .061)
+    inscription(ob, "DEALER STANDS ON ALL 17", (0, -.073, .828), .039)
+    for x in (-.38, .38):
+        inscription(ob, "INSURANCE", (x, -.008, .828), .045, pitch=1.13)
     # Card shoe & chip rack on dealer side
     ob.box(0.55, 0.30, 0.825, 0.78, 0.46, 0.92, uv_rect=(0.05, 0.46, 0.45, 0.495))
-    ob.box(-0.26, 0.32, 0.825, 0.26, 0.48, 0.875, uv_rect=(0.05, 0.46, 0.45, 0.495))
+    chip_tray(ob, 0, .403, .826)
+    ob.box(.57,.312,.918,.75,.443,.924, uv_rect=(.95,.393,.962,.404))
+    border(ob, -.957,-.518,.957,.518,.828)
+    border(ob, -.934,-.493,.934,.493,.828)
+    for y in (-.041, .024):
+        rule(ob, -.89,y,.89,y,.828)
+    for j in range(-2,3):
+        fillet(ob,j*.34,-.395+abs(j)*.042,.082,.067,.828,.006)
+    fillet(ob,0,-.008,.055,.029,.828)
     save_vis("vf_cas_tbl_blackjack", ob, "vf_cas_tex_felt_tables", 140.0)
 
     # 14. 3D Roulette Table (uses Q2 of vf_cas_tex_felt_tables) with mahogany wheel well at X = -0.88!
@@ -409,6 +900,7 @@ def generate_all_meshes(out_dir: str) -> dict:
     # Mahogany outer roulette bowl rim at X = -0.84, Y = 0.0 (rotor sits inside at z = 0.84!)
     ob.cylinder(-0.84, 0.0, 0.81, 0.93, 0.42, 0.42, segs=28,
                 top_uv=(0.55, 0.46, 0.95, 0.495), side_uv=(0.55, 0.46, 0.95, 0.495))
+    add_roulette_print(ob, False)
     save_vis("vf_cas_tbl_roulette", ob, "vf_cas_tex_felt_tables", 140.0)
 
     # 14b. 3D American Roulette Table (split 0 & 00 felt from vf_cas_tex_roulette_us Q2!)
@@ -420,29 +912,18 @@ def generate_all_meshes(out_dir: str) -> dict:
     ob.box(-0.35, -0.52, 0.818, 1.22, 0.52, 0.826, uv_rect=(0.51, 0.01, 0.99, 0.45), skip_faces=("bottom",))
     ob.cylinder(-0.84, 0.0, 0.81, 0.93, 0.42, 0.42, segs=28,
                 top_uv=(0.55, 0.46, 0.95, 0.495), side_uv=(0.55, 0.46, 0.95, 0.495))
+    add_roulette_print(ob, True)
     save_vis("vf_cas_tbl_roulette_us", ob, "vf_cas_tex_roulette_us", 140.0)
 
-    # 15. Separate Physical Spinning 3D European Roulette Wheel Rotor (37 pockets!)
-    ob = ObjBuilder()
-    ob.cylinder(0.0, 0.0, 0.0, 0.055, 0.36, 0.36, segs=37,
-                top_uv=(0.02, 0.02, 0.48, 0.48), side_uv=(0.02, 0.02, 0.48, 0.05))
-    ob.cylinder(0.0, 0.0, 0.055, 0.14, 0.05, 0.05, segs=12,
-                top_uv=(0.23, 0.23, 0.27, 0.27), side_uv=(0.22, 0.22, 0.28, 0.28))
+    # 15. Matching European and American wheels, printed clockwise from +Y.
+    ob = roulette_wheel(EURO_ORDER, (890,894), (956,902))
     save_vis("vf_cas_roulette_rotor", ob, "vf_cas_tex_wheel_slot_chips", 120.0)
-
-    # 15b. Separate Physical Spinning 3D American Roulette Wheel Rotor (38 pockets: 0 & 00!)
-    ob = ObjBuilder()
-    ob.cylinder(0.0, 0.0, 0.0, 0.055, 0.36, 0.36, segs=38,
-                top_uv=(0.02, 0.02, 0.48, 0.48), side_uv=(0.02, 0.02, 0.48, 0.05))
-    ob.cylinder(0.0, 0.0, 0.055, 0.14, 0.05, 0.05, segs=12,
-                top_uv=(0.23, 0.23, 0.27, 0.27), side_uv=(0.22, 0.22, 0.28, 0.28))
+    ob = roulette_wheel(AMER_ORDER, (980,409), (511,839))
     save_vis("vf_cas_roulette_rotor_us", ob, "vf_cas_tex_roulette_us", 120.0)
 
-    # 16. Separate Physical Orbiting 3D Ivory Roulette Ball (uses pearl ivory swatch x=848..932, y=860..1024)
+    # 16. Ivory ball rides just above the inlaid dividers.
     ob = ObjBuilder()
-    r_b = 0.014
-    ob.cylinder(0.0, 0.0, -r_b, r_b, r_b, r_b, segs=10,
-                top_uv=(0.835, 0.855, 0.905, 0.985), side_uv=(0.835, 0.855, 0.905, 0.985))
+    sphere(ob,0,0,0,.014,(.85,.86,.899,.932))
     save_vis("vf_cas_roulette_ball", ob, "vf_cas_tex_wheel_slot_chips", 80.0)
 
     # 16b. Physical 3D Craps ON/OFF Point Puck (Top +Z = White ON, Bottom -Z = Black OFF — flip pitch pi!)
@@ -474,6 +955,23 @@ def generate_all_meshes(out_dir: str) -> dict:
     # Lower deck + recessed Craps felt (z = 0.78) + deep mahogany bouncing walls (z = 0.78..0.96)!
     ob.box(-1.38, -0.66, 0.72, 1.38, 0.66, 0.79, uv_rect=(0.05, 0.96, 0.45, 0.995))
     ob.box(-1.26, -0.54, 0.79, 1.26, 0.54, 0.80, uv_rect=(0.01, 0.51, 0.49, 0.94), skip_faces=("bottom",))
+    for i, label in enumerate(("4", "5", "SIX", "8", "NINE", "10")):
+        x = (76 + i*71 - 256) * 2.52 / 491.52
+        inscription(ob, label, (x, .357, .802), .09 if len(label) < 4 else .069)
+    for label, x, y, height in [
+        ("ANY 7", -.55, .14, .084), ("ANY CRAPS", .54, .14, .081),
+        ("FIELD   2  3  4  9  10  11  12", 0, -.066, .066),
+        ("DON'T PASS BAR 12", 0, -.247, .059), ("PASS LINE", 0, -.409, .078),
+    ]:
+        inscription(ob, label, (x, y, .802), height)
+    for lo, hi in [(-.48,-.337),(-.308,-.187),(-.148,.018),(.054,.226),(.259,.451)]:
+        border(ob,-1.095,lo,1.087,hi,.802)
+    for j in range(1,6):
+        x = (42+j*71-256)*2.52/491.52
+        rule(ob,x,.259,x,.451,.802)
+    rule(ob,0,.054,0,.226,.802)
+    border(ob,-1.316,-.603,1.316,.603,.962)
+    border(ob,-1.28,-.562,1.28,.562,.962)
     # 4 perimeter bouncing rail walls
     ob.box(-1.38, -0.66, 0.79, 1.38, -0.54, 0.96, uv_rect=(0.05, 0.96, 0.45, 0.995))
     ob.box(-1.38, 0.54, 0.79, 1.38, 0.66, 0.96, uv_rect=(0.05, 0.96, 0.45, 0.995))
@@ -512,52 +1010,108 @@ def generate_all_meshes(out_dir: str) -> dict:
                 top_uv=(0.55, 0.96, 0.95, 0.995), side_uv=(0.55, 0.96, 0.95, 0.995))
     ob.cylinder(0.0, 0.0, 0.78, 0.836, 1.10, 0.56, segs=28,
                 top_uv=(0.51, 0.51, 0.99, 0.94), side_uv=(0.55, 0.96, 0.95, 0.995), cap_bot=False)
+    fillet(ob,0,0,1.057,.534,.838,.006,60)
+    fillet(ob,0,0,1.148,.61,.832,.008,60)
+    for x in (-.342, .364):
+        border(ob,x-.219,-.128,x+.219,.063,.838)
+    inscription(ob, "PUNTO BANCO", (0, .339, .838), .085, pitch=1.15)
+    inscription(ob, "BACCARAT", (0, .194, .838), .058, pitch=1.59)
+    for x, label in [(-.42, "PLAYER"), (0, "TIE"), (.42, "BANKER")]:
+        border(ob,x-.176,-.388,x+.176,-.157,.838)
+        fillet(ob,x,-.32,.057,.049,.838)
+        inscription(ob, label, (x, -.205, .838), .053)
     save_vis("vf_cas_tbl_baccarat", ob, "vf_cas_tex_felt_tables", 140.0)
 
-    # 20. 3D Luxury Illuminated Slot Machine Cabinet (with recessed open reel bay at z=1.02..1.38!)
-    # Front of cabinet faces -Y (player stands at Y = -0.8m looking +Y!)
-    ob = ObjBuilder()
-    # Lower pedestal / belly glass (z=0.0..0.82)
-    ob.box(-0.36, -0.32, 0.0, 0.36, 0.32, 0.82, uv_rect=(0.51, 0.35, 0.74, 0.49))
-    # Angled control button deck sticking slightly toward -Y (z=0.82..0.94)
-    ob.box(-0.37, -0.44, 0.82, 0.37, 0.32, 0.94, uv_rect=(0.51, 0.16, 0.74, 0.33))
-    # Back cabinet body behind the 3 physical spinning reels (Y=+0.05..+0.32, z=0.94..1.42)
-    ob.box(-0.36, 0.05, 0.94, 0.36, 0.32, 1.42, uv_rect=(0.51, 0.16, 0.74, 0.33))
-    # Left & Right side cheek walls framing the open reel window (Y=-0.26..+0.05, z=0.94..1.42)
-    ob.box(-0.36, -0.26, 0.94, -0.28, 0.05, 1.42, uv_rect=(0.51, 0.16, 0.74, 0.33))
-    ob.box(0.28, -0.26, 0.94, 0.36, 0.05, 1.42, uv_rect=(0.51, 0.16, 0.74, 0.33))
-    # Upper Paytable Box + Glowing Vice Sunset 777 Marquee Topper (z=1.42..1.90)
-    ob.box(-0.37, -0.30, 1.42, 0.37, 0.32, 1.66, uv_rect=(0.51, 0.16, 0.74, 0.33))
-    ob.box(-0.38, -0.28, 1.66, 0.38, 0.30, 1.94, uv_rect=(0.51, 0.01, 0.74, 0.15))
-    # Chrome pivot boss on right side (+X = 0.36..0.40, z=0.92..1.00) — houses separate animated `vf_cas_slot_lever`!
-    ob.box(0.35, -0.04, 0.92, 0.40, 0.04, 1.00, uv_rect=(0.918, 0.928, 0.950, 0.992))
-    save_vis("vf_cas_slot_cab", ob, "vf_cas_tex_wheel_slot_chips", 140.0)
+    # Three cabinets share the same recessed reel window and physical
+    # payline. Print the marquee and awards on the front glass only.
+    def cabinet(name, atlas, width, x0, y0, region_w, border):
+        ob = ObjBuilder()
+        inset = .07 if width > .4 else .08
+        inner = width - inset
+        dark = ((x0+1)/1024, (y0+2)/1024, (x0+9)/1024, (y0+8)/1024)
+        def slab(x, y, z, w, d, h, material=dark):
+            ob.box(x-w*.5, y, z, x+w*.5, y+d, z+h, uv_rect=material)
 
-    # 20b. 3D Wider 5-Reel `Leonida Gold Megaways` Slot Machine Cabinet (fits 5 physical spinning reel drums!)
-    ob = ObjBuilder()
-    # Uses Q3 of vf_cas_tex_roulette_us (x=0..0.50, y=0.50..1.00)
-    ob.box(-0.46, -0.32, 0.0, 0.46, 0.32, 0.82, uv_rect=(0.02, 0.84, 0.48, 0.99))
-    ob.box(-0.47, -0.44, 0.82, 0.47, 0.32, 0.94, uv_rect=(0.02, 0.66, 0.48, 0.83))
-    ob.box(-0.46, 0.05, 0.94, 0.46, 0.32, 1.42, uv_rect=(0.02, 0.66, 0.48, 0.83))
-    # Wide open reel bay (X=-0.39..+0.39) cleanly housing 5 drums at -0.30,-0.15,0,+0.15,+0.30!
-    ob.box(-0.46, -0.26, 0.94, -0.39, 0.05, 1.42, uv_rect=(0.02, 0.66, 0.48, 0.83))
-    ob.box(0.39, -0.26, 0.94, 0.46, 0.05, 1.42, uv_rect=(0.02, 0.66, 0.48, 0.83))
-    ob.box(-0.47, -0.30, 1.42, 0.47, 0.32, 1.66, uv_rect=(0.02, 0.66, 0.48, 0.83))
-    ob.box(-0.48, -0.28, 1.66, 0.48, 0.30, 1.94, uv_rect=(0.02, 0.51, 0.48, 0.65))
-    ob.box(0.45, -0.04, 0.92, 0.50, 0.04, 1.00, uv_rect=(0.04, 0.52, 0.12, 0.58))
-    save_vis("vf_cas_slot_cab_5reel", ob, "vf_cas_tex_roulette_us", 140.0)
+        def glass(z, height, low, high):
+            slab(0, -.30, z, 2*width, .62, height)
+            u0, u1 = (x0+10)/1024, (x0+region_w-10)/1024
+            v0, v1 = (y0+low)/1024, (y0+high)/1024
+            x = width-.022
+            ob.quad((-x,-.302,z), (x,-.302,z), (x,-.302,z+height), (-x,-.302,z+height),
+                    (0,-1,0), (u0,v1), (u1,v1), (u1,v0), (u0,v0))
 
-    # 20c. 3D `Billionaire Diamond Vault` High-Limit VIP Slot Cabinet (Q4 of vf_cas_tex_roulette_us!)
-    ob = ObjBuilder()
-    ob.box(-0.36, -0.32, 0.0, 0.36, 0.32, 0.82, uv_rect=(0.52, 0.84, 0.98, 0.99))
-    ob.box(-0.37, -0.44, 0.82, 0.37, 0.32, 0.94, uv_rect=(0.52, 0.66, 0.98, 0.83))
-    ob.box(-0.36, 0.05, 0.94, 0.36, 0.32, 1.42, uv_rect=(0.52, 0.66, 0.98, 0.83))
-    ob.box(-0.36, -0.26, 0.94, -0.28, 0.05, 1.42, uv_rect=(0.52, 0.66, 0.98, 0.83))
-    ob.box(0.28, -0.26, 0.94, 0.36, 0.05, 1.42, uv_rect=(0.52, 0.66, 0.98, 0.83))
-    ob.box(-0.37, -0.30, 1.42, 0.37, 0.32, 1.66, uv_rect=(0.52, 0.66, 0.98, 0.83))
-    ob.box(-0.38, -0.28, 1.66, 0.38, 0.30, 1.94, uv_rect=(0.52, 0.51, 0.98, 0.65))
-    ob.box(0.35, -0.04, 0.92, 0.40, 0.04, 1.00, uv_rect=(0.54, 0.52, 0.62, 0.58))
-    save_vis("vf_cas_slot_cab_vip", ob, "vf_cas_tex_roulette_us", 140.0)
+        glass(.06, .76, 348, 505)
+        glass(1.36, .30, 164, 342)
+        glass(1.66, .28, 9, 152)
+        # Like the table markings, keep the small inscriptions on the
+        # glass legible at any streamed texture level. Each cabinet uses
+        # the white and brass patches already present in its own atlas.
+        warm = (956, 902) if region_w == 256 else (511, 839)
+        pearl = (890, 894) if region_w == 256 else (980, 409)
+        if region_w == 256:
+            title, sub = "VICE SUNSET", "7 7 7"
+            rows = ("JACKPOT  3 X 777", "3 DIAMONDS  75X", "3 BARS  20X")
+        elif x0 == 0:
+            title, sub = "LEONIDA GOLD", "FIVE REEL"
+            rows = ("JACKPOT  4 X 777", "3 CROWNS  +3 SPINS", "WILD EXCEPT 777")
+        else:
+            title, sub = "DIAMOND VAULT", "THE SOVEREIGN"
+            rows = ("JACKPOT  3 X 777", "3 WILDS  250X", "3 DIAMONDS  75X")
+
+        def label(text, z, cap, uv):
+            h = min(cap, (2*width-.123)/len(text))
+            inscription(ob, text, (0,-.306,z), h, side="south", pitch=.99, ink=uv)
+
+        label(title, 1.857, .061, warm)
+        label(sub, 1.741, .059, pearl)
+        for j, row in enumerate(rows):
+            label(row, 1.587-j*.079, .043, warm if j == 0 else pearl)
+        for z in (1.395, 1.624, 1.798):
+            slab(0, -.307, z, width*2-.12, .005, .004, border)
+        for side in (-1, 1):
+            for j in range(8):
+                slab(side*(width-.043), -.311, 1.704+j*.026, .01, .01, .012, border)
+            # Stepped brass crown and a fluted pedestal, integral to the cabinet.
+            for k in range(3):
+                slab(side*(width-.088-.045*k), -.313, .119, .014, .02, .62-k*.096, border)
+        for k in range(3):
+            slab(0, -.319+.009*k, 1.94+.028*k, 2*width-.09*k, .61, .028, border if k!=1 else dark)
+        slab(0, -.30, 0, 2*width, .62, .06)
+        slab(0, -.44, .82, 2*width+.02, .76, .12)
+        slab(0, .05, .94, 2*width, .27, .42)
+        slab(0, -.295, .94, 2*width, .34, .065)
+        slab(0, -.295, 1.35, 2*width, .34, .01)
+        for side in (-1, 1):
+            slab(side*(width-inset/2), -.30, 1.005, inset, .35, .345)
+            slab(side*(width-.013), -.321, .06, .022, .025, 1.88, border)
+            slab(side*(inner+.009), -.309, 1.005, .016, .024, .345, border)
+            # Opposed inlaid pointer tips identify the centre line even
+            # when both neighbouring symbols are visible.
+            for j in range(4):
+                h = .052 - j*.012
+                slab(side*(inner+.044-.011*j), -.317, 1.18-h/2, .011, .016, h, border)
+        for z in (.06, .81, 1.0, 1.35, 1.65, 1.93):
+            slab(0, -.321, z, width*2, .026, .014, border)
+        slab(0, -.45, .9, width*2+.02, .015, .021, border)
+        for x in (-.18, -.09, 0, .09, .18):
+            slab(x, -.404, .94, .061, .05, .015, border)
+        # Front-mounted axle extends beyond the fluted face, keeping the
+        # articulated handle visible from the centre of the stool.
+        slab(width+.041, -.345, .915, .108, .10, .103, border)
+        slab(width+.097, -.333, .928, .020, .076, .077)
+        for side in (-1, 1):
+            for y in (-.25,.26):
+                slab(side*(width+.002),y,.06,.01,.018,1.88,border)
+            for j in range(5):
+                slab(side*(width+.004),-.156+.076*j,.35+abs(j-2)*.1,
+                     .012,.019,1.37-abs(j-2)*.2,border)
+        save_vis(name, ob, atlas, 140.)
+
+    brass = (938/1024, 866/1024, 974/1024, 936/1024)
+    cabinet("vf_cas_slot_cab", "vf_cas_tex_wheel_slot_chips", .36, 512, 0, 256, brass)
+    brass_alt = (501/1024, 800/1024, 521/1024, 916/1024)
+    cabinet("vf_cas_slot_cab_5reel", "vf_cas_tex_roulette_us", .46, 0, 512, 512, brass_alt)
+    cabinet("vf_cas_slot_cab_vip", "vf_cas_tex_roulette_us", .36, 512, 512, 512, brass_alt)
 
     # 20d. Separate Animated 3D Slot Machine Lever Arm (pivoted cleanly at hinge origin (0,0,0)!)
     #      Rotates smoothly forward along -Y via `sc.lever` when player pulls the machine (`CA-06`)!
@@ -569,7 +1123,8 @@ def generate_all_meshes(out_dir: str) -> dict:
     # Axle collar + vertical chrome shaft rising to z=+0.34m + glossy ruby ball handle at z=+0.37m
     ob.box(-0.025, -0.025, -0.025, 0.035, 0.025, 0.025, uv_rect=uv_chrome)
     ob.cylinder(0.018, 0.0, 0.0, 0.34, 0.015, 0.015, segs=10, top_uv=uv_chrome, side_uv=uv_chrome)
-    ob.cylinder(0.018, 0.0, 0.33, 0.415, 0.044, 0.044, segs=14, top_uv=uv_ruby, side_uv=uv_ruby)
+    ob.cylinder(.018, 0, .304, .335, .026, .026, segs=16, top_uv=uv_gold, side_uv=uv_gold)
+    sphere(ob,.018,0,.37,.052,(.968,.862,.980,.889))
     save_vis("vf_cas_slot_lever", ob, "vf_cas_tex_wheel_slot_chips", 120.0)
 
     # 20e. Diegetic 3D Roulette & Craps Felt Hover Marker Ring (glowing gold & ruby open ring — ZERO HUD!)
@@ -628,7 +1183,7 @@ def generate_all_meshes(out_dir: str) -> dict:
     ob = ObjBuilder()
     r_rl = 0.115
     hw = 0.064
-    segs = 16
+    segs = 32
     u0_r, u1_r = 776 / 1024.0, 1016 / 1024.0
     for i in range(segs):
         a0 = 2.0 * math.pi * i / segs
@@ -638,8 +1193,11 @@ def generate_all_meshes(out_dir: str) -> dict:
         y1, z1 = -math.cos(a1) * r_rl, math.sin(a1) * r_rl
         am = 0.5 * (a0 + a1)
         n = (0.0, -math.cos(am), math.sin(am))
-        v0 = (i / segs) * 0.50  # Top-right half of atlas (y=0..512 -> v=0.0..0.50)
-        v1 = ((i + 1) / segs) * 0.50
+        # Positive pitch aligns each band's centre to the payline.
+        # V increases down the atlas, while local Z increases up the reel.
+        band, facet = divmod(i, segs // 8)
+        v0 = (band * 64 + 62 - facet * 15) / 1024
+        v1 = v0 - 15 / 1024
         ob.quad((-hw, y0, z0), (hw, y0, z0), (hw, y1, z1), (-hw, y1, z1), n,
                 (u0_r, v0), (u1_r, v0), (u1_r, v1), (u0_r, v1))
     save_vis("vf_cas_slot_reel", ob, "vf_cas_tex_wheel_slot_chips", 100.0)

@@ -16,6 +16,9 @@
 
 local CasinoCatalog = {}
 
+-- The standalone beta uses only ViceFix add-ons. Keep the exact local
+-- coordinate frame so dealers, heist patrols and game pieces stay aligned.
+CasinoCatalog.PIER = false
 CasinoCatalog.ANCHOR = {
 	ox = -152.0,
 	oy = 3112.0,
@@ -33,6 +36,12 @@ CasinoCatalog.ANCHOR = {
 	STREAM_RADIUS = 112.0,
 	DESPAWN_RADIUS = 136.0,
 }
+
+if CasinoCatalog.PIER then
+    local a = CasinoCatalog.ANCHOR
+    a.ox, a.oy = 2176.0, 505.0
+    a.BLIP_X, a.BLIP_Y = 2170.67, 502.65
+end
 
 -- Pure local-to-world transform matching `tools/casino_assets/gen_meshes.py` to 0.000mm!
 function CasinoCatalog.local_to_world(lx: number, ly: number, dz: number, rel_h: number): (number, number, number, number)
@@ -78,7 +87,7 @@ CasinoCatalog.CUSTOM = {
 	-- Covers ALL floors, exterior/interior walls, Foyer divider, BOH partitions, Cashier Cage + staff jamb,
 	-- Main Bar + returns + back-bar, & VIP Mini-Bar + back credenza! (ZERO walk-through walls!)
 	arch_col = {
-		{ m = "0x5E813E7081B6BBCB", lx =  5.950, ly =  -0.250, dz = -0.175 }, -- vise-validate: model-hash (vf_cas_col_floor_foyer)
+		{ m = "0x5E813E7081B6BBCB", lx = if CasinoCatalog.PIER then 2.5 else 5.820, ly =  -0.250, dz = -0.175 }, -- vise-validate: model-hash (vf_cas_col_floor_foyer)
 		{ m = "0xFD4E4B2D165A06F8", lx = 18.500, ly =  -0.450, dz = -0.175 }, -- vise-validate: model-hash (vf_cas_col_floor_main1)
 		{ m = "0xCE25E4F331A97114", lx = 32.500, ly =  -0.450, dz = -0.175 }, -- vise-validate: model-hash (vf_cas_col_floor_main2)
 		{ m = "0x34651F63F087D2DA", lx = 46.550, ly =  -0.450, dz = -0.175 }, -- vise-validate: model-hash (vf_cas_col_floor_vip)
@@ -112,13 +121,13 @@ CasinoCatalog.CUSTOM = {
 		{ m = "0x80BB21CFE79DB0A3", lx = 44.500, ly =   8.250, dz =  0.570 }, -- vise-validate: model-hash (vf_cas_col_vip_bar)
 		{ m = "0xFCBD471D3A39605C", lx = 44.500, ly =  10.450, dz =  0.560 }, -- vise-validate: model-hash (vf_cas_col_vip_bar_back)
 	},
-	-- All 14 Grand Main Hall, Foyer & VIP Pillar local coordinates (paired with `col_pillar`!)
+	-- All 13 Grand Main Hall, Foyer & VIP Pillar local coordinates (paired with `col_pillar`!)
 	pillars = {
 		{ lx = 16.5, ly = -9.6 }, { lx = 16.5, ly = 4.2 },
 		{ lx = 24.0, ly = -9.6 }, { lx = 24.0, ly = 4.2 },
 		{ lx = 31.5, ly = -9.6 }, { lx = 31.5, ly = 4.2 },
 		{ lx = 38.5, ly = -9.6 }, { lx = 38.5, ly = 4.2 },
-		{ lx =  6.2, ly = -7.2 }, { lx =  6.2, ly = 3.0 },
+		{ lx =  6.2, ly = -7.2 },
 		{ lx = 42.5, ly = -9.0 }, { lx = 42.5, ly = 7.5 },
 		{ lx = 51.0, ly = -9.0 }, { lx = 51.0, ly = 7.5 },
 	},
@@ -706,11 +715,41 @@ CasinoCatalog.LIGHTS = {
 	{ lx = 43.2, ly =  3.6, dz = 4.2, r = 255, g = 214, b = 146, range = 15.0, intensity = 18.0 },
 	{ lx = 49.5, ly = -8.0, dz = 4.2, r = 255, g = 214, b = 146, range = 15.0, intensity = 18.0 },
 	{ lx = 44.5, ly =  8.2, dz = 3.6, r = 255, g = 198, b = 138, range = 12.0, intensity = 14.0 },
+	-- Short throws along the brass portals and the two service counters.
+	{ lx = 10.1, ly = -2.1, dz = 4.2, r = 255, g = 209, b = 151, range = 7, intensity = 26 },
+	{ lx = 38.0, ly = -2.5, dz = 4.0, r = 255, g = 219, b = 156, range = 7, intensity = 30 },
+	{ lx = 40.9, ly = -2.5, dz = 3.4, r = 160, g = 236, b = 224, range = 7, intensity = 18 },
+	{ lx = 44.5, ly =  9.2, dz = 2.3, r = 143, g = 235, b = 253, range = 4, intensity = 11 },
+	{ lx = 16.2, ly =  9.3, dz = 2.4, r = 255, g = 153, b =  87, range = 4, intensity = 12 },
+	{ lx = 21.8, ly =  9.3, dz = 2.4, r = 255, g = 153, b =  87, range = 4, intensity = 12 },
+	{ lx = 19.0, ly =  5.9, dz = 2.8, r = 255, g = 213, b = 154, range = 6, intensity = 16 },
+	{ lx = 13.6, ly = -6.2, dz = 2.8, r = 255, g = 138, b = 130, range = 6, intensity = 14 },
+	{ lx = 13.6, ly = -0.5, dz = 2.8, r = 164, g = 198, b = 255, range = 6, intensity = 14 },
+	-- Bounced light below the glass skirts, along the piers and behind the cashier.
+	{ lx =  5.8, ly =  2.2, dz = 2.8, r = 255, g = 231, b = 178, range = 5.0, intensity = 16 },
+	{ lx =  6.0, ly = -3.0, dz = 4.3, r = 255, g = 224, b = 190, range = 5.0, intensity = 12 },
+	{ lx = 12.6, ly = -3.5, dz = 2.5, r = 255, g = 209, b = 176, range = 7.0, intensity = 23 },
+	{ lx = 17.1, ly = -3.5, dz = 2.7, r = 159, g = 212, b = 255, range = 7.0, intensity = 17 },
+	{ lx = 20.5, ly = -2.5, dz = 4.1, r = 255, g = 222, b = 186, range = 6.0, intensity = 23 },
+	{ lx = 26.0, ly = -2.5, dz = 4.1, r = 255, g = 231, b = 195, range = 6.0, intensity = 24 },
+	{ lx = 31.5, ly = -2.5, dz = 4.1, r = 255, g = 218, b = 186, range = 6.0, intensity = 23 },
+	{ lx = 47.0, ly = -2.5, dz = 3.9, r = 255, g = 230, b = 185, range = 7.0, intensity = 25 },
+	{ lx = 51.4, ly = -2.5, dz = 2.8, r = 116, g = 210, b = 221, range = 6.0, intensity = 25 },
+	-- Paired pools of light on the salon's end wall and behind the cocktail bar.
+	{ lx = 51.6, ly = -6.0, dz = 2.9, r = 255, g = 194, b = 120, range = 5.5, intensity = 27 },
+	{ lx = 51.6, ly =  1.0, dz = 2.9, r = 255, g = 194, b = 120, range = 5.5, intensity = 27 },
+	{ lx = 19.0, ly =  8.4, dz = 2.2, r = 140, g = 226, b = 237, range = 4.0, intensity = 11 },
 	-- Back-of-House Room 6A Security Ops (crisp cool tactical monitors + ceiling semi-flush) & Room 6B Manager Office (warm brass desk + safe spotlight)
 	{ lx =  8.5, ly = -15.6, dz = 3.8, r = 205, g = 236, b = 255, range = 16.0, intensity = 22.0 },
 	{ lx = 20.5, ly = -15.6, dz = 3.8, r = 255, g = 234, b = 190, range = 16.0, intensity = 24.0 },
 	{ lx = 21.5, ly = -17.8, dz = 2.6, r = 255, g = 222, b = 164, range = 10.0, intensity = 16.0 },
 }
+for _, x in ipairs({16.5, 24.0, 31.5, 38.5}) do
+	for _, y in ipairs({-9.6, 4.2}) do
+		table.insert(CasinoCatalog.LIGHTS, { lx = x-1.15, ly = y, dz = 2.85,
+			r = 255, g = 184, b = 114, range = 5.2, intensity = 14 })
+	end
+end
 
 -- ============================================================================
 -- Room 5 & Room 6: Enclosed Cashier Cage, Stealable ATMs, Security Ops & Manager Safe

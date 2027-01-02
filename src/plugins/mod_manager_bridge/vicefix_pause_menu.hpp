@@ -336,7 +336,10 @@ inline bool ptr_readable(const void* p, size_t bytes) {
     if (!p) return false;
     uintptr_t addr = reinterpret_cast<uintptr_t>(p);
     if (addr < 0x10000ULL || addr > 0x00007FFFFFFFFFFFULL) return false;
-    return !IsBadReadPtr(p, bytes);
+    // A detached widget can point into an unmapped or guarded page.
+    // Query the region without touching it. Keep the outer SEH guards
+    // because the widget can still be released after the query.
+    return vicefix_aob::is_readable_range(addr, bytes);
 }
 
 inline int swap_icons_in_row(void* node, bool is_ach, int depth) {
@@ -1133,12 +1136,15 @@ inline bool is_any_pause_submenu_widget(void* container, void* widget) {
 inline void process_pause_widget_seh(void* container, void* widget) {
     __try {
         bool was_root_panel = walk_and_patch_pause_panel(widget, 0);
-        if (container && ptr_readable(container, 0x180)) {
-            if (object_has_hash(container, HASH_WPAN_APP_LIST) || is_phone_settings_tile(widget, 0)) {
+        // Once the live phone grid owns the ordering, skip the legacy
+        // tree walk altogether, including its recursive Settings search.
+        if (!g_st.phone_home_obj.load(std::memory_order_acquire)) {
+            if (container && ptr_readable(container, 0x180) &&
+                (object_has_hash(container, HASH_WPAN_APP_LIST) || is_phone_settings_tile(widget, 0))) {
                 g_st.last_wpan_app_list.store(container, std::memory_order_release);
             }
+            walk_and_find_phone_applist(widget, 0);
         }
-        walk_and_find_phone_applist(widget, 0);
 
         uint64_t now = GetTickCount64();
         uint64_t root_ms = g_st.last_pause_root_ms.load(std::memory_order_relaxed);

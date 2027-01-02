@@ -2004,6 +2004,17 @@ static void poll_homestead_ledger() {
 static void poll_all_native_settings_pages(); // forward declaration
 static bool is_any_native_settings_page_open(); // forward declaration
 
+// The lab pipe starts after port discovery. Never rely on its active flag
+// alone to gate startup writes or the background save watcher.
+static bool is_lab_session() {
+    static const bool lab = [] {
+        std::error_code ec;
+        return GetEnvironmentVariableW(L"VICEFIX_LAB_SESSION", nullptr, 0) != 0 ||
+               fs::is_regular_file(vicefix_lab::lab_config_path(), ec);
+    }();
+    return lab;
+}
+
 static std::vector<vicefix_gfx::PortInfo> get_cached_ports(bool force_refresh = false) {
     static std::mutex s_mtx;
     static std::vector<vicefix_gfx::PortInfo> s_ports;
@@ -2012,6 +2023,10 @@ static std::vector<vicefix_gfx::PortInfo> get_cached_ports(bool force_refresh = 
     std::lock_guard<std::mutex> lk(s_mtx);
     if (force_refresh || s_ports.empty() || (now - s_last_ms) > 60000u) {
         s_ports = vicefix_gfx::discover_ports(g_runner_root, g_settings_ini);
+        if (is_lab_session()) {
+            s_ports.erase(std::remove_if(s_ports.begin(), s_ports.end(),
+                [](const auto& port) { return !port.is_current; }), s_ports.end());
+        }
         s_last_ms = now;
     }
     return s_ports;
@@ -2039,7 +2054,7 @@ static void start_bg_maintenance_thread() {
             }
             auto ports = get_cached_ports(false);
             g_ach.poll_disk(ports, false);
-            if (!g_title_data_dir.empty()) {
+            if (!is_lab_session() && !g_title_data_dir.empty()) {
                 std::string sync_msg;
                 if (g_saves.poll_auto_sync(g_title_data_dir, ports, sync_msg)) {
                     static uint64_t s_last_sync_toast_ms = 0;
@@ -2670,6 +2685,7 @@ static void tick_casino_bridge() {
            << ",\"poker_billionaire_win\":" << (res.poker_billionaire_win ? "true" : "false")
            << ",\"pool_won\":" << (res.pool_won ? "true" : "false")
            << ",\"total_wagered\":" << res.total_wagered
+           << ",\"poker_hands_played\":" << res.poker_hands_played
            << ",\"poker_hands_won\":" << res.poker_hands_won
            << ",\"session_closed\":" << (res.session_closed ? "true" : "false") << "}";
         g_host->emit_event(g_host->ctx, sv("vicefix:casino_result"), sv(ss.str()), VISE_EVENT_EMIT_NONE);
@@ -3216,7 +3232,9 @@ static void tick_vicefix_lab() {
                     int gcode = static_cast<int>(g_casino_ui.active);
                     out << "{\"ok\":true,\"active\":" << (is_act ? "true" : "false")
                         << ",\"game_code\":" << gcode
-                        << ",\"table_id\":\"" << vicefix_lab::json_esc(tid) << "\"}";
+                        << ",\"table_id\":\"" << vicefix_lab::json_esc(tid) << "\"";
+                    if (is_act) out << ",\"scene\":" << g_casino_ui.build_scene_json();
+                    out << "}";
                 }
             }
             if (!sc_out.empty() && g_host && g_host->emit_event) {
@@ -8165,6 +8183,7 @@ static std::string handle_lab_fast_request(const std::string& raw_json) {
         ss << "{\"ok\":true,\"pid\":" << GetCurrentProcessId()
            << ",\"has_hwnd\":" << (hw ? "true" : "false")
            << ",\"foreground\":" << ((hw && GetForegroundWindow() == hw) ? "true" : "false")
+           << ",\"port_isolation\":" << (is_lab_session() ? "true" : "false")
            << ",\"background_mode\":" << (g_lab.background_mode.load() ? "true" : "false")
            << ",\"muted\":" << (g_lab.audio_muted_applied.load() ? "true" : "false")
            << ",\"overlay\":\"" << ov << "\""
@@ -8631,6 +8650,11 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
         g_ach.poll_disk(ports, true);
 
         g_saves.load_from_ini(mb, ports);
+        if (is_lab_session()) {
+            g_saves.auto_sync = false;
+            g_saves.enabled_targets.clear();
+            if (host->log) host->log(host->ctx, VISE_LOG_INFO, sv("[ViceFix SaveManager] Lab isolation enabled, cross-port writes disabled."));
+        }
         if (!g_title_data_dir.empty()) {
             g_saves.baseline_sig = vicefix_saves::compute_saves_signature(g_title_data_dir);
         }

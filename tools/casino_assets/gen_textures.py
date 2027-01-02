@@ -16,6 +16,14 @@ from PIL import Image, ImageDraw, ImageFont
 
 SZ = 1024
 
+# Slot 37 is double zero. The mesh labels and the painted pockets must
+# use the same clockwise ordering as RouletteEngine::pocket_world_angle.
+EURO_ORDER = [0,32,15,19,4,21,2,25,17,34,6,27,13,36,11,30,8,23,10,5,24,16,33,1,20,14,31,9,22,18,29,7,28,12,35,3,26]
+AMER_ORDER = [
+    0, 28, 9, 26, 30, 11, 7, 20, 32, 17, 5, 22, 34, 15, 3, 24, 36, 13, 1,
+    37, 27, 10, 25, 29, 12, 8, 19, 31, 18, 6, 21, 33, 16, 4, 23, 35, 14, 2,
+]
+
 
 def load_font(size: int, bold: bool = True) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     candidates = [
@@ -385,6 +393,30 @@ def gen_ceiling_gold(out_dir: str) -> str:
             dr.ellipse((mx - 42, my - 42, mx + 42, my + 42), fill=(108, 22, 32), outline=gold_hi, width=4)
             dr.ellipse((mx - 20, my - 20, mx + 20, my + 20), fill=cove, outline=gold, width=2)
 
+    # Reserve the bottom quarter of this same material for the cornices,
+    # illuminated glass, brushed metal and permanent in-world fascias.
+    img.paste(img.resize((SZ, 768), Image.Resampling.LANCZOS), (0, 0))
+    for j, (dark, light) in enumerate([
+        ((107, 55, 16), (255, 227, 137)),
+        ((13, 17, 22), (55, 47, 43)),
+        ((210, 120, 55), (255, 248, 213)),
+        ((13, 53, 57), (26, 106, 109)),
+    ]):
+        for i in range(64):
+            t = math.sin(math.pi * i / 63) ** 0.6
+            color = tuple(round(a + (b - a) * t) for a, b in zip(dark, light))
+            dr.line((i + 64*j, 768, i + 64*j, 1023), fill=color)
+    # Lettering is inset geometry, avoiding an illegible second image at low mips.
+    for i, ink in enumerate([(9, 48, 48), (55, 12, 27)]):
+        top = 768 + 128*i
+        dr.rectangle((256, top, 1023, top + 127), fill=ink)
+        for d, w in [(6, 3), (13, 1)]:
+            dr.rectangle((256+d, top+d, 1023-d, top+127-d), outline=gold, width=w)
+        for x in [307, 973]:
+            y = top+64
+            dr.polygon([(x-13, y), (x, y-30), (x+13, y), (x, y+30)], fill=gold)
+            dr.line((x, y-23, x, y+23), fill=ink, width=3)
+
     path = os.path.join(out_dir, "vf_cas_tex_ceiling_gold.png")
     add_subtle_grain(img, 4, 106).save(path)
     return path
@@ -445,8 +477,8 @@ def gen_felt_poker(out_dir: str, vip: bool = False) -> str:
     # UV layout:
     #   Top 70% (y=0..720): Table felt surface (oval baize + betting line + 5 community card boxes + crest)
     #   Bottom 30% (y=720..1024): Padded leather rail + rich mahogany base wood!
-    bg = (24, 52, 62) if vip else (26, 134, 72)
-    felt_in = (30, 68, 76) if vip else (34, 156, 84)
+    bg = (20, 40, 52) if vip else (12, 83, 70)
+    felt_in = (25, 75, 90) if vip else (20, 121, 92)
     gold = (250, 214, 108) if vip else (244, 210, 114)
     rail = (112, 30, 42) if vip else (78, 40, 26)
     wood = (86, 48, 28)
@@ -459,28 +491,10 @@ def gen_felt_poker(out_dir: str, vip: bool = False) -> str:
     dr.rounded_rectangle((44, 44, SZ - 44, 676), radius=240, fill=felt_in, outline=gold, width=8)
     dr.rounded_rectangle((74, 74, SZ - 74, 646), radius=210, outline=(168, 138, 64), width=3)
 
-    # 5 Community Card Boxes right across center
-    f_lbl = load_font(34, True)
-    f_sub = load_font(22, True)
-    title = "THE SOVEREIGN SALON" if vip else "VICE CITY CASINO"
-    sub = "BILLIONAIRES' NO-LIMIT HOLD'EM  •  $500K / $1M" if vip else "NO-LIMIT TEXAS HOLD'EM"
-    dr.text((SZ // 2, 168), title, fill=gold, font=f_lbl, anchor="mm")
-    dr.text((SZ // 2, 212), sub, fill=(224, 212, 176), font=f_sub, anchor="mm")
-
-    card_w, card_h, gap = 74, 104, 18
-    total_w = 5 * card_w + 4 * gap
-    x_start = (SZ - total_w) // 2
-    y_top = 310
-    for i in range(5):
-        cx0 = x_start + i * (card_w + gap)
-        dr.rounded_rectangle((cx0, y_top, cx0 + card_w, y_top + card_h), radius=6,
-                             outline=gold, width=3)
-    dr.text((SZ // 2, 466), "COMMUNITY BOARD", fill=(180, 162, 110), font=load_font(18, True), anchor="mm")
-
-    # Subtle seat betting circles around perimeter
-    seat_pts = [(220, 565), (512, 590), (804, 565), (165, 360), (859, 360), (220, 155), (804, 155)]
-    for sx, sy in seat_pts:
-        dr.ellipse((sx - 26, sy - 26, sx + 26, sy + 26), outline=gold, width=3)
+    # The board and house name are inlaid in the table mesh. The top
+    # corners are outside the oval, leaving space for the dealer's chips.
+    for j, colour in enumerate([(175, 33, 53), (26, 53, 96), (20, 119, 91), (238, 221, 166)]):
+        dr.rectangle((2+j*42, 2, 42+j*42, 42), fill=colour)
 
     # Padded leather rail band (y=720..880) with subtle stitching
     dr.rectangle((0, 720, SZ, 880), fill=rail)
@@ -512,18 +526,11 @@ def gen_felt_tables_atlas(out_dir: str) -> str:
     black = (30, 30, 36)
 
     # --- Q1 TOP-LEFT (0..512, 0..512): BLACKJACK ---
-    dr.rectangle((0, 0, 512, 512), fill=(30, 150, 82))
-    dr.arc((36, 36, 476, 476), 0, 180, fill=gold, width=5)
-    dr.arc((76, 76, 436, 436), 0, 180, fill=gold, width=3)
-    dr.text((256, 130), "BLACKJACK PAYS 3 TO 2", fill=gold, font=load_font(26, True), anchor="mm")
-    dr.text((256, 174), "DEALER MUST STAND ON ALL 17s", fill=cream, font=load_font(18, True), anchor="mm")
-    dr.text((256, 224), "INSURANCE PAYS 2 TO 1", fill=gold, font=load_font(20, True), anchor="mm")
-    # 5 player betting circles along the arc
-    for k in range(5):
-        ang = math.radians(28 + k * 31)
-        bx = 256 + math.cos(ang) * 165
-        by = 220 + math.sin(ang) * 165
-        dr.ellipse((bx - 24, by - 24, bx + 24, by + 24), fill=(22, 118, 64), outline=gold, width=4)
+    dr.rectangle((0, 0, 512, 512), fill=(14, 111, 72))
+    dr.rounded_rectangle((16, 18, 496, 454), radius=30, outline=gold, width=3)
+    dr.rounded_rectangle((28, 218, 484, 260), radius=19, fill=(12, 73, 55), outline=gold, width=3)
+    dr.ellipse((240, 226, 272, 254), outline=cream, width=2)
+    # The mesh carries the betting circles, lettering and brass inlays.
     # Warm leather rail strip along bottom of Q1 (y=460..512)
     dr.rectangle((0, 464, 512, 512), fill=(84, 42, 28))
     dr.line([(0, 464), (512, 464)], fill=gold, width=3)
@@ -535,9 +542,7 @@ def gen_felt_tables_atlas(out_dir: str) -> str:
     cw, ch = 32, 64
     # Zero box
     dr.rectangle((gx0 - 38, gy0, gx0, gy0 + 3 * ch), fill=(34, 172, 82), outline=gold, width=3)
-    dr.text((gx0 - 19, gy0 + 96), "0", fill=cream, font=load_font(28, True), anchor="mm")
     reds = {1,3,5,7,9,12,14,16,18,19,21,23,25,27,30,32,34,36}
-    f_num = load_font(16, True)
     for col in range(12):
         for row in range(3):
             num = col * 3 + (3 - row)
@@ -546,51 +551,41 @@ def gen_felt_tables_atlas(out_dir: str) -> str:
             dr.rectangle((x0, y0, x0 + cw, y0 + ch), outline=gold, width=2)
             bgc = red if num in reds else black
             dr.ellipse((x0 + 3, y0 + 10, x0 + cw - 3, y0 + ch - 10), fill=bgc)
-            dr.text((x0 + cw // 2, y0 + ch // 2), str(num), fill=cream, font=f_num, anchor="mm")
     # Outside bets (1st/2nd/3rd 12 + Even/Red/Black/Odd)
     oy = gy0 + 3 * ch
     for i, lbl in enumerate(["1st 12", "2nd 12", "3rd 12"]):
         dr.rectangle((gx0 + i * 128, oy, gx0 + (i + 1) * 128, oy + 46), outline=gold, width=2)
-        dr.text((gx0 + i * 128 + 64, oy + 23), lbl, fill=cream, font=load_font(18, True), anchor="mm")
     oy2 = oy + 46
     for i, (lbl, fc) in enumerate([("1-18", None), ("EVEN", None), ("RED", red), ("BLK", black), ("ODD", None), ("19-36", None)]):
         dr.rectangle((gx0 + i * 64, oy2, gx0 + (i + 1) * 64, oy2 + 52), fill=fc, outline=gold, width=2)
-        dr.text((gx0 + i * 64 + 32, oy2 + 26), lbl, fill=cream, font=load_font(14, True), anchor="mm")
+    dr.rectangle((966, 396, 994, 422), fill=cream)  # Ink for the raised numbers
     dr.rectangle((512, 464, 1024, 512), fill=(58, 30, 18))
     dr.line([(512, 464), (1024, 464)], fill=gold, width=3)
 
     # --- Q3 BOTTOM-LEFT (0..512, 512..1024): CRAPS ---
-    dr.rectangle((0, 512, 512, 1024), fill=(30, 148, 80))
+    dr.rectangle((0, 512, 512, 1024), fill=(18, 119, 73))
     dr.rounded_rectangle((18, 530, 494, 956), radius=34, outline=gold, width=5)
     # Place numbers row (4, 5, SIX, 8, NINE, 10)
-    nums = ["4", "5", "SIX", "8", "NINE", "10"]
-    for i, lb in enumerate(nums):
-        x0 = 42 + i * 71
-        dr.rectangle((x0, 558, x0 + 68, 636), outline=gold, width=3)
-        dr.text((x0 + 34, 597), lb, fill=gold, font=load_font(22, True), anchor="mm")
-    # COME band
-    dr.rectangle((42, 650, 468, 720), outline=gold, width=3)
-    dr.text((255, 685), "C O M E", fill=cream, font=load_font(34, True), anchor="mm")
-    # FIELD band
+    for i in range(6):
+        x = 42 + i * 71
+        dr.rectangle((x, 558, x + 68, 636), fill=(12, 81, 66), outline=gold, width=3)
+    for x in (42, 255):
+        dr.rectangle((x, 650, x+213, 720), fill=(120, 25, 45), outline=gold, width=3)
     dr.rectangle((42, 734, 468, 804), outline=gold, width=3)
-    dr.text((255, 769), "FIELD  •  2  3  4  9  10  11  12", fill=gold, font=load_font(20, True), anchor="mm")
-    # DON'T PASS & PASS LINE
-    dr.rectangle((42, 818, 468, 868), outline=gold, width=2)
-    dr.text((255, 843), "DON'T PASS BAR 12", fill=cream, font=load_font(20, True), anchor="mm")
-    dr.rectangle((42, 880, 468, 938), fill=(22, 118, 64), outline=gold, width=4)
-    dr.text((255, 909), "P A S S   L I N E", fill=gold, font=load_font(26, True), anchor="mm")
+    dr.rectangle((42, 818, 468, 868), fill=(18, 55, 54), outline=gold, width=2)
+    dr.rectangle((42, 880, 468, 938), fill=(18, 108, 71), outline=gold, width=4)
     dr.rectangle((0, 976, 512, 1024), fill=(92, 50, 30))
 
     # --- Q4 BOTTOM-RIGHT (512..1024, 512..1024): PUNTO BANCO BACCARAT ---
     dr.rectangle((512, 512, 1024, 1024), fill=(142, 28, 42))
-    dr.rounded_rectangle((536, 536, 1000, 956), radius=90, fill=(164, 34, 50), outline=gold, width=6)
-    dr.text((768, 594), "PUNTO BANCO BACCARAT", fill=gold, font=load_font(26, True), anchor="mm")
-    dr.rounded_rectangle((590, 646, 946, 718), radius=24, outline=gold, width=4)
-    dr.text((768, 682), "TIE PAYS 8 TO 1", fill=gold, font=load_font(24, True), anchor="mm")
-    dr.rounded_rectangle((570, 742, 966, 822), radius=28, outline=gold, width=4)
-    dr.text((768, 782), "B A N K E R", fill=cream, font=load_font(30, True), anchor="mm")
-    dr.rounded_rectangle((570, 844, 966, 924), radius=28, outline=gold, width=4)
-    dr.text((768, 884), "P L A Y E R", fill=cream, font=load_font(30, True), anchor="mm")
+    dr.ellipse((529, 530, 1007, 954), fill=(130, 20, 45), outline=gold, width=6)
+    dr.ellipse((536, 537, 1000, 947), outline=gold, width=2)
+    # Match the two hands and three chip positions on the actual oval.
+    for x in (691, 851):
+        dr.rounded_rectangle((x-51, 718, x+51, 793), radius=10, outline=gold, width=2)
+    for x, color in [(674, (24, 59, 99)), (768, (16, 76, 69)), (862, (94, 15, 29))]:
+        dr.rounded_rectangle((x-43, 805, x+43, 896), radius=19, fill=color, outline=gold, width=3)
+        dr.ellipse((x-14, 853, x+14, 879), outline=gold, width=2)
     dr.rectangle((512, 976, 1024, 1024), fill=(46, 20, 16))
 
     path = os.path.join(out_dir, "vf_cas_tex_felt_tables.png")
@@ -611,19 +606,13 @@ def gen_wheel_slot_chips_atlas(out_dir: str) -> str:
     # --- Q1 TOP-LEFT (0..512, 0..512): EUROPEAN ROULETTE WHEEL ROTOR ---
     cx, cy = 256, 256
     dr.ellipse((12, 12, 500, 500), fill=(126, 68, 34), outline=gold, width=6)
-    euro = [0,32,15,19,4,21,2,25,17,34,6,27,13,36,11,30,8,23,10,5,24,16,33,1,20,14,31,9,22,18,29,7,28,12,35,3,26]
     reds = {1,3,5,7,9,12,14,16,18,19,21,23,25,27,30,32,34,36}
     step = 360.0 / 37.0
-    for i, num in enumerate(euro):
+    for i, num in enumerate(EURO_ORDER):
         a0 = i * step - 90.0
         a1 = (i + 1) * step - 90.0
         col = green if num == 0 else (red if num in reds else black)
         dr.pieslice((36, 36, 476, 476), a0, a1, fill=col, outline=gold, width=2)
-        # Number near outer rim
-        am = math.radians(0.5 * (a0 + a1))
-        tx = cx + math.cos(am) * 188
-        ty = cy + math.sin(am) * 188
-        dr.text((tx, ty), str(num), fill=cream, font=load_font(15, True), anchor="mm")
     # Inner brass cone & turret
     dr.ellipse((136, 136, 376, 376), fill=(110, 62, 32), outline=gold, width=5)
     dr.ellipse((196, 196, 316, 316), fill=(228, 186, 82), outline=(255, 240, 178), width=4)
@@ -638,13 +627,8 @@ def gen_wheel_slot_chips_atlas(out_dir: str) -> str:
     dr.rectangle((512, 0, 768, 512), fill=(26, 20, 38))
     # Neon Vice Sunset marquee (y=0..160)
     dr.rectangle((522, 10, 758, 150), fill=(96, 22, 68), outline=gold, width=6)
-    dr.text((640, 52), "VICE SUNSET", fill=(255, 220, 96), font=load_font(30, True), anchor="mm")
-    dr.text((640, 104), "777  JACKPOT", fill=(255, 118, 198), font=load_font(28, True), anchor="mm")
     # Brushed gold/chrome cabinet side & front lower belly glass (y=165..512)
     dr.rectangle((522, 166, 758, 340), fill=(36, 28, 52), outline=gold, width=4)
-    dr.text((640, 214), "TRIPLE 7  •  500x", fill=gold, font=load_font(20, True), anchor="mm")
-    dr.text((640, 254), "DIAMOND  •  200x", fill=(140, 230, 255), font=load_font(20, True), anchor="mm")
-    dr.text((640, 294), "GOLD BAR  •  50x", fill=cream, font=load_font(20, True), anchor="mm")
     dr.rectangle((522, 352, 758, 504), fill=(48, 20, 32), outline=gold, width=4)
     dr.text((640, 428), "INSERT CHIPS", fill=gold, font=load_font(24, True), anchor="mm")
 
@@ -664,7 +648,48 @@ def gen_wheel_slot_chips_atlas(out_dir: str) -> str:
     for i, (txt, fg, bgc) in enumerate(syms):
         y0 = i * 64
         dr.rectangle((772, y0 + 2, 1020, y0 + 62), fill=bgc, outline=(180, 158, 120), width=2)
-        dr.text((896, y0 + 32), txt, fill=fg, font=load_font(38 if len(txt) <= 3 else 30, True), anchor="mm")
+        # A band wraps into a 128 x 90 mm window. Use broad pictograms
+        # that survive the horizontal compression of the 240 x 60 UV crop.
+        def polygon(points, color):
+            dr.polygon([(896+int(x*2.35), y0+y) for x, y in points], fill=color)
+
+        def oval(x, y, r, color):
+            dr.ellipse((896+int(2.35*(x-r)), y0+y-r, 896+int(2.35*(x+r)), y0+y+r), fill=color)
+
+        shade = (84, 29, 46)
+        if i == 0:
+            polygon([(-19, 38), (-4, 10), (9, 8), (19, 37), (14, 38), (3, 14), (-14, 39)], (71, 105, 28))
+            polygon([(4, 13), (24, 7), (34, 9), (20, 19)], (32, 138, 70))
+            for x in (-16, 16):
+                oval(x, 40, 14, shade)
+                oval(x, 38, 13, fg)
+                oval(x-4, 34, 4, (255, 188, 158))
+        elif i == 1:
+            polygon([(-8, 55), (0, 20), (5, 20), (3, 55)], (122, 70, 22))
+            for side in (-1, 1):
+                for dy in (-10, 4, 17):
+                    polygon([(0, 23), (side*14, 13+dy), (side*25, 16+dy),
+                             (side*34, 26+dy), (side*15, 22+dy)], fg)
+            polygon([(-27, 56), (0, 48), (29, 56)], fg)
+        elif i == 3:
+            oval(0, 50, 6, shade)
+            oval(0, 13, 6, fg)
+            polygon([(-30, 48), (-20, 38), (-17, 21), (-8, 13), (8, 13), (17, 21), (20, 38), (30, 48)], shade)
+            polygon([(-26, 45), (-16, 36), (-14, 22), (-7, 14), (7, 14), (14, 22), (16, 36), (26, 45)], fg)
+            polygon([(-12, 38), (-10, 23), (-4, 20), (-8, 37)], cream)
+        elif i == 4:
+            polygon([(-35, 25), (-21, 9), (21, 9), (35, 25), (0, 56)], (19, 57, 136))
+            polygon([(-31, 24), (-18, 12), (18, 12), (31, 24), (0, 51)], fg)
+            polygon([(-14, 24), (0, 11), (14, 24)], (218, 253, 255))
+            polygon([(-14, 26), (14, 26), (0, 51)], (45, 108, 214))
+        elif i == 5:
+            polygon([(-31, 16), (-15, 31), (0, 10), (15, 31), (31, 16), (23, 50), (-23, 50)], fg)
+            for x, y in [(-31, 16), (0, 10), (31, 16)]:
+                oval(x, y, 4, (228, 156, 24))
+            polygon([(-22, 44), (22, 44), (22, 49), (-22, 49)], gold)
+        else:
+            dr.text((896, y0+32), txt, fill=fg, font=load_font(49 if i != 7 else 42, True),
+                    stroke_width=2, stroke_fill=fg, anchor="mm")
 
     # --- Q3 BOTTOM-LEFT (0..512, 512..1024): CASINO CHIPS & PLAQUES + IVORY BALL + DEALER BUTTON ---
     # 8 chip swatches in 4x2 grid (128x128 each)
@@ -835,22 +860,13 @@ def gen_roulette_us_and_slots(out_dir: str) -> str:
     cx, cy = 256, 256
     dr.ellipse((12, 12, 500, 500), fill=(126, 68, 34), outline=gold, width=6)
     # Exact Las Vegas American Roulette order matching RouletteEngine::kAmerOrder (37 == "00")!
-    amer = [
-        0, 28, 9, 26, 30, 11, 7, 20, 32, 17, 5, 22, 34, 15, 3, 24, 36, 13, 1,
-        37, 27, 10, 25, 29, 12, 8, 19, 31, 18, 6, 21, 33, 16, 4, 23, 35, 14, 2,
-    ]
     reds = {1,3,5,7,9,12,14,16,18,19,21,23,25,27,30,32,34,36}
     step = 360.0 / 38.0
-    for i, num in enumerate(amer):
+    for i, num in enumerate(AMER_ORDER):
         a0 = i * step - 90.0
         a1 = (i + 1) * step - 90.0
         col = green if (num == 0 or num == 37) else (red if num in reds else black)
         dr.pieslice((36, 36, 476, 476), a0, a1, fill=col, outline=gold, width=2)
-        am = math.radians(0.5 * (a0 + a1))
-        tx = cx + math.cos(am) * 188
-        ty = cy + math.sin(am) * 188
-        lbl = "00" if num == 37 else str(num)
-        dr.text((tx, ty), lbl, fill=cream, font=load_font(14, True), anchor="mm")
     dr.ellipse((136, 136, 376, 376), fill=(110, 62, 32), outline=gold, width=5)
     dr.ellipse((196, 196, 316, 316), fill=(228, 186, 82), outline=(255, 240, 178), width=4)
     for k in range(4):
@@ -865,10 +881,7 @@ def gen_roulette_us_and_slots(out_dir: str) -> str:
     cw, ch = 32, 64
     # Split 0 (top half) and 00 (bottom half) green boxes!
     dr.rectangle((gx0 - 40, gy0, gx0, gy0 + 96), fill=green, outline=gold, width=3)
-    dr.text((gx0 - 20, gy0 + 48), "0", fill=cream, font=load_font(24, True), anchor="mm")
     dr.rectangle((gx0 - 40, gy0 + 96, gx0, gy0 + 192), fill=green, outline=gold, width=3)
-    dr.text((gx0 - 20, gy0 + 144), "00", fill=cream, font=load_font(22, True), anchor="mm")
-    f_num = load_font(16, True)
     for col in range(12):
         for row in range(3):
             num = col * 3 + (3 - row)
@@ -877,42 +890,32 @@ def gen_roulette_us_and_slots(out_dir: str) -> str:
             dr.rectangle((x0, y0, x0 + cw, y0 + ch), outline=gold, width=2)
             bgc = red if num in reds else black
             dr.ellipse((x0 + 3, y0 + 10, x0 + cw - 3, y0 + ch - 10), fill=bgc)
-            dr.text((x0 + cw // 2, y0 + ch // 2), str(num), fill=cream, font=f_num, anchor="mm")
     oy = gy0 + 3 * ch
     for i, lbl in enumerate(["1st 12", "2nd 12", "3rd 12"]):
         dr.rectangle((gx0 + i * 128, oy, gx0 + (i + 1) * 128, oy + 46), outline=gold, width=2)
-        dr.text((gx0 + i * 128 + 64, oy + 23), lbl, fill=cream, font=load_font(18, True), anchor="mm")
     oy2 = oy + 46
     for i, (lbl, fc) in enumerate([("1-18", None), ("EVEN", None), ("RED", red), ("BLK", black), ("ODD", None), ("19-36", None)]):
         dr.rectangle((gx0 + i * 64, oy2, gx0 + (i + 1) * 64, oy2 + 52), fill=fc, outline=gold, width=2)
-        dr.text((gx0 + i * 64 + 32, oy2 + 26), lbl, fill=cream, font=load_font(14, True), anchor="mm")
+    dr.rectangle((966, 396, 994, 422), fill=cream)  # Ink for the raised numbers
     dr.rectangle((512, 464, 1024, 512), fill=(58, 30, 18))
     dr.line([(512, 464), (1024, 464)], fill=gold, width=3)
 
     # --- Q3 BOTTOM-LEFT (0..512, 512..1024): LEONIDA GOLD MEGAWAYS 5-REEL SLOT CABINET SKIN ---
     dr.rectangle((0, 512, 512, 1024), fill=(38, 26, 12))
     dr.rectangle((14, 522, 498, 662), fill=(116, 74, 14), outline=gold, width=6)
-    dr.text((256, 566), "LEONIDA GOLD", fill=(255, 236, 132), font=load_font(38, True), anchor="mm")
-    dr.text((256, 618), "5-REEL MEGAWAYS", fill=cream, font=load_font(26, True), anchor="mm")
     dr.rectangle((14, 678, 498, 852), fill=(48, 34, 16), outline=gold, width=4)
-    dr.text((256, 722), "4x 777  •  MEGA JACKPOT", fill=(255, 224, 96), font=load_font(24, True), anchor="mm")
-    dr.text((256, 766), "3x CROWN  •  +3 FREE SPINS", fill=(238, 174, 255), font=load_font(22, True), anchor="mm")
-    dr.text((256, 810), "WILD SUBSTITUTES ALL LINES", fill=cream, font=load_font(20, True), anchor="mm")
     dr.rectangle((14, 864, 498, 1014), fill=(66, 44, 14), outline=gold, width=4)
     dr.text((256, 938), "5-REEL PROGRESSIVE", fill=gold, font=load_font(28, True), anchor="mm")
 
     # --- Q4 BOTTOM-RIGHT (512..1024, 512..1024): BILLIONAIRE DIAMOND VAULT VIP SLOT CABINET SKIN ---
     dr.rectangle((512, 512, 1024, 1024), fill=(12, 22, 42))
     dr.rectangle((526, 522, 1010, 662), fill=(16, 48, 92), outline=(146, 226, 255), width=6)
-    dr.text((768, 566), "DIAMOND VAULT", fill=(186, 242, 255), font=load_font(36, True), anchor="mm")
-    dr.text((768, 618), "SOVEREIGN HIGH LIMIT", fill=gold, font=load_font(24, True), anchor="mm")
     dr.rectangle((526, 678, 1010, 852), fill=(18, 32, 58), outline=gold, width=4)
-    dr.text((768, 722), "TRIPLE 777  •  MEGA JACKPOT", fill=gold, font=load_font(22, True), anchor="mm")
-    dr.text((768, 766), "TRIPLE WILD  •  250x", fill=(146, 226, 255), font=load_font(22, True), anchor="mm")
-    dr.text((768, 810), "STAKES UP TO $1,000,000", fill=cream, font=load_font(20, True), anchor="mm")
     dr.rectangle((526, 864, 1010, 1014), fill=(22, 40, 74), outline=(146, 226, 255), width=4)
     dr.text((768, 938), "VIP SOVEREIGN CLUB", fill=(186, 242, 255), font=load_font(26, True), anchor="mm")
 
+    # Reserve the gutter for the cabinets' physical brass inlays.
+    dr.rectangle((499, 704, 524, 940), fill=(235, 181, 84))
     path = os.path.join(out_dir, "vf_cas_tex_roulette_us.png")
     add_subtle_grain(img, 3, 113).save(path)
     return path

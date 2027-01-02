@@ -308,6 +308,7 @@ local fac_blips: { any } = {}
 local blips_built = false
 local npc_cast = NpcDirector.Director.new({ auto_cleanup_on_unload = true, default_cleanup_mode = "delete" })
 local npc_spawned: { [string]: boolean } = {}
+local clerk_request: { [string]: number } = {}
 local npc_handles: { [string]: string } = {}
 local npc_wait_t: { [string]: number } = {}
 local test_veh: string? = nil
@@ -710,11 +711,17 @@ local function tick_showroom_npcs(step: number, px: number, py: number)
 				if (gz ~= nil and npc_wait_t[sr.id] >= 1.5) or (d < 40.0 and npc_wait_t[sr.id] >= 2.0) then
 					local spawn_z = gz or sr.seller.z
 					npc_spawned[sr.id] = true
+					local request = (clerk_request[sr.id] or 0) + 1
+					clerk_request[sr.id] = request
 					npc_cast:spawn_async({
 						model = sr.npc_model, x = sr.seller.x, y = sr.seller.y, z = spawn_z,
 						heading = sr.seller.h, snap_ground = false, invincible = true,
 						block_non_temp_events = true, mission_entity = true, behavior = "none", tag = sr.id,
 					}, function(ped, _err)
+						if clerk_request[sr.id] ~= request then
+							if ped and exists(ped) then npc_cast:delete(ped) end
+							return
+						end
 						if ped ~= nil and exists(ped) then
 							npc_handles[sr.id] = ped
 							Talk.setup_living_npc(ped, sr.npc_scenario, sr.seller.h)
@@ -727,7 +734,14 @@ local function tick_showroom_npcs(step: number, px: number, py: number)
 					end)
 				end
 			end
-		elseif d >= 85.0 then
+		elseif d >= 85.0 or (npc_handles[sr.id] ~= nil and not exists(npc_handles[sr.id])) then
+			if npc_spawned[sr.id] then
+				clerk_request[sr.id] = (clerk_request[sr.id] or 0) + 1
+				Focus.unregister("dealer_" .. sr.id)
+				Talk.release_venue_staff("sr_" .. sr.id, npc_cast, npc_handles[sr.id])
+				npc_handles[sr.id] = nil
+				npc_spawned[sr.id] = false
+			end
 			npc_wait_t[sr.id] = 0.0
 		elseif do_tether and d < 60.0 and npc_handles[sr.id] ~= nil then
 			local gz = local_ground_z(sr.seller.x, sr.seller.y, sr.seller.z) or sr.seller.z

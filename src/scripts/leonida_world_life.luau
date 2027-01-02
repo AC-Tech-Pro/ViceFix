@@ -437,12 +437,14 @@ vise.on_tick(function(dt: number)
 				Talk.maintain_living_npc(npc_handle, RESORT.x, RESORT.y, gz, RESORT.h, RESORT.npc_scenario, RESORT_PATROL)
 			end
 		end
-	elseif d > 105.0 and npc_spawned then
-		Focus.unregister("tallaloko_concierge")
-		Talk.release_adopted_npc("tallaloko_resort", npc_handle)
-		npc_cast:cleanup("tallaloko_concierge")
-		npc_handle = nil
-		npc_spawned = false
+	elseif d > 105.0 then
+		if npc_spawned then
+			Focus.unregister("tallaloko_concierge")
+			Talk.release_adopted_npc("tallaloko_resort", npc_handle)
+			npc_cast:cleanup()
+			npc_handle = nil
+			npc_spawned = false
+		end
 		npc_adopt_wait = 0.0
 		Talk.release_venue_props("tallaloko_resort")
 	end

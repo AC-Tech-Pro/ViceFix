@@ -1,0 +1,2 @@
+# Preserve the CRLF line endings of the upstream Sunshine page.
+src/phone/apps/sunshine-patch/index.html -text whitespace=cr-at-eol

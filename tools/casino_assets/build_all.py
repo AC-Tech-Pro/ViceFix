@@ -410,7 +410,9 @@ def patch_casino_doorways(shell_dir: pathlib.Path, out_stream_cas: pathlib.Path)
 
     # Patch ONLY the exact raycast-verified blocking .zbn surfaces across BOTH doorway portals!
     zbn_cuts = {
-        "hi@nm_38_1.zbn": {2: {0, 1, 9, 10, 11, 12, 13, 14, 16, 17, 36}},
+        # Part 2 also contains the centre stile (2) and both complete
+        # handles (3..8). The panes alone leave a solid post mid-opening.
+        "hi@nm_38_1.zbn": {2: {*range(15), 16, 17, 36}},
         "nm_38_16.zbn":   {1: {1, 2, 3, 5}},
         "nm_38_6.zbn":    {4: {0, 8}},
     }
@@ -487,6 +489,64 @@ def _shift_zmap_entities_z(raw: bytes, targets: list[tuple[str, float, float, fl
     return bytes(buf), patched
 
 
+def clear_signed_door_interaction(raw: bytes) -> bytes:
+    """Retire the paired locked-door actions left by the removed glass leaves.
+
+    The casino archetype's interaction rectangles are model-relative. A
+    clear collision probe cannot detect them. Preserve the array indices,
+    widths, handles and all other entries, moving just these two below grade.
+    """
+    if len(raw) != 196608:
+        raise ValueError("Unexpected nm_38_strm_0 size")
+    result = bytearray(raw)
+    edges = [
+        (-32.290154, 2.215703, -32.652960, 1.219843),
+        (-32.652977, 1.219610, -33.015785, .223750),
+    ]
+    for i, (x0, y0, x1, y1) in enumerate(edges):
+        off = 157392 + i * 64
+        bounds = struct.unpack_from("<8f", raw, off)
+        expected = (x0, y0, -10.887855, x0, x1, y1, -8.627885, x1)
+        if (not all(abs(a-b) < 1e-4 for a, b in zip(bounds, expected))
+                or struct.unpack_from("<II", raw, off+48) != (4, 1)):
+            raise ValueError("Casino door interaction layout changed")
+        for j in (2, 6):
+            struct.pack_into("<f", result, off+4*j, bounds[j] - 32.)
+    return bytes(result)
+
+
+def open_casino_sightlines(raw: bytes) -> bytes:
+    """Retain the roofs while clearing the occupied floors in nm1_occl.
+
+    The three oriented boxes begin at the hall, south wing and north
+    side of the foyer. The neighbouring boxes and all 454 occlusion
+    meshes are shared with the rest of the district and must stay intact.
+    """
+    meta = map_types.Meta(raw)
+    matches = {
+        (1142.8502, -2888.6389, -0.58356, 1197.1381, -2863.8684, 18.31706): 9.2,
+        (1143.1475, -2866.1394,  5.10908, 1204.1353, -2846.6687, 13.30978): 9.2,
+        (1199.8058, -2909.9905, -0.96462, 1204.8939, -2870.2205, 18.33599): 9.2,
+    }
+    data = bytearray(raw)
+    seen = set()
+    for kind, size, offset in meta.blocks:
+        if kind != 0x3A282E1D or size % 80:
+            continue
+        for addr in range(offset, offset + size, 80):
+            corners = struct.unpack_from("<3f4x3f", raw, addr)
+            for target, roof in matches.items():
+                if not all(abs(a-b) < .002 for a, b in zip(corners, target)):
+                    continue
+                if target in seen or struct.unpack_from("<f", raw, addr + 72)[0] != 1.0:
+                    raise ValueError("Unexpected casino occluder orientation or duplicate")
+                struct.pack_into("<f", data, addr + 8, roof)
+                seen.add(target)
+    if seen != set(matches):
+        raise ValueError("Casino occlusion map differs from the supported game build")
+    return bytes(data)
+
+
 def patch_world_zmap_overrides(game_dir: pathlib.Path, out_stream_cas: pathlib.Path) -> None:
     """Compile surgical `.zmap` / `.zbn` overrides for Casino Foyer & Starlet Motel."""
     vicerpf = _find_vicerpf()
@@ -554,6 +614,18 @@ def patch_world_zmap_overrides(game_dir: pathlib.Path, out_stream_cas: pathlib.P
         ),
     ]
 
+    door_types = "levels.rpf/levels/americas/map/environment/island_01/city/nm1/nm1_metadata.rpf/nm_38_strm_0.ztyp"
+    stock = subprocess.check_output([str(vicerpf), "cat", str(game_dir / door_types)])
+    adjusted = clear_signed_door_interaction(stock)
+    (out_stream_cas / "nm_38_strm_0.ztyp").write_bytes(rsc8.resource(adjusted, b"", 0x0, 0x3))
+
+    occlusion = "levels.rpf/levels/americas/map/environment/island_01/city/nm1/nm1_occl_metadata.rpf/nm1_occl.zmap"
+    stock = subprocess.check_output([str(vicerpf), "cat", str(game_dir / occlusion)])
+    if len(stock) != 584272:
+        raise ValueError("Unexpected nm1_occl virtual size")
+    adjusted = open_casino_sightlines(stock)
+    (out_stream_cas / "nm1_occl.zmap").write_bytes(rsc8.resource(adjusted, b"", 0x0, 0x3))
+
     for rel, virt_sz, targets in zmap_jobs:
         fn = rel.rsplit("/", 1)[-1]
         full = str(game_dir / rel.replace("/", os.sep))
@@ -599,7 +671,10 @@ def main() -> int:
     ap.add_argument("--out", type=pathlib.Path, default=HERE.parents[1] / "build" / "casino_stream")
     ap.add_argument("--deploy-runner", type=pathlib.Path, default=DEFAULT_RUNNER_DIR)
     ap.add_argument("--skip-textures", action="store_true", help="Reuse cached .dgtex textures if unchanged")
+    ap.add_argument("--pier", action="store_true", help="Build only original add-ons for the standalone Ocean Beach preview")
     args = ap.parse_args()
+    if args.pier and (str(args.deploy_runner).lower() != "none" or args.out.resolve() == (HERE.parents[1] / "build" / "casino_stream").resolve()):
+        ap.error("Use a dedicated --out directory and --deploy-runner none for --pier")
 
     t0 = time.time()
     work_dir = args.out / "_work"
@@ -648,7 +723,7 @@ def main() -> int:
 
     # 3. Generate all 3D OBJ meshes + collision slab definitions
     print("=== [3/5] Generating 3D architectural & interactive game meshes ===")
-    mesh_info = gen_meshes.generate_all_meshes(str(obj_dir))
+    mesh_info = gen_meshes.generate_all_meshes(str(obj_dir), pier=args.pier)
     visuals = mesh_info["visuals"]
     collisions = mesh_info["collisions"]
     print(f"  Generated {len(visuals)} visual 3D OBJs + {len(collisions)} solid box collision slabs")
@@ -737,11 +812,13 @@ def main() -> int:
 
     # 5. Patch nm_38_casino.zdr + doorway .zbn collision overrides + Casino Foyer & Starlet Motel .zmap/.zbn overrides
     print("=== [5/5] Patching Vice City Casino Doorways & Static World .zmap/.zbn Overrides ===")
-    patch_casino_doorways(args.shell, out_cas)
-    patch_world_zmap_overrides(args.game, out_cas)
+    if not args.pier:
+        patch_casino_doorways(args.shell, out_cas)
+        patch_world_zmap_overrides(args.game, out_cas)
 
     manifest = {
         "schema": "vicefix.casino_assets.v1",
+        "pier": args.pier,
         "textures": len(tex_map),
         "visuals": len(vis_entries),
         "collisions": len(col_entries),

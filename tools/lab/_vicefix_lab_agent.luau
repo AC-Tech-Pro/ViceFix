@@ -96,12 +96,27 @@ local function cleanup_all()
 	table.clear(lab_props)
 end
 
+-- Independent audit of native close events. The lab never writes the
+-- casino's storage. The runner compares this ledger to the sandbox save.
+local casino_receipts: { any } = {}
+vise.events.on("vicefix:casino_result", function(r: any)
+	if type(r) ~= "table" or r.session_closed ~= true then return end
+	table.insert(casino_receipts, {
+		id = r.table_id, delta = r.chip_delta, wager = r.total_wagered,
+		hands = r.poker_hands_played, wins = r.poker_hands_won, pool = r.pool_won,
+		jackpot = r.jackpot_pool,
+	})
+end)
+
 local function handle_action(p: any)
 	local req_id = tostring(p.req_id or "")
 	local op = tostring(p.op or "inspect")
 	local ped = ncall("PLAYER::PLAYER_PED_ID", "->h")
 
-	if op == "inspect" then
+	if op == "casino_receipts" then
+		reply(req_id, { ok = true, receipts = casino_receipts })
+		casino_receipts = {}
+	elseif op == "inspect" then
 		local px, py, pz = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, true)
 		local ph = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", ped) or 0
 		local int_id = ncall("INTERIOR::GET_INTERIOR_FROM_ENTITY", "h->i32", ped) or 0
@@ -119,6 +134,7 @@ local function handle_action(p: any)
 		local res_v = ncall("ATTRIBUTE::GET_ATTRIBUTE_RANK", "h,i32->i32", ped, 20) or 0
 		local foc_v = ncall("ATTRIBUTE::GET_ATTRIBUTE_RANK", "h,i32->i32", ped, 21) or 0
 		local g = (vise :: any).gameui
+		local _, _, cam_yaw = ncall3("CAMERA::GET_GAMEPLAY_CAM_ROT", "i32->v3", 2)
 		local phone_open = false
 		if type(g) == "table" and type(g.phone) == "table" and type(g.phone.is_open) == "function" then
 			local ok_ph, v_ph = pcall(g.phone.is_open)
@@ -126,7 +142,7 @@ local function handle_action(p: any)
 		end
 		reply(req_id, {
 			ok = true,
-			x = px or 0, y = py or 0, z = pz or 0, heading = ph,
+			x = px or 0, y = py or 0, z = pz or 0, heading = ph, cam_yaw = cam_yaw,
 			interior = int_id, health = hp, in_vehicle = in_veh,
 			buckme = bm, wallet = wl, ctrl_on = ctrl_on,
 			loading_screen = loading_scr, faded_in = faded_in,
@@ -136,6 +152,23 @@ local function handle_action(p: any)
 			strength = str_v, resistance = res_v, focus = foc_v,
 			story_mode = G.is_story_mode(),
 		})
+	elseif op == "probe_path" then
+		-- Diagnose a failed physical crossing. Query static scenery separately
+		-- from objects so an open sightline cannot hide a prop in the doorway.
+		local flags = if p.layer == "objects" then 16 elseif p.layer == "all" then 511 else 1
+		local ray = ncall("SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE", "v3,v3,i32,h,i32->i32",
+			tonumber(p.x) or 0, tonumber(p.y) or 0, tonumber(p.z) or 0,
+			tonumber(p.tx) or 0, tonumber(p.ty) or 0, tonumber(p.tz) or 0, flags, ped, if p.solid == true then 0 else 7)
+		if type(ray) ~= "number" or ray == 0 then
+			reply(req_id, { ok = false, error = "probe_unavailable" })
+			return
+		end
+		local hit, point, norm, ent = buffer.create(8), buffer.create(16), buffer.create(16), buffer.create(16)
+		local status = ncall("SHAPETEST::GET_SHAPE_TEST_RESULT", "i32,buf,buf,buf,buf,b->i32",
+			ray, hit, point, norm, ent, false)
+		reply(req_id, { ok = status == 2, hit = buffer.readi32(hit, 0) ~= 0,
+			x = buffer.readf32(point, 0), y = buffer.readf32(point, 4), z = buffer.readf32(point, 8),
+			nx = buffer.readf32(norm, 0), ny = buffer.readf32(norm, 4), nz = buffer.readf32(norm, 8) })
 	elseif op == "teleport" then
 		local x = tonumber(p.x) or 0
 		local y = tonumber(p.y) or 0

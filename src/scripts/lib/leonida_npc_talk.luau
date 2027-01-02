@@ -351,6 +351,19 @@ function Talk.release_adopted_npc(venue_id: string, ped: string?)
 	end
 end
 
+-- A director can own several stores. Only remove the departing clerk.
+-- Ambient staff belong to the population manager, even on a stale handle.
+function Talk.release_venue_staff(venue_id: string, director: any, ped: string?)
+	if ped == nil then return end
+	if adopted_peds[ped] ~= nil then
+		Talk.release_adopted_npc(venue_id, ped)
+	elseif exists(ped) then
+		director:delete(ped)
+	else
+		director:untrack(ped)
+	end
+end
+
 -- ---------------------------------------------------------------------------
 -- Built Contextual In-World Venue Booths & Desks (R8 + R16)
 -- Streams grounded GTA VI 1.0.2.1 desk, chair, laptop, monitor, phone & pavilion props

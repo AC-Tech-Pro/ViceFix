@@ -898,6 +898,7 @@ local hotel_blips: { any } = {}
 local blips_built = false
 local npc_cast = NpcDirector.Director.new({ auto_cleanup_on_unload = true, default_cleanup_mode = "delete" })
 local npc_spawned: { [string]: boolean } = {}
+local clerk_request: { [string]: number } = {}
 local npc_adopted: { [string]: boolean } = {}
 local npc_wait_t: { [string]: number } = {}
 local hotel_disc_fired = false
@@ -1165,6 +1166,8 @@ vise.on_tick(function(dt: number)
 						local gz = local_ground_z(h.desk.x, h.desk.y, h.desk.z) or h.desk.z
 						npc_spawned[h.id] = true
 						npc_adopted[h.id] = false
+						local request = (clerk_request[h.id] or 0) + 1
+						clerk_request[h.id] = request
 						npc_cast:spawn_async({
 							model = h.npc_model,
 							x = h.desk.x, y = h.desk.y, z = gz,
@@ -1173,6 +1176,10 @@ vise.on_tick(function(dt: number)
 							block_non_temp_events = true, mission_entity = true,
 							tag = "hotel_" .. h.id,
 						}, function(p_ent: string?)
+							if clerk_request[h.id] ~= request then
+								if p_ent and exists(p_ent) then npc_cast:delete(p_ent) end
+								return
+							end
 							if p_ent ~= nil and exists(p_ent) then
 								npc_handles[h.id] = p_ent
 								Talk.setup_living_npc(p_ent, h.npc_scenario, h.desk.h)
@@ -1183,27 +1190,19 @@ vise.on_tick(function(dt: number)
 						end)
 					end
 				end
-			elseif d_desk < 55.0 and npc_handles[h.id] ~= nil then
-				if not exists(npc_handles[h.id]) then
+			elseif d_desk > 92.0 or (npc_handles[h.id] ~= nil and not exists(npc_handles[h.id])) then
+				if npc_spawned[h.id] then
+					clerk_request[h.id] = (clerk_request[h.id] or 0) + 1
 					Focus.unregister("hotel_" .. h.id)
-					npc_handles[h.id] = nil
+					Talk.release_venue_staff("hotel_" .. h.id, npc_cast, npc_handles[h.id])
 					npc_spawned[h.id] = false
 					npc_adopted[h.id] = false
-				else
-					local pat = if h.prop_kit == "indoor_only" then nil else HOTEL_PATROL
-					Talk.maintain_living_npc(npc_handles[h.id], h.desk.x, h.desk.y, h.desk.z, h.desk.h, h.npc_scenario, pat)
+					npc_handles[h.id] = nil
 				end
-			elseif d_desk > 92.0 and npc_spawned[h.id] then
-				Focus.unregister("hotel_" .. h.id)
-				if npc_adopted[h.id] then
-					Talk.release_adopted_npc("hotel_" .. h.id, npc_handles[h.id])
-				else
-					npc_cast:cleanup("hotel_" .. h.id)
-				end
-				npc_spawned[h.id] = false
-				npc_adopted[h.id] = false
-				npc_handles[h.id] = nil
 				npc_wait_t[h.id] = 0
+			elseif d_desk < 55.0 and npc_handles[h.id] ~= nil then
+				local pat = if h.prop_kit == "indoor_only" then nil else HOTEL_PATROL
+				Talk.maintain_living_npc(npc_handles[h.id], h.desk.x, h.desk.y, h.desk.z, h.desk.h, h.npc_scenario, pat)
 			end
 
 			-- Physical Walk-In Door Lock/Unlock + Y Hotel Elevators (ZERO teleports!)
@@ -1335,5 +1334,5 @@ vise.on_unload(function(reason: string)
 	end
 	Focus.clear_all()
 	clear_blips()
-	pcall(function() npc_cast:cleanup_all() end)
+	pcall(function() npc_cast:cleanup() end)
 end)

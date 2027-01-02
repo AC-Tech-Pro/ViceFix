@@ -2,11 +2,17 @@
 
 **An open-source GTA VI (`1.0.2.1`) Gameplay, Immersion & Native World Engine by AC Tech.**
 
-ViceFix expands Grand Theft Auto VI (`1.0.2.1` via VISE `1.2.0`) as an official-caliber game expansion—physical dealerships with live 3D browsing, walk-in hotels with unlocked MLO suites & room service, a full playable Vice City Casino inside `nm_38_casino`, RDR2-grade horse riding & Grand Derby racing, physics surfing & wheeled skateboards, 10 physical jobs, 6-player shared-world Co-Op, full 12-language localization, unified native Pause screens, and a standalone warm-alabaster 3D Phone suite—built with **zero invented HUDs, zero gameplay teleports, and 100% Rockstar-native polish**.
+ViceFix is a community mod for GTA VI 1.0.2.1 with VISE 1.2.0. Its scope includes physical venues, vehicles, casino games, riding, sports, jobs, co-op and changes to Pause and the phone. The design calls for actions in the world, with the game's own focus prompts and no extra gameplay HUD.
 
 > **Free & Open Source:** ViceFix is developed by **AC Tech** (`vicefix@ac-tech.dev`) as a free community mod. Zero paywalls, zero dark patterns, zero telemetry—engineered with clean client/server separation for our planned **SixM** custom multiplayer server ecosystem.
 
 ---
+
+**Windows beta** · [First install, PowerShell command and removal](docs/beta.md) · [GitHub prerelease](https://github.com/AC-Tech-Pro/ViceFix/releases/tag/beta-4.0.0-1)
+
+The standalone beta uses the Ocean Beach pier casino and includes VISE 1.2.0. Use the beta installer for this build. The Hub and the original city casino location below describe development work.
+
+**Development status** — This is a pre-release project. The list below describes the intended feature set. See the [verification map](docs/design/verification-map.md) for the behaviors that still require in-game testing.
 
 ## Highlights
 
@@ -21,9 +27,9 @@ ViceFix expands Grand Theft Auto VI (`1.0.2.1` via VISE `1.2.0`) as an official-
     3. **`Marine`** — Speedboats, Cruisers & 9 Sleepable Cabin Superyachts
     4. **`Aviation`** — Jets, Seaplanes & Helicopters
   - Powered directly by ViceFix's own offscreen WebView2 host (`vicefix_phone.asi` + `vicefix_phone_host.exe`)—zero third-party phone mod required (and yields cleanly if `rgvi-phone.asi` is installed).
-- **Playable Vice City Casino (`nm_38_casino`) & Bank-Grade Heist**
-  - Walk seamlessly inside `nm_38_casino` with zero teleports and zero in-screen game menus: play diegetic RDR2-grade **Texas Hold'em Poker**, **Blackjack**, **Roulette**, **Craps**, **Baccarat**, **Slot Machines**, and wagerable **8-Ball Pool** driven by GTA VI's native `MISC::_START_POOL_TABLE_SIMULATION` physics!
-  - Sovereign High-Roller VIP salon (`$100M+` billionaire stakes), luxury cocktail bar, and authentic bank-grade heist (disableable alarm fuse box, manager's reinforced safe, cashiers, ATMs, fearless lethal bank security guards & real VCPD wanted escalation).
+- **Vice City Casino and robbery systems**
+  - Texas Hold'em, blackjack, European and American roulette, craps, baccarat, three- and five-reel machines, and wagered eight-ball. Pool uses a ViceFix simulation alongside native pool calls.
+  - The floor includes a cashier, cocktail bar and Sovereign salon. The robbery design covers alarms, the manager's safe, ATMs, armed security and wanted escalation. See the [casino checks](docs/design/verification-map.md) for the remaining play tests.
 - **Living World, Companions, Safehouses, Hotels & Enhancements**
   - **Walk-In Hotels & Tallaloko VIP:** 7 real MLO hotels/motels (adopting Rockstar's actual front-desk receptionists with zero clones) + Tallaloko Lakeside Resort VIP.
   - **Multi-Bay Safehouses & Dynamic Main Safehouse:** All 18 buyable homes with 61 car bays, 7 private moorings, physical walk-up agent phone negotiation, physical fridges/wardrobes/beds, dynamic Main Safehouse partner relocation (RydeMe or own car with luggage), and zero-spoiler post-best-ending family progression.
@@ -96,6 +102,8 @@ ViceFix expands Grand Theft Auto VI (`1.0.2.1` via VISE `1.2.0`) as an official-
 ---
 
 ## Documentation
+
+- [Player verification map](docs/design/verification-map.md) — Acceptance criteria and evidence gaps across the 150 feature requirements
 
 - [AGENTS.md](AGENTS.md) — ViceFix Immersion & Engineering Constitution and workflow standards
 - [DESIGN.md](DESIGN.md) — Native UI proportions, color grammar, input icons & 12-language localization spec

@@ -26,6 +26,7 @@
 --     Downtown/Bayside layouts >2.1km south of `nm_38_casino`.
 
 local UI = require("ui_kit")
+local G = require("leonida_ui")
 local NpcDirector = require("npc_director")
 local ViseHelpers = require("vise_helpers")
 local Focus = require("leonida_npc_focus")
@@ -937,7 +938,7 @@ local function tick_security_props(dt: number)
 					end
 				end
 			else
-				delete_obj_clean(hs)
+				delete_object_clean(hs)
 			end
 			table.remove(sec_pending, i)
 		elseif (ok and (st == 0 or st == 3)) or job.age > 6.5 then
@@ -1183,10 +1184,13 @@ local function tick_bank_security_ai(dt: number, player_ped: string, px: number,
 		end
 	end
 
-	-- 6. Real Native Siren Ambience + Crimson Emergency Strobe Lights + Realistic Delayed Escalation!
+end
+
+-- Keep escalation and recovery running after the building streams out.
+-- The distance to clear an alarm exceeds the room's unload radius.
+local function tick_alarm(dt: number, player_ped: string, d_cas_now: number)
 	if alarm_active then
-		local d_cas_now = dist2d(px, py, a.ox + 22.0, a.oy - 8.0)
-		if not State.is_alarm_disabled() and d_cas_now < 68.0 then
+		if sec_streamed and not State.is_alarm_disabled() and d_cas_now < 68.0 then
 			set_native_alarm_sirens(true)
 			alarm_strobe_phase += dt * 7.5
 			local pulse = 0.5 + 0.5 * math.sin(alarm_strobe_phase)
@@ -1280,7 +1284,15 @@ vise.on_tick(function(dt: number)
 	State.tick_clock(dt)
 	I18n.refresh(dt)
 	guard_cast:tick(dt)
-	Focus.tick(dt, active_work ~= nil)
+	if not G.is_story_mode() then
+		if alarm_active then
+			alarm_active = false
+			pcall(vise.events.emit, "vicefix:casino_alarm_state", { active = false })
+		end
+		despawn_security_world()
+		return
+	end
+	Focus.tick(dt, active_work ~= nil or G.is_other_ui_active("casino_heist"))
 
 	if sec_boot_grace_t < 6.0 then
 		sec_boot_grace_t += dt
@@ -1307,6 +1319,7 @@ vise.on_tick(function(dt: number)
 	tick_loot_bundles()
 
 	local d_cas = dist2d(px, py, Cat.ANCHOR.ox + 22.0, Cat.ANCHOR.oy - 8.0)
+	tick_alarm(dt, ped, d_cas)
 	if not sec_streamed and d_cas <= Cat.ANCHOR.STREAM_RADIUS then
 		sec_streamed = true
 		floor_wait_t = 0.0
@@ -1322,6 +1335,7 @@ vise.on_tick(function(dt: number)
 		floor_wait_t += dt
 		if floor_ready or floor_wait_t >= 1.5 then
 			spawn_casino_guards()
+			if alarm_active then make_guards_hostile(ped) end
 		end
 	end
 	tick_security_props(dt)

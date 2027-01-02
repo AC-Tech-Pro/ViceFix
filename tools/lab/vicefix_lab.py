@@ -13,6 +13,8 @@ Gives agents 100% programmatic, zero-focus-steal, silent control over ViceFix te
 from __future__ import annotations
 
 import argparse
+import ctypes
+import math
 import json
 import os
 import pathlib
@@ -33,11 +35,16 @@ GAME_EXE = pathlib.Path(
     os.environ.get("VICEFIX_GAME_DIR") or r"C:\Games\Rockstar Games\Grand Theft Auto VI\Game"
 ) / "game_scarlett_master.exe"
 PIPE_NAME = r"\\.\pipe\ViceFixLab"
-LAB_CFG = WORKBENCH / "lab_mode.json"
+# Only the child sees this profile. A shared marker would also turn a
+# separately launched normal game into a lab session.
+LAB_HOME = WORKBENCH / "lab_home"
+LAB_CFG = LAB_HOME / "ViceFix-Workbench" / "lab_mode.json"
+LAB_ROOT = WORKBENCH / "lab_runner"
+LAB_BIN = LAB_ROOT / "bin"
+LAB_DATA = LAB_ROOT / "data"
 LAB_AGENT_SRC = HERE / "_vicefix_lab_agent.luau"
-LAB_AGENT_DST = RUNNER_DIR / "scripts" / "_vicefix_lab_agent.luau"
-VISE_INI = RUNNER_DIR / "vise.ini"
-VISE_INI_BAK = WORKBENCH / "vise.ini.lab_backup"
+LAB_AGENT_DST = LAB_BIN / "scripts" / "_vicefix_lab_agent.luau"
+VISE_INI = LAB_BIN / "vise.ini"
 HEADLESS_EXE = REPO_ROOT / "build" / "tools" / "vicefix_headless_lab.exe"
 
 # Active spawned GTA VI runner handle so pipe_rpc() aborts immediately if GTA VI exits/crashes!
@@ -49,15 +56,31 @@ def _check_active_proc_dead() -> dict[str, Any] | None:
         rc = _ACTIVE_PROC.poll()
         if rc is not None:
             return {"ok": False, "error": "game_process_exited", "exit_code": rc}
+    elif LAB_CFG.is_file() and os.name == "nt":
+        # A standalone suite has no Popen handle. An exited runner must
+        # fail the test instead of consuming every remaining RPC timeout.
+        import _winapi
+        try:
+            pid = json.loads(LAB_CFG.read_text(encoding="utf-8")).get("pid")
+            if isinstance(pid, int) and pid > 0:
+                handle = _winapi.OpenProcess(_winapi.SYNCHRONIZE, False, pid)
+                try:
+                    if _winapi.WaitForSingleObject(handle, 0) == _winapi.WAIT_OBJECT_0:
+                        return {"ok": False, "error": "game_process_exited"}
+                finally:
+                    _winapi.CloseHandle(handle)
+        except OSError as exc:
+            if exc.winerror == 87:
+                return {"ok": False, "error": "game_process_exited"}
+        except ValueError:
+            pass
     return None
 
 
 def _patch_vise_ini_for_lab() -> None:
-    """Temporarily enable VISE's built-in auto_skip_intro & skip_intro_videos; restored on stop()."""
+    """Enable intro skipping only in the disposable copy."""
     if not VISE_INI.is_file():
         return
-    if not VISE_INI_BAK.is_file():
-        shutil.copy2(VISE_INI, VISE_INI_BAK)
     txt = VISE_INI.read_text(encoding="utf-8", errors="replace")
     out_lines: list[str] = []
     seen_auto = False
@@ -77,15 +100,6 @@ def _patch_vise_ini_for_lab() -> None:
     if not seen_vid:
         out_lines.append("skip_intro_videos = true")
     VISE_INI.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
-
-
-def _restore_vise_ini_from_lab() -> None:
-    if VISE_INI_BAK.is_file():
-        try:
-            shutil.copy2(VISE_INI_BAK, VISE_INI)
-            VISE_INI_BAK.unlink()
-        except OSError:
-            pass
 
 
 def pipe_rpc(payload: dict[str, Any], timeout_s: float = 8.0) -> dict[str, Any]:
@@ -170,20 +184,33 @@ def run_headless(rebuild: bool = False, input_mode: str = "kbm") -> dict[str, An
         return {"ok": r.returncode == 0, "stdout": r.stdout[-2500:], "stderr": r.stderr[-1500:]}
 
 
-def start_background_game(background: bool = True, mute: bool = True, wait_s: float = 120.0) -> dict[str, Any]:
-    global _ACTIVE_PROC
-    WORKBENCH.mkdir(parents=True, exist_ok=True)
-    LAB_CFG.write_text(
-        json.dumps({"enabled": True, "background": background, "mute_audio": mute}, indent=2),
-        encoding="utf-8",
-    )
-    if LAB_AGENT_SRC.is_file() and LAB_AGENT_DST.parent.is_dir():
-        shutil.copy2(LAB_AGENT_SRC, LAB_AGENT_DST)
-    _patch_vise_ini_for_lab()
+def _keep_background(previous: int | None, child_pid: int) -> int | None:
+    # The SDL window can activate once during creation. Refuse to move
+    # focus from any other program, including a new user-selected window.
+    api = ctypes.windll.user32
+    api.GetForegroundWindow.restype = ctypes.c_void_p
+    current = api.GetForegroundWindow()
+    if current:
+        pid = ctypes.c_ulong()
+        api.GetWindowThreadProcessId(ctypes.c_void_p(current), ctypes.byref(pid))
+        if pid.value != child_pid:
+            return current
+        if previous and api.IsWindow(ctypes.c_void_p(previous)):
+            api.SetForegroundWindow(ctypes.c_void_p(previous))
+    return previous
 
+
+def start_background_game(background: bool = True, mute: bool = True, wait_s: float = 120.0,
+                          *, standalone_phone: bool = False) -> dict[str, Any]:
+    global _ACTIVE_PROC
     # Check if already running and reachable on pipe
     p = pipe_rpc({"cmd": "ping"}, timeout_s=0.6)
     if p.get("ok"):
+        if standalone_phone or not p.get("port_isolation") or not LAB_CFG.is_file():
+            return {"ok": False, "error": "A different lab session is already running"}
+        owner = json.loads(LAB_CFG.read_text(encoding="utf-8"))
+        if owner.get("runner") != str(RUNNER_DIR.resolve()) or owner.get("pid") != p.get("pid"):
+            return {"ok": False, "error": "The active session belongs to another runner"}
         if background:
             pipe_rpc({"cmd": "window", "op": "background"}, timeout_s=2.0)
         if mute:
@@ -194,12 +221,53 @@ def start_background_game(background: bool = True, mute: bool = True, wait_s: fl
     if not larp.is_file() or not GAME_EXE.is_file():
         return {"ok": False, "error": f"Missing larp.exe ({larp}) or game exe ({GAME_EXE})"}
 
+    if LAB_CFG.exists() or LAB_ROOT.exists() or (WORKBENCH / "vise.ini.lab_backup").exists():
+        return {"ok": False, "error": "Existing lab state. Check the previous process and run stop first."}
+    # Use a private, fresh story even on a real runner. Keep the child
+    # profile separate from the data root so port discovery sees no peers.
+    if RUNNER_ROOT.resolve() in WORKBENCH.resolve().parents or RUNNER_ROOT.resolve() == WORKBENCH.resolve():
+        return {"ok": False, "error": "Choose a workbench outside the source runner"}
+    if any(p.resolve() != p.absolute() for p in (LAB_HOME, LAB_CFG.parent, LAB_ROOT)):
+        return {"ok": False, "error": "Lab directories must not redirect to another location"}
+    LAB_CFG.parent.mkdir(parents=True, exist_ok=True)
+    with LAB_CFG.open("x", encoding="utf-8") as marker:
+        json.dump({"enabled": True, "background": background, "mute_audio": mute,
+                   "runner": str(RUNNER_DIR.resolve()), "scratch": str(LAB_ROOT.resolve())}, marker, indent=2)
+    try:
+        # Runner plugins write next to their binary. Isolate scripts/.data,
+        # settings and plugin state as well as the game's own save containers.
+        LAB_ROOT.mkdir()
+    except OSError:
+        LAB_CFG.unlink()
+        raise
+    try:
+        shutil.copytree(RUNNER_DIR, LAB_BIN, ignore=shutil.ignore_patterns("*.log", "*.dmp", ".vise-hot"))
+        for config in RUNNER_ROOT.iterdir():
+            if config.is_file() and config.suffix.lower() in {".ini", ".toml", ".txt"}:
+                shutil.copy2(config, LAB_ROOT / config.name)
+        shutil.copytree(RUNNER_ROOT / "data", LAB_DATA,
+                        ignore=shutil.ignore_patterns("save-backups", "crashes.log", "*.lock", "temp"))
+        if LAB_AGENT_SRC.is_file() and LAB_AGENT_DST.parent.is_dir():
+            shutil.copy2(LAB_AGENT_SRC, LAB_AGENT_DST)
+        if standalone_phone:
+            plugins = LAB_BIN / "plugins"
+            for directory in (plugins, plugins / "rgvi-phone"):
+                (directory / "rgvi-phone.asi").unlink(missing_ok=True)
+            sun_idx = LAB_BIN / "scripts" / "real_garages_phone" / "apps" / "sunshine" / "index.html"
+            shutil.copy2(REPO_ROOT / "src" / "phone" / "apps" / "sunshine" / "index.html", sun_idx)
+        _patch_vise_ini_for_lab()
+    except OSError:
+        stop_background_game()
+        raise
+
     env = os.environ.copy()
-    env["LARP_DATA_DIR"] = str(RUNNER_ROOT / "data")
-    env["LARP_DLSS_PATH"] = str(RUNNER_DIR / "dlss")
-    env["LARP_FSR_PATH"] = str(RUNNER_DIR / "fsr")
-    env["LARP_SDL_PATH"] = str(RUNNER_DIR)
-    sl_dir = RUNNER_DIR / "streamline"
+    env["LOCALAPPDATA"] = str(LAB_HOME.resolve())
+    env["VICEFIX_LAB_SESSION"] = "1"
+    env["LARP_DATA_DIR"] = str(LAB_DATA.resolve())
+    env["LARP_DLSS_PATH"] = str(LAB_BIN / "dlss")
+    env["LARP_FSR_PATH"] = str(LAB_BIN / "fsr")
+    env["LARP_SDL_PATH"] = str(LAB_BIN)
+    sl_dir = LAB_BIN / "streamline"
     if sl_dir.is_dir():
         env["LARP_STREAMLINE_DIR"] = str(sl_dir)
     env["LARP_UNFOCUSED_FPS"] = "60"
@@ -210,8 +278,10 @@ def start_background_game(background: bool = True, mute: bool = True, wait_s: fl
     env["LARP_NO_ADVISOR"] = "1"
 
     boot_input_script = WORKBENCH / "lab_boot_input.txt"
-    last_pulse_s = 50
-    pulse_times = [12, 16, 20, 24, 28, 32, 36, 40, 45, last_pulse_s]
+    # A cold driver cache can keep the title screen unavailable for over
+    # a minute. Allow an explicit longer boot window on isolated runners.
+    last_pulse_s = min(150, max(50, int(os.environ.get("VICEFIX_LAB_BOOT_SECONDS", "50"))))
+    pulse_times = [*range(12, 41, 4), *range(45, last_pulse_s, 5), last_pulse_s]
     boot_input_script.write_text(
         "\n".join(f"{t}s press A 200" for t in pulse_times) + "\n",
         encoding="utf-8",
@@ -233,20 +303,24 @@ def start_background_game(background: bool = True, mute: bool = True, wait_s: fl
         t_txt = re.sub(r'(?m)^\s*background_fps\s*=.*$', 'background_fps = 60', t_txt)
         lab_toml.write_text(t_txt, encoding="utf-8")
     else:
-        lab_toml = src_toml
+        lab_toml.write_text("", encoding="utf-8")
 
-    larp_log_f = open(WORKBENCH / "lab_larp.log", "wb")
+    previous = _keep_background(None, -1) if background else None
     boot_t0 = time.time()
-    proc = subprocess.Popen(
-        [str(larp), "run", "--execute", "--config", str(lab_toml), str(GAME_EXE)],
-        cwd=str(RUNNER_DIR),
-        env=env,
-        startupinfo=si,
-        stdout=larp_log_f,
-        stderr=subprocess.STDOUT,
-    )
-    larp_log_f.close()
+    try:
+        with open(WORKBENCH / "lab_larp.log", "wb") as larp_log_f:
+            proc = subprocess.Popen(
+                [str(LAB_BIN / "larp.exe"), "run", "--execute", "--config", str(lab_toml), str(GAME_EXE)],
+                cwd=str(LAB_BIN), env=env, startupinfo=si,
+                stdout=larp_log_f, stderr=subprocess.STDOUT,
+            )
+    except OSError:
+        stop_background_game()
+        raise
     _ACTIVE_PROC = proc
+    owner = json.loads(LAB_CFG.read_text(encoding="utf-8"))
+    owner["pid"] = proc.pid
+    LAB_CFG.write_text(json.dumps(owner, indent=2), encoding="utf-8")
 
     deadline = boot_t0 + wait_s
     ping_res: dict[str, Any] = {}
@@ -256,9 +330,15 @@ def start_background_game(background: bool = True, mute: bool = True, wait_s: fl
     title_pulses = 0
     while time.time() < deadline:
         if proc.poll() is not None:
+            stop_background_game()
             return {"ok": False, "error": f"larp exited early with code {proc.returncode}"}
+        if background:
+            previous = _keep_background(previous, proc.pid)
         pr = pipe_rpc({"cmd": "ping"}, timeout_s=0.5)
         if pr.get("ok"):
+            if pr.get("pid") != proc.pid or not pr.get("port_isolation"):
+                stop_background_game()
+                return {"ok": False, "error": "Lab isolation not confirmed by this child. Rebuild the bridge."}
             now = time.time()
             if first_ping_t == 0.0:
                 first_ping_t = now
@@ -272,12 +352,21 @@ def start_background_game(background: bool = True, mute: bool = True, wait_s: fl
                 world_res = wr
             if wr.get("ok") and wr.get("loading_screen") is False and wr.get("faded_in") is True:
                 rem = (boot_t0 + last_pulse_s + 1.0) - time.time()
-                if rem > 0 and rem <= 25.0:
+                if rem > 0:
                     time.sleep(rem)
                 time.sleep(6.0)
                 wr2 = pipe_rpc({"cmd": "world", "op": "inspect", "timeout_ms": 1500}, timeout_s=2.5)
-                if wr2.get("ok"):
-                    world_res = wr2
+                if not wr2.get("ok"):
+                    continue
+                world_res = wr2
+                if background:
+                    previous = _keep_background(previous, proc.pid)
+                ping_res = pipe_rpc({"cmd": "ping"}, timeout_s=1.0)
+                if (not ping_res.get("ok") or ping_res.get("pid") != proc.pid
+                        or not ping_res.get("port_isolation")
+                        or (background and ping_res.get("foreground"))
+                        or (mute and not ping_res.get("muted"))):
+                    continue
                 return {
                     "ok": True,
                     "pid": proc.pid,
@@ -294,6 +383,7 @@ def start_background_game(background: bool = True, mute: bool = True, wait_s: fl
 
     diag_cap = str(WORKBENCH / "captures" / "lab_boot_timeout.png")
     pipe_rpc({"cmd": "capture", "path": diag_cap}, timeout_s=2.0)
+    stop_background_game()
     return {
         "ok": False,
         "error": "boot_timeout",
@@ -307,32 +397,49 @@ def start_background_game(background: bool = True, mute: bool = True, wait_s: fl
 
 def stop_background_game() -> dict[str, Any]:
     global _ACTIVE_PROC
-    try:
-        if _check_active_proc_dead() is None:
-            pipe_rpc({"cmd": "window", "op": "unmute"}, timeout_s=0.6)
-    except Exception:
-        pass
-    subprocess.run(
-        ["pwsh", "-NoProfile", "-Command", "Stop-Process -Name larp* -Force -ErrorAction SilentlyContinue"],
-        capture_output=True,
-        timeout=10,
-    )
+    if not LAB_CFG.is_file():
+        return {"ok": True, "cleaned": []}
+    owner = json.loads(LAB_CFG.read_text(encoding="utf-8"))
+    if owner.get("runner") != str(RUNNER_DIR.resolve()):
+        return {"ok": False, "error": "Lab state belongs to another runner"}
+    if (LAB_ROOT.resolve() != WORKBENCH.resolve() / "lab_runner" or
+            owner.get("scratch") != str(LAB_ROOT.resolve())):
+        return {"ok": False, "error": "Lab scratch path does not match its owner"}
+    # Only end the lab child. A wildcard also catches other ports, launchers
+    # and real sessions, even when our own startup failed.
+    if _ACTIVE_PROC is not None:
+        if _ACTIVE_PROC.poll() is None:
+            _ACTIVE_PROC.terminate()
+            _ACTIVE_PROC.wait(timeout=10)
+    else:
+        pid = owner.get("pid")
+        if isinstance(pid, int) and pid > 0:
+            ping = pipe_rpc({"cmd": "ping"}, timeout_s=1.0)
+            if ping.get("ok") and ping.get("pid") != pid:
+                return {"ok": False, "error": "Another game owns the lab pipe"}
+            env = dict(os.environ, VICEFIX_LAB_PID=str(pid), VICEFIX_LAB_EXE=str(LAB_BIN / "larp.exe"))
+            subprocess.run(["pwsh", "-NoProfile", "-Command",
+                            "$proc = Get-Process -Id $env:VICEFIX_LAB_PID -ErrorAction SilentlyContinue; "
+                            "if ($proc -and $proc.Path -eq $env:VICEFIX_LAB_EXE) { "
+                            "$started = (Get-CimInstance Win32_Process -Filter ('ProcessId=' + $proc.Id)).CommandLine; "
+                            "if ($started -notlike '*lab_lmb.toml*') { throw 'Not the lab command line' }; "
+                            "Stop-Process -InputObject $proc -Force -ErrorAction Stop; "
+                            "if (-not $proc.WaitForExit(10000)) { throw 'Lab shutdown timed out' } }; exit 0"],
+                           env=env, check=True, timeout=15)
     _ACTIVE_PROC = None
-    _restore_vise_ini_from_lab()
-    for p in (LAB_CFG, LAB_AGENT_DST, WORKBENCH / "lab_boot_input.txt", WORKBENCH / "lab_lmb.toml"):
-        try:
-            if p.exists():
-                p.unlink()
-        except OSError:
-            pass
-    return {"ok": True, "cleaned": [str(LAB_CFG), str(LAB_AGENT_DST), "vise.ini restored"]}
+    if LAB_ROOT.is_dir():
+        shutil.rmtree(LAB_ROOT)
+    for p in (WORKBENCH / "lab_boot_input.txt", WORKBENCH / "lab_lmb.toml", LAB_CFG):
+        p.unlink(missing_ok=True)
+    return {"ok": True, "cleaned": [str(LAB_CFG), str(LAB_ROOT)]}
 
 
 def run_all_suite(suite_name: str = "list4", background: bool = True, mute: bool = True, wait_s: float = 120.0) -> dict[str, Any]:
     """Single-process unattended end-to-end run: silent background boot -> suite -> guaranteed clean stop."""
     boot = start_background_game(background=background, mute=mute, wait_s=wait_s)
     if not boot.get("ok"):
-        stop_background_game()
+        if _ACTIVE_PROC is not None:
+            stop_background_game()
         return {"ok": False, "stage": "boot", "boot": boot}
     try:
         if suite_name == "list4":
@@ -666,11 +773,14 @@ def run_suite_list5() -> dict[str, Any]:
         "cmd": "world", "op": "probe_models",
         "models": ["0x0E1B825320D38032", "0x33473B870EFE8F10", "0xA4AD01FAFF020A27"],
     })
-    rec("custom_wheeled_skateboards_streamed_in_rage9", board_probe.get("ok") is True, board_probe)
+    rec("custom_wheeled_skateboards_streamed_in_rage9", board_probe.get("ok") is True and
+        all(board_probe.get("models", {}).get(key) is True
+            for key in ("0x0E1B825320D38032", "0x33473B870EFE8F10", "0xA4AD01FAFF020A27")), board_probe)
 
     # 2. RDR2+ Equestrian Hub & Vice City Grandstand Paddock
-    pipe_rpc({"cmd": "world", "op": "teleport", "x": -168.5, "y": 2986.5, "z": 3.2, "heading": 0.0})
-    horse_targets = wait_focus(lambda t: "horse" in str(t.get("id", "")).lower() or "stable" in str(t.get("id", "")).lower(), 8.5)
+    pipe_rpc({"cmd": "world", "op": "teleport", "x": -168.5, "y": 2989.4, "z": 3.8, "heading": 0.0})
+    horse_targets = wait_focus(lambda t: t.get("id") == "horse_stable_casino_paddock" and
+                             float(t.get("dist", 999)) <= 4.8 and t.get("actions"), 8.5)
     time.sleep(0.9)
     horse_cap = snap("01_horses_vice_grandstand.png")
     pipe_rpc({"cmd": "discovery", "op": "hide"})
@@ -679,8 +789,9 @@ def run_suite_list5() -> dict[str, Any]:
         return finalize()
 
     # 3. Vice City General Hospital (ER Doctor & EMS Ambulance Bay — sunlit brick courtyard outside glass vestibule)
-    pipe_rpc({"cmd": "world", "op": "teleport", "x": -1096.5, "y": 929.5, "z": 6.2, "heading": 5.55})
-    hsp_targets = wait_focus(lambda t: "job_hub_hub_doctor" in str(t.get("id", "")).lower() or "job_hub_hub_ems" in str(t.get("id", "")).lower(), 8.5)
+    pipe_rpc({"cmd": "world", "op": "teleport", "x": -1094.5, "y": 932.5, "z": 7.2, "heading": 5.55})
+    hsp_targets = wait_focus(lambda t: t.get("id") == "job_hub_hub_doctor_hsp" and
+                             float(t.get("dist", 999)) <= 6.5 and t.get("actions"), 8.5)
     time.sleep(0.8)
     hsp_cap = snap("02_jobs_hospital_doctor_ems.png")
     rec("jobs_hospital_doctor_ems_focusable", len(hsp_targets) > 0 and bool(hsp_cap), hsp_targets[:4])
@@ -688,8 +799,9 @@ def run_suite_list5() -> dict[str, Any]:
         return finalize()
 
     # 4. Street Drug Dealer Connect (Little Cuba shaded overhang)
-    pipe_rpc({"cmd": "world", "op": "teleport", "x": -804.20, "y": -546.00, "z": 3.45, "heading": 0.0})
-    drug_targets = wait_focus(lambda t: "drug" in str(t.get("id", "")).lower() or "plug" in str(t.get("id", "")).lower(), 8.5)
+    pipe_rpc({"cmd": "world", "op": "teleport", "x": -804.20, "y": -544.00, "z": 3.45, "heading": 0.0})
+    drug_targets = wait_focus(lambda t: t.get("id") == "drug_plug_tyrone_connect" and
+                             float(t.get("dist", 999)) <= 4.2 and t.get("actions"), 8.5)
     time.sleep(0.8)
     drug_cap = snap("03_drugs_street_plug.png")
     rec("drugs_plug_spawned_and_focusable", len(drug_targets) > 0 and bool(drug_cap), drug_targets[:3])
@@ -698,8 +810,9 @@ def run_suite_list5() -> dict[str, Any]:
 
     # 5. Vyvanse + Adderall Pharmacy & Sunlit Cashier Kiosk (Ocean Beach)
     pipe_rpc({"cmd": "world", "op": "set_stats", "focus": 100.0})
-    pipe_rpc({"cmd": "world", "op": "teleport", "x": 1790.50, "y": 51.00, "z": 2.60, "heading": 0.4})
-    med_targets = wait_focus(lambda t: "enh_med_" in str(t.get("id", "")).lower() or "hub_cashier" in str(t.get("id", "")).lower(), 8.5)
+    pipe_rpc({"cmd": "world", "op": "teleport", "x": 1790.50, "y": 52.00, "z": 4.50, "heading": 0.4})
+    med_targets = wait_focus(lambda t: t.get("id") == "job_hub_hub_cashier_med" and
+                             float(t.get("dist", 999)) <= 6.5 and t.get("actions"), 8.5)
     time.sleep(0.8)
     med_cap = snap("04_vyvanse_pharmacy_and_cashier.png")
     rec("vyvanse_pharmacy_and_cashier_hub", len(med_targets) > 0 and bool(med_cap), med_targets[:4])
@@ -708,7 +821,8 @@ def run_suite_list5() -> dict[str, Any]:
 
     # 6. Interactive Jobs Hub (Ocean Beach Cab Stand sidewalk curb)
     pipe_rpc({"cmd": "world", "op": "teleport", "x": 1849.8, "y": 333.8, "z": 3.9, "heading": 0.0})
-    job_targets = wait_focus(lambda t: "job_hub_hub_taxi" in str(t.get("id", "")).lower() or "job_hub_hub_rydeme" in str(t.get("id", "")).lower(), 8.5)
+    job_targets = wait_focus(lambda t: t.get("id") == "job_hub_hub_taxi_ob" and
+                             float(t.get("dist", 999)) <= 6.5 and t.get("actions"), 8.5)
     time.sleep(0.8)
     job_cap = snap("05_jobs_taxi_and_rydeme_hub.png")
     rec("jobs_dispatch_hub_focusable", len(job_targets) > 0 and bool(job_cap), job_targets[:4])
@@ -717,7 +831,9 @@ def run_suite_list5() -> dict[str, Any]:
 
     # 7. Surfing & Skateboarding Shop Hub (Ocean Beach Surf & Wax) + Live 3D Custom Wheeled Skateboard render!
     pipe_rpc({"cmd": "world", "op": "teleport", "x": 1994.50, "y": 443.20, "z": 4.45, "heading": 0.0})
-    board_targets = wait_focus(lambda t: "board_" in str(t.get("id", "")).lower() or "surf" in str(t.get("id", "")).lower(), 8.5)
+    time.sleep(2.4)
+    board_targets = wait_focus(lambda t: t.get("id") == "board_shop_vice_surf" and
+                             float(t.get("dist", 999)) <= 6.5 and t.get("actions"), 8.5)
     board_cap = snap("06_surf_and_skate_shop.png")
     pipe_rpc({"cmd": "discovery", "op": "hide"})
     rec("surf_skate_shop_focusable", len(board_targets) > 0 and bool(board_cap), board_targets[:4])
@@ -743,16 +859,112 @@ def run_suite_list5() -> dict[str, Any]:
     return finalize()
 
 
+def _casino_textures_ready(log: str) -> bool:
+    # A missing texture pool still allows model probes, collision, focus,
+    # chip settlement and entire table sessions to pass with invisible tables.
+    count = re.findall(r"\[vise-textures\] base mips loaded for (\d+) added texture\(s\) in .*ttdb_props_3_3\.ttpf", log)
+    return any(int(n) >= 16 for n in count)
+
+
+def _casino_origin() -> tuple[float, float]:
+    catalog = RUNNER_DIR / "scripts/lib/leonida_casino_catalog.luau"
+    if catalog.is_file() and "CasinoCatalog.PIER = true" in catalog.read_text(encoding="utf-8"):
+        return 2176., 505.
+    return -152., 3112.
+
+
 def _casino_local_to_world(lx: float, ly: float, dz: float = 0.25) -> tuple[float, float, float]:
     """Exact nm_38_casino coordinate transform matching leonida_casino_catalog.luau."""
-    ox, oy, oz = -152.0, 3112.0, 1.94
+    ox, oy = _casino_origin()
+    oz = 1.94
     ex, ey = 0.942506, -0.334191
     nx, ny = 0.334191, 0.942506
     return (ox + lx * ex + ly * nx, oy + lx * ey + ly * ny, oz + dz)
 
 
+def _casino_walk_probe(lane: float, dest_x: float = 6.7) -> dict:
+    """Drive the virtual stick from outside, recording a physical crossing."""
+    # The door can pass a horizontal sightline check while a narrow
+    # break between two collision slabs prevents a walking approach.
+    seam = []
+    if lane < -2.55:
+        for u in (.21, .25, .27, .29, .31, .35, 11.39, 11.44, 11.48):
+            x, y, z = _casino_local_to_world(u, lane, .8)
+            probe = pipe_rpc({"cmd": "world", "op": "probe_path", "x": x, "y": y, "z": z,
+                              "tx": x, "ty": y, "tz": z - 1.6, "layer": "world"})
+            floor = probe.get("z") if probe.get("ok") and probe.get("hit") else None
+            seam.append((u, floor))
+    solid = all(z is not None and abs(z - 1.94) < .08 for _, z in seam)
+    samples = []
+    for _ in range(70):
+        pose = pipe_rpc({"cmd": "world", "op": "inspect"})
+        if not pose.get("ok") or pose.get("cam_yaw") is None:
+            return {"ok": False, "stage": "camera heading", "path": samples}
+        ox, oy = _casino_origin()
+        dx, dy = pose["x"] - ox, pose["y"] - oy
+        u, v = .942506*dx - .334191*dy, .334191*dx + .942506*dy
+        samples.append((round(u, 2), round(v, 2), round(pose["z"], 2)))
+        if u >= dest_x - .65 and abs(v - lane) < .85:
+            break
+        # The gameplay camera trails the character and swings as they turn.
+        # Correct lateral drift every pulse without changing position or yaw.
+        heading = -.34074 - math.pi/2 + math.atan2(lane-v, 1.1)
+        a = pose["cam_yaw"] - heading
+        for name, val in (("INPUT_MOVE_LR", math.sin(a)), ("INPUT_MOVE_UD", -math.cos(a))):
+            pipe_rpc({"cmd": "control", "action": name, "frames": 14, "value": val})
+        time.sleep(.15)
+    time.sleep(.55)
+    portal = .55 if lane < -2.55 else 2.25
+    crossed = bool(samples and samples[0][0] < 0 and samples[-1][0] >= dest_x-.65
+                   and abs(samples[-1][1] - lane) < .85
+                   and any(abs(u-portal) < .5 and abs(v-lane) < .85 for u, v, _ in samples))
+    continuous = len(samples) >= 5 and all(
+        (a[0]-b[0])**2 + (a[1]-b[1])**2 < 1 and abs(a[2]-b[2]) < .65
+        for a, b in zip(samples, samples[1:]))
+    return {"ok": crossed and continuous and solid, "crossed": crossed,
+            "continuous": continuous, "path": samples, "floor_samples": seam}
+
+
+def _casino_ledger() -> dict[str, int]:
+    """Read the disposable save only. Include both accounts to offset chip purchases."""
+    path = LAB_BIN / "scripts" / ".data" / "leonida_casino.json"
+    save = json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {}
+    econ = save.get("vicefix_casino_v1") or {}
+    wallet = pipe_rpc({"cmd": "world", "op": "inspect"})
+    return {
+        "balance": econ.get("chips", 5000) + wallet["buckme"] + wallet["wallet"],
+        "total_wagered": econ.get("total_wagered", 0),
+        "hands_played": econ.get("hands_played", 0),
+        "poker_hands_won": econ.get("poker_hands_won", 0),
+        "pool_matches_won": econ.get("pool_matches_won", 0),
+        "jackpot_pool": econ.get("jackpot_pool", 1250000),
+    }
+
+
+def _casino_reconcile(before: dict, after: dict, rows: list) -> tuple[bool, dict]:
+    expected = before.copy()
+    order = ["poker_public", "pool_wager", "bj_public", "roulette_eu", "roulette_us",
+             "craps_main", "baccarat_main", "slot_6", "slot_8"]
+    tables = []
+    for item in rows:
+        tables.append(item["id"])
+        expected["balance"] += item["delta"]
+        expected["total_wagered"] += item["wager"]
+        expected["hands_played"] += item["hands"] or int(item["wager"] > 0)
+        expected["poker_hands_won"] += item["wins"]
+        expected["pool_matches_won"] += int(item["pool"])
+        if item["id"].startswith("slot_"):
+            expected["jackpot_pool"] = min(50000000, item["jackpot"])
+        elif item["wager"] > 0:
+            contribution = max(10, item["wager"] // 50)
+            expected["jackpot_pool"] = min(50000000, expected["jackpot_pool"] + contribution)
+    # Report mismatches only. Keep player balances and saves out of captures.
+    errors = {k: after[k] - v for k, v in expected.items() if after[k] != v}
+    return tables == order and not errors, {"tables": tables, "differences": errors}
+
+
 def run_suite_casino() -> dict[str, Any]:
-    """Unattended zero-focus end-to-end live verification of the walk-in Vice City Casino & Vault Heist."""
+    """Stage the rooms and exercise real table sessions in the background lab."""
     cap_dir = WORKBENCH / "captures" / "lab_casino"
     cap_dir.mkdir(parents=True, exist_ok=True)
     checks: list[dict[str, Any]] = []
@@ -803,15 +1015,30 @@ def run_suite_casino() -> dict[str, Any]:
         "cmd": "world", "op": "probe_models",
         "models": ["0x30F12D37E6EFDDDC", "0x63C645C22E49445E"],
     })
-    rec("casino_diegetic_3d_props_streamed_in_rage9", cas_probe.get("ok") is True, cas_probe)
+    rec("casino_diegetic_3d_props_streamed_in_rage9", cas_probe.get("ok") is True and
+        all(cas_probe.get("models", {}).get(m) is True for m in ("0x30F12D37E6EFDDDC", "0x63C645C22E49445E")), cas_probe)
+
+    log_path = LAB_BIN / "vise.log"
+    log = log_path.read_text(encoding="utf-8", errors="replace") if log_path.exists() else ""
+    rec("casino_texture_pool_active", _casino_textures_ready(log),
+        {"expected_pool": "ttdb_props_3_3.ttpf", "minimum": 16})
 
     # 1b. Exterior West Porte-Cochere walk-in entrance (`nm_38_casino`)
-    pipe_rpc({"cmd": "world", "op": "teleport", "x": -158.0, "y": 3110.0, "z": 2.3, "heading": 4.38})
+    ox, oy = _casino_origin()
+    pipe_rpc({"cmd": "world", "op": "teleport", "x": ox-6, "y": oy-2, "z": 2.3, "heading": 4.38})
     time.sleep(3.0)
     ext_cap = snap("01_casino_exterior_entrance.png")
     rec("casino_exterior_entrance_staged", bool(ext_cap), ext_cap)
     if _check_active_proc_dead() is not None:
         return finalize()
+
+    for lane, door, number in ((-4.03, "signed", 21), (.3, "grand", 22)):
+        ex, ey, ez = _casino_local_to_world(-2.2, lane)
+        pipe_rpc({"cmd": "world", "op": "teleport", "x": ex, "y": ey, "z": ez, "heading": 4.38})
+        time.sleep(.8)
+        walk = _casino_walk_probe(lane)
+        crossed_cap = snap(f"{number}_casino_{door}_crossing.png")
+        rec("casino_walk_" + door, bool(walk.get("ok") and crossed_cap), dict(walk, capture=crossed_cap))
 
     # 2. Room 1: Grand Entry Foyer (Hostess + ATMs) — verify interior streamed & player stood on solid floor!
     fx, fy, fz = _casino_local_to_world(4.5, 0.0, 0.25)
@@ -820,7 +1047,7 @@ def run_suite_casino() -> dict[str, Any]:
     foyer_inspect = pipe_rpc({"cmd": "world", "op": "inspect"})
     foyer_targets = wait_focus(lambda t: "cas" in str(t.get("id", "")).lower() or "casino" in str(t.get("id", "")).lower(), 8.0)
     foyer_cap = snap("02_casino_grand_foyer.png")
-    on_solid_floor = foyer_inspect.get("ok") is True and abs(float(foyer_inspect.get("z", 0.0)) - 1.94) < 3.0
+    on_solid_floor = foyer_inspect.get("ok") is True and abs(float(foyer_inspect.get("z", 0.0)) - 2.94) < 0.45
     rec("casino_foyer_solid_floor_and_focus", bool(foyer_cap) and on_solid_floor and len(foyer_targets) > 0, {
         "z": foyer_inspect.get("z"),
         "focus_count": len(foyer_targets),
@@ -829,8 +1056,17 @@ def run_suite_casino() -> dict[str, Any]:
     if _check_active_proc_dead() is not None:
         return finalize()
 
+    # A position in the foyer alone does not establish that the cashier
+    # service window is usable. Require a close, actionable focus target.
+    dx, dy, dz = _casino_local_to_world(5.75, 1.85, .25)
+    pipe_rpc({"cmd": "world", "op": "teleport", "x": dx, "y": dy, "z": dz, "heading": 5.94})
+    time.sleep(1.25)
+    cashier = wait_focus(lambda t: t.get("id") == "casino_cashier_cage" and
+                         float(t.get("dist", 999)) <= 2.6 and t.get("actions"), 4)
+    rec("casino_cashier_in_reach", bool(cashier), cashier)
+
     # 3. Room 2: Grand Main Gaming Hall (Poker, Blackjack, Roulette, Craps, Baccarat, Slots, Cashier)
-    mx, my, mz = _casino_local_to_world(20.0, 0.0, 0.25)
+    mx, my, mz = _casino_local_to_world(18.65, -.65, 0.25)
     pipe_rpc({"cmd": "world", "op": "teleport", "x": mx, "y": my, "z": mz, "heading": 4.38})
     time.sleep(2.0)
     hall_targets = wait_focus(lambda t: any(k in str(t.get("id", "")).lower() for k in ("poker", "bj", "blackjack", "roulette", "slot", "craps", "baccarat", "cashier", "bar", "pool", "cas_")), 8.0)
@@ -838,46 +1074,111 @@ def run_suite_casino() -> dict[str, Any]:
     time.sleep(0.55)
     hall_cap = snap("03_casino_main_gaming_hall.png")
     pipe_rpc({"cmd": "focus", "op": "release"})
-    rec("casino_main_hall_tables_focusable", bool(hall_cap) and len(hall_targets) >= 3, {
+    near_table = any(t.get("id") == "casino_tbl_bj_public" and
+                     float(t.get("dist", 999)) <= 2.45 and t.get("actions") for t in hall_targets)
+    rec("casino_main_hall_tables_focusable", bool(hall_cap) and near_table, {
         "count": len(hall_targets),
         "sample_targets": hall_targets[:6],
     })
     if _check_active_proc_dead() is not None:
         return finalize()
 
+    # Fixed eye-level views make spatial regressions visible across runs.
+    # Each camera must be reset before judging a gameplay handoff.
+    def room_view(name: str, origin: tuple, target: tuple) -> str:
+        cx, cy, cz = _casino_local_to_world(*origin)
+        tx, ty, tz = _casino_local_to_world(*target)
+        try:
+            result = pipe_rpc({"cmd": "world", "op": "camera", "cam_x": cx, "cam_y": cy,
+                               "cam_z": cz, "look_x": tx, "look_y": ty, "look_z": tz, "fov": 60})
+            if not result.get("ok"):
+                return ""
+            time.sleep(0.85)
+            return snap(name)
+        finally:
+            pipe_rpc({"cmd": "world", "op": "camera", "reset": True})
+
+    aisle = room_view("08_casino_prom_east.png", (17.0, -2.5, 1.74), (39.5, -2.5, 2.5))
+    bar = room_view("09_casino_bar.png", (18.9, 2.72, 1.72), (19, 8.5, 1.8))
+    foyer = room_view("10_casino_entry_axis.png", (5.85, -3.25, 1.68), (11.5, -2.4, 2.4))
+    cage = room_view("23_casino_cashier.png", (4.25, -1.52, 1.64), (5.8, 3.48, 2.13))
+    rec("casino_fixed_room_cameras", all((aisle, bar, foyer, cage)), [aisle, bar, foyer, cage])
+
     # 4. Room 3 & 4: Cocktail Bar / Pool Parlor & Sovereign VIP Salon
     vx, vy, vz = _casino_local_to_world(44.0, 0.0, 0.25)
     pipe_rpc({"cmd": "world", "op": "teleport", "x": vx, "y": vy, "z": vz, "heading": 4.38})
     time.sleep(1.8)
     vip_cap = snap("04_casino_vip_salon.png")
-    rec("casino_vip_salon_captured", bool(vip_cap), vip_cap)
+    vip_targets = wait_focus(lambda t: t.get("id") == "casino_tbl_poker_billionaire" and
+                             float(t.get("dist", 999)) < 5 and bool(t.get("actions")), 3)
+    vip_view = room_view("11_casino_sovereign.png", (40.4, -2.5, 1.75), (47, -2.5, 2.0))
+    rec("casino_vip_salon_table_and_view", bool(vip_cap and vip_view and vip_targets), vip_targets)
     if _check_active_proc_dead() is not None:
         return finalize()
+
+    pipe_rpc({"cmd": "world", "op": "casino_receipts"})
+    ledger_start = _casino_ledger()
 
     # 5. Interactive Live Poker Hand (3D Cards & Chips on Felt + Clean Exit + UI Lock Release!)
     pk_x, pk_y, pk_z = _casino_local_to_world(36.2, -0.85, 0.25)
     pipe_rpc({"cmd": "world", "op": "teleport", "x": pk_x, "y": pk_y, "z": pk_z, "heading": 4.38})
     time.sleep(1.2)
-    pk_targets = wait_focus(lambda t: "poker_public" in str(t.get("id", "")).lower(), 6.0)
-    pk_open_ok = False
-    pk_cap = ""
+    pk_targets = wait_focus(lambda t: t.get("id") == "casino_tbl_poker_public"
+                            and float(t.get("dist", 999)) < 2.45, 6.0)
+
+    def table_state(tid: str, pred, seconds: float = 5.0) -> dict:
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            cst = pipe_rpc({"cmd": "casino", "op": "state"})
+            if not cst.get("ok"):
+                break
+            scene = cst.get("scene") or {}
+            if cst.get("active") and cst.get("table_id") == tid and pred(scene):
+                return scene
+            time.sleep(.10)
+        return {}
+
+    pk_cap = peek_cap = board_cap = ""
+    pre = peek = after = {}
     if pk_targets:
         pipe_rpc({"cmd": "focus", "op": "trigger", "id": pk_targets[0]["id"], "slot": 1})
-        for _ in range(14):
-            time.sleep(0.35)
-            cst = pipe_rpc({"cmd": "casino", "op": "state"})
-            if cst.get("active") is True:
-                pk_open_ok = True
-                break
-        if pk_open_ok:
-            time.sleep(1.4)
-            pk_cap = snap("06_casino_poker_live_table.png")
+        try:
+            pre = table_state("poker_public", lambda sc: sc.get("phase") == 2 and sc.get("turn"), 9)
+            if pre:
+                time.sleep(.4)
+                pk_cap = snap("06_casino_poker_live_table.png")
+                pipe_rpc({"cmd": "control", "action": "0xE885EF16", "frames": 90})
+                peek = table_state("poker_public", lambda sc: sc.get("peek"), 1.5)
+                if peek:
+                    time.sleep(.55)
+                    peek_cap = snap("12_casino_hole_cards.png")
+                table_state("poker_public", lambda sc: not sc.get("peek"), 4)
+                # Call/check until the flop or an uncontested pot. A bet can
+                # reopen the same street, so never assume a fixed action count.
+                for _ in range(6):
+                    time.sleep(.24)
+                    pipe_rpc({"cmd": "casino", "op": "action", "button": "a"})
+                    after = table_state("poker_public", lambda sc: sc.get("phase", 0) >= 3 or sc.get("turn"))
+                    if not after or after["phase"] >= 3:
+                        break
+                if after:
+                    time.sleep(.85)
+                    board_cap = snap("13_casino_board.png")
+        finally:
             pipe_rpc({"cmd": "casino", "op": "close"})
-            time.sleep(0.9)
+            time.sleep(.9)
     pk_after = pipe_rpc({"cmd": "world", "op": "inspect"})
-    rec("casino_live_poker_hand_and_clean_exit", pk_open_ok and bool(pk_cap) and (pk_after.get("ui_locked") is False), {
-        "opened": pk_open_ok, "capture": pk_cap, "ui_locked_after": pk_after.get("ui_locked"),
-    })
+    seats = peek.get("seats", [])
+    private = (len(seats) == 4 and seats[0]["up"] and seats[0]["c0"] != seats[0]["c1"]
+               and all(s["c0"] == s["c1"] == "back" for s in seats[1:]))
+    rec("casino_poker_private_peek", bool(private and pk_cap and peek_cap and
+        _images_meaningfully_differ(pk_cap, peek_cap)), {"visible_to_player": private, "capture": peek_cap})
+    rec("casino_poker_betting_progress", bool(board_cap and after.get("phase", 0) >= 3 and
+        after.get("wagered", 0) > pre.get("wagered", 0)), {
+            "street": after.get("phase"), "board_count": len(after.get("board", [])), "capture": board_cap})
+    rec("casino_live_poker_hand_and_clean_exit", bool(pre and pk_cap) and
+        pk_after.get("ui_locked") is False and pipe_rpc({"cmd": "casino", "op": "state"}).get("active") is False,
+        {"opened": bool(pre), "capture": pk_cap, "ui_locked_after": pk_after.get("ui_locked")})
     if _check_active_proc_dead() is not None:
         return finalize()
 
@@ -888,12 +1189,13 @@ def run_suite_casino() -> dict[str, Any]:
     pl_targets = wait_focus(lambda t: "pool_wager" in str(t.get("id", "")).lower(), 6.0)
     pl_open_ok = False
     pl_cap = ""
+    rack = shot = {}
     if pl_targets:
         pipe_rpc({"cmd": "focus", "op": "trigger", "id": pl_targets[0]["id"], "slot": 1})
         for _ in range(14):
             time.sleep(0.35)
             cst = pipe_rpc({"cmd": "casino", "op": "state"})
-            if cst.get("active") is True:
+            if cst.get("active") is True and cst.get("table_id") == "pool_wager":
                 pl_open_ok = True
                 break
         if pl_open_ok:
@@ -901,24 +1203,117 @@ def run_suite_casino() -> dict[str, Any]:
             # Confirm wager -> enter aiming mode with 3D ghost-ball felt sightline & power pips!
             pipe_rpc({"cmd": "casino", "op": "action", "button": "a"})
             time.sleep(0.9)
+            rack = table_state("pool_wager", lambda sc: len(sc.get("balls", [])) == 16)
             pl_cap = snap("07_casino_pool_live_rack.png")
             # Execute break shot (tests MISC::_HIT_POOL_CUE_BALL live native coupling!)
             pipe_rpc({"cmd": "casino", "op": "action", "button": "a"})
+            shot = table_state("pool_wager", lambda sc: sc.get("balls") != rack.get("balls"), 3)
             time.sleep(0.9)
             pipe_rpc({"cmd": "casino", "op": "close"})
             time.sleep(0.9)
     pl_after = pipe_rpc({"cmd": "world", "op": "inspect"})
-    rec("casino_live_pool_rack_shot_and_exit", pl_open_ok and bool(pl_cap) and (pl_after.get("ui_locked") is False), {
+    rec("casino_live_pool_rack_shot_and_exit", pl_open_ok and bool(pl_cap and rack and shot) and (pl_after.get("ui_locked") is False), {
         "opened": pl_open_ok, "capture": pl_cap, "ui_locked_after": pl_after.get("ui_locked"),
     })
     if _check_active_proc_dead() is not None:
         return finalize()
 
+    # Each game must actually deal or move, settle and release control.
+    # Test both wheel layouts and both reel counts on their own machines.
+    def play_round(tid: str, flag: str, variant: int, number: int) -> tuple[bool, dict]:
+        def action(key: str):
+            # Respect the production 180 ms action debounce even if RPC
+            # sees an updated scene on the very next frame.
+            time.sleep(.24)
+            pipe_rpc({"cmd": "casino", "op": "action", "button": key})
+
+        initial = table_state(tid, lambda sc: bool(sc.get("game")))
+        if not initial:
+            return False, {"stage": "open"}
+        time.sleep(.6)
+        action("a")
+        if flag == "phase":
+            start = table_state(tid, lambda sc: len(sc.get("dealer", [])) >= 2 and sc.get("hands"))
+            if start.get("phase") == 4:
+                if start["dealer"][1] != "back":
+                    return False, {"stage": "premature reveal"}
+                action("x")
+                start = table_state(tid, lambda sc: sc.get("phase") in (1, 3))
+            if start.get("phase") == 1:
+                if start["dealer"][1] != "back":
+                    return False, {"stage": "dealer exposed"}
+                action("x")
+            end = table_state(tid, lambda sc: sc.get("phase") == 3 and "back" not in sc["dealer"])
+            valid = bool(start and end and len(end["hands"][0]["cards"]) >= 2)
+        else:
+            if tid.startswith(("roulette", "craps")):
+                if not table_state(tid, lambda sc: any(sc.get("bets", [])), 2):
+                    return False, {"stage": "place bet"}
+                action("y")
+            start = table_state(tid, lambda sc: sc.get(flag) is True, 2)
+            if not start:
+                return False, {"stage": "start " + flag}
+            end = table_state(tid, lambda sc: sc.get(flag) is False, 10)
+            if not end:
+                return False, {"stage": "settle"}
+            if tid.startswith("roulette"):
+                valid = end["am"] == bool(variant) and 0 <= end["num"] <= 36 + variant
+            elif tid.startswith("slot"):
+                valid = end["nr"] == variant and any(
+                    start[f"a{i}"] != end[f"a{i}"] for i in range(variant))
+            elif flag == "roll":
+                valid = all(1 <= end[die] <= 6 for die in ("d1", "d2"))
+            else:
+                valid = all(2 <= len(end[key]) <= 3 for key in ("p", "b"))
+        time.sleep(.65)
+        cap = snap(f"{number:02d}_casino_{tid}.png")
+        return bool(valid and cap), {"capture": cap, "result": end}
+
+    for number, (tid, x, y, flag, variant) in enumerate([
+        ("bj_public", 20.5, -.68, "phase", 0),
+        ("roulette_eu", 26, -.68, "spin", 0),
+        ("roulette_us", 26, -6.68, "spin", 1),
+        ("craps_main", 31.5, -.68, "roll", 0),
+        ("baccarat_main", 31.5, -6.68, "deal", 0),
+        ("slot_6", 16.11, -7.5, "spin", 3),
+        ("slot_8", 16.11, -3.5, "spin", 5),
+    ], 14):
+        tx, ty, tz = _casino_local_to_world(x, y, .25)
+        pipe_rpc({"cmd": "world", "op": "teleport", "x": tx, "y": ty, "z": tz, "heading": 4.38})
+        time.sleep(.95)
+        targets = wait_focus(lambda t: t.get("id") == "casino_tbl_" + tid and
+                             float(t.get("dist", 999)) < 2.45, 3)
+        success, detail = False, {"stage": "focus"}
+        if targets:
+            pipe_rpc({"cmd": "focus", "op": "trigger", "id": targets[0]["id"], "slot": 1})
+            try:
+                success, detail = play_round(tid, flag, variant, number)
+            finally:
+                pipe_rpc({"cmd": "casino", "op": "close"})
+                time.sleep(.9)
+        exited = (pipe_rpc({"cmd": "world", "op": "inspect"}).get("ui_locked") is False and
+                  pipe_rpc({"cmd": "casino", "op": "state"}).get("active") is False)
+        rec("casino_round_" + tid, success and exited, dict(detail, exited=exited))
+        if _check_active_proc_dead() is not None:
+            return finalize()
+
+    receipts = pipe_rpc({"cmd": "world", "op": "casino_receipts"})
+    try:
+        rows = receipts.get("receipts") or []
+        for attempt in range(6):
+            passed, detail = _casino_reconcile(ledger_start, _casino_ledger(), rows)
+            if passed or attempt == 5:
+                break
+            time.sleep(.5)
+        rec("casino_saved_session_totals", passed, detail)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        rec("casino_saved_session_totals", False, {"error": type(exc).__name__})
+
     # 7. Room 6A/6B: Back-of-House Security Ops & Manager's Executive Office Reinforced Safe (EX-12 compliant!)
     hx, hy, hz = _casino_local_to_world(20.5, -15.6, 0.25)
     pipe_rpc({"cmd": "world", "op": "teleport", "x": hx, "y": hy, "z": hz, "heading": 3.14})
     time.sleep(2.0)
-    heist_targets = wait_focus(lambda t: any(k in str(t.get("id", "")).lower() for k in ("heist_mgr_safe", "heist_alarm_fuse", "heist_", "safe", "fuse", "cashier")), 7.0)
+    heist_targets = wait_focus(lambda t: t.get("id") == "heist_mgr_safe" and t.get("actions"), 7.0)
     heist_cap = snap("05_casino_boh_manager_safe.png")
     rec("casino_boh_security_and_manager_safe_staged", bool(heist_cap) and len(heist_targets) > 0, {
         "count": len(heist_targets),
@@ -976,28 +1371,37 @@ def run_suite_world() -> dict[str, Any]:
 
     pipe_rpc({"cmd": "world", "op": "set_env", "hour": 14, "minute": 0, "weather": "EXTRASUNNY"})
 
-    # 1. Y Hotel Ocean Beach Front Desk (adopted native staff NPC, zero clone; extra stream wait for cross-map MLO load)
-    pipe_rpc({"cmd": "world", "op": "teleport", "x": 1957.5, "y": 1586.0, "z": 4.6, "heading": 5.5})
+    # Warm up from the street. The agent samples ground 4m above the
+    # requested point. Keep that ray below the roof (~8.6m).
+    pipe_rpc({"cmd": "world", "op": "teleport", "x": 1939.5, "y": 1525.6, "z": 5.5, "heading": 0.0})
+    time.sleep(3.2)
+    pipe_rpc({"cmd": "world", "op": "teleport", "x": 1959.5, "y": 1586.25, "z": 4.34, "heading": 0.0})
     time.sleep(4.2)
-    yh_targets = wait_focus(lambda t: "hotel" in str(t.get("id", "")).lower() or "y_hotel" in str(t.get("id", "")).lower(), 8.5)
+    yh_targets = wait_focus(lambda t: t.get("id") == "hotel_y_hotel" and
+                             float(t.get("dist", 999)) <= 4.2 and t.get("actions"), 8.5)
     yh_cap = snap("01_world_y_hotel_lobby.png")
-    rec("y_hotel_front_desk_focusable", bool(yh_cap) and len(yh_targets) > 0, yh_targets[:3])
+    actor = pipe_rpc({"cmd": "world", "op": "inspect"})
+    in_lobby = bool(actor.get("interior")) and abs(actor.get("z", 0) - 4.60) < .5
+    rec("y_hotel_front_desk_focusable", bool(yh_cap and yh_targets and in_lobby),
+        {"targets": yh_targets[:3], "z": actor.get("z"), "interior": actor.get("interior")})
     if _check_active_proc_dead() is not None:
         return finalize()
 
     # 2. Starlet Motel Unboarding (`lo_int1_01` RPF-verified rooms & board-prop removal)
-    pipe_rpc({"cmd": "world", "op": "teleport", "x": -5342.0, "y": 3466.0, "z": 66.8, "heading": 0.4})
+    pipe_rpc({"cmd": "world", "op": "teleport", "x": -5354.5, "y": 3494.25, "z": 67.5, "heading": 0.4})
     time.sleep(3.2)
-    st_targets = wait_focus(lambda t: "hotel" in str(t.get("id", "")).lower() or "starlet" in str(t.get("id", "")).lower(), 8.5)
+    st_targets = wait_focus(lambda t: t.get("id") == "hotel_gellhorn_motel" and
+                             float(t.get("dist", 999)) <= 4.2 and t.get("actions"), 8.5)
     st_cap = snap("02_world_starlet_motel_unboarded.png")
-    rec("starlet_motel_unboarded_and_focusable", bool(st_cap) and len(st_targets) > 0, st_targets[:3])
+    rec("starlet_motel_desk_within_range", bool(st_cap) and len(st_targets) > 0, st_targets[:3])
     if _check_active_proc_dead() is not None:
         return finalize()
 
     # 3. Tallaloko Lakeside Resort VIP Booth ($100k Lifetime Membership + Guard Pacification — clear unobstructed shot of Claire Bennett & gazebo!)
-    pipe_rpc({"cmd": "world", "op": "teleport", "x": -1937.5, "y": 7050.8, "z": 44.8, "heading": 2.35})
+    pipe_rpc({"cmd": "world", "op": "teleport", "x": -1938.6, "y": 7049.5, "z": 44.8, "heading": 2.35})
     time.sleep(2.8)
-    tk_targets = wait_focus(lambda t: "tallaloko" in str(t.get("id", "")).lower() or "resort" in str(t.get("id", "")).lower(), 8.5)
+    tk_targets = wait_focus(lambda t: t.get("id") == "tallaloko_concierge" and
+                             float(t.get("dist", 999)) <= 4.2 and t.get("actions"), 8.5)
     pipe_rpc({
         "cmd": "world", "op": "camera",
         "cam_x": -1937.2, "cam_y": 7051.2, "cam_z": 46.2,
@@ -1014,7 +1418,8 @@ def run_suite_world() -> dict[str, Any]:
     # 4. Vice City Pet Care & Adoption Shop (Dr. Sofia Focus target on grassy park lawn beside Y Hotel)
     pipe_rpc({"cmd": "world", "op": "teleport", "x": 1939.5, "y": 1525.6, "z": 3.85, "heading": 0.0})
     time.sleep(2.4)
-    pet_targets = wait_focus(lambda t: "petshop_" in str(t.get("id", "")).lower() or "pet_" in str(t.get("id", "")).lower(), 8.5)
+    pet_targets = wait_focus(lambda t: t.get("id") == "petshop_vice_pet_boutique" and
+                             float(t.get("dist", 999)) <= 4.2 and t.get("actions"), 8.5)
     pet_cap = snap("04_world_pet_shop.png")
     rec("pet_shop_adoption_hub_focusable", bool(pet_cap) and len(pet_targets) > 0, pet_targets[:3])
 
@@ -1022,34 +1427,55 @@ def run_suite_world() -> dict[str, Any]:
     return finalize()
 
 
+def _standalone_home() -> dict[str, Any]:
+    """Wait for a registered Sunshine tile and two live home-grid samples.
+
+    A phone button pulse inside an already active app is navigation. Do not
+    repeat it while the game is populating its tiles or returning from Back.
+    """
+    log = LAB_BIN / "vise.log"
+    for _ in range(24):
+        if log.is_file() and "registered 3D phone tile 'Sunshine' (sunshine)" in log.read_text(
+                encoding="utf-8", errors="replace"):
+            break
+        time.sleep(.5)
+    else:
+        return {"ok": False, "error": "Sunshine did not register with the standalone phone"}
+
+    # The initial spawn may still have phone input captured for a few ticks.
+    time.sleep(2.0)
+    for attempt in range(3):
+        if attempt:
+            pipe_rpc({"cmd": "phone", "op": "close"})
+            time.sleep(1.0)
+        home = pipe_rpc({"cmd": "phone", "op": "list"})
+        if home.get("phone_open") is False:
+            pipe_rpc({"cmd": "phone", "op": "open"})
+            time.sleep(1.2)
+        previous = None
+        for _ in range(8):
+            time.sleep(.4)
+            home = pipe_rpc({"cmd": "phone", "op": "list"})
+            if home.get("phone_open") and home.get("h_ok") and home.get("apps"):
+                ids = [a.get("id") for a in home["apps"]]
+                if ids == previous:
+                    return home
+                previous = ids
+            else:
+                previous = None
+    return {"ok": False, "error": "No stable phone home grid"}
+
+
 def run_suite_standalone_phone(background: bool = True, mute: bool = True, wait_s: float = 120.0) -> dict[str, Any]:
-    """Isolated Tier 2 verification of 100% standalone `vicefix_phone.asi` + `vicefix_phone_host.exe` (`PH-06`, `PH-07`)
-    with `rgvi-phone.asi` temporarily stashed and GUARANTEED restored in `finally:`."""
+    """Test the standalone phone using only the disposable runner."""
     cap_dir = WORKBENCH / "captures" / "lab_standalone_phone"
     cap_dir.mkdir(parents=True, exist_ok=True)
-    plugins_dir = RUNNER_DIR / "plugins"
-    stash_dir = WORKBENCH / "lab_stash_rgvi"
-    stash_dir.mkdir(parents=True, exist_ok=True)
-    rgvi_candidates = [plugins_dir / "rgvi-phone.asi", plugins_dir / "rgvi-phone" / "rgvi-phone.asi"]
-    moved: list[tuple[pathlib.Path, pathlib.Path]] = []
-    sun_idx = RUNNER_DIR / "scripts" / "real_garages_phone" / "apps" / "sunshine" / "index.html"
-    sun_bak = stash_dir / "sunshine_index.html.bak"
-    sun_standalone = REPO_ROOT / "src" / "phone" / "apps" / "sunshine" / "index.html"
-
+    boot = start_background_game(background=background, mute=mute, wait_s=wait_s, standalone_phone=True)
+    if not boot.get("ok"):
+        if _ACTIVE_PROC is not None:
+            stop_background_game()
+        return {"ok": False, "stage": "boot", "boot": boot}
     try:
-        for cand in rgvi_candidates:
-            if cand.is_file():
-                dst = stash_dir / cand.name
-                shutil.move(str(cand), str(dst))
-                moved.append((cand, dst))
-        if sun_idx.is_file() and sun_standalone.is_file():
-            shutil.copy2(sun_idx, sun_bak)
-            shutil.copy2(sun_standalone, sun_idx)
-
-        boot = start_background_game(background=background, mute=mute, wait_s=wait_s)
-        if not boot.get("ok"):
-            return {"ok": False, "stage": "boot", "boot": boot}
-
         checks: list[dict[str, Any]] = []
         captures: list[str] = []
         def rec(name: str, passed: bool, detail: Any):
@@ -1062,32 +1488,30 @@ def run_suite_standalone_phone(background: bool = True, mute: bool = True, wait_
             return out if r.get("ok") else ""
 
         pipe_rpc({"cmd": "world", "op": "set_env", "hour": 13, "minute": 30, "weather": "EXTRASUNNY"})
-        ph_list: dict[str, Any] = {}
-        for attempt in range(5):
-            if attempt == 0 or ph_list.get("phone_open") is not True:
-                pipe_rpc({"cmd": "phone", "op": "open"})
-                time.sleep(1.5)
-            else:
-                time.sleep(0.6)
-            ph_list = pipe_rpc({"cmd": "phone", "op": "list"})
-            if ph_list.get("phone_open") is True and len(ph_list.get("apps") or []) > 0:
-                break
+        home = _standalone_home()
         home_cap = snap("01_standalone_phone_home.png")
-        open_res = pipe_rpc({"cmd": "phone", "op": "open_app", "app": "sunshine"})
-        # Wait for live WebView2 540x960 frame to render onto the 3D physical phone handset glass
+        if home.get("ok"):
+            open_res = pipe_rpc({"cmd": "phone", "op": "open_app", "app": "sunshine"})
+        else:
+            open_res = home
+        # Wait for the phone host to upload its first frame.
         time.sleep(3.5)
         sun_cap = snap("02_standalone_phone_sunshine.png")
 
-        # Verify vicefix_phone_host.exe WebView2 process is alive!
+        # A player session may have a separate phone host.
         ps_out = subprocess.run(
-            ["pwsh", "-NoProfile", "-Command", "(Get-Process -Name vicefix_phone_host -ErrorAction SilentlyContinue).Count"],
+            ["pwsh", "-NoProfile", "-Command",
+             "@(Get-Process -Name vicefix_phone_host -ErrorAction SilentlyContinue | "
+             "Where-Object { $_.Path -and $_.Path.StartsWith($env:LAB_HOST_ROOT, [StringComparison]::OrdinalIgnoreCase) }).Count"],
+            env=dict(os.environ, LAB_HOST_ROOT=str(LAB_BIN.resolve()) + os.sep),
             capture_output=True, text=True, timeout=5,
         ).stdout.strip()
         host_alive = ps_out.isdigit() and int(ps_out) >= 1
         vis_diff = _images_meaningfully_differ(home_cap, sun_cap)
-        rec("standalone_phone_host_process_running", host_alive, {"vicefix_phone_host_count": ps_out, "stashed_rgvi": len(moved)})
+        rec("standalone_phone_host_process_running", host_alive, {"vicefix_phone_host_count": ps_out})
         rec("standalone_phone_sunshine_render", bool(sun_cap) and open_res.get("ok") is True and vis_diff, {
-            "open_res": open_res, "visual_diff": vis_diff, "capture": sun_cap,
+            "home_tiles": len(home.get("apps") or []), "open_res": open_res,
+            "visual_diff": vis_diff, "capture": sun_cap,
         })
         passed = sum(1 for c in checks if c["passed"])
         report = {"ok": passed == len(checks), "passed": passed, "failed": len(checks) - passed, "checks": checks, "captures": captures}
@@ -1095,13 +1519,17 @@ def run_suite_standalone_phone(background: bool = True, mute: bool = True, wait_
         return {"ok": report["ok"], "boot": boot, "suite": report}
     finally:
         stop_background_game()
-        for orig, stashed in moved:
-            if stashed.is_file():
-                orig.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(stashed), str(orig))
-        if sun_bak.is_file():
-            shutil.copy2(sun_bak, sun_idx)
-            sun_bak.unlink()
+
+
+def _owns_live_session() -> bool:
+    if not LAB_CFG.is_file():
+        return False
+    owner = json.loads(LAB_CFG.read_text(encoding="utf-8"))
+    if owner.get("runner") != str(RUNNER_DIR.resolve()) or owner.get("scratch") != str(LAB_ROOT.resolve()):
+        return False
+    ping = pipe_rpc({"cmd": "ping"}, timeout_s=2.0)
+    return bool(ping.get("ok") and ping.get("port_isolation") and ping.get("pid")
+                and ping["pid"] == owner.get("pid"))
 
 
 def main() -> int:
@@ -1137,6 +1565,8 @@ def main() -> int:
         res = run_headless(rebuild=args.rebuild, input_mode=args.input)
     elif args.cmd == "start":
         res = start_background_game(background=not args.visible, mute=not args.audio, wait_s=args.wait)
+    elif args.cmd in {"suite", "rpc"} and not _owns_live_session():
+        res = {"ok": False, "error": "No isolated session for this runner"}
     elif args.cmd == "rpc":
         res = pipe_rpc(json.loads(args.json_payload), timeout_s=args.timeout)
     elif args.cmd == "suite":

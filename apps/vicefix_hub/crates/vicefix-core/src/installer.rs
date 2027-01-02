@@ -37,6 +37,7 @@ const COEXISTENCE_SUNSHINE_PATCH_REL: &str = "_coexistence/sunshine-patch.html";
 /// Running game/port processes that lock `.asi`/`.exe` files inside `<port>\bin\` and `engine/`.
 pub const GAME_LOCK_PROCESSES: &[&str] = &[
     "larp.exe",
+    "larp-launcher.exe",
     "larp-znver5.exe",
     "larp-more-better.exe",
     "vodka.exe",
@@ -401,20 +402,26 @@ pub fn backup_port_saves(hub: &HubPaths, port: &DiscoveredPort) -> Result<Option
     }
     let save_files: Vec<PathBuf> = WalkDir::new(&port.saves_dir)
         .into_iter()
-        .filter_map(|e| e.ok())
-        .filter(|e| e.file_type().is_file())
-        .map(|e| e.into_path())
-        .collect();
+        .map(|e| e.map_err(|err| ViceFixError::Other(format!("Could not enumerate saves: {err}"))))
+        .filter(|e| !matches!(e, Ok(entry) if entry.file_type().is_dir()))
+        .map(|e| {
+            let entry = e?;
+            if !entry.file_type().is_file() {
+                return Err(ViceFixError::Other("Cannot back up linked saves safely".into()));
+            }
+            Ok(entry.into_path())
+        })
+        .collect::<Result<_>>()?;
     if save_files.is_empty() {
         return Ok(None);
     }
 
     fs::create_dir_all(&hub.saves_backups_dir).map_err(|e| io_err(&hub.saves_backups_dir, e))?;
-    let stamp = Utc::now().format("%Y%m%d_%H%M%S");
+    let stamp = Utc::now().format("%Y%m%d_%H%M%S_%f");
     let zip_path = hub
         .saves_backups_dir
         .join(format!("{}_saves_{}.zip", sanitize_id(&port.id), stamp));
-    let out_file = File::create(&zip_path).map_err(|e| io_err(&zip_path, e))?;
+    let out_file = File::create_new(&zip_path).map_err(|e| io_err(&zip_path, e))?;
     let mut zw = zip::ZipWriter::new(out_file);
     let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
 
@@ -430,7 +437,7 @@ pub fn backup_port_saves(hub: &HubPaths, port: &DiscoveredPort) -> Result<Option
         f.read_to_end(&mut buf).map_err(|e| io_err(sf, e))?;
         zw.write_all(&buf).map_err(|e| io_err(&zip_path, e))?;
     }
-    zw.finish()?;
+    zw.finish()?.sync_all().map_err(|e| io_err(&zip_path, e))?;
     Ok(Some(zip_path))
 }
 

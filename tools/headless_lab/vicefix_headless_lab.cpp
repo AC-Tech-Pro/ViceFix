@@ -38,6 +38,8 @@
 #include "vicefix_vram_optimizer.hpp"
 #include "vicefix_controls.hpp"
 #include "vicefix_audio.hpp"
+#include "vicefix_casino_games.hpp"
+#include "vicefix_aob.hpp"
 
 namespace fs = std::filesystem;
 
@@ -131,6 +133,130 @@ int main(int argc, char** argv) {
 
     std::vector<CheckResult> checks;
     std::vector<std::string> saved_files;
+
+    // Simulate a widget that spans the end of a valid page. Checking the
+    // range must neither dereference the next page nor clear its guard.
+    {
+        SYSTEM_INFO si{};
+        GetSystemInfo(&si);
+        const size_t page = si.dwPageSize;
+        auto* p = static_cast<uint8_t*>(VirtualAlloc(nullptr, page * 2, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+        bool valid = false;
+        if (p) {
+            DWORD old = 0;
+            MEMORY_BASIC_INFORMATION mbi{};
+            const uintptr_t base = reinterpret_cast<uintptr_t>(p);
+            valid = VirtualProtect(p + page, page, PAGE_NOACCESS, &old) &&
+                    vicefix_aob::is_readable_range(base + page - 16, 16) &&
+                    !vicefix_aob::is_readable_range(base + page - 16, 17) &&
+                    !vicefix_aob::is_readable_range(base + page, 1) &&
+                    VirtualProtect(p + page, page, PAGE_READWRITE | PAGE_GUARD, &old) &&
+                    !vicefix_aob::is_readable_range(base + page, 1) &&
+                    VirtualQuery(p + page, &mbi, sizeof(mbi)) && (mbi.Protect & PAGE_GUARD);
+            VirtualFree(p, 0, MEM_RELEASE);
+        }
+        checks.push_back({"widget_page_bounds", valid, "Widget reads stop at protected pages and leave guards intact"});
+    }
+
+    // Exercise the same C++ engine used by table prompts, with no renderer or RPC.
+    {
+        using namespace vicefix_casino;
+        PokerEngine game;
+        PokerSeat rival;
+        rival.stack = 2500;
+        game.init_table("test", "", "public", 50, 100, 2500, 25000,
+                        "Player", 2500, {rival}, 42);
+        game.tick(.1f);
+        bool timed = !game.is_player_turn() && game.deal_anim > 0 && game.deal_anim < 1;
+        game.tick(2.f);
+        game.player_raise_amt = 400;
+        game.player_raise();
+        game.apply_action(1, "allin");
+        bool capped = game.is_player_turn() && !game.can_raise(0);
+        game.player_check_or_call();
+        for (int i = 0; i < 5; ++i) game.tick(1.1f);
+        checks.push_back({"poker_runout", timed && capped && game.board.size() == 5 &&
+            game.reveal_hands && game.total_wagered == 2500 &&
+            game.seats[0].stack + game.seats[1].stack == 5000, "deal, all-in, board, settlement"});
+
+        game.init_table("test", "", "public", 50, 100, 2500, 25000,
+                        "Player", 2500, {rival, rival}, 43);
+        game.tick(2.f);
+        game.player_raise_amt = 400;
+        game.player_raise();
+        game.seats[1].stack = 400;
+        game.apply_action(1, "allin");
+        game.apply_action(2, "call");
+        bool short_raise = game.is_player_turn() && !game.can_raise(0) && game.current_bet == 450;
+        game.player_check_or_call();
+        checks.push_back({"poker_short_raise", short_raise && game.phase == PokerPhase::Flop &&
+            game.total_wagered == 450 && game.pot == 1350, "short all-in permits call only"});
+
+        game.init_table("test", "", "public", 50, 100, 2500, 25000,
+                        "Player", 2500, {rival}, 44);
+        game.tick(2.f);
+        game.player_raise_amt = 300;
+        game.player_raise();
+        game.apply_action(1, "fold");
+        game.tick(.1f);
+        checks.push_back({"poker_uncontested", !game.reveal_hands && game.hands_won == 1 &&
+            game.total_wagered == 300 && game.net_session_delta() == 100, "no free reveal or double count"});
+    }
+
+    {
+        using namespace vicefix_casino;
+        BlackjackEngine bj;
+        auto deal = [&](int up, int hole) {
+            bj.init("test", "", "public", 50, 5000, 1000, 45);
+            bj.shoe.insert(bj.shoe.end(), {{hole, 0}, {10, 1}, {up, 2}, {9, 3}});
+            bj.deal_hand();
+        };
+        deal(14, 13);
+        bool offered = bj.phase == 4 && bj.dealer_hole_hidden;
+        bj.decide_insurance(true);
+        bj.finish_round();
+        checks.push_back({"insurance_win", offered && bj.phase == 3 && !bj.dealer_hole_hidden &&
+            bj.total_wagered == 150 && bj.net_delta() == 0, "2:1 offsets the losing hand"});
+        deal(14, 7);
+        offered = bj.phase == 4 && bj.dealer_hole_hidden;
+        bj.decide_insurance(true);
+        bj.finish_round();
+        bj.finish_round();
+        checks.push_back({"insurance_loss", offered && bj.phase == 3 && bj.net_delta() == 50 &&
+            bj.total_wagered == 150, "stand on exit and pay the 19 once"});
+        deal(14, 10);
+        bj.decide_insurance(false);
+        checks.push_back({"insurance_decline", bj.phase == 3 && bj.net_delta() == -100 &&
+            bj.total_wagered == 100, "decline before dealer reveals natural"});
+    }
+
+    {
+        vicefix_casino::SlotsEngine slots;
+        slots.init("fixture", "", "leonida_gold", 10, 5000, 10000, 1250000, 47);
+        auto settle = [&](std::array<int, 5> result) {
+            slots.spin();
+            std::copy(result.begin(), result.end(), slots.target_reels);
+            slots.finish_if_spinning();
+            slots.finish_if_spinning();
+        };
+        settle({5,5,7,1,2});
+        const auto stake = slots.bet;
+        const auto balance = slots.chips;
+        slots.adjust_bet(1);
+        const bool locked = slots.free_spins == 3 && slots.bet == stake;
+        settle({0,1,2,3,4});
+        checks.push_back({"slots_bonus_stake", locked && slots.free_spins == 2 &&
+            slots.chips == balance && slots.total_wagered == stake, "one charge across bonus turns"});
+        settle({6,6,6,6,1});
+        settle({0,1,2,3,4});
+        const bool recorded = slots.hit_jackpot;
+        slots.init("fixture", "", "sunset777", 10, 5000, 10000, 1250000, 53);
+        checks.push_back({"slots_session_result", recorded && !slots.hit_jackpot &&
+            slots.free_spins == 0, "keep achievement until the session is committed"});
+        settle({6,7,6,0,0});
+        checks.push_back({"slots_no_wild_sevens", !slots.hit_jackpot &&
+            slots.last_win == 5 * slots.bet, "mixed symbols cannot score a triple seven"});
+    }
 
     // 0. External 12-Language Localization Packs (`src/configs/i18n/<lang>.json`, UI-07 / UI-28 / NR-13)
     fs::path i18n_dir = repo_root / "src" / "configs" / "i18n";

@@ -274,6 +274,8 @@ inline bool sync_saves_one_way(const fs::path& src_title_dir, const fs::path& ds
                                int& out_copied, bool create_backup = true) {
     out_copied = 0;
     std::error_code ec;
+    // Also guard manual import/export callers outside the menu coordinator.
+    if (GetEnvironmentVariableW(L"VICEFIX_LAB_SESSION", nullptr, 0) != 0) return false;
     fs::path src_scid = find_save_scid_dir(src_title_dir / "saves");
     if (src_scid.empty()) return false;
 
@@ -286,7 +288,7 @@ inline bool sync_saves_one_way(const fs::path& src_title_dir, const fs::path& ds
     // 1. Create safety backup of target port's current saves (capped at 5 rolling snapshots!)
     if (create_backup) {
         std::string bpath;
-        backup_port_saves(dst_title_dir, bpath);
+        if (!backup_port_saves(dst_title_dir, bpath)) return false;
     }
 
     // 2. Check if target already has its own SettingsProfileSettings*
@@ -358,7 +360,7 @@ inline uint64_t compute_saves_signature(const fs::path& title_data_dir) {
 
 struct Manager {
     std::mutex mtx;
-    bool auto_sync = true;
+    bool auto_sync = false;
     std::set<std::string> enabled_targets; // lowercase port folder ids (e.g. "vodka", "larp")
     uint64_t baseline_sig = 0;
     uint64_t pending_sig = 0;

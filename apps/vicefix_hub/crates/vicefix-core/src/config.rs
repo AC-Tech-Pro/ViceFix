@@ -79,7 +79,7 @@ impl Default for UserProfile {
             // UI-18: First install MUST mirror the active port's current settings rather than overwriting settings.ini!
             graphics_preset: GraphicsPreset::KeepExisting,
             enable_dlss5_if_verified: true,
-            auto_sync_saves: true,
+            auto_sync_saves: false,
             language: "auto".into(),
             auto_update: true,
             controls: ControlsPreset::default(),
@@ -265,7 +265,7 @@ pub fn apply_plugin_configs(plugins_dir: &Path, profile: &UserProfile) -> Result
     );
     bridge_upd.insert(("display", "loading_screen_fix"), "1".into());
     bridge_upd.insert(("achievements", "override_port_toasts"), "1".into());
-    bridge_upd.insert(("achievements", "cross_port_sync"), "1".into());
+    // Leave cross-port achievements at the installed preference (off on first install).
     bridge_upd.insert(
         ("saves", "auto_sync_saves"),
         if profile.auto_sync_saves { "1" } else { "0" }.into(),
@@ -281,7 +281,7 @@ pub fn apply_plugin_configs(plugins_dir: &Path, profile: &UserProfile) -> Result
     );
     bridge_upd.insert(("localization", "language"), profile.language.clone());
     bridge_upd.insert(
-        ("updates", "auto_update"),
+        ("updater", "auto_update"),
         if profile.auto_update { "1" } else { "0" }.into(),
     );
     patch_ini_preserving_comments(&plugins_dir.join("mod_manager_bridge.ini"), &bridge_upd)?;
