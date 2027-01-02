@@ -44,9 +44,19 @@ pub const GAME_LOCK_PROCESSES: &[&str] = &[
     "larp-znver5.exe",
     "larp-alderlake.exe",
     "larp-more-better.exe",
+    "native-vi.exe",
     "vodka-continued.exe",
     "vodka.exe",
+    "tequila.exe",
     "victory.exe",
+    "revictory.exe",
+    "nvictory.exe",
+    "cnf.exe",
+    "darner.exe",
+    "darner-native.exe",
+    "clancy.exe",
+    "wingvin.exe",
+    "hustler.exe",
     "recomp.exe",
     "gtavi.exe",
     "vicefix_phone_host.exe",
@@ -372,13 +382,14 @@ fn is_embedded_vise_runtime_path(rel: &str) -> bool {
             | "plugins/vise-menu.asi"
             | "plugins/vise-textures.asi"
             | "plugins/vise-mnk.asi"
+            | "plugins/vise_table_merge.dll"
     ) {
         return true;
     }
     if lo.starts_with("profiles/") || lo.starts_with("plugins/locales/") {
         return true;
     }
-    if lo.starts_with("scripts/lib/") && lo.ends_with(".luau") {
+    if lo.starts_with("scripts/lib/") && (lo.ends_with(".luau") || lo.ends_with(".png")) {
         let file_name = lo.rsplit('/').next().unwrap_or("");
         if !file_name.starts_with("leonida_") {
             return true;
@@ -470,11 +481,9 @@ pub fn stage_engine_from_zip_bytes(
     Ok(manifest)
 }
 
-fn vise_version_meets_minimum(ver: Option<&str>) -> bool {
-    let Some(v) = ver else {
-        return true; // Unknown version on an existing modern VISE install -> keep core, top up missing files
-    };
+fn parse_semver_triple(v: &str) -> Option<(u32, u32, u32)> {
     let nums: Vec<u32> = v
+        .trim()
         .trim_start_matches('v')
         .split('.')
         .take(3)
@@ -484,11 +493,50 @@ fn vise_version_meets_minimum(ver: Option<&str>) -> bool {
         })
         .collect();
     if nums.is_empty() {
-        return true;
+        return None;
     }
-    let maj = *nums.first().unwrap_or(&0);
-    let min = *nums.get(1).unwrap_or(&0);
+    Some((
+        *nums.first().unwrap_or(&0),
+        *nums.get(1).unwrap_or(&0),
+        *nums.get(2).unwrap_or(&0),
+    ))
+}
+
+fn vise_version_meets_minimum(ver: Option<&str>) -> bool {
+    let Some(v) = ver else {
+        return true;
+    };
+    let Some((maj, min, _)) = parse_semver_triple(v) else {
+        return true;
+    };
     maj > 1 || (maj == 1 && min >= 2)
+}
+
+fn read_dir_vise_semver(dir: &Path) -> Option<(u32, u32, u32)> {
+    let txt = fs::read_to_string(dir.join("vise-bundle.json")).ok()?;
+    let val: serde_json::Value = serde_json::from_str(&txt).ok()?;
+    let ver = val.get("version")?.as_str()?;
+    parse_semver_triple(ver)
+}
+
+/// Cleans any stale ViceFix Beta 1/2 files mistakenly placed inside `<root>\bin\` on an LMB v0.9 Moonshot
+/// Native install (where the real runtime is `<root>\larp.exe`). Only removes files listed in the stale receipt!
+fn cleanup_stale_wrong_bin_install(hub: &HubPaths, port: &DiscoveredPort) {
+    if port.bin_dir != port.root_dir {
+        return;
+    }
+    let stale_bin = port.root_dir.join("bin");
+    if !stale_bin.is_dir() {
+        return;
+    }
+    if !stale_bin.join(".vicefix-attached.json").is_file()
+        && !stale_bin.join(".vicefix-beta.json").is_file()
+    {
+        return;
+    }
+    let mut stale_port = port.clone();
+    stale_port.bin_dir = stale_bin;
+    let _ = uninstall_port(hub, &stale_port);
 }
 
 fn normalize_plain_path(path: &Path) -> String {
@@ -679,6 +727,10 @@ pub fn attach_port_with_options(
         ViceFixError::Other("ViceFix engine is not staged in %LOCALAPPDATA%\\ViceFix\\engine yet.".into())
     })?;
 
+    // If attaching to a root Moonshot Native install (`<root>\larp.exe`), automatically clean up
+    // any stale wrong-folder Beta 1/2 files previously written into `<root>\bin\`!
+    cleanup_stale_wrong_bin_install(hub, port);
+
     // If the port was paused (disabled), temporarily restore xinput1_4.dll before attaching/syncing.
     let disabled_proxy = port.bin_dir.join(DISABLED_XINPUT_FILENAME);
     let active_proxy = port.bin_dir.join("xinput1_4.dll");
@@ -765,8 +817,24 @@ pub fn attach_port_with_options(
     let mut hardlinked_count = 0usize;
     let mut copied_count = 0usize;
 
-    // 2. Ensure VISE >= 1.2.0 dependency is present & complete in port; install or top-up from deps/vise/ cache!
-    let needs_full_vise = !port.has_vise || !vise_version_meets_minimum(port.vise_version.as_deref());
+    // If LMB Launcher previously paused VISE via `xinput1_4.dll.off`, back it up cleanly and clear it
+    // so LMB Launcher doesn't treat VISE as paused after installing ViceFix!
+    let lmb_off_proxy = port.bin_dir.join("xinput1_4.dll.off");
+    if lmb_off_proxy.is_file() {
+        record_existing_file_backup(&lmb_off_proxy)?;
+        let _ = fs::remove_file(&lmb_off_proxy);
+    }
+
+    // 2. Ensure VISE dependency is present, up-to-date (upgrades older VISE e.g. 1.2.0 -> bundled 1.3.0
+    //    with byte-exact backup), and complete inside `port.bin_dir`!
+    let cached_vise_ver = read_dir_vise_semver(&hub.deps_vise_dir);
+    let port_vise_ver = port.vise_version.as_deref().and_then(parse_semver_triple);
+    let bundled_is_newer = match (cached_vise_ver, port_vise_ver) {
+        (Some(cv), Some(pv)) => cv > pv,
+        _ => false,
+    };
+    let needs_full_vise =
+        !port.has_vise || !vise_version_meets_minimum(port.vise_version.as_deref()) || bundled_is_newer;
     let has_cached_vise = hub.deps_vise_dir.join("xinput1_4.dll").is_file()
         && hub.deps_vise_dir.join("vise_core.dll").is_file();
 

@@ -786,4 +786,105 @@ abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789 *VISE-Runner-Bu
         assert_eq!(fs::read(lmb_root.join("bin/vise.ini")).unwrap(), orig_vise_ini);
         assert!(!lmb_root.join("bin/plugins/mod_manager_bridge.asi").exists());
     }
+
+    #[test]
+    fn moonshot_native_root_precedence_stale_bin_cleanup_vodka_config_and_diagnostic() {
+        let tmp = TempDir::new().unwrap();
+        let hub = HubPaths::from_root(tmp.path().join("Hub"));
+
+        // Build offline zip with VISE 1.3.0 + vise_table_merge.dll + ViceFix
+        let mut zip_buf = std::io::Cursor::new(Vec::<u8>::new());
+        {
+            let mut zw = zip::ZipWriter::new(&mut zip_buf);
+            let opts = SimpleFileOptions::default();
+            for (name, data) in [
+                ("xinput1_4.dll", b"VISE_130_XINPUT".as_slice()),
+                ("vise_core.dll", b"VISE_130_CORE"),
+                ("ViceHook.dll", b"VISE_130_HOOK"),
+                ("vise-bundle.json", b"{\"version\":\"1.3.0\"}"),
+                ("vise.ini", b"[vise]\r\nlog_level = info\r\n\r\n[luau]\r\nmax_scripts = 64\r\n"),
+                ("plugins/vise-luau.asi", b"VISE_LUAU"),
+                ("plugins/vise-textures.asi", b"VISE_TEX"),
+                ("plugins/vise_table_merge.dll", b"VISE_MERGE"),
+                ("scripts/lib/ui_kit_atlas.png", b"PNG"),
+                ("plugins/mod_manager_bridge.asi", b"VF_BRIDGE"),
+                ("plugins/mod_manager_bridge.ini", b"[saves]\r\nauto_sync_saves = 0\r\n"),
+                ("scripts/mod_manager_hub.luau", b"--!strict\nreturn 1\n"),
+                ("scripts/leonida_casino.luau", b"--!strict\nreturn 2\n"),
+            ] {
+                zw.start_file(name, opts).unwrap();
+                zw.write_all(data).unwrap();
+            }
+            zw.finish().unwrap();
+        }
+        stage_engine_from_zip_bytes(&hub, &zip_buf.into_inner(), "4.0.0-beta.3").unwrap();
+
+        // Simulate LMB v0.9.1 Moonshot Native:
+        //   - <root>\larp.exe + larp_runtime.dll + larp_hal.dll + lmb.toml + larp-launcher.exe
+        //   - ALSO legacy <root>\bin\larp.exe + stale Beta 1/2 files in <root>\bin\!
+        //   - ALSO LMB paused xinput1_4.dll.off in <root>\!
+        let moon = tmp.path().join("LMB-Moonshot");
+        write_file(&moon.join("larp.exe"), b"MOONSHOT_NATIVE_LARP");
+        write_file(&moon.join("larp_runtime.dll"), b"RUNTIME");
+        write_file(&moon.join("larp_hal.dll"), b"HAL");
+        write_file(&moon.join("lmb.toml"), b"[meta]\r\nsetup_done = true\r\n");
+        write_file(&moon.join("xinput1_4.dll.off"), b"OLD_PAUSED_XINPUT");
+        write_file(&moon.join("bin/larp.exe"), b"LEGACY_V08_HOSTED");
+        write_file(&moon.join("bin/xinput1_4.dll"), b"STALE_BETA1_XINPUT");
+        write_file(
+            &moon.join("bin/.vicefix-beta.json"),
+            b"{\"version\":\"4.0.0-beta.1\",\"bundle\":\"abc\",\"game_dir\":\"\",\"created\":[\"xinput1_4.dll\"]}",
+        );
+
+        // inspect_port on BOTH <root> AND <root>\bin must resolve to <root> (Moonshot Native)!
+        let port = inspect_port(&moon).unwrap();
+        assert_eq!(port.bin_dir, moon, "Moonshot root larp.exe MUST take precedence over legacy bin\\");
+        assert!(port.display_name.contains("Moonshot Native"));
+        let port_from_bin = inspect_port(&moon.join("bin")).unwrap();
+        assert_eq!(port_from_bin.bin_dir, moon, "Picking <moonshot>\\bin must redirect to root");
+
+        // Launch command for root Moonshot larp.exe (without larp-launcher.exe) must pass ZERO CLI args!
+        let launch_cmd = build_launch_command(&port, None).unwrap();
+        assert_eq!(launch_cmd.exe, moon.join("larp.exe"));
+        assert!(launch_cmd.args.is_empty(), "Moonshot NativeDirect launches with zero CLI args");
+
+        // Attach must install into <root>\, clear xinput1_4.dll.off, AND clean stale bin\ Beta 1 install!
+        let profile = UserProfile::default();
+        let hw = mock_nvidia_hw();
+        attach_port(&hub, &port, &profile, &hw, None, &[port.clone()]).unwrap();
+        assert!(moon.join("xinput1_4.dll").is_file());
+        assert!(moon.join("plugins/vise_table_merge.dll").is_file());
+        assert!(moon.join("plugins/mod_manager_bridge.asi").is_file());
+        assert!(!moon.join("xinput1_4.dll.off").exists(), "LMB xinput1_4.dll.off must be cleared");
+        assert!(!moon.join("bin/.vicefix-beta.json").exists(), "Stale wrong-folder Beta 1 receipt cleaned");
+        assert!(!moon.join("bin/xinput1_4.dll").exists(), "Stale wrong-folder Beta 1 proxy cleaned");
+
+        // Diagnostic checks: installed_not_launched_yet -> confirmed_loaded once vise.log exists!
+        let attached = inspect_port(&moon).unwrap();
+        let d_before = crate::ports::diagnose_port(&attached);
+        assert_eq!(d_before.verdict, "installed_not_launched_yet");
+        write_file(
+            &moon.join("vise.log"),
+            b"[INFO] vise_core bootstrap started; version=1.3.0; root=X\r\n[INFO] [ModManagerBridge] v4.0.0 ready\r\n[INFO] plugin directory load complete: loaded=12, failed=0, plain=0\r\n",
+        );
+        let d_after = crate::ports::diagnose_port(&attached);
+        assert_eq!(d_after.verdict, "confirmed_loaded");
+        assert_eq!(d_after.vise_log_version.as_deref(), Some("1.3.0"));
+        assert!(d_after.bridge_ready_in_log);
+
+        // VODKA launcher-config.json auto-discovery test!
+        let roaming = tmp.path().join("Roaming");
+        let vodka_real = tmp.path().join("D_Games_Vodka");
+        write_file(&vodka_real.join("vodka.exe"), b"VODKA_EXE");
+        write_file(
+            &roaming.join("app.skuza.vodka/launcher-config.json"),
+            format!(
+                "{{\"paths\":{{\"larpExe\":{}}}}}",
+                serde_json::to_string(&vodka_real.join("vodka.exe")).unwrap()
+            )
+            .as_bytes(),
+        );
+        let found_vodka = crate::ports::discover_vodka_family_dirs(Some(&roaming));
+        assert_eq!(found_vodka, vec![vodka_real]);
+    }
 }

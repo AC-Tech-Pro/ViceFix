@@ -11,11 +11,11 @@ import urllib.request
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
-VISE = "VISE-Runner-Bundle-1.2.0-windows-x64"
-SHA = "52838d2a19b1d103f64c2664189b682c08ffa82b38c23d4b4d8aa0f9e6d97ee6"
+VISE = "VISE-Runner-Bundle-1.3.0-windows-x64"
+SHA = "49ea7d9f6d7b7adf117540a9e1c7b546777c50f61d78fe4215be695ae043d5cf"
 RUNTIME = {"xinput1_4.dll", "ViceHook.dll", "vise_core.dll", "vise-bundle.json", "vise.ini",
            "plugins/vise-luau.asi", "plugins/vise-vfs.asi", "plugins/vise-menu.asi",
-           "plugins/vise-textures.asi", "plugins/vise-mnk.asi",
+           "plugins/vise-textures.asi", "plugins/vise-mnk.asi", "plugins/vise_table_merge.dll",
            "profiles/1.0.2.1.json", "profiles/natives.1.0.2.1.json"}
 PLUGINS = ("NativeQuit.asi", "NativeFirstPerson.asi", "classic_mode_vise.asi",
            "boat-dealer-helper.asi", "mod_manager_bridge.asi", "vicefix_coop.asi",
@@ -106,7 +106,7 @@ def add_stream(files, subdir, label, prefix, expected):
 
 def pack(vise, out):
     if not vise.exists():
-        url = f"https://github.com/letilav0/VISE/releases/download/v1.2.0/{VISE}.zip"
+        url = f"https://github.com/letilav0/VISE/releases/download/v1.3.0/{VISE}.zip"
         with urllib.request.urlopen(url, timeout=90) as response:
             vise.write_bytes(response.read())
     require(hashlib.sha256(vise.read_bytes()).hexdigest() == SHA, "VISE archive SHA-256 mismatch")
@@ -114,7 +114,7 @@ def pack(vise, out):
     with zipfile.ZipFile(vise) as z:
         for entry in z.namelist():
             name = entry.removeprefix(VISE + "/")
-            if name in RUNTIME or re.fullmatch(r"(scripts/lib/[\w.-]+\.luau|plugins/locales/[\w-]+\.json|licenses/[\w.-]+\.txt)", name):
+            if name in RUNTIME or re.fullmatch(r"(scripts/lib/[\w.-]+\.(luau|png)|plugins/locales/[\w-]+\.json|licenses/[\w.-]+\.txt)", name):
                 files[name] = z.read(entry)
     require(RUNTIME <= files.keys(), "VISE incomplete")
     files["vise.ini"] += b"\r\n[luau]\r\nmax_scripts = 64\r\n"

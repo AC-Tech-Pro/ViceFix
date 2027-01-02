@@ -32,6 +32,7 @@
   let hasEmbeddedPayload = false;
   let displayVersion = '4.0.0';
   let justInstalledSummary = null;
+  let activeDiagnostics = {};
 
   let toastTimer = null;
   function toast(msg, isErr = false) {
@@ -122,11 +123,11 @@
     const viseReady = hasEmbeddedPayload || scan.vise.ready_for_offline_attach;
     const viseCard = `<div class="card">
       <div class="kicker">Runtime &amp; Engine Bundle</div>
-      <h3>${hasEmbeddedPayload ? '100% Offline Bundle' : 'VISE Runtime (&ge; 1.2.0)'}</h3>
+      <h3>${hasEmbeddedPayload ? '100% Offline Bundle' : 'VISE Runtime (&ge; 1.3.0)'}</h3>
       <p class="muted">${hasEmbeddedPayload
-        ? 'ViceFix engine + pinned VISE 1.2.0 are compiled directly inside this installer — zero separate downloads needed.'
+        ? 'ViceFix engine + official VISE 1.3.0 (LMB Moonshot v0.9, LMB v0.8, Vodka, Tequila, CNF 2.0, VIctory) compiled right inside.'
         : (scan.vise.ready_for_offline_attach ? 'Verified VISE runtime ready locally — zero third-party mods required.' : 'Will be automatically downloaded &amp; SHA-256 verified during setup.')}</p>
-      <span class="pill ${viseReady ? 'ok' : 'warn'}">${hasEmbeddedPayload ? 'Bundled Offline' : (scan.vise.ready_for_offline_attach ? 'Ready Offline' : 'Auto-Fetch Enabled')}</span>
+      <span class="pill ${viseReady ? 'ok' : 'warn'}">${hasEmbeddedPayload ? 'Bundled Offline (VISE 1.3.0)' : (scan.vise.ready_for_offline_attach ? 'Ready Offline' : 'Auto-Fetch Enabled')}</span>
     </div>`;
 
     $('welcome-scan-cards').innerHTML = gameCard + portsCard + viseCard;
@@ -438,10 +439,10 @@
                <div class="kicker">Installation Complete &amp; Verified</div>
                <h2>ViceFix v${esc(justInstalledSummary.version)} is Ready to Play!</h2>
                <p class="muted" style="margin:4px 0 0;">
-                 Verified <strong>${justInstalledSummary.staged_files}</strong> engine files + VISE 1.2.0 inside
+                 Verified <strong>${justInstalledSummary.staged_files}</strong> engine files + VISE 1.3.0 inside
                  <strong>${justInstalledSummary.attached.map((a) => esc(a.port_id)).join(', ')}</strong>.
-                 Start Story Mode and look for <strong>Pause &rarr; Mods</strong>, the <strong>Ocean Beach Casino</strong>,
-                 the <strong>Sunshine</strong> phone app, and <strong>F6</strong> First-Person.
+                 Click <strong>Launch GTA VI Now</strong> below so you start this exact runner, then look for
+                 <strong>Pause &rarr; Mods</strong>, the <strong>Ocean Beach Casino</strong>, the <strong>Sunshine</strong> phone app, and <strong>F6</strong> First-Person.
                </p>
              </div>
              <div class="btn-row">
@@ -480,12 +481,29 @@
               const attached = st !== 'not_attached';
               const isDisabled = st === 'disabled';
               const needsRepair = st === 'needs_repair';
-              return `<div class="port-row ${isDisabled ? 'port-paused' : ''}">
+              const diag = activeDiagnostics[p.id];
+              const diagPillCls = !diag ? '' : (diag.verdict === 'confirmed_loaded' ? 'ok' : (diag.verdict === 'installed_not_launched_yet' ? 'warn' : 'bad'));
+              const diagHtml = diag ? `
+                <div class="card" style="margin-top:10px;background:rgba(12,10,24,0.65);">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <div>
+                      <span class="pill ${diagPillCls}">${esc(diag.verdict.replace(/_/g, ' ').toUpperCase())}</span>
+                      <span class="pill" style="margin-left:6px;">${esc(diag.runtime_mode)}</span>
+                    </div>
+                    <button class="btn sm" data-copy-diag="${esc(p.id)}">Copy Diagnostic Report</button>
+                  </div>
+                  <div style="margin-top:8px;font-weight:600;">${esc(diag.summary)}</div>
+                  <div class="muted" style="margin-top:3px;">${esc(diag.next_step)}</div>
+                  <div class="mono" style="margin-top:6px;font-size:11.5px;">
+                    xinput1_4.dll: ${diag.xinput_present ? 'OK' : 'MISSING'} · vise_core.dll: ${diag.vise_core_present ? 'OK' : 'MISSING'} · mod_manager_bridge.asi: ${diag.bridge_present ? 'OK' : 'MISSING'} · game-dir.txt: ${diag.game_dir_txt_present ? 'OK' : 'MISSING'} · vise.log: ${diag.vise_log_exists ? ('FOUND (' + esc(diag.vise_log_version || 'OK') + ')') : 'NOT YET CREATED'}
+                  </div>
+                </div>` : '';
+              return `<div class="stack"><div class="port-row ${isDisabled ? 'port-paused' : ''}">
                 <div style="min-width:0;flex:1;">
                   <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                     <strong>${esc(p.display_name)}</strong>
                     ${healthBadge(p.health)}
-                    <span class="pill ${p.has_vise ? 'ok' : 'warn'}">${p.has_vise ? 'VISE ' + esc(p.vise_version || '1.2.0') : 'No VISE'}</span>
+                    <span class="pill ${p.has_vise ? 'ok' : 'warn'}">${p.has_vise ? 'VISE ' + esc(p.vise_version || '1.3.0') : 'No VISE'}</span>
                     ${p.has_rgvi_phone ? '<span class="pill">RGVI Phone Coexistence</span>' : ''}
                   </div>
                   <div class="mono" style="margin-top:4px;">${esc(p.bin_dir)}</div>
@@ -497,12 +515,13 @@
                 </div>
                 <div class="btn-row">
                   ${p.runner_exe ? `<button class="btn primary sm" data-launch="${esc(p.id)}">${isDisabled ? 'Launch (Vanilla)' : 'Launch'}</button>` : ''}
+                  ${attached ? `<button class="btn sm" data-diag="${esc(p.id)}">Check Game Status</button>` : ''}
                   ${attached && !isDisabled ? `<button class="btn warn-btn sm" data-toggle-off="${esc(p.id)}">Disable ViceFix</button>` : ''}
                   ${isDisabled ? `<button class="btn teal sm" data-toggle-on="${esc(p.id)}">Enable ViceFix</button>` : ''}
                   ${needsRepair ? `<button class="btn teal sm" data-repair="${esc(p.id)}">Repair Now</button>` : ''}
                   ${!attached ? `<button class="btn sm" data-attach="${esc(p.id)}">Attach ViceFix</button>` : (!isDisabled ? `<button class="btn sm" data-repair="${esc(p.id)}">Verify / Repair</button>` : '')}
                 </div>
-              </div>`;
+              </div>${diagHtml}</div>`;
             }).join('') || '<p class="muted">No GTA VI PC ports detected. Click "+ Add Port" above to select your runner folder.</p>'}
           </div>
         </div>
@@ -520,6 +539,25 @@
       b.onclick = async () => {
         try { await invoke('cmd_launch_port', { portId: b.dataset.launch }); toast('Launching GTA VI port...'); }
         catch (e) { toast(String(e), true); }
+      };
+    });
+    $('tab-overview').querySelectorAll('[data-diag]').forEach((b) => {
+      b.onclick = async () => {
+        try {
+          const pid = b.dataset.diag;
+          activeDiagnostics[pid] = await invoke('cmd_diagnose_port', { portId: pid });
+          renderTabOverview();
+        } catch (e) { toast(String(e), true); }
+      };
+    });
+    $('tab-overview').querySelectorAll('[data-copy-diag]').forEach((b) => {
+      b.onclick = async () => {
+        const d = activeDiagnostics[b.dataset.copyDiag];
+        if (!d) return;
+        try {
+          await navigator.clipboard.writeText(d.sanitized_report);
+          toast('Copied sanitized diagnostic report to clipboard!');
+        } catch (e) { toast('Could not copy to clipboard: ' + String(e), true); }
       };
     });
     $('tab-overview').querySelectorAll('[data-toggle-off]').forEach((b) => {

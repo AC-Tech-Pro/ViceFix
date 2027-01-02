@@ -15,7 +15,8 @@ use vicefix_core::installer::{
     SaveSyncSummary, UninstallSummary, VICEFIX_VERSION,
 };
 use vicefix_core::ports::{
-    build_launch_command, discover_ports_with_search_roots, inspect_port, AttachmentHealth,
+    build_launch_command, diagnose_port, discover_ports_with_search_roots,
+    discover_vodka_family_dirs, inspect_port, AttachmentHealth, PortDiagnostic,
 };
 use vicefix_core::updater::{
     apply_release_zip_update, check_for_update, fetch_release_manifest, rollback_engine,
@@ -65,10 +66,19 @@ fn local_appdata() -> Option<PathBuf> {
     std::env::var("LOCALAPPDATA").ok().map(PathBuf::from)
 }
 
+fn roaming_appdata() -> Option<PathBuf> {
+    std::env::var("APPDATA").ok().map(PathBuf::from)
+}
+
 /// Common portable runner locations scanned 1 level deep (strictly read-only; only dirs with real runner exes qualify).
 fn extra_portable_roots() -> Vec<PathBuf> {
     let mut roots = Vec::new();
-    for drive in ["C", "D", "E", "G"] {
+    if let Some(app) = roaming_appdata() {
+        if app.is_dir() {
+            roots.push(app);
+        }
+    }
+    for drive in ["C", "D", "E", "F", "G"] {
         let g = PathBuf::from(format!("{drive}:\\Games"));
         if g.is_dir() {
             roots.push(g);
@@ -76,7 +86,7 @@ fn extra_portable_roots() -> Vec<PathBuf> {
     }
     if let Ok(up) = std::env::var("USERPROFILE") {
         let home = PathBuf::from(up);
-        for sub in ["Desktop", "Downloads"] {
+        for sub in ["Games", "Desktop", "Downloads", "Documents"] {
             let d = home.join(sub);
             if d.is_dir() {
                 roots.push(d);
@@ -86,10 +96,36 @@ fn extra_portable_roots() -> Vec<PathBuf> {
     roots
 }
 
+fn discover_all_ports(hub: &HubPaths) -> Vec<vicefix_core::ports::DiscoveredPort> {
+    let la = local_appdata();
+    let prof = load_profile(&hub.user_dir);
+    let mut custom = prof.custom_port_dirs.clone();
+    custom.extend(discover_vodka_family_dirs(roaming_appdata().as_deref()));
+    discover_ports_with_search_roots(la.as_deref(), &custom, &extra_portable_roots())
+}
+
 fn run_scan(hub: &HubPaths) -> SystemScan {
     let la = local_appdata();
     let extras = extra_portable_roots();
-    scan_system_with_roots(hub, la.as_deref(), &extras)
+    let mut scan = scan_system_with_roots(hub, la.as_deref(), &extras);
+    // Merge VODKA / Tequila runners discovered from %APPDATA%\app.skuza.vodka\launcher-config.json
+    let vodka_dirs = discover_vodka_family_dirs(roaming_appdata().as_deref());
+    if !vodka_dirs.is_empty() {
+        let mut seen: std::collections::HashSet<String> = scan
+            .ports
+            .iter()
+            .map(|p| p.bin_dir.to_string_lossy().to_lowercase())
+            .collect();
+        for vd in vodka_dirs {
+            if let Some(port) = inspect_port(&vd) {
+                let key = port.bin_dir.to_string_lossy().to_lowercase();
+                if seen.insert(key) {
+                    scan.ports.push(port);
+                }
+            }
+        }
+    }
+    scan
 }
 
 fn hub_paths() -> Result<HubPaths, String> {
@@ -227,11 +263,11 @@ fn cmd_verify_game(path: String) -> Result<GameVerification, String> {
 fn cmd_add_custom_port(path: String) -> Result<SystemScan, String> {
     let hub = hub_paths()?;
     let p = PathBuf::from(&path);
-    if p.join("game_scarlett_master.exe").is_file() || p.join("levels.rpf").is_file() {
-        return Err("You selected the GTA VI Game\\ folder. Please select your PC port/runner folder instead (where larp-launcher.exe, larp.exe, vodka.exe, or victory.exe lives).".into());
-    }
     let Some(port) = inspect_port(&p) else {
-        return Err("No compatible GTA VI PC port executable (larp-launcher.exe, larp.exe, vodka.exe, victory.exe) was found in that folder.".into());
+        if p.join("game_scarlett_master.exe").is_file() || p.join("levels.rpf").is_file() {
+            return Err("You selected the read-only GTA VI Game\\ folder (no runner executable found there). Please select your PC runner folder instead (where larp-launcher.exe, larp.exe, vodka.exe, cnf.exe, or victory.exe lives).".into());
+        }
+        return Err("No compatible GTA VI PC port executable (larp-launcher.exe, larp.exe, vodka.exe, tequila.exe, cnf.exe, victory.exe, darner.exe) was found in that folder.".into());
     };
     let mut prof = load_profile(&hub.user_dir);
     if !prof
@@ -442,6 +478,18 @@ fn cmd_sync_config(profile: UserProfile) -> Result<Vec<AttachSummary>, String> {
 }
 
 #[tauri::command]
+fn cmd_diagnose_port(port_id: String) -> Result<PortDiagnostic, String> {
+    let hub = hub_paths()?;
+    let scan = run_scan(&hub);
+    let port = scan
+        .ports
+        .iter()
+        .find(|p| p.id.eq_ignore_ascii_case(&port_id))
+        .ok_or_else(|| format!("Port '{port_id}' not found."))?;
+    Ok(diagnose_port(port))
+}
+
+#[tauri::command]
 fn cmd_toggle_port(port_id: String, enabled: bool) -> Result<SystemScan, String> {
     let hub = hub_paths()?;
     let scan = run_scan(&hub);
@@ -484,9 +532,7 @@ fn cmd_backup_port_saves(port_id: String) -> Result<Option<String>, String> {
 #[tauri::command]
 fn cmd_sync_saves(source_port_id: String, target_port_ids: Vec<String>) -> Result<SaveSyncSummary, String> {
     let hub = hub_paths()?;
-    let la = local_appdata();
-    let prof = load_profile(&hub.user_dir);
-    let ports = discover_ports_with_search_roots(la.as_deref(), &prof.custom_port_dirs, &extra_portable_roots());
+    let ports = discover_all_ports(&hub);
     let src = ports
         .iter()
         .find(|p| p.id.eq_ignore_ascii_case(&source_port_id))
@@ -555,9 +601,7 @@ fn cmd_rollback() -> Result<String, String> {
 #[tauri::command]
 fn cmd_uninstall(keep_user_data: bool) -> Result<UninstallSummary, String> {
     let hub = hub_paths()?;
-    let la = local_appdata();
-    let prof = load_profile(&hub.user_dir);
-    let ports = discover_ports_with_search_roots(la.as_deref(), &prof.custom_port_dirs, &extra_portable_roots());
+    let ports = discover_all_ports(&hub);
     uninstall_all(&hub, &ports, keep_user_data, true).map_err(|e| e.to_string())
 }
 
@@ -599,9 +643,7 @@ fn main() {
     {
         let keep_user = !args.iter().any(|a| a.eq_ignore_ascii_case("--purge-user"));
         if let Ok(hub) = hub_paths() {
-            let la = local_appdata();
-            let prof = load_profile(&hub.user_dir);
-            let ports = discover_ports_with_search_roots(la.as_deref(), &prof.custom_port_dirs, &extra_portable_roots());
+            let ports = discover_all_ports(&hub);
             let _ = uninstall_all(&hub, &ports, keep_user, true);
         }
         return;
@@ -616,6 +658,7 @@ fn main() {
             cmd_add_custom_port,
             cmd_install,
             cmd_sync_config,
+            cmd_diagnose_port,
             cmd_toggle_port,
             cmd_repair_port,
             cmd_backup_port_saves,

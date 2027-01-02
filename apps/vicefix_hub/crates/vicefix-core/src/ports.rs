@@ -16,8 +16,39 @@ pub const PHANTOM_HELPER_EXES: &[&str] = &[
     "vicefix_phone_host.exe",
     "vicefixhub.exe",
     "vicefix-ctl.exe",
+    "vicefixsetup.exe",
     "crashpad_handler.exe",
+    "dxc.exe",
+    "cargo.exe",
+    "rustc.exe",
 ];
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PortDiagnostic {
+    pub port_id: String,
+    pub display_name: String,
+    pub runtime_dir: PathBuf,
+    pub runtime_mode: String,
+    pub verdict: String, // "confirmed_loaded" | "installed_not_launched_yet" | "blocked" | "missing_files" | "not_attached"
+    pub summary: String,
+    pub next_step: String,
+    pub xinput_present: bool,
+    pub vise_core_present: bool,
+    pub bridge_present: bool,
+    pub casino_script_present: bool,
+    pub game_dir_txt_present: bool,
+    pub lmb_vise_off_present: bool,
+    pub lmb_no_mods_set: bool,
+    pub stale_bin_install: bool,
+    pub vise_log_exists: bool,
+    pub vise_log_updated_utc: Option<String>,
+    pub vise_log_version: Option<String>,
+    pub bridge_ready_in_log: bool,
+    pub luau_watching_in_log: bool,
+    pub plugins_loaded_summary: Option<String>,
+    pub log_errors: Vec<String>,
+    pub sanitized_report: String,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "status", rename_all = "snake_case")]
@@ -99,9 +130,15 @@ pub struct LaunchCommand {
 fn known_port_label(folder: &str) -> String {
     match folder.to_lowercase().as_str() {
         "larp-more-better" => "LMB (LARP More Better)".into(),
-        "vodka" | "vodka-continued" => "Vodka Continued".into(),
+        "vodka" | "vodka-continued" | "app.skuza.vodka" => "Vodka Continued".into(),
+        "tequila" | "app.tequila.launcher" => "Tequila".into(),
         "victory" => "VIctory".into(),
-        "victory-bogdy-n" => "VIctory (Bogdy-N)".into(),
+        "victory-bogdy-n" | "victorybogdy" => "VIctory (Bogdy-N)".into(),
+        "revictory" => "ReVIctory".into(),
+        "cnf" | "cnf-larp" | "cnf2" => "CNF 2.0".into(),
+        "darner" => "Darner".into(),
+        "wingvin" => "WingVIn".into(),
+        "clancy" => "Clancy".into(),
         "larp" => "LARP".into(),
         "larp-epoch3-frontier" => "LARP Epoch3 Frontier".into(),
         _ => folder.to_string(),
@@ -116,9 +153,21 @@ const GAME_HOST_EXES: &[&str] = &[
     "larp-znver5.exe",
     "larp-alderlake.exe",
     "larp-more-better.exe",
+    "native-vi.exe",
     "vodka-continued.exe",
+    "vodka_continued.exe",
     "vodka.exe",
+    "tequila.exe",
     "victory.exe",
+    "revictory.exe",
+    "nvictory.exe",
+    "cnf.exe",
+    "darner.exe",
+    "clancy.exe",
+    "wingvin.exe",
+    "hustler.exe",
+    "enginehook.exe",
+    "suspect-native.exe",
     "recomp.exe",
     "gtavi.exe",
 ];
@@ -128,12 +177,30 @@ pub fn is_phantom_helper_exe(name: &str) -> bool {
     PHANTOM_HELPER_EXES.iter().any(|&p| p == lo)
         || lo.starts_with("vicefix")
         || lo.starts_with("unins")
+        || lo.contains("setup")
         || lo.contains("baker")
         || lo.contains("convert")
         || lo.contains("gut")
         || lo.contains("crashpad")
         || lo.contains("phone-host")
         || lo.contains("phone_host")
+        || lo.starts_with("shadermaker")
+        || lo.starts_with("packtool")
+        || lo.starts_with("make-pack")
+        || lo.starts_with("kelvaroq")
+        || lo.starts_with("coroq")
+        || lo.starts_with("tequila-native")
+        || lo.starts_with("darner-native")
+        || lo.starts_with("larpgpufixer")
+}
+
+fn is_launcher_only_exe(name: &str) -> bool {
+    let lo = name.to_lowercase();
+    lo.contains("launcher")
+        || matches!(
+            lo.as_str(),
+            "larpsandwich.exe" | "anachronic.exe" | "ignition.exe"
+        )
 }
 
 fn is_dynamic_runner_exe_name(name: &str) -> bool {
@@ -142,8 +209,19 @@ fn is_dynamic_runner_exe_name(name: &str) -> bool {
         return false;
     }
     lo.starts_with("larp")
+        || lo.starts_with("native-vi")
         || lo.starts_with("vodka")
+        || lo.starts_with("tequila")
         || lo.starts_with("victory")
+        || lo.starts_with("revictory")
+        || lo.starts_with("nvictory")
+        || lo.starts_with("cnf")
+        || lo.starts_with("darner")
+        || lo == "clancy.exe"
+        || lo.starts_with("wingvin")
+        || lo.starts_with("hustler")
+        || lo.starts_with("enginehook")
+        || lo.starts_with("suspect-native")
         || lo.starts_with("recomp")
         || lo.starts_with("gtavi")
         || lo.starts_with("gta6")
@@ -153,6 +231,9 @@ fn is_dynamic_runner_exe_name(name: &str) -> bool {
 }
 
 fn dir_has_game_host_exe(dir: &Path) -> bool {
+    if !dir.is_dir() {
+        return false;
+    }
     if GAME_HOST_EXES.iter().any(|e| dir.join(e).is_file()) {
         return true;
     }
@@ -162,7 +243,7 @@ fn dir_has_game_host_exe(dir: &Path) -> bool {
                 continue;
             }
             let n = ent.file_name().to_string_lossy().to_lowercase();
-            if is_dynamic_runner_exe_name(&n) && !n.contains("launcher") {
+            if is_dynamic_runner_exe_name(&n) && !is_launcher_only_exe(&n) {
                 return true;
             }
         }
@@ -171,18 +252,29 @@ fn dir_has_game_host_exe(dir: &Path) -> bool {
 }
 
 fn detect_runner_exe(root: &Path, bin_dir: &Path) -> Option<PathBuf> {
-    // Prefer real GUI launchers (`larp-launcher.exe`, `vodka.exe`, `victory.exe`) before CLI `larp.exe`!
+    // Prefer real GUI launchers (`larp-launcher.exe`, `vodka-launcher.exe`, etc.) before CLI exes!
     let preferred = [
         "larp-launcher.exe",
         "larp-more-better.exe",
+        "vodka-launcher.exe",
         "vodka-continued.exe",
         "vodka_continued.exe",
         "vodka.exe",
+        "tequila-launcher.exe",
+        "tequila.exe",
         "victory.exe",
+        "revictory.exe",
+        "nvictory.exe",
         "launcher.exe",
+        "larp.exe",
+        "native-vi.exe",
         "larp-znver5.exe",
         "larp-alderlake.exe",
-        "larp.exe",
+        "cnf.exe",
+        "darner.exe",
+        "clancy.exe",
+        "wingvin.exe",
+        "hustler.exe",
         "recomp.exe",
         "gtavi.exe",
     ];
@@ -281,7 +373,14 @@ pub fn build_launch_command(
         .map(Path::to_path_buf)
         .unwrap_or_else(|| port.root_dir.clone());
 
-    if fname.starts_with("larp") && !fname.contains("launcher") && !fname.contains("more-better") {
+    // LMB v0.9 Moonshot Native (`<root>\larp.exe` where `bin_dir == root_dir`) launches directly with ZERO CLI args!
+    // LMB v0.8 Hosted (`<root>\bin\larp.exe` where `bin_dir != root_dir`) requires `run --execute --config ... <game_exe>`.
+    let is_hosted_cli_larp = port.bin_dir != port.root_dir
+        && fname.starts_with("larp")
+        && !fname.contains("launcher")
+        && !fname.contains("more-better");
+
+    if is_hosted_cli_larp {
         let mut args = vec!["run".to_string(), "--execute".to_string()];
         if let Some(ref toml_p) = port.lmb_toml {
             args.push("--config".to_string());
@@ -425,16 +524,20 @@ pub fn inspect_port_health(bin_dir: &Path) -> AttachmentHealth {
     }
 }
 
-/// Inspects a single port directory (accepting either `<port_root>` or `<port_root>\bin`).
-/// Requires an actual runner executable, VISE installation, or ViceFix receipt — rejecting
-/// data/saves-only cache folders (which have no exe to load `xinput1_4.dll`), empty `bin/` folders,
-/// and the read-only GTA VI `Game\` folder itself!
+/// Inspects a single port directory (accepting `<port_root>`, `<port_root>\bin`, or an outer launcher folder).
+/// Follows LMB v0.9 Moonshot Native (`<root>\larp.exe` takes precedence over legacy `<root>\bin\`)
+/// and VISE v1.3.0 universal runner rules, while strictly rejecting pure read-only GTA VI `Game\` folders
+/// and data/saves-only cache directories!
 pub fn inspect_port(dir: &Path) -> Option<DiscoveredPort> {
     if !dir.is_dir() {
         return None;
     }
-    // Never mistake the read-only GTA VI Game\ folder itself for a PC runner!
-    if dir.join("game_scarlett_master.exe").is_file() || dir.join("levels.rpf").is_file() {
+    // Reject pure read-only GTA VI Game\ folders (has game_scarlett_master.exe / levels.rpf and NO runner exe!)
+    // Allow Moonshot in-place native installs where `larp.exe` sits alongside converted assets.
+    if (dir.join("game_scarlett_master.exe").is_file() || dir.join("levels.rpf").is_file())
+        && !dir_has_game_host_exe(dir)
+        && !dir.join("larp-launcher.exe").is_file()
+    {
         return None;
     }
 
@@ -443,22 +546,79 @@ pub fn inspect_port(dir: &Path) -> Option<DiscoveredPort> {
         .map(|n| n.to_string_lossy().eq_ignore_ascii_case("bin"))
         .unwrap_or(false)
     {
-        (dir.parent()?.to_path_buf(), dir.to_path_buf())
+        let parent = dir.parent()?.to_path_buf();
+        // If the user explicitly clicked `<lmb_v09>\bin` when `<lmb_v09>\larp.exe` is the actual Moonshot root runtime,
+        // redirect cleanly to `<lmb_v09>` so VISE loads next to the real root `larp.exe`!
+        if (parent.join("larp.exe").is_file() || parent.join("Native-VI.exe").is_file())
+            && (parent.join("larp_runtime.dll").is_file()
+                || parent.join("larp_hal.dll").is_file()
+                || parent.join("moonshot-setup.json").is_file()
+                || parent.join("larp-manifest.json").is_file()
+                || !dir_has_game_host_exe(dir))
+        {
+            (parent.clone(), parent)
+        } else {
+            (parent, dir.to_path_buf())
+        }
+    } else if dir_has_game_host_exe(dir) {
+        // CRITICAL: Root runtime ALWAYS takes precedence over legacy `bin\`!
+        // Covers LMB v0.9.0 / v0.9.1 Moonshot Native (`<root>\larp.exe`), flat Vodka, Tequila, VIctory, Darner, Clancy, WingVIn!
+        (dir.to_path_buf(), dir.to_path_buf())
     } else {
-        let sub_bin = dir.join("bin");
-        let sub_bin_has_host = sub_bin.is_dir()
-            && (dir_has_game_host_exe(&sub_bin)
-                || sub_bin.join("xinput1_4.dll").is_file()
-                || sub_bin.join(DISABLED_XINPUT_FILENAME).is_file()
-                || sub_bin.join(".vicefix-attached.json").is_file()
-                || dir.join("lmb.toml").is_file());
-        if sub_bin_has_host {
-            (dir.to_path_buf(), sub_bin)
-        } else if dir_has_game_host_exe(dir) {
-            // Portable flat runner (e.g. Vodka Continued / VIctory / flat LARP where exe sits in root)
-            (dir.to_path_buf(), dir.to_path_buf())
-        } else if sub_bin.is_dir() {
-            (dir.to_path_buf(), sub_bin)
+        // Check nested runtime subdirectories matching VISE v1.3.0 `_runner_folders`:
+        let nested_candidates = [
+            "bin",
+            "Larp\\bin",
+            "runtime\\bin",
+            "native",
+            "amd",
+            "vesper",
+            "LARPSLOP",
+            "runtime",
+            "engine",
+            "target\\release",
+        ];
+        let mut chosen: Option<PathBuf> = None;
+        for rel in nested_candidates {
+            let sub = dir.join(rel);
+            if sub.is_dir()
+                && (dir_has_game_host_exe(&sub)
+                    || sub.join("xinput1_4.dll").is_file()
+                    || sub.join(DISABLED_XINPUT_FILENAME).is_file()
+                    || sub.join(".vicefix-attached.json").is_file()
+                    || sub.join(".vicefix-beta.json").is_file())
+            {
+                chosen = Some(sub);
+                break;
+            }
+        }
+        // Check versioned launcher trees (`versions/<ver>` or `versions/<ver>/bin`)
+        if chosen.is_none() {
+            let vers = dir.join("versions");
+            if vers.is_dir() {
+                if let Ok(rd) = fs::read_dir(&vers) {
+                    let mut vdirs: Vec<PathBuf> = rd
+                        .filter_map(|e| e.ok())
+                        .map(|e| e.path())
+                        .filter(|p| p.is_dir())
+                        .collect();
+                    vdirs.sort();
+                    vdirs.reverse();
+                    for vd in vdirs {
+                        if dir_has_game_host_exe(&vd) {
+                            chosen = Some(vd);
+                            break;
+                        }
+                        if dir_has_game_host_exe(&vd.join("bin")) {
+                            chosen = Some(vd.join("bin"));
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(sub) = chosen {
+            (dir.to_path_buf(), sub)
         } else {
             (dir.to_path_buf(), dir.to_path_buf())
         }
@@ -495,8 +655,19 @@ pub fn inspect_port(dir: &Path) -> Option<DiscoveredPort> {
     let (save_file_count, latest_save_utc) = scan_saves(&saves_dir);
     let health = inspect_port_health(&bin_dir);
 
+    let mut display_name = known_port_label(&id);
+    if root_dir == bin_dir
+        && (root_dir.join("larp.exe").is_file() || root_dir.join("Native-VI.exe").is_file())
+        && (root_dir.join("larp_runtime.dll").is_file()
+            || root_dir.join("larp_hal.dll").is_file()
+            || root_dir.join("moonshot-setup.json").is_file()
+            || lmb_toml.is_some())
+    {
+        display_name = format!("{display_name} · Moonshot Native");
+    }
+
     Some(DiscoveredPort {
-        display_name: known_port_label(&id),
+        display_name,
         id,
         root_dir,
         bin_dir,
@@ -514,13 +685,69 @@ pub fn inspect_port(dir: &Path) -> Option<DiscoveredPort> {
     })
 }
 
+/// Reads VODKA (`app.skuza.vodka`) & Tequila (`app.tequila.launcher`) `launcher-config.json` -> `paths.larpExe`
+/// from `%APPDATA%` to locate their real runner executable folders automatically.
+pub fn discover_vodka_family_dirs(roaming_appdata: Option<&Path>) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let Some(app) = roaming_appdata else {
+        return out;
+    };
+    for folder in ["app.skuza.vodka", "app.tequila.launcher"] {
+        let cfg = app.join(folder).join("launcher-config.json");
+        let Ok(txt) = fs::read_to_string(&cfg) else {
+            continue;
+        };
+        let cleaned = txt.trim_start_matches('\u{feff}');
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(cleaned) else {
+            continue;
+        };
+        if let Some(raw_exe) = val
+            .get("paths")
+            .and_then(|p| p.get("larpExe"))
+            .and_then(|v| v.as_str())
+        {
+            let exe = PathBuf::from(raw_exe.trim());
+            if exe.is_file() {
+                if let Some(parent) = exe.parent() {
+                    out.push(parent.to_path_buf());
+                }
+            }
+        }
+    }
+    out
+}
+
+fn is_candidate_runner_folder_name(lo: &str) -> bool {
+    if lo.contains("vicefix")
+        || lo.contains("install-stage")
+        || lo == "larplauncher"
+        || lo.starts_with("dev.ac-tech")
+    {
+        return false;
+    }
+    lo.contains("larp")
+        || lo.contains("lmb")
+        || lo.contains("vodka")
+        || lo.contains("tequila")
+        || lo.contains("victory")
+        || lo.contains("cnf")
+        || lo.contains("darner")
+        || lo.contains("clancy")
+        || lo.contains("wingvin")
+        || lo.contains("hustler")
+        || lo.contains("gtavi")
+        || lo.contains("gta6")
+        || lo.contains("recomp")
+        || lo.contains("enginehook")
+}
+
 /// Discovers all installed GTA VI PC ports under `%LOCALAPPDATA%` plus any custom paths.
 pub fn discover_ports(local_appdata: Option<&Path>, custom_dirs: &[PathBuf]) -> Vec<DiscoveredPort> {
     discover_ports_with_search_roots(local_appdata, custom_dirs, &[])
 }
 
 /// Discovers installed GTA VI PC ports under `%LOCALAPPDATA%`, custom user folders, and optional
-/// extra parent directories (e.g., `C:\Games`, `D:\Games`, Desktop, Downloads — scanned 1 level deep).
+/// extra parent directories (e.g., `%APPDATA%`, `%LOCALAPPDATA%\Programs`, `C:\Games`, `D:\Games`, Desktop, Downloads).
 pub fn discover_ports_with_search_roots(
     local_appdata: Option<&Path>,
     custom_dirs: &[PathBuf],
@@ -532,8 +759,13 @@ pub fn discover_ports_with_search_roots(
             "larp-more-better",
             "vodka-continued",
             "vodka",
+            "tequila",
             "victory",
             "victory-bogdy-n",
+            "revictory",
+            "cnf",
+            "darner",
+            "wingvin",
             "larp",
             "larp-epoch3-frontier",
         ] {
@@ -542,29 +774,18 @@ pub fn discover_ports_with_search_roots(
                 candidates.push(p);
             }
         }
-        // Also scan any sibling folders in %LOCALAPPDATA% whose names look like a GTA VI PC port
-        if let Ok(entries) = fs::read_dir(la) {
-            for ent in entries.filter_map(|e| e.ok()) {
-                let p = ent.path();
-                if !p.is_dir() {
-                    continue;
-                }
-                let lo = ent.file_name().to_string_lossy().to_lowercase();
-                if lo.contains("vicefix")
-                    || lo.contains("install-stage")
-                    || lo == "larplauncher"
-                    || lo.starts_with("dev.ac-tech")
-                {
-                    continue;
-                }
-                if lo.contains("larp")
-                    || lo.contains("vodka")
-                    || lo.contains("victory")
-                    || lo.contains("gtavi")
-                    || lo.contains("gta6")
-                    || lo.contains("recomp")
-                {
-                    candidates.push(p);
+        // Scan %LOCALAPPDATA% and %LOCALAPPDATA%\Programs for any runner folder names
+        for base in [la.to_path_buf(), la.join("Programs")] {
+            if let Ok(entries) = fs::read_dir(&base) {
+                for ent in entries.filter_map(|e| e.ok()) {
+                    let p = ent.path();
+                    if !p.is_dir() {
+                        continue;
+                    }
+                    let lo = ent.file_name().to_string_lossy().to_lowercase();
+                    if is_candidate_runner_folder_name(&lo) {
+                        candidates.push(p);
+                    }
                 }
             }
         }
@@ -588,6 +809,7 @@ pub fn discover_ports_with_search_roots(
                 if dir_has_game_host_exe(&p)
                     || dir_has_game_host_exe(&p.join("bin"))
                     || p.join("larp-launcher.exe").is_file()
+                    || (is_candidate_runner_folder_name(&lo) && p.join("bin").is_dir())
                 {
                     candidates.push(p);
                 }
@@ -610,4 +832,219 @@ pub fn discover_ports_with_search_roots(
         }
     }
     out
+}
+
+fn redact_user_path(s: &str) -> String {
+    if let Ok(user) = std::env::var("USERNAME") {
+        if !user.is_empty() {
+            return s
+                .replace(&format!("\\Users\\{user}\\"), "\\Users\\<user>\\")
+                .replace(&format!("/Users/{user}/"), "/Users/<user>/");
+        }
+    }
+    s.to_string()
+}
+
+/// Runs a live, read-only diagnostic on an attached port — checking physical files on disk
+/// (detects AV quarantine), LMB blockers (`xinput1_4.dll.off`, `LARP_NO_MODS = "1"`),
+/// stale wrong-folder `bin\` installs, and `vise.log` proof that GTA VI actually loaded ViceFix!
+pub fn diagnose_port(port: &DiscoveredPort) -> PortDiagnostic {
+    let bin = &port.bin_dir;
+    let runtime_mode = if port.bin_dir == port.root_dir {
+        if port.root_dir.join("larp.exe").is_file()
+            && (port.root_dir.join("larp_runtime.dll").is_file()
+                || port.root_dir.join("larp_hal.dll").is_file()
+                || port.root_dir.join("moonshot-setup.json").is_file())
+        {
+            "LMB Moonshot Native (root\\larp.exe)".to_string()
+        } else {
+            "Root / Flat Runner".to_string()
+        }
+    } else {
+        let rel = port
+            .bin_dir
+            .strip_prefix(&port.root_dir)
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|_| "bin".into());
+        format!("Subfolder Runner ({rel}\\)")
+    };
+
+    let xinput_present = bin.join("xinput1_4.dll").is_file();
+    let disabled_present = bin.join(DISABLED_XINPUT_FILENAME).is_file();
+    let vise_core_present = bin.join("vise_core.dll").is_file();
+    let bridge_present = bin.join("plugins").join("mod_manager_bridge.asi").is_file();
+    let casino_script_present = bin.join("scripts").join("leonida_casino.luau").is_file();
+    let game_dir_txt_present = bin.join("game-dir.txt").is_file();
+    let lmb_vise_off_present = bin.join("xinput1_4.dll.off").is_file();
+
+    let lmb_no_mods_set = port
+        .lmb_toml
+        .as_ref()
+        .and_then(|p| fs::read_to_string(p).ok())
+        .map(|txt| {
+            txt.lines().any(|l| {
+                let t = l.trim();
+                let lo = t.to_lowercase();
+                (lo.starts_with("larp_no_mods") && (lo.contains("= \"1\"") || lo.ends_with("= 1")))
+                    || (lo.starts_with("clean_session") && lo.contains("true"))
+            })
+        })
+        .unwrap_or(false);
+
+    let stale_bin_install = port.bin_dir == port.root_dir
+        && (port.root_dir.join("bin").join(".vicefix-attached.json").is_file()
+            || port.root_dir.join("bin").join(".vicefix-beta.json").is_file()
+            || port.root_dir.join("bin").join("vise_core.dll").is_file());
+
+    let vise_log_path = bin.join("vise.log");
+    let vise_log_exists = vise_log_path.is_file();
+    let vise_log_updated_utc = vise_log_path
+        .metadata()
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .map(|st| {
+            let dt: chrono::DateTime<chrono::Utc> = st.into();
+            dt.format("%Y-%m-%d %H:%M UTC").to_string()
+        });
+
+    let mut vise_log_version = None;
+    let mut bridge_ready_in_log = false;
+    let mut luau_watching_in_log = false;
+    let mut plugins_loaded_summary = None;
+    let mut log_errors = Vec::new();
+
+    if let Ok(txt) = fs::read_to_string(&vise_log_path) {
+        for line in txt.lines() {
+            if vise_log_version.is_none() && line.contains("vise_core bootstrap started; version=") {
+                if let Some(rest) = line.split("version=").nth(1) {
+                    vise_log_version = rest.split(';').next().map(|s| s.trim().to_string());
+                }
+            }
+            if line.contains("[ModManagerBridge]") && line.contains("ready") {
+                bridge_ready_in_log = true;
+            }
+            if line.contains("luau directory watch active") {
+                luau_watching_in_log = true;
+            }
+            if line.contains("plugin directory load complete:") {
+                plugins_loaded_summary = Some(line.trim().to_string());
+            }
+            if (line.contains("[ERROR]") || line.contains("failed to load")) && log_errors.len() < 6 {
+                log_errors.push(redact_user_path(line.trim()));
+            }
+        }
+    }
+
+    let (verdict, summary, next_step) = if matches!(port.health, AttachmentHealth::NotAttached) {
+        (
+            "not_attached".to_string(),
+            "ViceFix is not attached to this runner yet.".to_string(),
+            "Click Attach ViceFix or Install ViceFix to install into this runner.".to_string(),
+        )
+    } else if disabled_present && !xinput_present {
+        (
+            "blocked".to_string(),
+            "ViceFix is currently paused (Vanilla Mode).".to_string(),
+            "Click Enable ViceFix, then launch or restart GTA VI.".to_string(),
+        )
+    } else if !xinput_present || !vise_core_present || !bridge_present {
+        (
+            "missing_files".to_string(),
+            "Required ViceFix/VISE files are missing from the runner folder (Windows Defender or a runner update may have removed xinput1_4.dll).".to_string(),
+            "Add an exclusion for the runner folder in Windows Security if quarantined, then click Verify / Repair.".to_string(),
+        )
+    } else if lmb_vise_off_present || lmb_no_mods_set {
+        (
+            "blocked".to_string(),
+            if lmb_no_mods_set {
+                "LMB has Clean Session / LARP_NO_MODS enabled in lmb.toml, which blocks all mods.".to_string()
+            } else {
+                "LMB Launcher has VISE paused (xinput1_4.dll.off is present).".to_string()
+            },
+            "Turn OFF Clean Session in LMB Launcher (or click Verify / Repair in ViceFix Hub), then start GTA VI.".to_string(),
+        )
+    } else if vise_log_exists && bridge_ready_in_log {
+        (
+            "confirmed_loaded".to_string(),
+            format!(
+                "Confirmed! GTA VI loaded VISE {} and ViceFix ModManagerBridge on last launch ({}).",
+                vise_log_version.as_deref().unwrap_or("OK"),
+                vise_log_updated_utc.as_deref().unwrap_or("recent")
+            ),
+            "In Story Mode, open Pause -> Mods, check the Ocean Beach Casino pier, or open the Sunshine phone app.".to_string(),
+        )
+    } else {
+        (
+            "installed_not_launched_yet".to_string(),
+            if vise_log_exists {
+                "VISE started, but ModManagerBridge was not logged yet (game may not have finished booting or plugins failed).".to_string()
+            } else {
+                "Files are installed & verified here, but no vise.log exists yet (either you haven't launched GTA VI yet, or you launched a different runner folder/exe).".to_string()
+            },
+            "Click the Launch button right here in ViceFix Hub so you launch this exact runner, load into Story Mode, then click Check Game Status again.".to_string(),
+        )
+    };
+
+    let report_lines = [
+        format!("ViceFix Diagnostic ({})", port.display_name),
+        format!("Runtime Mode: {runtime_mode}"),
+        format!("Runtime Dir: {}", redact_user_path(&port.bin_dir.to_string_lossy())),
+        format!(
+            "Runner Exe: {}",
+            port.runner_exe
+                .as_ref()
+                .map(|p| redact_user_path(&p.to_string_lossy()))
+                .unwrap_or_else(|| "none".into())
+        ),
+        format!("Verdict: {verdict} — {summary}"),
+        format!(
+            "Files: xinput1_4={xinput_present} vise_core={vise_core_present} bridge={bridge_present} casino={casino_script_present} game_dir_txt={game_dir_txt_present}"
+        ),
+        format!(
+            "Blockers: xinput_off={lmb_vise_off_present} lmb_no_mods={lmb_no_mods_set} stale_bin={stale_bin_install}"
+        ),
+        format!(
+            "vise.log: exists={vise_log_exists} ver={} bridge_ready={bridge_ready_in_log} luau_watch={luau_watching_in_log} updated={}",
+            vise_log_version.as_deref().unwrap_or("-"),
+            vise_log_updated_utc.as_deref().unwrap_or("-")
+        ),
+        format!(
+            "Plugins: {}",
+            plugins_loaded_summary.as_deref().unwrap_or("-")
+        ),
+        format!(
+            "Errors: {}",
+            if log_errors.is_empty() {
+                "none".to_string()
+            } else {
+                log_errors.join(" | ")
+            }
+        ),
+    ];
+
+    PortDiagnostic {
+        port_id: port.id.clone(),
+        display_name: port.display_name.clone(),
+        runtime_dir: port.bin_dir.clone(),
+        runtime_mode,
+        verdict,
+        summary,
+        next_step,
+        xinput_present,
+        vise_core_present,
+        bridge_present,
+        casino_script_present,
+        game_dir_txt_present,
+        lmb_vise_off_present,
+        lmb_no_mods_set,
+        stale_bin_install,
+        vise_log_exists,
+        vise_log_updated_utc,
+        vise_log_version,
+        bridge_ready_in_log,
+        luau_watching_in_log,
+        plugins_loaded_summary,
+        log_errors,
+        sanitized_report: report_lines.join("\n"),
+    }
 }
