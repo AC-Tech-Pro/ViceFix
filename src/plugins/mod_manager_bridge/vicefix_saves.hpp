@@ -348,7 +348,7 @@ inline fs::path find_scid_for_layout(const fs::path& saves_root, bool is_cnf) {
         }
     }
     return is_cnf
-        ? (saves_root / "000900002C4E0001" / "scid-0")
+        ? (saves_root / "000900002C4E0001" / "scid-00000000-0000-0000-0000-00007952987a")
         : (saves_root / kSaveUser / "00000000-0000-0000-0000-00007952987a");
 }
 
