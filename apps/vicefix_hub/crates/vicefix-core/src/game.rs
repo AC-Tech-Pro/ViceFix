@@ -160,34 +160,46 @@ pub fn auto_discover_game_dir(local_appdata: Option<&Path>) -> Option<GameVerifi
     if let Some(la) = local_appdata {
         for port_folder in [
             "larp-more-better",
+            "vodka-continued",
             "vodka",
             "victory",
+            "victory-bogdy-n",
             "larp",
             "larp-epoch3-frontier",
         ] {
             let root = la.join(port_folder);
-            // Check lmb.toml `game_dir = "..."`
-            let toml = root.join("lmb.toml");
-            if let Ok(txt) = std::fs::read_to_string(&toml) {
-                for line in txt.lines() {
-                    let trimmed = line.trim();
-                    if let Some(rest) = trimmed.strip_prefix("game_dir") {
-                        if let Some((_, rhs)) = rest.split_once('=') {
-                            let val = rhs.trim().trim_matches('"').replace("\\\\", "\\");
-                            if !val.is_empty() {
-                                candidates.push(PathBuf::from(val));
+            for dir in [root.clone(), root.join("bin")] {
+                for cfg in ["lmb.toml", "vodka.toml", "config.toml", "settings.toml"] {
+                    let toml = dir.join(cfg);
+                    if let Ok(txt) = std::fs::read_to_string(&toml) {
+                        for line in txt.lines() {
+                            let trimmed = line.trim();
+                            if let Some((lhs, rhs)) = trimmed.split_once('=') {
+                                if matches!(lhs.trim(), "game_dir" | "game_exe" | "game_path") {
+                                    let val = rhs
+                                        .trim()
+                                        .trim_matches('"')
+                                        .trim_matches('\'')
+                                        .replace("\\\\", "\\");
+                                    if !val.is_empty() {
+                                        let mut pb = PathBuf::from(val);
+                                        if pb.is_file() {
+                                            pb.pop();
+                                        }
+                                        candidates.push(pb);
+                                    }
+                                }
                             }
                         }
                     }
                 }
-            }
-            // Check game-dir.txt
-            let gd = root.join("game-dir.txt");
-            if let Ok(txt) = std::fs::read_to_string(&gd) {
-                if let Some(first) = txt.lines().next() {
-                    let val = first.trim();
-                    if !val.is_empty() {
-                        candidates.push(PathBuf::from(val));
+                let gd = dir.join("game-dir.txt");
+                if let Ok(txt) = std::fs::read_to_string(&gd) {
+                    if let Some(first) = txt.lines().next() {
+                        let val = first.trim().trim_matches('"');
+                        if !val.is_empty() {
+                            candidates.push(PathBuf::from(val));
+                        }
                     }
                 }
             }
@@ -195,12 +207,18 @@ pub fn auto_discover_game_dir(local_appdata: Option<&Path>) -> Option<GameVerifi
     }
 
     // Standard common game install locations (zero personal usernames!)
-    for drive in ["C", "D", "E", "G", "A"] {
+    for drive in ["C", "D", "E", "F", "G", "H", "A"] {
         candidates.push(PathBuf::from(format!(
             "{drive}:\\Games\\Rockstar Games\\Grand Theft Auto VI\\Game"
         )));
         candidates.push(PathBuf::from(format!(
             "{drive}:\\Games\\Grand Theft Auto VI\\Game"
+        )));
+        candidates.push(PathBuf::from(format!(
+            "{drive}:\\Games\\GTA VI\\Game"
+        )));
+        candidates.push(PathBuf::from(format!(
+            "{drive}:\\Games\\GTAVI\\Game"
         )));
         candidates.push(PathBuf::from(format!(
             "{drive}:\\Program Files\\Rockstar Games\\Grand Theft Auto VI\\Game"

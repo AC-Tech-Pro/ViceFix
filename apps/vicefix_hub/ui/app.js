@@ -29,6 +29,9 @@
   let activeTab = 'overview';
   let updateInfo = null;
   let busy = false;
+  let hasEmbeddedPayload = false;
+  let displayVersion = '4.0.0';
+  let justInstalledSummary = null;
 
   let toastTimer = null;
   function toast(msg, isErr = false) {
@@ -52,16 +55,17 @@
       const best = [...scan.ports].sort((a, b) => (b.save_file_count || 0) - (a.save_file_count || 0))[0];
       syncSourcePort = best ? best.id : '';
     }
-    $('top-version').textContent = 'v' + scan.vicefix_version;
+    $('top-version').textContent = 'v' + (displayVersion || scan.vicefix_version);
     const vramGb = (scan.hardware.dedicated_vram_mb / 1024).toFixed(0);
     $('top-gpu').textContent = `${scan.hardware.gpu_name} · ${vramGb} GB VRAM`;
   }
 
   function healthBadge(health) {
     if (!health || health.status === 'not_attached') return '<span class="pill">Not Attached</span>';
-    if (health.status === 'healthy') return `<span class="pill ok">Healthy · v${esc(health.version)}</span>`;
+    if (health.status === 'healthy') return `<span class="pill ok">Active · v${esc(health.version)}</span>`;
+    if (health.status === 'disabled') return `<span class="pill warn">Paused (Vanilla Mode)</span>`;
     const miss = (health.missing_files || []).length + (health.drifted_files || []).length;
-    return `<span class="pill warn">Needs Repair (${miss} file${miss === 1 ? '' : 's'})</span>`;
+    return `<span class="pill bad">Needs Repair (${miss} file${miss === 1 ? '' : 's'})</span>`;
   }
 
   async function pickFolder(title) {
@@ -96,26 +100,42 @@
       : `<div class="card">
            <div class="kicker">GTA VI Build</div>
            <h3>Not Auto-Detected</h3>
-           <p class="muted">Click "Locate GTA VI Game\\ Folder" below to verify build 1.0.2.1 (read-only).</p>
-           <span class="pill warn">Optional Check</span>
+           <p class="muted">Select your GTA VI <code>Game\\</code> folder so custom textures (Casino &amp; Boards) load cleanly.</p>
+           <button class="btn sm" id="card-pick-game">Browse Game\\...</button>
          </div>`;
 
     const portNames = scan.ports.map((p) => p.display_name).join(', ') || 'None detected yet';
-    const portsCard = `<div class="card">
-      <div class="kicker">Detected PC Ports (${scan.ports.length})</div>
-      <h3>${scan.ports.length ? esc(portNames) : 'Add a Port Folder'}</h3>
-      <p class="muted">${scan.ports.length ? 'ViceFix attaches via NTFS hardlinks into every selected port.' : 'Install LMB, Vodka, or VIctory, or add a custom port folder.'}</p>
-      <span class="pill ${scan.ports.length ? 'ok' : 'warn'}">${scan.ports.length} Ready</span>
-    </div>`;
+    const portsCard = scan.ports.length > 0
+      ? `<div class="card safe-banner">
+           <div class="kicker">Detected PC Ports (${scan.ports.length})</div>
+           <h3>${esc(portNames)}</h3>
+           <div class="mono" style="margin:4px 0 8px;">${esc(scan.ports[0].bin_dir)}</div>
+           <span class="pill ok">${scan.ports.length} Runner${scan.ports.length === 1 ? '' : 's'} Ready</span>
+         </div>`
+      : `<div class="card highlight">
+           <div class="kicker">Action Needed · Select Your Runner</div>
+           <h3>No Port Auto-Detected</h3>
+           <p class="muted">Click below and pick the folder containing <code>larp-launcher.exe</code>, <code>larp.exe</code>, <code>vodka.exe</code>, or <code>victory.exe</code>.</p>
+           <button class="btn primary sm" id="card-add-port">Browse Runner Folder...</button>
+         </div>`;
 
+    const viseReady = hasEmbeddedPayload || scan.vise.ready_for_offline_attach;
     const viseCard = `<div class="card">
-      <div class="kicker">Only External Dependency</div>
-      <h3>VISE Runtime (&ge; 1.2.0)</h3>
-      <p class="muted">${scan.vise.ready_for_offline_attach ? 'Verified VISE runtime ready locally — zero third-party mods required.' : 'Will be automatically downloaded &amp; SHA-256 verified during setup.'}</p>
-      <span class="pill ${scan.vise.ready_for_offline_attach ? 'ok' : 'warn'}">${scan.vise.ready_for_offline_attach ? 'Ready Offline' : 'Auto-Fetch Enabled'}</span>
+      <div class="kicker">Runtime &amp; Engine Bundle</div>
+      <h3>${hasEmbeddedPayload ? '100% Offline Bundle' : 'VISE Runtime (&ge; 1.2.0)'}</h3>
+      <p class="muted">${hasEmbeddedPayload
+        ? 'ViceFix engine + pinned VISE 1.2.0 are compiled directly inside this installer — zero separate downloads needed.'
+        : (scan.vise.ready_for_offline_attach ? 'Verified VISE runtime ready locally — zero third-party mods required.' : 'Will be automatically downloaded &amp; SHA-256 verified during setup.')}</p>
+      <span class="pill ${viseReady ? 'ok' : 'warn'}">${hasEmbeddedPayload ? 'Bundled Offline' : (scan.vise.ready_for_offline_attach ? 'Ready Offline' : 'Auto-Fetch Enabled')}</span>
     </div>`;
 
     $('welcome-scan-cards').innerHTML = gameCard + portsCard + viseCard;
+    $('btn-express').disabled = scan.ports.length === 0;
+    $('btn-express').textContent = scan.ports.length > 0
+      ? `Install ViceFix Into ${scan.ports.length} Port${scan.ports.length === 1 ? '' : 's'} (Recommended)`
+      : 'Select a Runner Folder Above First';
+    if ($('card-pick-game')) $('card-pick-game').onclick = handlePickGame;
+    if ($('card-add-port')) $('card-add-port').onclick = handleAddPort;
   }
 
   // ---- 5-STEP CUSTOM WIZARD ----
@@ -378,7 +398,8 @@
       $('prog-fill').style.width = '100%';
       const fresh = await invoke('cmd_scan');
       applyScan(fresh);
-      toast(`ViceFix v${res.version} installed cleanly across ${res.attached.length} port(s)!`);
+      justInstalledSummary = res;
+      toast(`ViceFix v${res.version} installed & verified across ${res.attached.length} port(s)!`);
       showMode('dashboard');
     } catch (e) {
       toast('Install failed: ' + String(e), true);
@@ -407,12 +428,36 @@
 
   function renderTabOverview() {
     const g = scan.game;
+    const primaryPort = scan.ports.find((p) => p.health && p.health.status === 'healthy' && p.runner_exe)
+      || scan.ports.find((p) => p.runner_exe);
+
+    const installedBanner = justInstalledSummary
+      ? `<div class="card highlight stack">
+           <div style="display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;">
+             <div>
+               <div class="kicker">Installation Complete &amp; Verified</div>
+               <h2>ViceFix v${esc(justInstalledSummary.version)} is Ready to Play!</h2>
+               <p class="muted" style="margin:4px 0 0;">
+                 Verified <strong>${justInstalledSummary.staged_files}</strong> engine files + VISE 1.2.0 inside
+                 <strong>${justInstalledSummary.attached.map((a) => esc(a.port_id)).join(', ')}</strong>.
+                 Start Story Mode and look for <strong>Pause &rarr; Mods</strong>, the <strong>Ocean Beach Casino</strong>,
+                 the <strong>Sunshine</strong> phone app, and <strong>F6</strong> First-Person.
+               </p>
+             </div>
+             <div class="btn-row">
+               ${primaryPort ? `<button class="btn primary" id="ov-launch-now">Launch GTA VI Now</button>` : ''}
+             </div>
+           </div>
+         </div>`
+      : '';
+
     $('tab-overview').innerHTML = `
       <div class="stack">
-        <div class="card safe-banner" style="display:flex;justify-content:space-between;align-items:center;gap:16px;">
+        ${installedBanner}
+        <div class="card safe-banner" style="display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;">
           <div>
-            <div class="kicker">ViceFix Engine Active</div>
-            <h1>ViceFix v${esc(scan.engine_version || scan.vicefix_version)}</h1>
+            <div class="kicker">ViceFix Engine Manager</div>
+            <h1>ViceFix v${esc(scan.engine_version || displayVersion || scan.vicefix_version)}</h1>
             <div class="muted">${g && g.valid ? esc(g.build_label) + ' · ' + esc(g.game_dir) : 'GTA VI folder read-only · Central Hub: ' + esc(scan.hub_root)}</div>
           </div>
           <div class="btn-row">
@@ -422,44 +467,83 @@
         </div>
 
         <div class="card stack">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
             <div>
               <div class="kicker">Installed GTA VI PC Ports</div>
-              <h2>Port Health &amp; Quick Launch</h2>
+              <h2>Port Health, Enable/Disable Toggle &amp; Launch</h2>
+              <p class="muted" style="margin:0;">Toggle ViceFix OFF anytime to play pure unmodified GTA VI without losing saves or configs (close &amp; restart the game for changes to apply).</p>
             </div>
           </div>
           <div class="stack">
             ${scan.ports.map((p) => {
-              const attached = p.health && p.health.status !== 'not_attached';
-              const needsRepair = p.health && p.health.status === 'needs_repair';
-              return `<div class="port-row">
-                <div>
+              const st = p.health ? p.health.status : 'not_attached';
+              const attached = st !== 'not_attached';
+              const isDisabled = st === 'disabled';
+              const needsRepair = st === 'needs_repair';
+              return `<div class="port-row ${isDisabled ? 'port-paused' : ''}">
+                <div style="min-width:0;flex:1;">
                   <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                     <strong>${esc(p.display_name)}</strong>
                     ${healthBadge(p.health)}
-                    <span class="pill ${p.has_vise ? 'ok' : 'warn'}">${p.has_vise ? 'VISE ' + esc(p.vise_version || 'OK') : 'No VISE'}</span>
+                    <span class="pill ${p.has_vise ? 'ok' : 'warn'}">${p.has_vise ? 'VISE ' + esc(p.vise_version || '1.2.0') : 'No VISE'}</span>
                     ${p.has_rgvi_phone ? '<span class="pill">RGVI Phone Coexistence</span>' : ''}
                   </div>
                   <div class="mono" style="margin-top:4px;">${esc(p.bin_dir)}</div>
-                  <div class="muted" style="margin-top:2px;">Saves: ${p.save_file_count} container(s)${p.latest_save_utc ? ' · Last saved ' + esc(p.latest_save_utc) : ''}</div>
+                  <div class="muted" style="margin-top:2px;">
+                    ${isDisabled
+                      ? 'ViceFix is paused — launching this runner starts pure vanilla GTA VI. Click Enable ViceFix to reactivate.'
+                      : `Saves: ${p.save_file_count} container(s)${p.latest_save_utc ? ' · Last saved ' + esc(p.latest_save_utc) : ''}`}
+                  </div>
                 </div>
                 <div class="btn-row">
-                  ${p.runner_exe ? `<button class="btn primary sm" data-launch="${esc(p.id)}">Launch</button>` : ''}
+                  ${p.runner_exe ? `<button class="btn primary sm" data-launch="${esc(p.id)}">${isDisabled ? 'Launch (Vanilla)' : 'Launch'}</button>` : ''}
+                  ${attached && !isDisabled ? `<button class="btn warn-btn sm" data-toggle-off="${esc(p.id)}">Disable ViceFix</button>` : ''}
+                  ${isDisabled ? `<button class="btn teal sm" data-toggle-on="${esc(p.id)}">Enable ViceFix</button>` : ''}
                   ${needsRepair ? `<button class="btn teal sm" data-repair="${esc(p.id)}">Repair Now</button>` : ''}
-                  ${!attached ? `<button class="btn sm" data-attach="${esc(p.id)}">Attach ViceFix</button>` : `<button class="btn sm" data-repair="${esc(p.id)}">Re-Sync</button>`}
+                  ${!attached ? `<button class="btn sm" data-attach="${esc(p.id)}">Attach ViceFix</button>` : (!isDisabled ? `<button class="btn sm" data-repair="${esc(p.id)}">Verify / Repair</button>` : '')}
                 </div>
               </div>`;
-            }).join('')}
+            }).join('') || '<p class="muted">No GTA VI PC ports detected. Click "+ Add Port" above to select your runner folder.</p>'}
           </div>
         </div>
       </div>`;
 
+    if ($('ov-launch-now') && primaryPort) {
+      $('ov-launch-now').onclick = async () => {
+        try { await invoke('cmd_launch_port', { portId: primaryPort.id }); toast('Launching GTA VI with ViceFix...'); }
+        catch (e) { toast(String(e), true); }
+      };
+    }
     $('ov-open-hub').onclick = () => invoke('cmd_open_folder', { path: scan.hub_root });
     $('ov-add-port').onclick = handleAddPort;
     $('tab-overview').querySelectorAll('[data-launch]').forEach((b) => {
       b.onclick = async () => {
         try { await invoke('cmd_launch_port', { portId: b.dataset.launch }); toast('Launching GTA VI port...'); }
         catch (e) { toast(String(e), true); }
+      };
+    });
+    $('tab-overview').querySelectorAll('[data-toggle-off]').forEach((b) => {
+      b.onclick = async () => {
+        if (busy) return;
+        busy = true;
+        try {
+          applyScan(await invoke('cmd_toggle_port', { portId: b.dataset.toggleOff, enabled: false }));
+          renderDashboard();
+          toast('ViceFix paused (Vanilla Mode). Restart the game to play unmodified GTA VI.');
+        } catch (e) { toast(String(e), true); }
+        finally { busy = false; }
+      };
+    });
+    $('tab-overview').querySelectorAll('[data-toggle-on]').forEach((b) => {
+      b.onclick = async () => {
+        if (busy) return;
+        busy = true;
+        try {
+          applyScan(await invoke('cmd_toggle_port', { portId: b.dataset.toggleOn, enabled: true }));
+          renderDashboard();
+          toast('ViceFix re-enabled! Start or restart GTA VI to play with ViceFix.');
+        } catch (e) { toast(String(e), true); }
+        finally { busy = false; }
       };
     });
     $('tab-overview').querySelectorAll('[data-repair], [data-attach]').forEach((b) => {
@@ -469,7 +553,7 @@
           await invoke('cmd_repair_port', { portId: pid });
           applyScan(await invoke('cmd_scan'));
           renderDashboard();
-          toast(`Port '${pid}' is healthy and up to date!`);
+          toast(`Port '${pid}' verified and repaired cleanly!`);
         } catch (e) { toast(String(e), true); }
       };
     });
@@ -720,16 +804,20 @@
   }
 
   function renderTabUninstall(container, isDirect) {
+    const attachedPorts = scan.ports.filter((p) => p.health && p.health.status !== 'not_attached');
     container.innerHTML = `
       <div class="card danger-box stack">
         <div>
           <div class="kicker">100% Save-Safe Byte-Exact Uninstaller</div>
           <h2>Uninstall ViceFix</h2>
           <p class="muted">
-            Removes every file ViceFix added to your ports and restores every pre-existing config (<code>settings.ini</code>,
-            <code>lmb.toml</code>, <code>vise.ini</code>) byte-for-byte from backup.
+            Removes every file ViceFix added to your ports (even if ViceFix is currently paused/disabled) and restores
+            every pre-existing config (<code>settings.ini</code>, <code>lmb.toml</code>, <code>vise.ini</code>) byte-for-byte from backup.
             <strong>Your GTA VI story saves are NEVER touched or deleted.</strong>
           </p>
+          ${attachedPorts.length > 0
+            ? `<div class="muted" style="margin-top:8px;">Ports to clean (${attachedPorts.length}): <strong>${attachedPorts.map((p) => esc(p.display_name)).join(', ')}</strong></div>`
+            : `<div class="muted" style="margin-top:8px;">No ports are currently attached. Uninstalling will clean the central ViceFix store.</div>`}
         </div>
         <label class="toggle-card selected">
           <input type="checkbox" id="un-keep-user" checked>
@@ -748,6 +836,7 @@
       const keep = container.querySelector('#un-keep-user').checked;
       try {
         const res = await invoke('cmd_uninstall', { keepUserData: keep });
+        justInstalledSummary = null;
         applyScan(await invoke('cmd_scan'));
         toast(`ViceFix uninstalled cleanly (${res.removed_files} removed, ${res.restored_files} restored). Story saves untouched!`);
         showMode('setup');
@@ -778,7 +867,12 @@
     const dir = await pickFolder('Select a GTA VI PC Port folder (e.g. vodka, victory, larp-more-better)');
     if (!dir) return;
     try {
-      applyScan(await invoke('cmd_add_custom_port', { path: dir }));
+      const prevIds = new Set((scan?.ports || []).map((p) => p.id));
+      const nextScan = await invoke('cmd_add_custom_port', { path: dir });
+      nextScan.ports.forEach((p) => {
+        if (!prevIds.has(p.id)) selectedPorts.add(p.id);
+      });
+      applyScan(nextScan);
       toast('Added custom port folder!');
       if (!$('setup-wizard').hidden) renderWizard();
       else if (!$('view-setup').hidden) renderSetupWelcome();
@@ -821,6 +915,8 @@
       $('prog-fill').style.width = `${Math.round((p.step / Math.max(1, p.total)) * 100)}%`;
     });
     const boot = await invoke('cmd_startup_mode');
+    hasEmbeddedPayload = !!boot.has_embedded_payload;
+    displayVersion = boot.display_version || boot.scan.vicefix_version;
     applyScan(boot.scan);
     showMode(boot.mode);
   })();

@@ -10,21 +10,32 @@ use vicefix_core::deps::ensure_vise_cached;
 use vicefix_core::game::{verify_game_dir, GameVerification};
 use vicefix_core::installer::{
     attach_port, backup_port_saves, ensure_no_game_processes_running, install_canonical_hub_exe,
-    register_windows_uninstall, repair_port, stage_engine_from_source, sync_saves, uninstall_all,
-    AttachSummary, HubPaths, SaveSyncSummary, UninstallSummary, VICEFIX_VERSION,
+    register_windows_uninstall, repair_port, set_port_enabled, stage_engine_from_source,
+    stage_engine_from_zip_bytes, sync_saves, uninstall_all, AttachSummary, HubPaths,
+    SaveSyncSummary, UninstallSummary, VICEFIX_VERSION,
 };
-use vicefix_core::ports::{build_launch_command, discover_ports, inspect_port, AttachmentHealth};
+use vicefix_core::ports::{
+    build_launch_command, discover_ports_with_search_roots, inspect_port, AttachmentHealth,
+};
 use vicefix_core::updater::{
     apply_release_zip_update, check_for_update, fetch_release_manifest, rollback_engine,
     UpdateCheckResult,
 };
-use vicefix_core::{scan_system, SystemScan};
+use vicefix_core::{scan_system_with_roots, SystemScan};
+
+const EMBEDDED_PAYLOAD: &[u8] = include!(concat!(env!("OUT_DIR"), "/payload.rs"));
+
+fn display_version() -> &'static str {
+    option_env!("VICEFIX_DISPLAY_VERSION").unwrap_or(VICEFIX_VERSION)
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct StartupPayload {
     mode: String, // "setup" | "dashboard" | "uninstall"
     scan: SystemScan,
     local_source_detected: Option<String>,
+    has_embedded_payload: bool,
+    display_version: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -52,6 +63,33 @@ struct InstallResult {
 
 fn local_appdata() -> Option<PathBuf> {
     std::env::var("LOCALAPPDATA").ok().map(PathBuf::from)
+}
+
+/// Common portable runner locations scanned 1 level deep (strictly read-only; only dirs with real runner exes qualify).
+fn extra_portable_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    for drive in ["C", "D", "E", "G"] {
+        let g = PathBuf::from(format!("{drive}:\\Games"));
+        if g.is_dir() {
+            roots.push(g);
+        }
+    }
+    if let Ok(up) = std::env::var("USERPROFILE") {
+        let home = PathBuf::from(up);
+        for sub in ["Desktop", "Downloads"] {
+            let d = home.join(sub);
+            if d.is_dir() {
+                roots.push(d);
+            }
+        }
+    }
+    roots
+}
+
+fn run_scan(hub: &HubPaths) -> SystemScan {
+    let la = local_appdata();
+    let extras = extra_portable_roots();
+    scan_system_with_roots(hub, la.as_deref(), &extras)
 }
 
 fn hub_paths() -> Result<HubPaths, String> {
@@ -129,8 +167,7 @@ fn resolve_verified_zip_sha(
 #[tauri::command]
 fn cmd_startup_mode() -> Result<StartupPayload, String> {
     let hub = hub_paths()?;
-    let la = local_appdata();
-    let scan = scan_system(&hub, la.as_deref());
+    let scan = run_scan(&hub);
     let args: Vec<String> = std::env::args().collect();
 
     let mode = if args.iter().any(|a| a.eq_ignore_ascii_case("--uninstall")) {
@@ -151,14 +188,15 @@ fn cmd_startup_mode() -> Result<StartupPayload, String> {
         mode,
         scan,
         local_source_detected,
+        has_embedded_payload: !EMBEDDED_PAYLOAD.is_empty(),
+        display_version: display_version().to_string(),
     })
 }
 
 #[tauri::command]
 fn cmd_scan() -> Result<SystemScan, String> {
     let hub = hub_paths()?;
-    let la = local_appdata();
-    Ok(scan_system(&hub, la.as_deref()))
+    Ok(run_scan(&hub))
 }
 
 #[tauri::command]
@@ -169,6 +207,18 @@ fn cmd_verify_game(path: String) -> Result<GameVerification, String> {
         let mut prof = load_profile(&hub.user_dir);
         prof.game_dir = Some(ver.game_dir.clone());
         let _ = save_profile(&hub.user_dir, &prof);
+        // If any port is already attached and lacks bin\game-dir.txt, write it cleanly so vise-textures.asi finds ttdb!
+        let scan = run_scan(&hub);
+        let plain = ver.game_dir.to_string_lossy();
+        let plain = plain.strip_prefix(r"\\?\").unwrap_or(&plain);
+        for port in &scan.ports {
+            if !matches!(port.health, AttachmentHealth::NotAttached) {
+                let gd_file = port.bin_dir.join("game-dir.txt");
+                if !gd_file.is_file() {
+                    let _ = std::fs::write(&gd_file, plain.as_bytes());
+                }
+            }
+        }
     }
     Ok(ver)
 }
@@ -177,8 +227,11 @@ fn cmd_verify_game(path: String) -> Result<GameVerification, String> {
 fn cmd_add_custom_port(path: String) -> Result<SystemScan, String> {
     let hub = hub_paths()?;
     let p = PathBuf::from(&path);
+    if p.join("game_scarlett_master.exe").is_file() || p.join("levels.rpf").is_file() {
+        return Err("You selected the GTA VI Game\\ folder. Please select your PC port/runner folder instead (where larp-launcher.exe, larp.exe, vodka.exe, or victory.exe lives).".into());
+    }
     let Some(port) = inspect_port(&p) else {
-        return Err("Selected folder does not appear to be a valid GTA VI PC port directory.".into());
+        return Err("No compatible GTA VI PC port executable (larp-launcher.exe, larp.exe, vodka.exe, victory.exe) was found in that folder.".into());
     };
     let mut prof = load_profile(&hub.user_dir);
     if !prof
@@ -189,31 +242,39 @@ fn cmd_add_custom_port(path: String) -> Result<SystemScan, String> {
         prof.custom_port_dirs.push(port.root_dir);
         save_profile(&hub.user_dir, &prof).map_err(|e| e.to_string())?;
     }
-    let la = local_appdata();
-    Ok(scan_system(&hub, la.as_deref()))
+    Ok(run_scan(&hub))
 }
 
 #[tauri::command]
 fn cmd_install(app: AppHandle, req: InstallRequest) -> Result<InstallResult, String> {
     ensure_no_game_processes_running().map_err(|e| e.to_string())?;
     let hub = hub_paths()?;
-    let la = local_appdata();
     let total = 5usize;
 
     emit_progress(
         &app,
         1,
         total,
-        "Preparing ViceFix Engine",
-        "Staging files into %LOCALAPPDATA%\\ViceFix\\engine...",
+        "Preparing Offline ViceFix Engine",
+        "Unpacking verified ViceFix engine & pinned VISE 1.2.0 runtime into %LOCALAPPDATA%\\ViceFix...",
     );
+    let scan_before = run_scan(&hub);
     let mut profile = req.profile;
     profile.selected_port_ids = req.port_ids.clone();
+    if profile.game_dir.is_none() {
+        if let Some(ref g) = scan_before.game {
+            if g.valid {
+                profile.game_dir = Some(g.game_dir.clone());
+            }
+        }
+    }
     save_profile(&hub.user_dir, &profile).map_err(|e| e.to_string())?;
 
-    let scan_before = scan_system(&hub, la.as_deref());
-    let manifest = if let Some(src) = find_local_source() {
-        stage_engine_from_source(&hub, &src, VICEFIX_VERSION).map_err(|e| e.to_string())?
+    let ver = display_version();
+    let manifest = if !EMBEDDED_PAYLOAD.is_empty() {
+        stage_engine_from_zip_bytes(&hub, EMBEDDED_PAYLOAD, ver).map_err(|e| e.to_string())?
+    } else if let Some(src) = find_local_source() {
+        stage_engine_from_source(&hub, &src, ver).map_err(|e| e.to_string())?
     } else if let Some(existing) = vicefix_core::installer::read_engine_manifest(&hub) {
         existing
     } else {
@@ -241,7 +302,7 @@ fn cmd_install(app: AppHandle, req: InstallRequest) -> Result<InstallResult, Str
                 .map_err(|e| e.to_string())?
             }
             _ => {
-                return Err("No local ViceFix build folder found and GitHub Releases are not yet public. Build plugins locally or place engine/ beside ViceFixHub.exe.".into());
+                return Err("No bundled or local ViceFix payload was found. Download the official ViceFixSetup.exe release.".into());
             }
         }
     };
@@ -251,7 +312,7 @@ fn cmd_install(app: AppHandle, req: InstallRequest) -> Result<InstallResult, Str
         2,
         total,
         "Checking VISE Runtime Dependency",
-        "Verifying official VISE >= 1.2.0 runtime (reusing local cache or auto-fetching from letilav0/VISE)...",
+        "Verifying official VISE >= 1.2.0 runtime (using bundled offline cache or local port)...",
     );
     let _ = ensure_vise_cached(&hub.deps_vise_dir, &scan_before.ports, None, None)
         .map_err(|e| e.to_string())?;
@@ -353,13 +414,13 @@ fn cmd_install(app: AppHandle, req: InstallRequest) -> Result<InstallResult, Str
 fn cmd_sync_config(profile: UserProfile) -> Result<Vec<AttachSummary>, String> {
     ensure_no_game_processes_running().map_err(|e| e.to_string())?;
     let hub = hub_paths()?;
-    let la = local_appdata();
     save_profile(&hub.user_dir, &profile).map_err(|e| e.to_string())?;
 
-    let scan = scan_system(&hub, la.as_deref());
+    let scan = run_scan(&hub);
     let dlss5 = scan.game.as_ref().and_then(|g| g.dlss5_path.as_deref());
     let mut synced = Vec::new();
     for port in &scan.ports {
+        let was_disabled = matches!(port.health, AttachmentHealth::Disabled { .. });
         let is_attached = !matches!(port.health, AttachmentHealth::NotAttached);
         let is_selected = profile
             .selected_port_ids
@@ -368,6 +429,9 @@ fn cmd_sync_config(profile: UserProfile) -> Result<Vec<AttachSummary>, String> {
         if is_attached || is_selected {
             let sum = attach_port(&hub, port, &profile, &scan.hardware, dlss5, &scan.ports)
                 .map_err(|e| e.to_string())?;
+            if was_disabled {
+                let _ = set_port_enabled(&hub, port, false);
+            }
             synced.push(sum);
         }
     }
@@ -378,10 +442,22 @@ fn cmd_sync_config(profile: UserProfile) -> Result<Vec<AttachSummary>, String> {
 }
 
 #[tauri::command]
+fn cmd_toggle_port(port_id: String, enabled: bool) -> Result<SystemScan, String> {
+    let hub = hub_paths()?;
+    let scan = run_scan(&hub);
+    let port = scan
+        .ports
+        .iter()
+        .find(|p| p.id.eq_ignore_ascii_case(&port_id))
+        .ok_or_else(|| format!("Port '{port_id}' not found."))?;
+    set_port_enabled(&hub, port, enabled).map_err(|e| e.to_string())?;
+    Ok(run_scan(&hub))
+}
+
+#[tauri::command]
 fn cmd_repair_port(port_id: String) -> Result<AttachSummary, String> {
     let hub = hub_paths()?;
-    let la = local_appdata();
-    let scan = scan_system(&hub, la.as_deref());
+    let scan = run_scan(&hub);
     let port = scan
         .ports
         .iter()
@@ -395,8 +471,7 @@ fn cmd_repair_port(port_id: String) -> Result<AttachSummary, String> {
 #[tauri::command]
 fn cmd_backup_port_saves(port_id: String) -> Result<Option<String>, String> {
     let hub = hub_paths()?;
-    let la = local_appdata();
-    let scan = scan_system(&hub, la.as_deref());
+    let scan = run_scan(&hub);
     let port = scan
         .ports
         .iter()
@@ -411,7 +486,7 @@ fn cmd_sync_saves(source_port_id: String, target_port_ids: Vec<String>) -> Resul
     let hub = hub_paths()?;
     let la = local_appdata();
     let prof = load_profile(&hub.user_dir);
-    let ports = discover_ports(la.as_deref(), &prof.custom_port_dirs);
+    let ports = discover_ports_with_search_roots(la.as_deref(), &prof.custom_port_dirs, &extra_portable_roots());
     let src = ports
         .iter()
         .find(|p| p.id.eq_ignore_ascii_case(&source_port_id))
@@ -437,7 +512,7 @@ fn cmd_check_update() -> Result<UpdateCheckResult, String> {
     let hub = hub_paths()?;
     let cur = vicefix_core::installer::read_engine_manifest(&hub)
         .map(|m| m.version)
-        .unwrap_or_else(|| VICEFIX_VERSION.to_string());
+        .unwrap_or_else(|| display_version().to_string());
     Ok(check_for_update(&hub, &cur))
 }
 
@@ -451,8 +526,7 @@ fn cmd_apply_update(
     ensure_no_game_processes_running().map_err(|e| e.to_string())?;
     let verified_sha = resolve_verified_zip_sha(zip_sha256, manifest_url.as_deref())?;
     let hub = hub_paths()?;
-    let la = local_appdata();
-    let scan = scan_system(&hub, la.as_deref());
+    let scan = run_scan(&hub);
     let dlss5 = scan.game.as_ref().and_then(|g| g.dlss5_path.as_deref());
     let m = apply_release_zip_update(
         &hub,
@@ -471,8 +545,7 @@ fn cmd_apply_update(
 #[tauri::command]
 fn cmd_rollback() -> Result<String, String> {
     let hub = hub_paths()?;
-    let la = local_appdata();
-    let scan = scan_system(&hub, la.as_deref());
+    let scan = run_scan(&hub);
     let dlss5 = scan.game.as_ref().and_then(|g| g.dlss5_path.as_deref());
     let m = rollback_engine(&hub, &scan.ports, &scan.profile, &scan.hardware, dlss5)
         .map_err(|e| e.to_string())?;
@@ -484,15 +557,14 @@ fn cmd_uninstall(keep_user_data: bool) -> Result<UninstallSummary, String> {
     let hub = hub_paths()?;
     let la = local_appdata();
     let prof = load_profile(&hub.user_dir);
-    let ports = discover_ports(la.as_deref(), &prof.custom_port_dirs);
+    let ports = discover_ports_with_search_roots(la.as_deref(), &prof.custom_port_dirs, &extra_portable_roots());
     uninstall_all(&hub, &ports, keep_user_data, true).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn cmd_launch_port(port_id: String) -> Result<(), String> {
     let hub = hub_paths()?;
-    let la = local_appdata();
-    let scan = scan_system(&hub, la.as_deref());
+    let scan = run_scan(&hub);
     let port = scan
         .ports
         .iter()
@@ -529,7 +601,7 @@ fn main() {
         if let Ok(hub) = hub_paths() {
             let la = local_appdata();
             let prof = load_profile(&hub.user_dir);
-            let ports = discover_ports(la.as_deref(), &prof.custom_port_dirs);
+            let ports = discover_ports_with_search_roots(la.as_deref(), &prof.custom_port_dirs, &extra_portable_roots());
             let _ = uninstall_all(&hub, &ports, keep_user, true);
         }
         return;
@@ -544,6 +616,7 @@ fn main() {
             cmd_add_custom_port,
             cmd_install,
             cmd_sync_config,
+            cmd_toggle_port,
             cmd_repair_port,
             cmd_backup_port_saves,
             cmd_sync_saves,

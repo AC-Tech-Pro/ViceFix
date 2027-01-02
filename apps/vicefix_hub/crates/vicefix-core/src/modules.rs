@@ -28,6 +28,8 @@ pub fn catalog() -> Vec<ModuleSpec> {
                 "plugins/boat-dealer-helper.asi".into(),
                 "plugins/mod_manager_bridge.ini".into(),
                 "plugins/approved_sources.json".into(),
+                "plugins/i18n/".into(),
+                "licenses/".into(),
                 "scripts/mod_manager_hub.luau".into(),
                 "scripts/leonida_achievements.luau".into(),
                 "scripts/leonida_benchmark.luau".into(),
@@ -64,7 +66,9 @@ pub fn catalog() -> Vec<ModuleSpec> {
             paths: vec![
                 "scripts/leonida_casino.luau".into(),
                 "scripts/leonida_casino_heist.luau".into(),
-                "mods/".into(),
+                "mods/stream/vicefix_casino/".into(),
+                "mods/stream/addon/vf_cas_".into(),
+                "mods/textures/vicefix_casino/".into(),
             ],
         },
         ModuleSpec {
@@ -83,7 +87,12 @@ pub fn catalog() -> Vec<ModuleSpec> {
             description: "Buyable surfboards and skateboards with real ocean swell riding, wave carving, street skating, ollies, grinds, and skatepark sessions.".into(),
             required: false,
             default_enabled: true,
-            paths: vec!["scripts/leonida_boards.luau".into()],
+            paths: vec![
+                "scripts/leonida_boards.luau".into(),
+                "mods/stream/addon/vf_board_".into(),
+                "mods/stream/addon/vf_boards_types.ztyp".into(),
+                "mods/textures/vicefix_boards/".into(),
+            ],
         },
         ModuleSpec {
             id: "drugs_addiction".into(),
@@ -171,7 +180,7 @@ pub fn is_path_enabled(rel_path: &str, enabled_ids: &[String]) -> bool {
     for m in &mods {
         let is_on = m.required || enabled_ids.iter().any(|id| id == &m.id);
         for pat in &m.paths {
-            let matches = if pat.ends_with('/') {
+            let matches = if pat.ends_with('/') || pat.ends_with('_') {
                 norm.starts_with(pat)
             } else {
                 norm.eq_ignore_ascii_case(pat)

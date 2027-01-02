@@ -18,7 +18,7 @@ use crate::game::{auto_discover_game_dir, verify_game_dir, GameVerification};
 use crate::hardware::{probe_hardware, HardwareProfile};
 use crate::installer::{read_engine_manifest, HubPaths, VICEFIX_VERSION};
 use crate::modules::{catalog, ModuleSpec};
-use crate::ports::{discover_ports, DiscoveredPort};
+use crate::ports::{discover_ports_with_search_roots, DiscoveredPort};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SystemScan {
@@ -37,15 +37,32 @@ pub struct SystemScan {
 
 /// Runs a complete read-only system scan (hardware, GTA VI 1.0.2.1, installed ports, VISE cache, saved profile).
 pub fn scan_system(hub: &HubPaths, local_appdata: Option<&std::path::Path>) -> SystemScan {
+    scan_system_with_roots(hub, local_appdata, &[])
+}
+
+/// Runs a complete read-only system scan including optional extra portable runner search roots.
+pub fn scan_system_with_roots(
+    hub: &HubPaths,
+    local_appdata: Option<&std::path::Path>,
+    extra_port_roots: &[PathBuf],
+) -> SystemScan {
     let profile = load_profile(&hub.user_dir);
+    let ports = discover_ports_with_search_roots(local_appdata, &profile.custom_port_dirs, extra_port_roots);
     let game = profile
         .game_dir
         .as_ref()
         .map(|p| verify_game_dir(p))
         .filter(|g| g.valid)
+        .or_else(|| {
+            // Check discovered ports' own lmb.toml / game-dir.txt first
+            ports.iter().find_map(|p| {
+                let gd = crate::ports::read_game_dir_from_port(p)?;
+                let ver = verify_game_dir(&gd);
+                ver.valid.then_some(ver)
+            })
+        })
         .or_else(|| auto_discover_game_dir(local_appdata));
 
-    let ports = discover_ports(local_appdata, &profile.custom_port_dirs);
     let hardware = probe_hardware();
     let vise = check_vise_cache(&hub.deps_vise_dir, &ports);
     let manifest = read_engine_manifest(hub);
@@ -79,7 +96,8 @@ mod tests {
     use crate::game::{sha256_file, GTAVI_1021_COFF_TIMESTAMP};
     use crate::installer::{
         attach_port, check_process_names_locked, install_canonical_hub_exe, repair_port,
-        stage_engine_from_source, sync_saves, uninstall_all,
+        set_port_enabled, stage_engine_from_source, stage_engine_from_zip_bytes, sync_saves,
+        uninstall_all,
     };
     use crate::modules::is_path_enabled;
     use crate::ports::{build_launch_command, inspect_port, AttachmentHealth};
@@ -639,5 +657,133 @@ abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789 *VISE-Runner-Bu
         assert!(sums.contains(&refreshed.zip_sha256));
         assert!(sums.contains(&sha256_file(&out.join("ViceFixHub.exe")).unwrap()));
         assert!(sums.contains(&sha256_file(&refreshed.manifest_path).unwrap()));
+    }
+
+    #[test]
+    fn embedded_zip_offline_install_game_dir_max_scripts_toggle_and_uninstall_while_disabled() {
+        let tmp = TempDir::new().unwrap();
+        let hub = HubPaths::from_root(tmp.path().join("Hub"));
+
+        // Build a realistic combined offline zip (VISE 1.2.0 + ViceFix + casino stream)
+        let mut zip_buf = std::io::Cursor::new(Vec::<u8>::new());
+        {
+            let mut zw = zip::ZipWriter::new(&mut zip_buf);
+            let opts = SimpleFileOptions::default();
+            for (name, data) in [
+                ("xinput1_4.dll", b"VISE_120_XINPUT".as_slice()),
+                ("vise_core.dll", b"VISE_120_CORE"),
+                ("ViceHook.dll", b"VISE_120_HOOK"),
+                ("vise-bundle.json", b"{\"version\":\"1.2.0\"}"),
+                ("vise.ini", b"[vise]\r\nlog_level = info\r\n\r\n[luau]\r\nmax_scripts = 64\r\n"),
+                ("plugins/vise-luau.asi", b"VISE_LUAU"),
+                ("plugins/vise-textures.asi", b"VISE_TEX"),
+                ("plugins/vise-vfs.asi", b"VISE_VFS"),
+                ("profiles/natives.1.0.2.1.json", b"{}"),
+                ("scripts/lib/ui_kit.luau", b"return {}"),
+                ("plugins/mod_manager_bridge.asi", b"VF_BRIDGE"),
+                ("plugins/mod_manager_bridge.ini", b"[saves]\r\nauto_sync_saves = 0\r\n"),
+                ("scripts/mod_manager_hub.luau", b"--!strict\nreturn 1\n"),
+                ("scripts/leonida_casino.luau", b"--!strict\nreturn 2\n"),
+                ("scripts/lib/leonida_ui.luau", b"--!strict\nreturn {}\n"),
+                ("mods/stream/addon/vf_cas_floor.zdr", b"RSC8_CASINO"),
+                ("mods/textures/vicefix_casino/vf_cas_marble.dgtex", b"DGTEX"),
+            ] {
+                zw.start_file(name, opts).unwrap();
+                zw.write_all(data).unwrap();
+            }
+            zw.finish().unwrap();
+        }
+        let zip_bytes = zip_buf.into_inner();
+
+        let manifest = stage_engine_from_zip_bytes(&hub, &zip_bytes, "4.0.0-beta.2").unwrap();
+        assert!(manifest.files.contains_key("plugins/mod_manager_bridge.asi"));
+        assert!(!manifest.files.contains_key("xinput1_4.dll"), "VISE runtime must split into deps/vise");
+        assert!(hub.deps_vise_dir.join("xinput1_4.dll").is_file());
+        assert!(hub.deps_vise_dir.join("plugins/vise-textures.asi").is_file());
+
+        // Create a valid mock Game\ folder + clean flat runner (Vodka Continued) + data-only decoy folder!
+        let game_dir = tmp.path().join("GTA VI/Game");
+        write_mock_pe(&game_dir.join("game_scarlett_master.exe"), GTAVI_1021_COFF_TIMESTAMP);
+
+        let local_app = tmp.path().join("LocalAppData");
+        // Decoy data-only folder with saves but NO exe -> MUST be ignored by discover_ports!
+        write_file(&local_app.join("larp/data/7952987A/saves/SARC0001"), b"DECOY_SAVE");
+        // Real Vodka Continued portable runner with exe directly in root (no bin/ subdir!)
+        let vodka_root = local_app.join("vodka-continued");
+        write_file(&vodka_root.join("vodka-continued.exe"), b"VODKA_EXE");
+        write_file(&vodka_root.join("data/7952987A/saves/SARC0002"), b"REAL_STORY_SAVE");
+        // Real LMB with Alder Lake exe + pre-existing VISE with stock vise.ini lacking max_scripts = 64
+        let lmb_root = local_app.join("larp-more-better");
+        write_file(&lmb_root.join("bin/larp-alderlake.exe"), b"LMB_ALDERLAKE");
+        write_file(&lmb_root.join("bin/xinput1_4.dll"), b"USER_PREEXISTING_VISE");
+        write_file(&lmb_root.join("bin/vise_core.dll"), b"USER_PREEXISTING_CORE");
+        write_file(&lmb_root.join("bin/plugins/vise-luau.asi"), b"USER_PREEXISTING_LUAU");
+        let orig_vise_ini = b"[vise]\r\nlog_level = info\r\n";
+        write_file(&lmb_root.join("bin/vise.ini"), orig_vise_ini);
+
+        let found = crate::ports::discover_ports(Some(&local_app), &[]);
+        assert_eq!(found.len(), 2, "Data-only larp folder must be rejected; both real runners found");
+
+        let mut profile = UserProfile::default();
+        assert!(!profile.auto_update, "Beta default must keep auto_update off");
+        profile.game_dir = Some(game_dir.clone());
+        let hw = mock_nvidia_hw();
+
+        let vodka = found.iter().find(|p| p.id == "vodka-continued").unwrap();
+        assert_eq!(vodka.bin_dir, vodka.root_dir, "Flat runner bin_dir must match root_dir");
+        let lmb = found.iter().find(|p| p.id == "larp-more-better").unwrap();
+
+        attach_port(&hub, vodka, &profile, &hw, None, &found).unwrap();
+        attach_port(&hub, lmb, &profile, &hw, None, &found).unwrap();
+
+        // Both ports must have game-dir.txt written and LMB's vise.ini patched to max_scripts = 64!
+        assert_eq!(
+            fs::read_to_string(vodka_root.join("game-dir.txt")).unwrap(),
+            game_dir.to_string_lossy()
+        );
+        assert_eq!(
+            fs::read_to_string(lmb_root.join("bin/game-dir.txt")).unwrap(),
+            game_dir.to_string_lossy()
+        );
+        assert!(fs::read_to_string(lmb_root.join("bin/vise.ini")).unwrap().contains("max_scripts = 64"));
+        assert!(lmb_root.join("bin/plugins/vise-textures.asi").is_file(), "Missing VISE plugin topped up");
+
+        // Toggle ViceFix OFF on both ports -> Disabled health, xinput1_4.dll parked cleanly!
+        let vodka_att = inspect_port(&vodka_root).unwrap();
+        let lmb_att = inspect_port(&lmb_root).unwrap();
+        let h_v_off = set_port_enabled(&hub, &vodka_att, false).unwrap();
+        let h_l_off = set_port_enabled(&hub, &lmb_att, false).unwrap();
+        assert!(matches!(h_v_off, AttachmentHealth::Disabled { .. }));
+        assert!(matches!(h_l_off, AttachmentHealth::Disabled { .. }));
+        assert!(!vodka_root.join("xinput1_4.dll").exists());
+        assert!(vodka_root.join("xinput1_4.dll.vicefix-disabled").is_file());
+
+        // Toggle Vodka back ON -> Healthy again!
+        let vodka_dis = inspect_port(&vodka_root).unwrap();
+        assert!(matches!(vodka_dis.health, AttachmentHealth::Disabled { .. }));
+        let h_v_on = set_port_enabled(&hub, &vodka_dis, true).unwrap();
+        assert!(matches!(h_v_on, AttachmentHealth::Healthy { .. }));
+        assert!(vodka_root.join("xinput1_4.dll").is_file());
+        assert!(!vodka_root.join("xinput1_4.dll.vicefix-disabled").exists());
+
+        // Toggle Vodka OFF again, then UNINSTALL BOTH WHILE DISABLED -> zero orphan .vicefix-disabled,
+        // Vodka loses ViceFix-created VISE, LMB restores its ORIGINAL pre-existing VISE & vise.ini byte-for-byte!
+        set_port_enabled(&hub, &inspect_port(&vodka_root).unwrap(), false).unwrap();
+        let un = uninstall_all(
+            &hub,
+            &[inspect_port(&vodka_root).unwrap(), inspect_port(&lmb_root).unwrap()],
+            false,
+            false,
+        )
+        .unwrap();
+        assert_eq!(un.ports_cleaned.len(), 2);
+        assert!(!vodka_root.join("xinput1_4.dll").exists());
+        assert!(!vodka_root.join("xinput1_4.dll.vicefix-disabled").exists());
+        assert!(!vodka_root.join("game-dir.txt").exists());
+        assert_eq!(fs::read(vodka_root.join("data/7952987A/saves/SARC0002")).unwrap(), b"REAL_STORY_SAVE");
+        assert_eq!(fs::read(lmb_root.join("bin/xinput1_4.dll")).unwrap(), b"USER_PREEXISTING_VISE");
+        assert!(!lmb_root.join("bin/xinput1_4.dll.vicefix-disabled").exists());
+        assert_eq!(fs::read(lmb_root.join("bin/vise.ini")).unwrap(), orig_vise_ini);
+        assert!(!lmb_root.join("bin/plugins/mod_manager_bridge.asi").exists());
     }
 }

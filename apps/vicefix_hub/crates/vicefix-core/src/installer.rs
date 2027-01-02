@@ -28,7 +28,10 @@ use crate::error::{io_err, Result, ViceFixError};
 use crate::game::{sha256_file, DLSS5_FP16_SHA256};
 use crate::hardware::HardwareProfile;
 use crate::modules::is_path_enabled;
-use crate::ports::{inspect_port, DiscoveredPort, ModifiedEntry, PortReceipt, ReceiptEntry};
+use crate::ports::{
+    inspect_port, inspect_port_health, read_game_dir_from_port, AttachmentHealth, DiscoveredPort,
+    ModifiedEntry, PortReceipt, ReceiptEntry, DISABLED_XINPUT_FILENAME,
+};
 
 pub const VICEFIX_VERSION: &str = env!("CARGO_PKG_VERSION");
 const UNINSTALL_REG_SUBKEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\ViceFix";
@@ -39,9 +42,13 @@ pub const GAME_LOCK_PROCESSES: &[&str] = &[
     "larp.exe",
     "larp-launcher.exe",
     "larp-znver5.exe",
+    "larp-alderlake.exe",
     "larp-more-better.exe",
+    "vodka-continued.exe",
     "vodka.exe",
     "victory.exe",
+    "recomp.exe",
+    "gtavi.exe",
     "vicefix_phone_host.exe",
     "game_scarlett_master.exe",
 ];
@@ -349,6 +356,194 @@ pub fn stage_engine_from_source(hub: &HubPaths, source_dir: &Path, version: &str
     Ok(manifest)
 }
 
+/// Returns true if a relative path inside the combined offline preview archive belongs to the
+/// pinned VISE 1.2.0 runtime (`deps/vise/`) rather than ViceFix's own engine (`engine/`).
+fn is_embedded_vise_runtime_path(rel: &str) -> bool {
+    let lo = rel.to_lowercase();
+    if matches!(
+        lo.as_str(),
+        "xinput1_4.dll"
+            | "vise_core.dll"
+            | "vicehook.dll"
+            | "vise-bundle.json"
+            | "vise.ini"
+            | "plugins/vise-luau.asi"
+            | "plugins/vise-vfs.asi"
+            | "plugins/vise-menu.asi"
+            | "plugins/vise-textures.asi"
+            | "plugins/vise-mnk.asi"
+    ) {
+        return true;
+    }
+    if lo.starts_with("profiles/") || lo.starts_with("plugins/locales/") {
+        return true;
+    }
+    if lo.starts_with("scripts/lib/") && lo.ends_with(".luau") {
+        let file_name = lo.rsplit('/').next().unwrap_or("");
+        if !file_name.starts_with("leonida_") {
+            return true;
+        }
+    }
+    if lo.starts_with("licenses/") && !lo.starts_with("licenses/vicefix/") {
+        return true;
+    }
+    false
+}
+
+/// Stages BOTH the ViceFix engine (`engine/`) AND the pinned offline VISE 1.2.0 runtime (`deps/vise/`)
+/// directly from an embedded ZIP byte slice (e.g., `build/preview.zip` compiled into `ViceFixHub.exe`).
+/// 100% offline — requires zero network downloads or external repositories.
+pub fn stage_engine_from_zip_bytes(
+    hub: &HubPaths,
+    zip_bytes: &[u8],
+    version: &str,
+) -> Result<EngineManifest> {
+    ensure_no_game_processes_running()?;
+    hub.ensure_dirs()?;
+    if zip_bytes.is_empty() {
+        return Err(ViceFixError::Other("Embedded ViceFix payload is empty.".into()));
+    }
+
+    let tmp_engine = hub.root.join("_engine_zip_tmp");
+    let tmp_vise = hub.root.join("_vise_zip_tmp");
+    for d in [&tmp_engine, &tmp_vise] {
+        if d.exists() {
+            fs::remove_dir_all(d).map_err(|e| io_err(d, e))?;
+        }
+        fs::create_dir_all(d).map_err(|e| io_err(d, e))?;
+    }
+
+    let cursor = std::io::Cursor::new(zip_bytes);
+    let mut archive = zip::ZipArchive::new(cursor)?;
+    let mut vise_count = 0usize;
+
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i)?;
+        if entry.is_dir() {
+            continue;
+        }
+        let raw_name = entry.name()?.replace('\\', "/");
+        if raw_name.is_empty()
+            || raw_name.contains("..")
+            || raw_name.contains(':')
+            || raw_name == "manifest.json"
+        {
+            continue;
+        }
+        let mut data = Vec::new();
+        entry
+            .read_to_end(&mut data)
+            .map_err(|e| io_err(Path::new(&raw_name), e))?;
+
+        let dst_root = if is_embedded_vise_runtime_path(&raw_name) {
+            vise_count += 1;
+            &tmp_vise
+        } else {
+            &tmp_engine
+        };
+        let dst = dst_root.join(raw_name.replace('/', "\\"));
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent).map_err(|e| io_err(parent, e))?;
+        }
+        fs::write(&dst, &data).map_err(|e| io_err(&dst, e))?;
+    }
+
+    let manifest = build_and_write_engine_manifest(&tmp_engine, version)?;
+
+    if vise_count >= 5 {
+        if hub.deps_vise_dir.exists() {
+            fs::remove_dir_all(&hub.deps_vise_dir).map_err(|e| io_err(&hub.deps_vise_dir, e))?;
+        }
+        if let Some(p) = hub.deps_vise_dir.parent() {
+            fs::create_dir_all(p).map_err(|e| io_err(p, e))?;
+        }
+        fs::rename(&tmp_vise, &hub.deps_vise_dir).map_err(|e| io_err(&hub.deps_vise_dir, e))?;
+    } else {
+        let _ = fs::remove_dir_all(&tmp_vise);
+    }
+
+    if hub.engine_dir.exists() {
+        fs::remove_dir_all(&hub.engine_dir).map_err(|e| io_err(&hub.engine_dir, e))?;
+    }
+    fs::rename(&tmp_engine, &hub.engine_dir).map_err(|e| io_err(&hub.engine_dir, e))?;
+
+    Ok(manifest)
+}
+
+fn vise_version_meets_minimum(ver: Option<&str>) -> bool {
+    let Some(v) = ver else {
+        return true; // Unknown version on an existing modern VISE install -> keep core, top up missing files
+    };
+    let nums: Vec<u32> = v
+        .trim_start_matches('v')
+        .split('.')
+        .take(3)
+        .filter_map(|p| {
+            let digits: String = p.chars().take_while(|c| c.is_ascii_digit()).collect();
+            digits.parse::<u32>().ok()
+        })
+        .collect();
+    if nums.is_empty() {
+        return true;
+    }
+    let maj = *nums.first().unwrap_or(&0);
+    let min = *nums.get(1).unwrap_or(&0);
+    maj > 1 || (maj == 1 && min >= 2)
+}
+
+fn normalize_plain_path(path: &Path) -> String {
+    let s = path.to_string_lossy();
+    s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()
+}
+
+fn resolve_verified_game_dir_for_port(profile: &UserProfile, port: &DiscoveredPort) -> Option<PathBuf> {
+    let candidates = [profile.game_dir.clone(), read_game_dir_from_port(port)];
+    for cand in candidates.into_iter().flatten() {
+        if cand.join("game_scarlett_master.exe").is_file() {
+            return Some(cand);
+        }
+        let sub = cand.join("Game");
+        if sub.join("game_scarlett_master.exe").is_file() {
+            return Some(sub);
+        }
+    }
+    None
+}
+
+fn ensure_vise_ini_max_scripts(
+    vise_ini_path: &Path,
+    record_backup: &mut dyn FnMut(&Path) -> Result<()>,
+) -> Result<()> {
+    if !vise_ini_path.is_file() {
+        return Ok(());
+    }
+    let txt = fs::read_to_string(vise_ini_path).unwrap_or_default();
+    let mut current_max: Option<u32> = None;
+    let mut in_luau = false;
+    for line in txt.lines() {
+        let t = line.trim();
+        if t.starts_with('[') && t.ends_with(']') {
+            in_luau = t[1..t.len() - 1].trim().eq_ignore_ascii_case("luau");
+            continue;
+        }
+        if in_luau {
+            if let Some((k, v)) = t.split_once('=') {
+                if k.trim().eq_ignore_ascii_case("max_scripts") {
+                    current_max = v.trim().parse::<u32>().ok();
+                }
+            }
+        }
+    }
+    if current_max.unwrap_or(0) >= 64 {
+        return Ok(());
+    }
+    record_backup(vise_ini_path)?;
+    let mut upd = BTreeMap::new();
+    upd.insert(("luau", "max_scripts"), "64".into());
+    patch_ini_preserving_comments(vise_ini_path, &upd)?;
+    Ok(())
+}
+
 pub fn build_and_write_engine_manifest(engine_dir: &Path, version: &str) -> Result<EngineManifest> {
     let mut files = BTreeMap::new();
     for entry in WalkDir::new(engine_dir).into_iter().filter_map(|e| e.ok()) {
@@ -484,13 +679,34 @@ pub fn attach_port_with_options(
         ViceFixError::Other("ViceFix engine is not staged in %LOCALAPPDATA%\\ViceFix\\engine yet.".into())
     })?;
 
+    // If the port was paused (disabled), temporarily restore xinput1_4.dll before attaching/syncing.
+    let disabled_proxy = port.bin_dir.join(DISABLED_XINPUT_FILENAME);
+    let active_proxy = port.bin_dir.join("xinput1_4.dll");
+    let was_disabled = disabled_proxy.is_file() && !active_proxy.is_file();
+    if was_disabled {
+        fs::rename(&disabled_proxy, &active_proxy).map_err(|e| io_err(&active_proxy, e))?;
+    }
+
     // 1. Pre-install save backup (only created if this port hasn't been attached before)
     let receipt_path = port.bin_dir.join(".vicefix-attached.json");
     let prior_receipt: Option<PortReceipt> = fs::read_to_string(&receipt_path)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok());
 
-    let save_backup_zip = if prior_receipt.is_none() {
+    // Also seamlessly detect files written by Beta 1 CLI (`.vicefix-beta.json`) so upgrading is clean!
+    let beta1_receipt_path = port.bin_dir.join(".vicefix-beta.json");
+    let beta1_created: HashSet<String> = fs::read_to_string(&beta1_receipt_path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v.get("created")?.as_array().cloned())
+        .map(|arr| {
+            arr.into_iter()
+                .filter_map(|x| x.as_str().map(|s| s.replace('\\', "/").to_lowercase()))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let save_backup_zip = if prior_receipt.is_none() && beta1_created.is_empty() {
         backup_port_saves(hub, port)?
     } else {
         None
@@ -503,10 +719,11 @@ pub fn attach_port_with_options(
             modified_map.insert(m.rel_to_port_root.to_lowercase(), m.clone());
         }
     }
-    let prior_created_set: HashSet<String> = prior_receipt
+    let mut prior_created_set: HashSet<String> = prior_receipt
         .as_ref()
         .map(|pr| pr.created.iter().map(|c| c.rel_path.to_lowercase()).collect())
         .unwrap_or_default();
+    prior_created_set.extend(beta1_created.iter().cloned());
 
     let port_bak_dir = hub.port_backups_dir.join(sanitize_id(&port.id));
     fs::create_dir_all(&port_bak_dir).map_err(|e| io_err(&port_bak_dir, e))?;
@@ -548,8 +765,12 @@ pub fn attach_port_with_options(
     let mut hardlinked_count = 0usize;
     let mut copied_count = 0usize;
 
-    // 2. Ensure VISE dependency is present in port; if missing, install from hub's deps/vise/ cache!
-    if !port.has_vise {
+    // 2. Ensure VISE >= 1.2.0 dependency is present & complete in port; install or top-up from deps/vise/ cache!
+    let needs_full_vise = !port.has_vise || !vise_version_meets_minimum(port.vise_version.as_deref());
+    let has_cached_vise = hub.deps_vise_dir.join("xinput1_4.dll").is_file()
+        && hub.deps_vise_dir.join("vise_core.dll").is_file();
+
+    if needs_full_vise {
         let vise_st = ensure_vise_cached(&hub.deps_vise_dir, all_ports_for_vise_harvest, None, None)?;
         if !vise_st.cached_in_hub {
             return Err(ViceFixError::Dependency(
@@ -574,7 +795,13 @@ pub fn attach_port_with_options(
             if existed_before {
                 record_existing_file_backup(&dst)?;
             }
-            let linked = link_or_copy(entry.path(), &dst)?;
+            let is_ini = rel.to_lowercase().ends_with(".ini");
+            let linked = if is_ini {
+                copy_file_mkparent(entry.path(), &dst)?;
+                false
+            } else {
+                link_or_copy(entry.path(), &dst)?
+            };
             if linked {
                 hardlinked_count += 1;
             } else {
@@ -589,13 +816,99 @@ pub fn attach_port_with_options(
                 });
             }
         }
-    } else if let Some(ref pr) = prior_receipt {
-        // Retain prior VISE dep entries if VISE was installed by ViceFix on an earlier attach
-        for ent in &pr.created {
-            if ent.is_vise_dep && created_keys.insert(ent.rel_path.to_lowercase()) {
-                created_entries.push(ent.clone());
+    } else {
+        // Retain prior VISE dep entries if VISE was installed by ViceFix (or Beta 1) earlier
+        if let Some(ref pr) = prior_receipt {
+            for ent in &pr.created {
+                if ent.is_vise_dep && created_keys.insert(ent.rel_path.to_lowercase()) {
+                    created_entries.push(ent.clone());
+                }
             }
         }
+        for rel in &beta1_created {
+            if is_embedded_vise_runtime_path(rel) {
+                let p = port.bin_dir.join(rel.replace('/', "\\"));
+                if p.is_file() && created_keys.insert(rel.clone()) {
+                    let sha = sha256_file(&p)?;
+                    created_entries.push(ReceiptEntry {
+                        rel_path: rel.clone(),
+                        sha256: sha,
+                        is_vise_dep: true,
+                    });
+                }
+            }
+        }
+        // Top up any missing VISE runtime files (e.g. vise-textures.asi, vise-vfs.asi, scripts/lib/ui_kit.luau, vise.ini)
+        // without overwriting the user's working existing VISE core binaries!
+        if has_cached_vise {
+            for entry in WalkDir::new(&hub.deps_vise_dir).into_iter().filter_map(|e| e.ok()) {
+                if !entry.file_type().is_file() {
+                    continue;
+                }
+                let rel = entry
+                    .path()
+                    .strip_prefix(&hub.deps_vise_dir)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                if rel.starts_with("_vise") {
+                    continue;
+                }
+                let dst = port.bin_dir.join(rel.replace('/', "\\"));
+                if !dst.is_file() {
+                    let is_ini = rel.to_lowercase().ends_with(".ini");
+                    let linked = if is_ini {
+                        copy_file_mkparent(entry.path(), &dst)?;
+                        false
+                    } else {
+                        link_or_copy(entry.path(), &dst)?
+                    };
+                    if linked {
+                        hardlinked_count += 1;
+                    } else {
+                        copied_count += 1;
+                    }
+                    if created_keys.insert(rel.to_lowercase()) {
+                        let sha = sha256_file(&dst)?;
+                        created_entries.push(ReceiptEntry {
+                            rel_path: rel,
+                            sha256: sha,
+                            is_vise_dep: true,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    // Ensure `vise.ini` allows all 26+ ViceFix Luau scripts (`[luau] max_scripts = 64`)!
+    let vise_ini_path = port.bin_dir.join("vise.ini");
+    ensure_vise_ini_max_scripts(&vise_ini_path, &mut record_existing_file_backup)?;
+
+    // Ensure `<port>\bin\game-dir.txt` points to the verified GTA VI Game\ folder so `vise-textures.asi`
+    // can always locate `ttdb_props_3_3.ttpf` and custom casino/skateboard textures!
+    let bin_game_dir_txt = port.bin_dir.join("game-dir.txt");
+    if !bin_game_dir_txt.is_file() {
+        if let Some(gd) = resolve_verified_game_dir_for_port(profile, port) {
+            let plain = normalize_plain_path(&gd);
+            fs::write(&bin_game_dir_txt, plain.as_bytes()).map_err(|e| io_err(&bin_game_dir_txt, e))?;
+            copied_count += 1;
+            if created_keys.insert("game-dir.txt".to_string()) {
+                let sha = sha256_file(&bin_game_dir_txt)?;
+                created_entries.push(ReceiptEntry {
+                    rel_path: "game-dir.txt".into(),
+                    sha256: sha,
+                    is_vise_dep: false,
+                });
+            }
+        }
+    } else if prior_created_set.contains("game-dir.txt") && created_keys.insert("game-dir.txt".to_string()) {
+        let sha = sha256_file(&bin_game_dir_txt)?;
+        created_entries.push(ReceiptEntry {
+            rel_path: "game-dir.txt".into(),
+            sha256: sha,
+            is_vise_dep: false,
+        });
     }
 
     // 3. Remove any previously-created ViceFix files that belong to now-disabled modules + clean legacy duplicates!
@@ -735,7 +1048,19 @@ pub fn attach_port_with_options(
         }
     }
 
-    // 8. Write transactional receipt `<port>\bin\.vicefix-attached.json`
+    // 8. Verify critical ViceFix & VISE runtime files physically exist inside `<port>\bin\`!
+    for required_file in ["xinput1_4.dll", "vise_core.dll", "plugins/mod_manager_bridge.asi"] {
+        let check = port.bin_dir.join(required_file.replace('/', "\\"));
+        if !check.is_file() {
+            return Err(ViceFixError::Other(format!(
+                "Post-install verification failed: expected {} inside {}",
+                required_file,
+                port.bin_dir.display()
+            )));
+        }
+    }
+
+    // 9. Write transactional receipt `<port>\bin\.vicefix-attached.json`
     let mut modified_vec: Vec<ModifiedEntry> = modified_map.into_values().collect();
     modified_vec.sort_by(|a, b| a.rel_to_port_root.cmp(&b.rel_to_port_root));
     created_entries.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
@@ -745,11 +1070,17 @@ pub fn attach_port_with_options(
         vicefix_version: manifest.version,
         attached_at_utc: Utc::now().to_rfc3339(),
         enabled_modules: profile.enabled_modules.clone(),
+        disabled: false,
         created: created_entries,
         modified: modified_vec,
     };
     fs::write(&receipt_path, serde_json::to_string_pretty(&receipt)?)
         .map_err(|e| io_err(&receipt_path, e))?;
+
+    // Remove migrated Beta 1 CLI receipt if present so only one receipt owns the runner
+    if beta1_receipt_path.is_file() {
+        let _ = fs::remove_file(&beta1_receipt_path);
+    }
 
     save_profile(&hub.user_dir, profile)?;
 
@@ -762,6 +1093,58 @@ pub fn attach_port_with_options(
         save_backup_zip,
         dlss5_staged,
     })
+}
+
+/// Cleanly pauses or resumes ViceFix on a single attached port (takes effect on next game restart).
+/// Disabling atomically renames `<port>\bin\xinput1_4.dll` -> `xinput1_4.dll.vicefix-disabled`
+/// so pure vanilla GTA VI runs with zero hooks, zero overlays, and zero data loss.
+pub fn set_port_enabled(
+    _hub: &HubPaths,
+    port: &DiscoveredPort,
+    enabled: bool,
+) -> Result<AttachmentHealth> {
+    ensure_no_game_processes_running()?;
+    let receipt_path = port.bin_dir.join(".vicefix-attached.json");
+    let txt = fs::read_to_string(&receipt_path).map_err(|_| {
+        ViceFixError::Port(format!(
+            "ViceFix is not attached to '{}'. Attach or install ViceFix first.",
+            port.display_name
+        ))
+    })?;
+    let mut receipt: PortReceipt = serde_json::from_str(&txt)?;
+
+    let active_proxy = port.bin_dir.join("xinput1_4.dll");
+    let disabled_proxy = port.bin_dir.join(DISABLED_XINPUT_FILENAME);
+
+    if enabled {
+        if disabled_proxy.is_file() {
+            if active_proxy.is_file() {
+                let _ = fs::remove_file(&active_proxy);
+            }
+            fs::rename(&disabled_proxy, &active_proxy).map_err(|e| io_err(&active_proxy, e))?;
+        } else if !active_proxy.is_file() {
+            return Err(ViceFixError::Port(
+                "xinput1_4.dll is missing in this port. Click Repair to restore it cleanly.".into(),
+            ));
+        }
+        receipt.disabled = false;
+    } else {
+        if active_proxy.is_file() {
+            if disabled_proxy.is_file() {
+                let _ = fs::remove_file(&disabled_proxy);
+            }
+            fs::rename(&active_proxy, &disabled_proxy).map_err(|e| io_err(&disabled_proxy, e))?;
+        } else if !disabled_proxy.is_file() {
+            return Err(ViceFixError::Port(
+                "xinput1_4.dll was not found in this port. Click Repair first.".into(),
+            ));
+        }
+        receipt.disabled = true;
+    }
+
+    fs::write(&receipt_path, serde_json::to_string_pretty(&receipt)?)
+        .map_err(|e| io_err(&receipt_path, e))?;
+    Ok(inspect_port_health(&port.bin_dir))
 }
 
 /// Convenience wrapper for normal install/attach (applies profile's graphics_preset, which defaults to KeepExisting per UI-18).
@@ -855,8 +1238,42 @@ pub fn sync_saves(
 ///   - NEVER touches `<port>\data\7952987A\saves\`!
 pub fn uninstall_port(hub: &HubPaths, port: &DiscoveredPort) -> Result<(usize, usize)> {
     ensure_no_game_processes_running()?;
+
+    // If ViceFix is currently toggled OFF, restore `xinput1_4.dll.vicefix-disabled` -> `xinput1_4.dll`
+    // FIRST so uninstall either removes it cleanly (if ViceFix created it) or leaves the user's original VISE intact!
+    let disabled_proxy = port.bin_dir.join(DISABLED_XINPUT_FILENAME);
+    let active_proxy = port.bin_dir.join("xinput1_4.dll");
+    if disabled_proxy.is_file() {
+        if active_proxy.is_file() {
+            let _ = fs::remove_file(&disabled_proxy);
+        } else {
+            fs::rename(&disabled_proxy, &active_proxy).map_err(|e| io_err(&active_proxy, e))?;
+        }
+    }
+
     let receipt_path = port.bin_dir.join(".vicefix-attached.json");
     let Ok(txt) = fs::read_to_string(&receipt_path) else {
+        // Also cleanly remove a Beta 1 CLI installation if present
+        let beta1_path = port.bin_dir.join(".vicefix-beta.json");
+        if let Ok(btxt) = fs::read_to_string(&beta1_path) {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&btxt) {
+                let mut rem = 0usize;
+                if let Some(arr) = val.get("created").and_then(|v| v.as_array()) {
+                    for item in arr.iter().filter_map(|v| v.as_str()) {
+                        if item.contains("..") || item.contains(':') {
+                            continue;
+                        }
+                        let p = port.bin_dir.join(item.replace('/', "\\"));
+                        if p.is_file() {
+                            let _ = fs::remove_file(&p);
+                            rem += 1;
+                        }
+                    }
+                }
+                let _ = fs::remove_file(&beta1_path);
+                return Ok((rem, 0));
+            }
+        }
         return Ok((0, 0));
     };
     let receipt: PortReceipt = serde_json::from_str(&txt)?;
@@ -885,8 +1302,26 @@ pub fn uninstall_port(hub: &HubPaths, port: &DiscoveredPort) -> Result<(usize, u
         "scripts/real_garages_phone/apps/leonida-marine",
         "scripts/real_garages_phone/apps/leonida-aviation/pics",
         "scripts/real_garages_phone/apps/leonida-aviation",
+        "scripts/real_garages_phone/apps",
+        "scripts/real_garages_phone",
         "mods/stream/vicefix_casino",
+        "mods/stream/addon",
+        "mods/stream",
         "mods/textures/vicefix_casino",
+        "mods/textures/vicefix_boards",
+        "mods/textures",
+        "mods",
+        "plugins/i18n",
+        "plugins/locales",
+        "licenses/ViceFix/src/plugins/classic_mode_vise",
+        "licenses/ViceFix/src/plugins/native_first_person",
+        "licenses/ViceFix/src/plugins/native_quit",
+        "licenses/ViceFix/src/plugins",
+        "licenses/ViceFix/src",
+        "licenses/ViceFix/third_party/vise-sdk",
+        "licenses/ViceFix/third_party",
+        "licenses/ViceFix",
+        "licenses",
     ] {
         let d = port.bin_dir.join(sub.replace('/', "\\"));
         let _ = fs::remove_dir(&d); // only removes if empty
@@ -905,6 +1340,7 @@ pub fn uninstall_port(hub: &HubPaths, port: &DiscoveredPort) -> Result<(usize, u
 
     // 3. Remove the receipt itself
     let _ = fs::remove_file(&receipt_path);
+    let _ = fs::remove_file(port.bin_dir.join(".vicefix-beta.json"));
 
     Ok((removed, restored))
 }

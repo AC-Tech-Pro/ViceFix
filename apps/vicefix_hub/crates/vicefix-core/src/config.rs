@@ -81,7 +81,7 @@ impl Default for UserProfile {
             enable_dlss5_if_verified: true,
             auto_sync_saves: false,
             language: "auto".into(),
-            auto_update: true,
+            auto_update: false,
             controls: ControlsPreset::default(),
         }
     }

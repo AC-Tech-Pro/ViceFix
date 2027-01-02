@@ -182,6 +182,8 @@ h3 { margin: 0 0 4px; font-size: 15px; font-weight: 700; }
 }
 .btn.primary:hover:not(:disabled) { filter: brightness(1.08); }
 .btn.teal { background: var(--teal); border-color: transparent; color: #0c211d; }
+.btn.warn-btn { background: rgba(255, 182, 39, 0.16); border-color: rgba(255, 182, 39, 0.45); color: #ffd980; }
+.btn.warn-btn:hover:not(:disabled) { background: rgba(255, 182, 39, 0.26); }
 .btn.danger { background: var(--danger); border-color: transparent; color: #fff; }
 .btn.sm { padding: 7px 12px; font-size: 12.5px; }
 
@@ -247,4 +249,8 @@ select:focus, input:focus { outline: 2px solid var(--orange); border-color: tran
   display: flex; align-items: center; justify-content: space-between; gap: 14px;
   padding: 14px 16px; border-radius: 12px;
   background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line);
+}
+.port-row.port-paused {
+  border-color: rgba(255, 182, 39, 0.35);
+  background: rgba(255, 182, 39, 0.06);
 }
