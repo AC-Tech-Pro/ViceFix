@@ -1018,7 +1018,7 @@ Catalog.SHOWROOMS = {
 		icon = "plane",
 		color = 0xF5B642,
 		npc_model = "0x6DE15B100C56BF74", -- vise-validate: model-hash (a_f_x_aa_cellericaexecutive_mixed_mixed_mid_00)
-		npc_name = "Elena Vance",
+		npc_name = "Camille Laurent",
 		npc_scenario = 0x671519D0, -- stand_tablet
 		voice_pack = "exec_air",
 		display_id = "shamal",
@@ -1026,7 +1026,7 @@ Catalog.SHOWROOMS = {
 		preview = { x = -2750.0, y = -235.0, z = 3.30, h = 0.45 },
 		deliver = { x = -2750.0, y = -235.0, z = 3.30, h = 0.45 },
 		deliver_heli = { x = -2555.0, y = -105.0, z = 3.30, h = 3.14 },
-		prompt = "Speak with Elena Vance (Executive Aviation)",
+		prompt = "Speak with Camille Laurent (Executive Aviation)",
 		greeting = "Good to see you at Autograph Aviation. Our private jets and executive helicopters are fueled on the VCIA tarmac.",
 		tabs = {
 			{ id = "jets", label = "PRIVATE JETS" },

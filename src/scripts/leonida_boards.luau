@@ -1374,8 +1374,8 @@ local function cleanup_shop_decor(shop_id: string)
 end
 
 local function ensure_shop_decor(sh: Cat.BoardShopDef, gz: number)
-	-- Built shaded coastal gazebo + counter desk right at the shopkeeper!
-	Talk.ensure_venue_props("board_" .. sh.id, "pit_booth", sh.x, sh.y, gz, sh.h)
+	-- Built coastal beach parasol, wooden surf stand, folding chair & coolbox right at the shopkeeper!
+	Talk.ensure_venue_props("board_" .. sh.id, "surf_shack", sh.x, sh.y, gz, sh.h)
 
 	if shop_display_started[sh.id] then return end
 	shop_display_started[sh.id] = true

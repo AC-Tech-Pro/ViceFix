@@ -489,7 +489,8 @@ Catalog.HUBS = {
 		name = "Vice City Cab Stand", area = "Ocean Beach",
 		npc_name = "Carlos Reyes", npc_role = "Cab Dispatcher",
 		npc_model = Catalog.MODELS.PED_TAXI,
-		x = 1849.80, y = 338.20, z = 3.85, h = 3.14,
+		-- Wide pink Ocean Beach Art Deco colonnade sidewalk in front of the hedge (both Carlos & desk 100% on pink sidewalk!)
+		x = 1851.90, y = 339.10, z = 3.25, h = 2.40,
 		veh_model = Catalog.MODELS.VEH_TAXI,
 		veh_x = 1843.20, veh_y = 335.50, veh_z = 3.70, veh_h = 1.57,
 	},
@@ -523,14 +524,16 @@ Catalog.HUBS = {
 		name = "Ocean Beach Pharmacy & Mart", area = "Ocean Beach",
 		npc_name = "Nadia Cruz", npc_role = "Shift Supervisor",
 		npc_model = Catalog.MODELS.PED_CLERK_F,
-		x = 1788.50, y = 55.20, z = 2.55, h = 4.70,
+		-- Inside Rockstar's real walk-in convenience/pharmacy MLO (`sb33_cnv_1_gf_milo_`, register gap!)
+		x = 1796.25, y = 43.95, z = 2.50, h = 1.50,
 	},
 	{
 		id = "hub_doctor_hsp", job_id = "doctor",
 		name = "Vice City General Hospital (ER)", area = "Suburbs North",
 		npc_name = "Dr. Elena Vance", npc_role = "Chief of Triage",
 		npc_model = Catalog.MODELS.PED_DOCTOR_F,
-		x = -1091.50, y = 935.00, z = 6.08, h = 2.40,
+		-- Sunlit Vice City General Hospital ER Main Entrance Terrace (`spr_sn_34.zmt` verified scenario point)
+		x = -1102.75, y = 939.50, z = 5.46, h = 2.40,
 	},
 	{
 		id = "hub_ems_hsp", job_id = "ambulance",

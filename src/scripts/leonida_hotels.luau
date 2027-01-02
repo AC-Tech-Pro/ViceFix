@@ -211,7 +211,7 @@ local HOTELS: { HotelDef } = {
 		area = "Tequesta Retreat",
 		tier = "motel",
 		rate = 95,
-		npc_name = "Brenda",
+		npc_name = "Marisol",
 		npc_scenario = 0x42F05C9B,
 		voice_pack = "hotel_motel",
 		npc_model = "0xC36725CDEF16DC51", -- vise-validate: model-hash (s_f_x_aa_hotelstafffrontdesklow_00)
@@ -239,7 +239,7 @@ local HOTELS: { HotelDef } = {
 		area = "Hamlet / Southpoint",
 		tier = "motel",
 		rate = 105,
-		npc_name = "Brenda",
+		npc_name = "Tammy",
 		npc_scenario = 0x42F05C9B,
 		voice_pack = "hotel_motel",
 		npc_model = "0xC36725CDEF16DC51", -- vise-validate: model-hash (s_f_x_aa_hotelstafffrontdesklow_00)
@@ -274,14 +274,14 @@ local HOTELS: { HotelDef } = {
 		area = "Port Gellhorn",
 		tier = "motel",
 		rate = 120,
-		npc_name = "Brenda",
+		npc_name = "Charlene",
 		npc_scenario = 0x42F05C9B,
 		voice_pack = "hotel_motel",
 		npc_model = "0xC36725CDEF16DC51", -- vise-validate: model-hash (s_f_x_aa_hotelstafffrontdesklow_00)
 		prop_kit = "counter_kiosk",
 		adopt_existing = true,
 		room_label = "Units 11–16 (Unboarded Walk-In MLOs)",
-		desk = { x = -5352.40, y = 3496.00, z = 66.85, h = 2.15 },
+		desk = { x = -5353.50, y = 3496.50, z = 65.80, h = 2.95 },
 		door = { x = -5340.60, y = 3503.80, z = 67.00 },
 		room = { x = -5338.86, y = 3504.67, z = 67.00, h = 2.10 },
 		minibar = { x = -5337.90, y = 3505.40, z = 67.00, h = 0.0 },
@@ -333,7 +333,7 @@ local HOTELS: { HotelDef } = {
 		area = "Ambrosia",
 		tier = "motel",
 		rate = 135,
-		npc_name = "Derek",
+		npc_name = "Garrett",
 		npc_scenario = 0x42F05C9B,
 		voice_pack = "hotel_luxury",
 		npc_model = "0x268D3D24EDE9306E", -- vise-validate: model-hash (s_m_x_aa_hotelstafffrontdeskmid_00)

@@ -540,6 +540,8 @@ local function tick_local_character_swap(dt: number)
 			ncall("VISE::_CREATE_RELEASE", "u32->b", job.req_id)
 			pending_local_swap = nil
 
+			ncall("ENTITY::SET_ENTITY_VISIBLE", "h,b->", new_ped, true)
+			ncall("ENTITY::SET_ENTITY_ALPHA", "h,i32,b->", new_ped, 255, false)
 			local px, py, pz = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", cur_ped, false)
 			local hd = ncall("ENTITY::GET_ENTITY_HEADING", "h->f32", cur_ped) or 0.0
 			if px and py and pz then
@@ -2344,6 +2346,8 @@ local function tick_remote_visuals(dt: number)
 					vis.ped = p :: string
 					local inv = not status.friendly_fire
 					vis.last_invincible = inv
+					ncall("ENTITY::SET_ENTITY_VISIBLE", "h,b->", p, true)
+					ncall("ENTITY::SET_ENTITY_ALPHA", "h,i32,b->", p, 255, false)
 					ncall("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", p, true, true)
 					ncall("PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", "h,b->", p, true)
 					ncall("ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", p, inv)

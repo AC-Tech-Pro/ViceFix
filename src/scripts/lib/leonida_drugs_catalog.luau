@@ -215,7 +215,7 @@ M.DEALERS = {
 		name = "T-Bone (Tyrone's Crew)",
 		neighborhood = "Little Cuba / Midtown",
 		model = "0xF469F100A0C99134", -- vise-validate: model-hash (a_m_x_aa_criminalcity_casual_mixed_mid_00)
-		x = -804.20, y = -541.50, z = 3.40, h = 1.65,
+		x = -805.00, y = -541.50, z = 3.40, h = 1.65,
 		price_mult = 0.94, sell_mult = 0.65,
 		stock = { "cocaine", "weed", "lean", "molly" },
 		active_hours = { 10, 4 },

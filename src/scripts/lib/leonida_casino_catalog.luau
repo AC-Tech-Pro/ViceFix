@@ -255,7 +255,11 @@ CasinoCatalog.MODELS = {
 		pool_cue          = "0xCFFB5AC427DF0E09", -- vise-validate: model-hash (prop_am_pool_cue_01a)
 		pool_triangle     = "0x85EA0589C407190C", -- vise-validate: model-hash (prop_am_pool_triangle_01a)
 		desk_exec         = "0xAAC43A02DBE9BFBB", -- vise-validate: model-hash (prop_am_desk_office_12a — Security Ops & Manager Office desks!)
+		desk_blotter      = "0xAD8FF49EB92CE0DF", -- vise-validate: model-hash (prop_am_desk_blotter_01a)
+		desk_clutter      = "0xBBBE0F8347BEA300", -- vise-validate: model-hash (prop_am_clutter_desk_01a)
 		table_console     = "0xAA7035FFCBC8862B", -- vise-validate: model-hash (prop_am_table_console_02a)
+		table_louisxv     = "0xC18BED993F9E91FC", -- vise-validate: model-hash (prop_am_table_console_louisxv_01a — gilded Foyer console!)
+		lamp_candle       = "0x1C91E465089C42C3", -- vise-validate: model-hash (prop_am_lamp_candle_01a)
 		chair_ornate      = "0x1C77296938EBA2B6", -- vise-validate: model-hash (prop_am_chair_ornate_01a)
 		chair_ornate_b    = "0xA99782F37054729C", -- vise-validate: model-hash (prop_am_chair_ornate_01b)
 		chair_leather     = "0x1249C5D20C0E7757", -- vise-validate: model-hash (prop_am_chair_leather_02a)
@@ -304,7 +308,11 @@ CasinoCatalog.MODELS = {
 		cctv_cam_b        = "0xE3AE032C9DD1E87F", -- vise-validate: model-hash (prop_am_cctv_camera_02a)
 		cctv_control      = "0x3825D7C90BFC1715", -- vise-validate: model-hash (prop_am_cctv_control_01b)
 		cctv_monitor      = "0xA62AFEBC10F032C0", -- vise-validate: model-hash (prop_am_cctv_monitor_01a)
+		cctv_mon_b        = "0x23EC24248F734B5C", -- vise-validate: model-hash (prop_am_cctv_monitor_02a)
+		cctv_mon_c        = "0xC65877AB129B84FD", -- vise-validate: model-hash (prop_am_cctv_monitor_03a)
 		fuse_box          = "0x67FE990479CBA4DA", -- vise-validate: model-hash (prop_am_fuse_box_01a)
+		cash_counter      = "0x266FDB192C01251E", -- vise-validate: model-hash (prop_am_cash_counter_01a — real Rockstar bill counter!)
+		cash_bundle       = "0x30310B5AE0CB1AA4", -- vise-validate: model-hash (prop_am_com_cash_bundle_01e)
 		cash_stack_1      = "0xEFFFD54F1D2716A5", -- vise-validate: model-hash (prop_am_com_cash_pile_pocket_01a)
 		cash_stack_2      = "0xA52EB6EE3D6D2989", -- vise-validate: model-hash (prop_am_com_cash_pile_pocket_02a)
 		cash_stack_3      = "0x96CBFC2474941578", -- vise-validate: model-hash (prop_am_com_cash_strap_bagged_01a)
@@ -604,15 +612,15 @@ local S_WAIT   = 0xC6315488 -- stand_wait
 local S_CROSS  = 0x240964F6 -- stand_armscrossed
 
 CasinoCatalog.LIVING_ROUTES = {
-	-- 2 Patrolling Pit Bosses inspecting Main Gaming Hall & VIP Salon tables
+	-- 2 Patrolling Pit Bosses inspecting Main Gaming Hall & VIP Salon tables (clear of every dealer post!)
 	{
 		id = "pitboss_main", role = "pit_boss", model = CasinoCatalog.MODELS.peds.pit_boss_m,
 		waypoints = {
-			{ lx = 20.5, ly =  2.6, rel_h = 3.14159, scen = S_CLIP, dwell = 8.0 },
-			{ lx = 26.0, ly =  2.6, rel_h = 3.14159, scen = S_TAB,  dwell = 7.5 },
+			{ lx = 23.1, ly =  2.1, rel_h = 2.65,    scen = S_CLIP, dwell = 8.0 },
+			{ lx = 28.6, ly =  2.1, rel_h = 3.14159, scen = S_TAB,  dwell = 7.5 },
 			{ lx = 31.5, ly = -2.5, rel_h = 0.0,     scen = S_CLIP, dwell = 8.0 },
-			{ lx = 36.2, ly = -2.5, rel_h = 3.14159, scen = S_TAB,  dwell = 8.5 },
-			{ lx = 20.5, ly = -7.6, rel_h = 0.0,     scen = S_CLIP, dwell = 7.5 },
+			{ lx = 33.8, ly = -2.5, rel_h = 3.14159, scen = S_TAB,  dwell = 8.5 },
+			{ lx = 23.1, ly = -7.6, rel_h = 0.0,     scen = S_CLIP, dwell = 7.5 },
 		},
 	},
 	{
@@ -665,14 +673,14 @@ CasinoCatalog.LIVING_ROUTES = {
 		id = "patron_3", role = "patron", model = CasinoCatalog.MODELS.peds.club_eleg_m,
 		waypoints = {
 			{ lx =  7.4, ly = -3.4, rel_h = -1.5708, scen = S_WAIT,  dwell = 8.0 },
-			{ lx = 25.5, ly =  2.3, rel_h =  3.14159, scen = S_DRINK, dwell = 11.0 },
+			{ lx = 23.4, ly = -2.5, rel_h =  0.0,    scen = S_DRINK, dwell = 11.0 },
 			{ lx = 31.2, ly =  5.8, rel_h =  0.0,    scen = S_CHEER, dwell = 10.0 },
 		},
 	},
 	{
 		id = "patron_4", role = "patron", model = CasinoCatalog.MODELS.peds.club_eleg_f,
 		waypoints = {
-			{ lx = 30.8, ly =  2.2, rel_h = 3.14159, scen = S_CHEER, dwell = 10.0 },
+			{ lx = 28.8, ly = -2.5, rel_h = 0.0,     scen = S_CHEER, dwell = 10.0 },
 			{ lx = 19.6, ly = -2.4, rel_h = 0.0,     scen = S_DRINK, dwell = 11.0 },
 			{ lx = 12.6, ly = -1.5, rel_h = -1.5708, scen = S_WAIT,  dwell = 9.0 },
 		},
@@ -739,10 +747,26 @@ CasinoCatalog.LIGHTS = {
 	{ lx = 51.6, ly = -6.0, dz = 2.9, r = 255, g = 194, b = 120, range = 5.5, intensity = 27 },
 	{ lx = 51.6, ly =  1.0, dz = 2.9, r = 255, g = 194, b = 120, range = 5.5, intensity = 27 },
 	{ lx = 19.0, ly =  8.4, dz = 2.2, r = 140, g = 226, b = 237, range = 4.0, intensity = 11 },
+	-- Warm overhead teller lighting inside the Armored Cashier Cage (illuminates tellers & counter cleanly!)
+	{ lx =  3.6, ly =  4.9, dz = 2.65, r = 255, g = 232, b = 188, range = 6.5, intensity = 24.0 },
+	{ lx =  5.8, ly =  4.9, dz = 2.65, r = 255, g = 232, b = 188, range = 6.5, intensity = 26.0 },
+	{ lx =  8.0, ly =  4.9, dz = 2.65, r = 255, g = 232, b = 188, range = 6.5, intensity = 24.0 },
+	{ lx =  5.8, ly =  6.9, dz = 2.60, r = 255, g = 224, b = 176, range = 7.0, intensity = 18.0 },
+	-- Warm Art Deco side-aisle fill lights along outer North & South gaming bays (eliminates dark side aisles!)
+	{ lx = 19.0, ly = -9.6, dz = 2.95, r = 255, g = 208, b = 148, range = 8.0, intensity = 18.0 },
+	{ lx = 26.0, ly = -9.6, dz = 2.95, r = 255, g = 208, b = 148, range = 8.0, intensity = 18.0 },
+	{ lx = 33.0, ly = -9.6, dz = 2.95, r = 255, g = 208, b = 148, range = 8.0, intensity = 18.0 },
+	{ lx = 19.0, ly =  3.6, dz = 2.95, r = 255, g = 208, b = 148, range = 7.5, intensity = 16.0 },
+	{ lx = 26.0, ly =  3.6, dz = 2.95, r = 255, g = 208, b = 148, range = 7.5, intensity = 16.0 },
+	{ lx = 33.0, ly =  3.6, dz = 2.95, r = 255, g = 208, b = 148, range = 7.5, intensity = 16.0 },
+	-- Sovereign VIP Salon outer table & wall-sconce fill lights
+	{ lx = 43.2, ly = -8.6, dz = 3.20, r = 255, g = 216, b = 152, range = 8.5, intensity = 20.0 },
+	{ lx = 49.5, ly =  3.8, dz = 3.20, r = 255, g = 216, b = 152, range = 8.5, intensity = 20.0 },
 	-- Back-of-House Room 6A Security Ops (crisp cool tactical monitors + ceiling semi-flush) & Room 6B Manager Office (warm brass desk + safe spotlight)
-	{ lx =  8.5, ly = -15.6, dz = 3.8, r = 205, g = 236, b = 255, range = 16.0, intensity = 22.0 },
-	{ lx = 20.5, ly = -15.6, dz = 3.8, r = 255, g = 234, b = 190, range = 16.0, intensity = 24.0 },
-	{ lx = 21.5, ly = -17.8, dz = 2.6, r = 255, g = 222, b = 164, range = 10.0, intensity = 16.0 },
+	{ lx =  8.5, ly = -15.6, dz = 3.8, r = 205, g = 236, b = 255, range = 16.0, intensity = 28.0 },
+	{ lx = 20.5, ly = -15.6, dz = 3.8, r = 255, g = 234, b = 190, range = 16.0, intensity = 30.0 },
+	{ lx = 18.2, ly = -16.8, dz = 2.5, r = 255, g = 220, b = 158, range = 9.0,  intensity = 22.0 },
+	{ lx = 21.5, ly = -16.8, dz = 2.7, r = 255, g = 226, b = 168, range = 10.0, intensity = 28.0 },
 }
 for _, x in ipairs({16.5, 24.0, 31.5, 38.5}) do
 	for _, y in ipairs({-9.6, 4.2}) do
@@ -773,8 +797,9 @@ CasinoCatalog.SECURITY = {
 		fuse_box   = { lx = 13.4, ly = -19.1, rel_h = 0.0 },
 	},
 	-- Room 6B: Manager's Executive Office & Reinforced Bank Safe (lx=15.0..26.5, ly=-19.3..-12.0)
+	-- rel_h = pi faces the safe's combination dial & door NORTH cleanly into the executive office!
 	manager_safe = {
-		lx = 21.5, ly = -18.5, rel_h = 0.0,
+		lx = 21.5, ly = -18.5, rel_h = 3.14159,
 		loot_min = 180000, loot_max = 450000,
 		grace_window_sec = 70.0,
 	},

@@ -34,7 +34,8 @@ local RESORT = {
 	npc_model = "0x1822623CB24EA25D", -- vise-validate: model-hash (s_f_x_aa_shopkeeperjewelryhigh_00)
 	npc_scenario = 0x671519D0, -- stand_tablet
 	voice_pack = "luxury_realty",
-	x = -1940.80, y = 7047.50, z = 44.60, h = 2.65,
+	-- Right beside Rockstar's real Tallaloko Magnolia Resort Kiosk (`nb_tpk_01_nb_16_kiosk_day_instances_0.zmap`: -1928.78, 7136.63, 31.21)
+	x = -1926.50, y = 7138.80, z = 31.20, h = 2.60,
 }
 
 local function ncall(name: string, sig: string, ...: any): any
@@ -90,8 +91,8 @@ local function set_member(v: boolean)
 	pcall(vise.events.emit, "leonida:resort_member", { active = v })
 end
 
-local RESORT_PERIMETER_R = 170.0
-local RESORT_EXIT_R = 205.0
+local RESORT_PERIMETER_R = 360.0
+local RESORT_EXIT_R = 400.0
 
 -- Verified GTA VI 1.0.2.1 security/guard/animal relationship groups (`common.rpf/data/relationships.meta`)
 -- Exact default relationship to PLAYER from `relationships.meta`:
@@ -398,7 +399,7 @@ vise.on_tick(function(dt: number)
 	end
 
 	if d < 65.0 then
-		Talk.ensure_venue_props("tallaloko_resort", "exec_pavilion", RESORT.x, RESORT.y, RESORT.z, RESORT.h)
+		-- Rockstar's real Tallaloko Magnolia Resort Kiosk & Bar (`am_e_kiosk_beach_01a_tallaloko_magnolia`) is already right beside Claire — zero synthetic desk needed!
 		if not npc_spawned then
 			local existing = Talk.find_existing_venue_npc("tallaloko_resort", RESORT.x, RESORT.y, RESORT.z, 6.5)
 			if existing ~= nil then

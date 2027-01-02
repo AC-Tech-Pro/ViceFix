@@ -112,7 +112,7 @@ type MedShopDef = {
 	id: string, name: string, x: number, y: number, z: number, h: number,
 }
 local MED_SHOPS: { MedShopDef } = {
-	{ id = "med_sb_33",  name = "Ocean Beach Pharmacy & Mart", x = 1800.35,  y = 43.30,    z = 2.50,  h = 1.50 },
+	{ id = "med_sb_33",  name = "Ocean Beach Pharmacy & Mart", x = 1796.25,  y = 43.95,    z = 2.50,  h = 1.50 },
 	{ id = "med_dn_11",  name = "Downtown Medicine & Mart",    x = -899.48,  y = 103.69,   z = 10.98, h = -1.76 },
 	{ id = "med_nm_08",  name = "North Midtown Convenience",   x = -422.46,  y = 1631.33,  z = 2.98,  h = -2.67 },
 	{ id = "med_ky_46",  name = "Key Lento Drug & Mart",       x = -2804.72, y = -6301.05, z = 3.42,  h = 0.80 },

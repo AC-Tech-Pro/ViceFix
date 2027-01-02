@@ -360,7 +360,7 @@ type SpawnJob = {
 local spawn_queue: { SpawnJob } = {}
 
 local function queue_tracked_spawn(kind: "obj" | "ped", model: string, x: number, y: number, z: number, h: number, on_ready: (string) -> (), on_fail: (() -> ())?)
-	ncall("STREAMING::REQUEST_MODEL", "u64,b->", model, false)
+	ncall("STREAMING::REQUEST_MODEL", "u64->", model)
 	table.insert(spawn_queue, {
 		kind = kind, model = model, x = x, y = y, z = z, h = h, t = 0.0, req = nil, on_ready = on_ready, on_fail = on_fail,
 	})
@@ -380,14 +380,15 @@ local function tick_spawn_queue(dt: number)
 				else
 					r = ncall("VISE::_CREATE_PED_TRACKED", "u64,v3,f32->u32", j.model, j.x, j.y, j.z, j.h)
 				end
-				ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", j.model)
 				if type(r) == "number" and r ~= 0 then
 					j.req = r
+					j.t = 0.0
 				else
+					ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", j.model)
 					if j.on_fail then pcall(j.on_fail) end
 					done = true
 				end
-			elseif j.t >= 5.0 then
+			elseif j.t >= 6.0 then
 				ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", j.model)
 				if j.on_fail then pcall(j.on_fail) end
 				done = true
@@ -396,11 +397,15 @@ local function tick_spawn_queue(dt: number)
 			local ok_r, res_code, ent = pcall(vise.native.call, "VISE::_CREATE_RESULT", "u32->i32,h", j.req)
 			if ok_r and res_code == 2 and exists(ent) then
 				ncall("VISE::_CREATE_RELEASE", "u32->b", j.req)
+				ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", j.model)
+				ncall("ENTITY::SET_ENTITY_VISIBLE", "h,b->", ent, true)
+				ncall("ENTITY::SET_ENTITY_ALPHA", "h,i32,b->", ent, 255, false)
 				ncall("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", ent, true, true)
 				pcall(j.on_ready, ent :: string)
 				done = true
 			elseif (ok_r and (res_code == 0 or res_code == 3)) or j.t >= 6.0 then
 				ncall("VISE::_CREATE_RELEASE", "u32->b", j.req)
+				ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", j.model)
 				if j.on_fail then pcall(j.on_fail) end
 				done = true
 			end
@@ -591,28 +596,9 @@ local function attach_tack_to_horse(h_ent: string, saddle_id: string?)
 	if not (hx and hy and hz) then return end
 
 	local sd_def = Cat.SADDLE_BY_ID[saddle_id or "ranch_stock"] or Cat.SADDLES[1]
-
-	-- Tier-differentiated blanket (bare stock ranch saddle vs contrasting woven/racing/derby cloths!)
-	if sd_def.use_blanket then
-		queue_tracked_spawn("obj", Cat.PROP_BLANKET, hx, hy, hz + 1.2, 0.0, function(bl: string)
-			if my_gen ~= tack_gen or not exists(h_ent) then delete_ent_safe(bl); return end
-			blanket_ent = bl
-			ncall("ENTITY::SET_ENTITY_COLLISION", "h,b,b,b->", bl, false, false, false)
-			ncall("OBJECT::SET_OBJECT_TINT_INDEX", "h,i32->", bl, sd_def.blanket_tint)
-			ncall("ENTITY::ATTACH_ENTITY_TO_ENTITY", "h,h,i32,v3,v3,b,b,b,b,i32->",
-				bl, h_ent, 0, 0.0, 0.0, sd_def.blanket_z, 0.0, 0.0, 0.0, false, false, false, false, 2)
-		end)
-	end
-
-	-- Async tracked saddle spawn with tier tint
-	queue_tracked_spawn("obj", Cat.PROP_SADDLE, hx, hy, hz + 1.25, 0.0, function(sd: string)
-		if my_gen ~= tack_gen or not exists(h_ent) then delete_ent_safe(sd); return end
-		saddle_ent = sd
-		ncall("ENTITY::SET_ENTITY_COLLISION", "h,b,b,b->", sd, false, false, false)
-		ncall("OBJECT::SET_OBJECT_TINT_INDEX", "h,i32->", sd, sd_def.tint_index)
-		ncall("ENTITY::ATTACH_ENTITY_TO_ENTITY", "h,h,i32,v3,v3,b,b,b,b,i32->",
-			sd, h_ent, 0, 0.0, 0.0, sd_def.saddle_z, 0.0, 0.0, 0.0, false, false, false, false, 2)
-	end)
+	-- Apply Rockstar's native 8-component saddled + blanketed metaped outfit preset directly on `crm_horse_generic_m_00`!
+	-- (`crm_horse_generic_m_00_saddle_00` and `_blanket_00` are metaped `.zdd` components rendered natively via preset `0x03104D59`.)
+	ncall("PED::_SET_PRESET_OUTFIT_FOR_PED", "h,u32->b", h_ent, Cat.PRESET_SADDLED)
 
 	-- Optional rear cantle saddlebag / endurance pack for trail, endurance & silver-studded tiers!
 	if sd_def.has_pack then
@@ -890,13 +876,14 @@ local function spawn_owned_horse_at(oh: OwnedHorse, x: number, y: number, z: num
 	store.active_uid = oh.uid
 	save_store()
 
-	queue_tracked_spawn("ped", br.model, x, y, gz + 0.1, hdg, function(h_ent: string)
+	queue_tracked_spawn("ped", br.model, x, y, gz + 1.15, hdg, function(h_ent: string)
 		if horse_spawning_uid ~= oh.uid then delete_ent_safe(h_ent); return end
 		horse_spawning_uid = nil
 		horse_ent = h_ent
 		ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", h_ent, hdg)
 		ncall("ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", h_ent, true)
-		ncall("PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", "h,b->", h_ent, true)
+		ncall("TASK::TASK_SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", "h,b->", h_ent, true)
+		ncall("FLOCK::_ALLOW_ANIMAL_WILD_BEHAVIOUR", "h,i32->", h_ent, 0)
 		attach_tack_to_horse(h_ent, oh.saddle_id)
 		register_active_horse_focus(h_ent, oh)
 		if on_ready ~= nil then pcall(on_ready, h_ent) end
@@ -1168,8 +1155,9 @@ local function start_horse_race(course: Cat.RaceCourse, spectator: boolean, bet_
 		table.insert(rivals, rec)
 
 		local j_mdl = Cat.JOCKEY_MODELS[((i - 1) % #Cat.JOCKEY_MODELS) + 1]
-		queue_tracked_spawn("ped", Cat.MODEL_HORSE_STD, sx, sy, sz + 0.1, start_h, function(rh: string)
+		queue_tracked_spawn("ped", Cat.MODEL_HORSE_GENERIC, sx, sy, sz + 1.15, start_h, function(rh: string)
 			if active_race == nil or active_race.race_gen ~= my_rgen then delete_ent_safe(rh); return end
+			ncall("PED::_SET_PRESET_OUTFIT_FOR_PED", "h,u32->b", rh, Cat.PRESET_SADDLED)
 			rec.ped = rh
 			ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", rh, start_h)
 			ncall("ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", rh, true)
@@ -1537,21 +1525,21 @@ local function cleanup_stable_decor(site_id: string)
 end
 
 local function ensure_stable_decor(site: Cat.StableSite, gz: number)
-	-- Built shaded steward gazebo, desk, chair & laptop right at the stablekeeper!
-	Talk.ensure_venue_props("horse_" .. site.id, "pit_booth", site.x, site.y, gz, site.h)
+	-- Built wooden ranch steward desk, saddle rack, parasol & folding chair right at the stablekeeper!
+	Talk.ensure_venue_props("horse_" .. site.id, "stable_booth", site.x, site.y, gz, site.h)
 
-	-- Grounded paddock fence rails, hay bales & livestock water trough around the stalls
+	-- Grounded timber paddock rails, compact square hay bales & livestock water trough around the stalls
 	if not paddock_props_started[site.id] then
 		paddock_props_started[site.id] = true
 		paddock_props[site.id] = {}
 		local fx, fy = -math.sin(site.h), math.cos(site.h)
 		local rx, ry = math.cos(site.h), math.sin(site.h)
 		local decor = {
-			{ m = Cat.PROP_HAYBALE_1, fwd = -1.6, right =  2.8, dh = 0.2 },
-			{ m = Cat.PROP_HAYBALE_2, fwd = -2.4, right =  3.4, dh = 1.4 },
-			{ m = Cat.PROP_TROUGH,    fwd =  2.6, right = -3.4, dh = 0.0 },
-			{ m = Cat.PROP_FENCE_1,   fwd = -3.2, right = -2.2, dh = 0.0 },
-			{ m = Cat.PROP_FENCE_2,   fwd = -3.2, right =  1.6, dh = 0.0 },
+			{ m = Cat.PROP_HAYBALE_1, fwd = -2.4, right =  2.8, dh = 0.25 },
+			{ m = Cat.PROP_HAYBALE_2, fwd = -3.1, right =  3.5, dh = 1.35 },
+			{ m = Cat.PROP_TROUGH,    fwd = -1.6, right = -3.4, dh = 0.0 },
+			{ m = Cat.PROP_FENCE_1,   fwd = -3.8, right = -2.4, dh = 0.0 },
+			{ m = Cat.PROP_FENCE_2,   fwd = -3.8, right =  1.8, dh = 0.0 },
 		}
 		local sid = site.id
 		for _, dp in ipairs(decor) do
@@ -1580,18 +1568,23 @@ local function ensure_stable_decor(site: Cat.StableSite, gz: number)
 		if player_stabled < 2 then
 			ambient_paddock_started[site.id] = true
 			ambient_paddock_horses[site.id] = {}
-			local models = { Cat.MODEL_HORSE_QUARTER, Cat.MODEL_HORSE_STD }
+			local presets = { Cat.PRESET_SADDLED, Cat.PRESET_COATS[1] }
 			local sid = site.id
 			for idx = player_stabled + 1, 2 do
 				local stall = site.stalls[idx]
 				if stall ~= nil then
 					local sgz = local_ground_z(stall.x, stall.y, stall.z) or stall.z
 					local sh = wrap_rad(stall.h)
-					queue_tracked_spawn("ped", models[idx] or Cat.MODEL_HORSE_STD, stall.x, stall.y, sgz + 0.1, sh, function(ent: string)
+					local preset_h = presets[idx] or Cat.PRESET_COATS[1]
+					-- Horse ped center is ~1.15m above hooves; spawn cleanly above turf so terrain never clips hooves!
+					queue_tracked_spawn("ped", Cat.MODEL_HORSE_GENERIC, stall.x, stall.y, sgz + 1.15, sh, function(ent: string)
 						if not ambient_paddock_started[sid] then delete_ent_safe(ent); return end
+						ncall("PED::_SET_PRESET_OUTFIT_FOR_PED", "h,u32->b", ent, preset_h)
 						ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", ent, sh)
 						ncall("ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", ent, true)
-						ncall("PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", "h,b->", ent, true)
+						ncall("TASK::TASK_SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", "h,b->", ent, true)
+						ncall("FLOCK::_ALLOW_ANIMAL_WILD_BEHAVIOUR", "h,i32->", ent, 0)
+						ncall("TASK::TASK_STAND_STILL", "h,i32->", ent, -1)
 						ncall("STREAMING::REQUEST_ANIM_DICT", "u32->", DICT_HORSE_GRAZE)
 						play_scripted_anim(ent, DICT_HORSE_GRAZE, CLIP_BASE, 8000, true)
 						if ambient_paddock_horses[sid] == nil then ambient_paddock_horses[sid] = {} end
@@ -1653,7 +1646,7 @@ local function tick_stabled_paddocks(px: number, py: number)
 							local gz = local_ground_z(stall.x, stall.y, stall.z) or stall.z
 							local uid_cap = oh.uid
 							local sh_cap = wrap_rad(stall.h)
-							queue_tracked_spawn("ped", br.model, stall.x, stall.y, gz + 0.1, sh_cap, function(ent: string)
+							queue_tracked_spawn("ped", br.model, stall.x, stall.y, gz + 1.15, sh_cap, function(ent: string)
 								stabled_spawning[uid_cap] = nil
 								local cur = get_horse_by_uid(uid_cap)
 								if cur == nil or cur.stabled_at ~= site.id then delete_ent_safe(ent); return end

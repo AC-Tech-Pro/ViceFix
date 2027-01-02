@@ -542,8 +542,8 @@ local function build_blueprint()
 				elseif td.game == "poker" then P.chair_leather
 				else P.chair_ornate
 			if td.game == "poker" then
-				local rx_rad = if td.tier == "billionaire" then 1.88 else 1.62
-				local ry_rad = if td.tier == "billionaire" then 1.24 else 1.08
+				local rx_rad = if td.tier == "billionaire" then 1.78 else 1.62
+				local ry_rad = if td.tier == "billionaire" then 1.16 else 1.08
 				local seat_angs = poker_seats(td)
 				for si, ang in ipairs(seat_angs) do
 					local cx, cy, cz = Cat.table_local_to_world(tr.x, tr.y, tr.z, tr.h, math.cos(ang) * rx_rad, math.sin(ang) * ry_rad, 0.0)
@@ -566,10 +566,17 @@ local function build_blueprint()
 		add_prop(tag, model, wx, wy, wz, wh, 4)
 	end
 
-	-- Room 1: Grand Entry Foyer (Hostess console, velvet lounge, Vice City golden palm lamps & Art Deco vase!)
-	add_local("foyer_podium",  P.table_console, 5.25, -1.80, 0.0, 1.5708)
-	add_local("foyer_vase_1",  P.art_vase,      5.25, -1.78, 0.74, 0.0)
+	-- Room 1: Grand Entry Foyer (Ornate gilded Louis XV console, Art Deco marble vase, velvet lounge & golden palm lamps!)
+	add_local("foyer_podium",  P.table_louisxv, 5.25, -1.80, 0.0, 1.5708)
+	add_local("foyer_vase_1",  P.art_vase,      5.25, -1.80, 0.78, 0.0)
 	add_local("foyer_menu",    P.menu_stand,    4.30, -0.4, 0.0, 1.5708)
+	if Cat.PIER then
+		-- Welcoming beachfront Porte-Cochere golden palm lamps & red velvet stanchions
+		add_local("pier_palm_s",   P.palm_lamp,    -1.6, -9.2, 0.0, 0.0)
+		add_local("pier_palm_n",   P.palm_lamp,    -1.6,  4.4, 0.0, 3.14159)
+		add_local("pier_rope_s",   P.rope_gold,    -2.2, -5.0, 0.0, 0.0)
+		add_local("pier_rope_n",   P.rope_gold,    -2.2,  0.8, 0.0, 0.0)
+	end
 	add_local("foyer_sculp",   P.sculpture_a,   8.2,  -5.8, 0.0, 0.0)
 	add_local("foyer_palm_1",  P.palm_lamp,     10.6, -7.8, 0.0, 0.0)
 	add_local("foyer_palm_2",  P.palm_lamp,     10.6,  3.2, 0.0, 3.14159)
@@ -580,15 +587,17 @@ local function build_blueprint()
 		add_prop(atm.id, P.atm_int_bank, ax, ay, az, ah, 3)
 	end
 
-	-- Room 5: Cashier Cage Interior Fixtures
-	add_local("cage_disp",  P.bank_display, 3.6, 5.8, 0.0, 3.14159)
-	add_local("cage_cart",  P.cash_cart,    8.2, 7.6, 0.0, 1.5708)
-	add_local("cage_rope",  P.rope_velvet,  3.2, 2.2, 0.0, 0.0)
-	add_local("cage_rope2", P.rope_velvet,  8.6, 2.2, 0.0, 0.0)
+	-- Room 5: Cashier Cage Interior Fixtures (bill counter, banded cash bundles, teller display & velvet ropes!)
+	add_local("cage_disp",     P.bank_display, 3.6, 5.8, 0.0, 3.14159)
+	add_local("cage_cart",     P.cash_cart,    8.2, 7.6, 0.0, 1.5708)
+	add_local("cage_counter",  P.cash_counter, 4.7, 3.72, 1.12, 3.14159)
+	add_local("cage_cash_1",   P.cash_bundle,  6.8, 3.72, 1.12, 0.25)
+	add_local("cage_rope",     P.rope_velvet,  3.2, 2.2, 0.0, 0.0)
+	add_local("cage_rope2",    P.rope_velvet,  8.6, 2.2, 0.0, 0.0)
 
-	-- Room 3: Built-In Luxury Cocktail Bar Stools, Spirits, Neon, Champagne Cooler & Top-Shelf Whiskey
+	-- Room 3: Built-In Luxury Cocktail Bar Stools (brass/velvet Art Deco!), Spirits, Neon, Champagne Cooler & Whiskey
 	for i, bx in ipairs(MAIN_STOOLS) do
-		add_local("bar_stool_" .. tostring(i), P.stool_bar, bx, 5.35, 0.0, 0.0)
+		add_local("bar_stool_" .. tostring(i), P.stool_gold, bx, 5.35, 0.0, 0.0)
 	end
 	add_local("bar_spirits_1", P.bar_spirits_a,    16.5, 10.1, 1.02, 3.14159)
 	add_local("bar_spirits_2", P.bar_spirits_b,    21.5, 10.1, 1.02, 3.14159)
@@ -617,7 +626,7 @@ local function build_blueprint()
 	add_local("vip_palm_1",   P.palm_lamp,        40.6, -6.2, 0.0, 0.0)
 	add_local("vip_palm_2",   P.palm_lamp,        40.6,  1.2, 0.0, 3.14159)
 	for i, bx in ipairs(VIP_STOOLS) do
-		add_local("vip_stool" .. tostring(i), P.stool_bar, bx, 7.2, 0.0, 0.0)
+		add_local("vip_stool" .. tostring(i), P.stool_gold, bx, 7.2, 0.0, 0.0)
 	end
 	add_local("vip_cooler",   P.champagne_cooler, 44.5,  8.2, 1.13, 0.0)
 	add_local("vip_sofa",     P.sofa_vip_l,       51.8, -2.5, 0.0, 1.5708)
@@ -657,7 +666,7 @@ local valet_req_id = 0
 local npc_cast = NpcDirector.Director.new({ auto_cleanup_on_unload = true, default_cleanup_mode = "delete" })
 type NpcQueueItem = {
 	model: string, x: number, y: number, z: number, h: number,
-	scen: number, tag: string, on_ready: (string) -> (),
+	scen: number, tag: string, chair_tag: string?, on_ready: (string) -> (),
 }
 type StationStaffInfo = {
 	ped: string, x: number, y: number, z: number, h: number, scen: number,
@@ -1264,7 +1273,7 @@ vise.events.on("vicefix:casino_scene", function(sc: any)
 					if bamt > 0 then
 						local cur_equiv = if bkind == 0 then (if bnum == 37 then 46 else bnum) else (36 + bkind)
 						local fx_b, fy_b = roulette_cursor_felt_pos(cur_equiv, sc.am == true)
-						local cx, cy, cz = Cat.table_local_to_world(tr.x, tr.y, tr.z, tr.h, fx_b, fy_b, 0.830)
+						local cx, cy, cz = Cat.table_local_to_world(tr.x, tr.y, tr.z, tr.h, fx_b, fy_b, 0.835)
 						local kb = "roul_b_" .. tostring(bi)
 						keep[kb] = true
 						set_active_piece(kb, chip_model_for_amount(bamt), cx, cy, cz, 0.0, 0.0, tr.h)
@@ -1277,7 +1286,7 @@ vise.events.on("vicefix:casino_scene", function(sc: any)
 			local hx, hy = roulette_cursor_felt_pos(math.floor(sc.cur), sc.am == true)
 			local t_now = State.now()
 			local bob = math.sin(t_now * 4.5) * 0.005
-			local wx, wy, wz = Cat.table_local_to_world(tr.x, tr.y, tr.z, tr.h, hx, hy, 0.834 + bob)
+			local wx, wy, wz = Cat.table_local_to_world(tr.x, tr.y, tr.z, tr.h, hx, hy, 0.839 + bob)
 			keep["roul_hover"] = true
 			set_active_piece("roul_hover", Cat.CUSTOM.hover_marker, wx, wy, wz, 0.0, 0.0, (tr.h + t_now * 1.4) % (math.pi * 2.0))
 			s.hover_light = { wx, wy, wz + 0.14 }
@@ -1810,7 +1819,7 @@ local function open_table_game(tr: TableRuntime)
 
 	if exists(ped) then
 		local px, py, pz = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, true)
-		if px and py and pz and math.abs(pz - sz) < 1.65 and dist2d(px, py, sx, sy) <= 0.65 then
+		if px and py and pz and math.abs(pz - sz) < 1.65 and dist2d(px, py, sx, sy) <= 0.90 then
 			launch_seated_game(tr)
 			return
 		end
@@ -2374,8 +2383,8 @@ local function queue_all_casino_npcs()
 
 		if td.game == "poker" and td.opponents ~= nil then
 			local is_vip = (td.tier == "billionaire")
-			local rx_rad = if is_vip then 1.88 else 1.62
-			local ry_rad = if is_vip then 1.24 else 1.08
+			local rx_rad = if is_vip then 1.78 else 1.62
+			local ry_rad = if is_vip then 1.16 else 1.08
 			local rival_angs = poker_seats(td)
 			for oi, oid in ipairs(td.opponents) do
 				local od = Cat.get_opponent(oid)
@@ -2386,6 +2395,7 @@ local function queue_all_casino_npcs()
 					table.insert(npc_queue, {
 						model = od.ped_model, x = rx, y = ry, z = rz, h = rh,
 						scen = SCEN_SIT_TABLE, tag = "cas_riv_" .. td.id .. "_" .. od.id,
+						chair_tag = td.id .. "_ch_" .. tostring(oi + 1),
 						on_ready = function(ped)
 							tr.rival_peds[od.id] = ped
 							table.insert(rival_handles, ped)
@@ -2442,10 +2452,24 @@ local function tick_npc_queue(dt: number)
 				if casino_streamed then table.insert(npc_queue, item) end
 				return
 			end
-			local z_off = if item.scen == SCEN_SIT_TABLE then 0.52 else 1.0
-			ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", ped, item.x, item.y, item.z + z_off, false, false, false, 0.0)
-			ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", ped, item.h)
-			Talk.setup_living_npc(ped, item.scen, item.h)
+			if item.scen == SCEN_SIT_TABLE then
+				-- Suppress ped-vs-chair collision depenetration & freeze flush inside chair cushion (never pop onto backrest!)
+				if item.chair_tag ~= nil then
+					local ch_ent = prop_by_tag[item.chair_tag]
+					if ch_ent ~= nil and exists(ch_ent) then
+						ncall("ENTITY::SET_ENTITY_NO_COLLISION_ENTITY", "h,h,b->", ped, ch_ent, false)
+						ncall("ENTITY::SET_ENTITY_NO_COLLISION_ENTITY", "h,h,b->", ch_ent, ped, false)
+					end
+				end
+				ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", ped, item.x, item.y, item.z + 0.44, false, false, false, 0.0)
+				ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", ped, item.h)
+				Talk.setup_living_npc(ped, item.scen, item.h)
+				ncall("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", ped, true)
+			else
+				ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", ped, item.x, item.y, item.z + 1.0, false, false, false, 0.0)
+				ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", ped, item.h)
+				Talk.setup_living_npc(ped, item.scen, item.h)
+			end
 			item.on_ready(ped)
 		end
 	end)
@@ -2865,6 +2889,7 @@ vise.events.on("vicefix:casino_alarm_state", function(ev: any)
 			end
 			for _, rped in pairs(rival_handles) do
 				if exists(rped) then
+					ncall("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", rped, false)
 					ncall("ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", rped, false)
 					ncall("TASK::TASK_SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", "h,b->", rped, false)
 					ncall("TASK::CLEAR_PED_TASKS", "h->", rped)
@@ -2922,6 +2947,19 @@ local function trigger_civilian_weapon_panic(player_ped: string, px: number, py:
 				ncall("TASK::CLEAR_PED_TASKS", "h->", w.ped)
 				ncall("TASK::TASK_FLEE_PED", "h,h,i32,u64->", w.ped, player_ped, 0, 0)
 				if not screamed then screamed = play_native_ambient_speech(w.ped, "panic_scream") end
+				panicked = true
+			end
+		end
+	end
+	for _, rped in pairs(rival_handles) do
+		if exists(rped) then
+			local rx, ry = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", rped, true)
+			if rx and ry and dist2d(px, py, rx, ry) <= 12.0 then
+				ncall("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", rped, false)
+				ncall("TASK::TASK_SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", "h,b->", rped, false)
+				ncall("TASK::CLEAR_PED_TASKS", "h->", rped)
+				ncall("TASK::TASK_FLEE_PED", "h,h,i32,u64->", rped, player_ped, 0, 0)
+				if not screamed then screamed = play_native_ambient_speech(rped, "panic_scream") end
 				panicked = true
 			end
 		end
@@ -3050,11 +3088,11 @@ vise.on_tick(function(dt: number)
 	-- Warm Golden Chandelier & Room Lighting inside our enclosed Casino
 	if d_cas < 72.0 then
 		if Cat.PIER then
-			local sx, sy, sz = Cat.local_to_world(-2.85, -2, 6.1, 0)
-			ncall("GRAPHICS::DRAW_LIGHT_WITH_RANGE", "v3,i32,i32,i32,f32,f32->", sx, sy, sz, 255, 197, 111, 9.2, 5.2)
+			local sx, sy, sz = Cat.local_to_world(-2.85, -2, 5.8, 0)
+			ncall("GRAPHICS::DRAW_LIGHT_WITH_RANGE", "v3,i32,i32,i32,f32,f32->", sx, sy, sz, 255, 206, 128, 14.5, 18.0)
 			for _, lane in ipairs({-7, 2.8}) do
-				local wx, wy, wz = Cat.local_to_world(-2.65, lane, 2.81, 0)
-				ncall("GRAPHICS::DRAW_LIGHT_WITH_RANGE", "v3,i32,i32,i32,f32,f32->", wx, wy, wz, 255, 178, 98, 6.7, 3.0)
+				local wx, wy, wz = Cat.local_to_world(-2.65, lane, 2.85, 0)
+				ncall("GRAPHICS::DRAW_LIGHT_WITH_RANGE", "v3,i32,i32,i32,f32,f32->", wx, wy, wz, 255, 192, 114, 11.5, 14.0)
 			end
 		end
 		for _, lt in ipairs(LIGHTS_W) do

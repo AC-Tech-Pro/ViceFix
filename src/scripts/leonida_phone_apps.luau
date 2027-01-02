@@ -126,10 +126,10 @@ local hotels_list: { HotelItem } = {
 	{ id = "y_hotel", name = "Y Hotel Ocean Beach", area = "Ocean Beach", tier = "luxury", rate = 850, npc_name = "Julian", desk = { x = 1959.50, y = 1588.50, z = 4.60 }, amenities = "Suite 701 · Real Elevator · Bed & Minibar" },
 	{ id = "sweetbay_inn", name = "Sweetbay Coast Inn", area = "Capri", tier = "mid", rate = 290, npc_name = "Derek", desk = { x = -6814.20, y = 145.50, z = 11.40 }, amenities = "Walk-In Queen Room · Bed & Minibar" },
 	{ id = "sunlite_motel", name = "Sunlite Motel", area = "Ocean Beach S.", tier = "motel", rate = 110, npc_name = "Brenda", desk = { x = 1926.20, y = 415.20, z = 2.85 }, amenities = "Walk-In Beach Room · Bed & Fridge" },
-	{ id = "velvet_palm_motel", name = "Velvet Palm Motel", area = "Tequesta", tier = "motel", rate = 95, npc_name = "Brenda", desk = { x = -1125.80, y = -978.50, z = 2.15 }, amenities = "Walk-In Ground Room · Bed & Fridge" },
-	{ id = "manatee_motel", name = "Manatee Motel", area = "Southpoint", tier = "motel", rate = 105, npc_name = "Brenda", desk = { x = -3022.00, y = -4126.20, z = 1.55 }, amenities = "Walk-In Keys Room · Bed & Cooler" },
-	{ id = "gellhorn_motel", name = "Starlet Motel", area = "Port Gellhorn", tier = "motel", rate = 120, npc_name = "Brenda", desk = { x = -5352.40, y = 3496.00, z = 66.85 }, amenities = "Walk-In Unit 11 · Bed & Fridge" },
-	{ id = "big_day_motel", name = "Big Day Motel", area = "Ambrosia", tier = "motel", rate = 135, npc_name = "Derek", desk = { x = -2793.50, y = 4517.20, z = 24.15 }, amenities = "Walk-In Ground Unit · Bed & Fridge" },
+	{ id = "velvet_palm_motel", name = "Velvet Palm Motel", area = "Tequesta", tier = "motel", rate = 95, npc_name = "Marisol", desk = { x = -1125.80, y = -978.50, z = 2.15 }, amenities = "Walk-In Ground Room · Bed & Fridge" },
+	{ id = "manatee_motel", name = "Manatee Motel", area = "Southpoint", tier = "motel", rate = 105, npc_name = "Tammy", desk = { x = -3022.00, y = -4126.20, z = 1.55 }, amenities = "Walk-In Keys Room · Bed & Cooler" },
+	{ id = "gellhorn_motel", name = "Starlet Motel", area = "Port Gellhorn", tier = "motel", rate = 120, npc_name = "Charlene", desk = { x = -5353.50, y = 3496.50, z = 65.80 }, amenities = "Walk-In Units 11–16 · Bed & Fridge" },
+	{ id = "big_day_motel", name = "Big Day Motel", area = "Ambrosia", tier = "motel", rate = 135, npc_name = "Garrett", desk = { x = -2793.50, y = 4517.20, z = 24.15 }, amenities = "Walk-In Ground Unit · Bed & Fridge" },
 }
 local hotel_stays: { [string]: number } = {}
 local built_enclosures: { [string]: boolean } = {}

@@ -36,6 +36,7 @@ local pending_veh_job: {
 local pending_tp_job: {
 	req_id: string,
 	x: number, y: number, z: number, h: number?,
+	exact: boolean?,
 	t: number,
 }? = nil
 local pending_coop_req_id: string? = nil
@@ -180,7 +181,7 @@ local function handle_action(p: any)
 			ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", ped, x, y, z, false, false, false, 0.0)
 			if h ~= nil then ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", ped, h) end
 			ncall("TASK::CLEAR_PED_TASKS", "h->", ped)
-			pending_tp_job = { req_id = req_id, x = x, y = y, z = z, h = h, t = 0.0 }
+			pending_tp_job = { req_id = req_id, x = x, y = y, z = z, h = h, exact = (p.exact == true), t = 0.0 }
 		else
 			reply(req_id, { ok = false, error = "no_ped" })
 		end
@@ -404,13 +405,15 @@ vise.on_tick(function(dt: number)
 		if tp.t >= 0.65 then
 			local out_z = tp.z
 			if exists(ped) then
-				local bz = buffer.create(8)
-				local bn = buffer.create(16)
-				local got_g = ncall("MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD", "v3,buf,buf->b", tp.x, tp.y, tp.z + 4.0, bz, bn) == true
-				if got_g then
-					local gz = buffer.readf32(bz, 0)
-					if gz > -50.0 and gz < 500.0 and math.abs(gz - tp.z) < 12.0 then
-						out_z = gz + 0.35
+				if not tp.exact then
+					local bz = buffer.create(8)
+					local bn = buffer.create(16)
+					local got_g = ncall("MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD", "v3,buf,buf->b", tp.x, tp.y, tp.z + 4.0, bz, bn) == true
+					if got_g then
+						local gz = buffer.readf32(bz, 0)
+						if gz > -50.0 and gz < 500.0 and math.abs(gz - tp.z) < 12.0 then
+							out_z = gz + 0.35
+						end
 					end
 				end
 				ncall("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", ped, tp.x, tp.y, out_z, false, false, false, 0.0)

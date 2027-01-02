@@ -777,29 +777,44 @@ def run_suite_list5() -> dict[str, Any]:
         all(board_probe.get("models", {}).get(key) is True
             for key in ("0x0E1B825320D38032", "0x33473B870EFE8F10", "0xA4AD01FAFF020A27")), board_probe)
 
-    # 2. RDR2+ Equestrian Hub & Vice City Grandstand Paddock
+    # 2. RDR2+ Equestrian Hub & Vice City Grandstand Paddock (wide shot showing Elena, timber fence & 2 live grazing paddock horses!)
     pipe_rpc({"cmd": "world", "op": "teleport", "x": -168.5, "y": 2989.4, "z": 3.8, "heading": 0.0})
     horse_targets = wait_focus(lambda t: t.get("id") == "horse_stable_casino_paddock" and
                              float(t.get("dist", 999)) <= 4.8 and t.get("actions"), 8.5)
-    time.sleep(0.9)
+    time.sleep(2.6)
+    pipe_rpc({
+        "cmd": "world", "op": "camera",
+        "cam_x": -171.20, "cam_y": 2986.80, "cam_z": 4.95,
+        "look_x": -164.20, "look_y": 2992.40, "look_z": 3.70,
+        "fov": 52.0,
+    })
+    time.sleep(0.5)
     horse_cap = snap("01_horses_vice_grandstand.png")
+    pipe_rpc({"cmd": "world", "op": "camera", "reset": True})
     pipe_rpc({"cmd": "discovery", "op": "hide"})
     rec("horses_grandstand_paddock_focusable", len(horse_targets) > 0 and bool(horse_cap), horse_targets[:4])
     if _check_active_proc_dead() is not None:
         return finalize()
 
-    # 3. Vice City General Hospital (ER Doctor & EMS Ambulance Bay — sunlit brick courtyard outside glass vestibule)
-    pipe_rpc({"cmd": "world", "op": "teleport", "x": -1094.5, "y": 932.5, "z": 7.2, "heading": 5.55})
+    # 3. Vice City General Hospital (ER Doctor & EMS Ambulance Bay — sunlit ER main entrance terrace)
+    pipe_rpc({"cmd": "world", "op": "teleport", "x": -1105.60, "y": 937.00, "z": 5.65, "heading": 5.45})
     hsp_targets = wait_focus(lambda t: t.get("id") == "job_hub_hub_doctor_hsp" and
                              float(t.get("dist", 999)) <= 6.5 and t.get("actions"), 8.5)
-    time.sleep(0.8)
+    pipe_rpc({
+        "cmd": "world", "op": "camera",
+        "cam_x": -1104.20, "cam_y": 934.20, "cam_z": 6.95,
+        "look_x": -1102.75, "look_y": 939.50, "look_z": 6.20,
+        "fov": 50.0,
+    })
+    time.sleep(0.9)
     hsp_cap = snap("02_jobs_hospital_doctor_ems.png")
+    pipe_rpc({"cmd": "world", "op": "camera", "reset": True})
     rec("jobs_hospital_doctor_ems_focusable", len(hsp_targets) > 0 and bool(hsp_cap), hsp_targets[:4])
     if _check_active_proc_dead() is not None:
         return finalize()
 
-    # 4. Street Drug Dealer Connect (Little Cuba shaded overhang)
-    pipe_rpc({"cmd": "world", "op": "teleport", "x": -804.20, "y": -544.00, "z": 3.45, "heading": 0.0})
+    # 4. Street Drug Dealer Connect (Little Cuba shaded brick sidewalk)
+    pipe_rpc({"cmd": "world", "op": "teleport", "x": -805.00, "y": -544.00, "z": 3.45, "heading": 0.0})
     drug_targets = wait_focus(lambda t: t.get("id") == "drug_plug_tyrone_connect" and
                              float(t.get("dist", 999)) <= 4.2 and t.get("actions"), 8.5)
     time.sleep(0.8)
@@ -808,23 +823,40 @@ def run_suite_list5() -> dict[str, Any]:
     if _check_active_proc_dead() is not None:
         return finalize()
 
-    # 5. Vyvanse + Adderall Pharmacy & Sunlit Cashier Kiosk (Ocean Beach)
+    # 5. Vyvanse + Adderall Pharmacy & Cashier (inside real walk-in Ocean Beach Convenience/Pharmacy MLO `sb33_cnv_1_gf_milo_`)
     pipe_rpc({"cmd": "world", "op": "set_stats", "focus": 100.0})
-    pipe_rpc({"cmd": "world", "op": "teleport", "x": 1790.50, "y": 52.00, "z": 4.50, "heading": 0.4})
+    pipe_rpc({"cmd": "world", "op": "teleport", "x": 1793.00, "y": 48.00, "z": 2.30, "heading": 3.45})
+    time.sleep(1.5)
+    pipe_rpc({"cmd": "world", "op": "teleport", "x": 1794.60, "y": 44.60, "z": 3.35, "heading": 4.45, "exact": True})
+    time.sleep(1.8)
     med_targets = wait_focus(lambda t: t.get("id") == "job_hub_hub_cashier_med" and
                              float(t.get("dist", 999)) <= 6.5 and t.get("actions"), 8.5)
+    pipe_rpc({
+        "cmd": "world", "op": "camera",
+        "cam_x": 1794.25, "cam_y": 45.65, "cam_z": 4.10,
+        "look_x": 1796.25, "look_y": 43.95, "look_z": 3.45,
+        "fov": 52.0,
+    })
     time.sleep(0.8)
     med_cap = snap("04_vyvanse_pharmacy_and_cashier.png")
+    pipe_rpc({"cmd": "world", "op": "camera", "reset": True})
     rec("vyvanse_pharmacy_and_cashier_hub", len(med_targets) > 0 and bool(med_cap), med_targets[:4])
     if _check_active_proc_dead() is not None:
         return finalize()
 
-    # 6. Interactive Jobs Hub (Ocean Beach Cab Stand sidewalk curb)
-    pipe_rpc({"cmd": "world", "op": "teleport", "x": 1849.8, "y": 333.8, "z": 3.9, "heading": 0.0})
+    # 6. Interactive Jobs Hub (Ocean Beach Cab Stand — wide pink Art Deco hotel sidewalk)
+    pipe_rpc({"cmd": "world", "op": "teleport", "x": 1849.80, "y": 336.80, "z": 3.35, "heading": 5.55})
     job_targets = wait_focus(lambda t: t.get("id") == "job_hub_hub_taxi_ob" and
                              float(t.get("dist", 999)) <= 6.5 and t.get("actions"), 8.5)
+    pipe_rpc({
+        "cmd": "world", "op": "camera",
+        "cam_x": 1847.80, "cam_y": 334.80, "cam_z": 4.70,
+        "look_x": 1851.90, "look_y": 339.10, "look_z": 4.10,
+        "fov": 50.0,
+    })
     time.sleep(0.8)
     job_cap = snap("05_jobs_taxi_and_rydeme_hub.png")
+    pipe_rpc({"cmd": "world", "op": "camera", "reset": True})
     rec("jobs_dispatch_hub_focusable", len(job_targets) > 0 and bool(job_cap), job_targets[:4])
     if _check_active_proc_dead() is not None:
         return finalize()
@@ -838,16 +870,16 @@ def run_suite_list5() -> dict[str, Any]:
     pipe_rpc({"cmd": "discovery", "op": "hide"})
     rec("surf_skate_shop_focusable", len(board_targets) > 0 and bool(board_cap), board_targets[:4])
 
-    # Stage & visually verify compiled custom 3D wheeled single-deck skateboard (`vf_board_skate_pro.zdr`) on the boardwalk!
+    # Stage & visually verify compiled custom 3D wheeled single-deck skateboard (`vf_board_skate_cruiser.zdr`) clear of display surfboards!
     sk_res = pipe_rpc({
         "cmd": "world", "op": "spawn_prop",
         "model": "0x0E1B825320D38032",
-        "x": 1994.50, "y": 445.00, "z": 4.35, "heading": 0.65,
+        "x": 1996.40, "y": 443.40, "z": 4.25, "heading": 0.65,
     })
     pipe_rpc({
         "cmd": "world", "op": "camera",
-        "cam_x": 1993.45, "cam_y": 443.95, "cam_z": 4.88,
-        "look_x": 1994.50, "look_y": 445.00, "look_z": 4.40,
+        "cam_x": 1995.35, "cam_y": 442.35, "cam_z": 4.78,
+        "look_x": 1996.40, "look_y": 443.40, "look_z": 4.30,
         "fov": 42.0,
     })
     time.sleep(0.7)
@@ -1388,25 +1420,25 @@ def run_suite_world() -> dict[str, Any]:
         return finalize()
 
     # 2. Starlet Motel Unboarding (`lo_int1_01` RPF-verified rooms & board-prop removal)
-    pipe_rpc({"cmd": "world", "op": "teleport", "x": -5354.5, "y": 3494.25, "z": 67.5, "heading": 0.4})
+    pipe_rpc({"cmd": "world", "op": "teleport", "x": -5354.50, "y": 3493.50, "z": 65.85, "heading": 5.95})
     time.sleep(3.2)
     st_targets = wait_focus(lambda t: t.get("id") == "hotel_gellhorn_motel" and
-                             float(t.get("dist", 999)) <= 4.2 and t.get("actions"), 8.5)
+                             float(t.get("dist", 999)) <= 4.5 and t.get("actions"), 8.5)
     st_cap = snap("02_world_starlet_motel_unboarded.png")
     rec("starlet_motel_desk_within_range", bool(st_cap) and len(st_targets) > 0, st_targets[:3])
     if _check_active_proc_dead() is not None:
         return finalize()
 
-    # 3. Tallaloko Lakeside Resort VIP Booth ($100k Lifetime Membership + Guard Pacification — clear unobstructed shot of Claire Bennett & gazebo!)
-    pipe_rpc({"cmd": "world", "op": "teleport", "x": -1938.6, "y": 7049.5, "z": 44.8, "heading": 2.35})
-    time.sleep(2.8)
+    # 3. Tallaloko Lakeside Resort VIP Concierge ($100k Lifetime Membership beside real Tallaloko Magnolia Resort Kiosk!)
+    pipe_rpc({"cmd": "world", "op": "teleport", "x": -1924.80, "y": 7135.80, "z": 31.30, "heading": 0.50})
+    time.sleep(3.2)
     tk_targets = wait_focus(lambda t: t.get("id") == "tallaloko_concierge" and
-                             float(t.get("dist", 999)) <= 4.2 and t.get("actions"), 8.5)
+                             float(t.get("dist", 999)) <= 4.8 and t.get("actions"), 8.5)
     pipe_rpc({
         "cmd": "world", "op": "camera",
-        "cam_x": -1937.2, "cam_y": 7051.2, "cam_z": 46.2,
-        "look_x": -1940.8, "look_y": 7047.5, "look_z": 45.4,
-        "fov": 48.0,
+        "cam_x": -1922.90, "cam_y": 7135.00, "cam_z": 32.75,
+        "look_x": -1927.40, "look_y": 7137.80, "look_z": 32.10,
+        "fov": 52.0,
     })
     time.sleep(0.7)
     tk_cap = snap("03_world_tallaloko_vip.png")
@@ -1415,12 +1447,20 @@ def run_suite_world() -> dict[str, Any]:
     if _check_active_proc_dead() is not None:
         return finalize()
 
-    # 4. Vice City Pet Care & Adoption Shop (Dr. Sofia Focus target on grassy park lawn beside Y Hotel)
+    # 4. Vice City Pet Care & Adoption Shop (Dr. Sofia + live Labrador & French Bulldog showcase beside Y Hotel)
     pipe_rpc({"cmd": "world", "op": "teleport", "x": 1939.5, "y": 1525.6, "z": 3.85, "heading": 0.0})
-    time.sleep(2.4)
+    time.sleep(3.6)
     pet_targets = wait_focus(lambda t: t.get("id") == "petshop_vice_pet_boutique" and
-                             float(t.get("dist", 999)) <= 4.2 and t.get("actions"), 8.5)
+                             float(t.get("dist", 999)) <= 4.5 and t.get("actions"), 8.5)
+    pipe_rpc({
+        "cmd": "world", "op": "camera",
+        "cam_x": 1936.80, "cam_y": 1524.80, "cam_z": 5.30,
+        "look_x": 1940.20, "look_y": 1529.00, "look_z": 4.40,
+        "fov": 52.0,
+    })
+    time.sleep(0.6)
     pet_cap = snap("04_world_pet_shop.png")
+    pipe_rpc({"cmd": "world", "op": "camera", "reset": True})
     rec("pet_shop_adoption_hub_focusable", bool(pet_cap) and len(pet_targets) > 0, pet_targets[:3])
 
     pipe_rpc({"cmd": "world", "op": "cleanup"})

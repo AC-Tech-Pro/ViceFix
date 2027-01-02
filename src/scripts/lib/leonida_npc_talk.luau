@@ -67,42 +67,60 @@ local HAS_STUDIO_WAV: { [string]: boolean } = {
 export type PropSpec = { model: string, fwd: number, right: number, dz: number, dh: number }
 
 local VENUE_PROP_KITS: { [string]: { PropSpec } } = {
-	-- Outdoor luxury pavilion (Realty / Executive / Yachts / Boatworks)
+	-- Outdoor luxury concierge desk (Realty / Tallaloko Resort VIP / Yachts / Boatworks)
+	-- Clean mahogany desk + lit coastal parasol + flush laptop & desk phone (zero pop-up tent walls!)
 	exec_pavilion = {
-		{ model = "0xB8C7E92190547BC2", fwd = 0.25, right = 0.00, dz = 0.00, dh = 0.0 },  -- vise-validate: model-hash (prop_am_gazebo_01a)
-		{ model = "0xAAC43A02DBE9BFBB", fwd = 1.05, right = 0.00, dz = 0.00, dh = 3.14 }, -- vise-validate: model-hash (prop_am_desk_office_12a)
-		{ model = "0xDB92490E41755F81", fwd = -0.78, right = 0.05, dz = 0.00, dh = 0.0 }, -- vise-validate: model-hash (prop_am_chair_office_01a)
-		{ model = "0x5541C19936A3746B", fwd = 1.05, right = -0.32, dz = 0.78, dh = 3.14 },-- vise-validate: model-hash (prop_am_laptop_01a)
-		{ model = "0x4B2CDD1DAED389E9", fwd = 1.02, right = 0.42, dz = 0.78, dh = 2.80 }, -- vise-validate: model-hash (prop_am_phone_desk_01a)
+		{ model = "0xAAC43A02DBE9BFBB", fwd = 1.05, right =  0.00, dz = 0.00, dh = 3.14 }, -- vise-validate: model-hash (prop_am_desk_office_12a)
+		{ model = "0xDDAEDD0D1E169759", fwd = -0.35, right =  1.38, dz = 0.00, dh = 0.00 }, -- vise-validate: model-hash (prop_am_parasol_03a_lights)
+		{ model = "0x5541C19936A3746B", fwd = 1.05, right = -0.34, dz = 0.76, dh = 3.14 }, -- vise-validate: model-hash (prop_am_laptop_01a)
+		{ model = "0x4B2CDD1DAED389E9", fwd = 1.02, right =  0.42, dz = 0.76, dh = 2.80 }, -- vise-validate: model-hash (prop_am_phone_desk_01a)
 	},
-	-- Outdoor sunlit dealership / pit / airfield desk (clean executive desk + chair + laptop + desk phone)
+	-- Outdoor sunlit dealership / hospital triage / airfield desk (clean grounded desk + laptop + phone)
 	open_desk = {
-		{ model = "0xEA5365DE0016B457", fwd = 1.08, right = 0.00, dz = 0.00, dh = 3.14 }, -- vise-validate: model-hash (prop_am_desk_office_10a)
-		{ model = "0xDB92490E41755F81", fwd = -0.95, right = 0.35, dz = 0.00, dh = 0.2 }, -- vise-validate: model-hash (prop_am_chair_office_01a)
-		{ model = "0x5541C19936A3746B", fwd = 1.08, right = -0.28, dz = 0.78, dh = 3.14 },-- vise-validate: model-hash (prop_am_laptop_01a)
-		{ model = "0x4B2CDD1DAED389E9", fwd = 1.05, right = 0.38, dz = 0.78, dh = 2.80 }, -- vise-validate: model-hash (prop_am_phone_desk_01a)
+		{ model = "0xEA5365DE0016B457", fwd = 1.08, right =  0.00, dz = 0.00,  dh = 3.14 }, -- vise-validate: model-hash (prop_am_desk_office_10a)
+		{ model = "0x5541C19936A3746B", fwd = 1.06, right = -0.26, dz = 0.745, dh = 3.14 }, -- vise-validate: model-hash (prop_am_laptop_01a)
+		{ model = "0x4B2CDD1DAED389E9", fwd = 1.04, right =  0.34, dz = 0.745, dh = 2.80 }, -- vise-validate: model-hash (prop_am_phone_desk_01a)
 	},
-	-- Street / Raceway / Bush Airfield rugged metal desk + shade gazebo
+	-- Street / Raceway / Tow Yard / Sanctuary rugged metal desk + shade parasol + folding chair
 	pit_booth = {
-		{ model = "0xB8C7E92190547BC2", fwd = 0.25, right = 0.00, dz = 0.00, dh = 0.0 },  -- vise-validate: model-hash (prop_am_gazebo_01a)
-		{ model = "0x7D5DE258D75FE468", fwd = 1.05, right = 0.00, dz = 0.00, dh = 3.14 }, -- vise-validate: model-hash (prop_am_desk_metal_01a)
-		{ model = "0x9C964090313290C2", fwd = -0.78, right = 0.05, dz = 0.00, dh = 0.0 }, -- vise-validate: model-hash (prop_am_chair_office_04a)
-		{ model = "0x5541C19936A3746B", fwd = 1.05, right = -0.25, dz = 0.78, dh = 3.14 },-- vise-validate: model-hash (prop_am_laptop_01a)
+		{ model = "0x7D5DE258D75FE468", fwd = 1.05, right =  0.00, dz = 0.00, dh = 3.14 }, -- vise-validate: model-hash (prop_am_desk_metal_01a)
+		{ model = "0x34D5CBBD0AFFB61F", fwd = -0.35, right =  1.35, dz = 0.00, dh = 0.00 }, -- vise-validate: model-hash (prop_am_parasol_01a)
+		{ model = "0xEDF0F24D868DB247", fwd = -0.82, right = -0.65, dz = 0.00, dh = 0.20 }, -- vise-validate: model-hash (prop_am_chair_fold_01a)
+		{ model = "0x5541C19936A3746B", fwd = 1.05, right = -0.28, dz = 0.76, dh = 3.14 }, -- vise-validate: model-hash (prop_am_laptop_01a)
 	},
-	-- Motel reception counter kiosk (monitor tucked neatly on corner, chair cleanly clear of clerk!)
+	-- Roadside motel wooden check-in desk (grounded warm oak wood desk + flush laptop + desk phone + folding chair)
 	counter_kiosk = {
-		{ model = "0xE9D7301E41A7C8EF", fwd = 1.02, right = 0.00, dz = 0.00, dh = 3.14 }, -- vise-validate: model-hash (prop_am_counter_retail_08a)
-		{ model = "0x8143B75ACBA2F3E3", fwd = 1.00, right = -0.46, dz = 0.94, dh = 3.14 },-- vise-validate: model-hash (prop_am_monitor_lcd_01a)
-		{ model = "0x4B2CDD1DAED389E9", fwd = 1.00, right = 0.42, dz = 0.94, dh = 3.14 }, -- vise-validate: model-hash (prop_am_phone_desk_01a)
-		{ model = "0xDB92490E41755F81", fwd = -0.98, right = 0.48, dz = 0.00, dh = 0.25 },-- vise-validate: model-hash (prop_am_chair_office_01a)
+		{ model = "0xCA8C55FFFE5B7334", fwd = 1.02, right =  0.00, dz = 0.00,  dh = 3.14 }, -- vise-validate: model-hash (prop_am_desk_cheap_02a)
+		{ model = "0x5541C19936A3746B", fwd = 1.02, right = -0.18, dz = 0.735, dh = 3.14 }, -- vise-validate: model-hash (prop_am_laptop_01a)
+		{ model = "0x4B2CDD1DAED389E9", fwd = 1.00, right =  0.24, dz = 0.735, dh = 2.85 }, -- vise-validate: model-hash (prop_am_phone_desk_01a)
+		{ model = "0xEDF0F24D868DB247", fwd = -0.85, right =  0.55, dz = 0.00,  dh = 0.25 }, -- vise-validate: model-hash (prop_am_chair_fold_01a)
 	},
-	-- Outdoor Pet Adoption Pavilion (shaded gazebo + glass retail counter + tucked monitor & desk phone)
+	-- Pet Care & Adoption Boutique (parasol + clean vet reception desk + dog bed, bowls, food tray & doghouse!)
 	pet_pavilion = {
-		{ model = "0xB8C7E92190547BC2", fwd = 0.25, right = 0.00, dz = 0.00, dh = 0.0 },  -- vise-validate: model-hash (prop_am_gazebo_01a)
-		{ model = "0xE9D7301E41A7C8EF", fwd = 1.02, right = 0.00, dz = 0.00, dh = 3.14 }, -- vise-validate: model-hash (prop_am_counter_retail_08a)
-		{ model = "0x8143B75ACBA2F3E3", fwd = 1.00, right = -0.46, dz = 0.94, dh = 3.14 },-- vise-validate: model-hash (prop_am_monitor_lcd_01a)
-		{ model = "0x4B2CDD1DAED389E9", fwd = 1.00, right = 0.42, dz = 0.94, dh = 3.14 }, -- vise-validate: model-hash (prop_am_phone_desk_01a)
-		{ model = "0xDB92490E41755F81", fwd = -0.98, right = 0.48, dz = 0.00, dh = 0.25 },-- vise-validate: model-hash (prop_am_chair_office_01a)
+		{ model = "0xEA5365DE0016B457", fwd = 0.92, right =  0.00, dz = 0.00,  dh = 3.14 }, -- vise-validate: model-hash (prop_am_desk_office_10a)
+		{ model = "0x2A26C771CB137E82", fwd = -0.35, right =  1.40, dz = 0.00,  dh = 0.00 }, -- vise-validate: model-hash (prop_am_parasol_03a)
+		{ model = "0x5541C19936A3746B", fwd = 0.92, right = -0.26, dz = 0.745, dh = 3.14 }, -- vise-validate: model-hash (prop_am_laptop_01a)
+		{ model = "0x4B2CDD1DAED389E9", fwd = 0.90, right =  0.34, dz = 0.745, dh = 2.80 }, -- vise-validate: model-hash (prop_am_phone_desk_01a)
+		{ model = "0x791CD8BE171477CA", fwd = 0.75, right = -1.80, dz = 0.00,  dh = 0.30 }, -- vise-validate: model-hash (prop_am_dog_bed_01a)
+		{ model = "0xC7416B1DE292F417", fwd = 1.55, right = -1.45, dz = 0.00,  dh = 0.00 }, -- vise-validate: model-hash (prop_am_dog_bowl_01a)
+		{ model = "0xF550BEC851EB750D", fwd = 1.55, right = -1.95, dz = 0.00,  dh = 0.20 }, -- vise-validate: model-hash (prop_am_dog_foodtray_01a)
+		{ model = "0x6C344F26EE71545E", fwd = -0.95, right = -2.10, dz = 0.00,  dh = 0.35 }, -- vise-validate: model-hash (prop_am_doghouse_01a)
+	},
+	-- Coastal Surf & Skate Beach Stand (beach parasol + wooden counter + folding beach chair + coolbox)
+	surf_shack = {
+		{ model = "0xCA8C55FFFE5B7334", fwd = 1.05, right =  0.00, dz = 0.00,  dh = 3.14 }, -- vise-validate: model-hash (prop_am_desk_cheap_02a)
+		{ model = "0x6AACAC9783AC0C9F", fwd = -0.35, right =  1.38, dz = 0.00,  dh = 0.00 }, -- vise-validate: model-hash (prop_am_parasol_02a)
+		{ model = "0xEDF0F24D868DB247", fwd = -0.82, right =  0.65, dz = 0.00,  dh = -0.25 }, -- vise-validate: model-hash (prop_am_chair_fold_01a)
+		{ model = "0x9CF160FC793C0153", fwd = 0.95, right = -1.25, dz = 0.00,  dh = 0.20 }, -- vise-validate: model-hash (prop_am_coolbox_01a)
+		{ model = "0x5541C19936A3746B", fwd = 1.05, right = -0.20, dz = 0.735, dh = 3.14 }, -- vise-validate: model-hash (prop_am_laptop_01a)
+	},
+	-- Equestrian Stable & Turf Club Steward Stand (warm oak ranch desk + saddle rack + parasol + folding chair)
+	stable_booth = {
+		{ model = "0xCA8C55FFFE5B7334", fwd = 1.05, right =  0.00, dz = 0.00,  dh = 3.14 }, -- vise-validate: model-hash (prop_am_desk_cheap_02a)
+		{ model = "0x34D5CBBD0AFFB61F", fwd = -0.35, right = -1.35, dz = 0.00,  dh = 0.00 }, -- vise-validate: model-hash (prop_am_parasol_01a)
+		{ model = "0xAE49C27000BB7FD5", fwd = -0.65, right =  1.65, dz = 0.00,  dh = 0.45 }, -- vise-validate: model-hash (prefab_am_saddlerack_01)
+		{ model = "0xEDF0F24D868DB247", fwd = -0.82, right = -0.60, dz = 0.00,  dh = 0.20 }, -- vise-validate: model-hash (prop_am_chair_fold_01a)
+		{ model = "0x5541C19936A3746B", fwd = 1.05, right = -0.18, dz = 0.735, dh = 3.14 }, -- vise-validate: model-hash (prop_am_laptop_01a)
 	},
 }
 
@@ -165,11 +183,23 @@ type PendingProp = {
 	model: string,
 	heading: number,
 	ground_snap: boolean,
+	is_anchor_desk: boolean,
+	age: number,
+}
+type WaitingTabletopProp = {
+	venue_id: string,
+	model: string,
+	px: number,
+	py: number,
+	dz: number,
+	heading: number,
 	age: number,
 }
 local venue_props: { [string]: { string } } = {}
 local venue_props_pending: { PendingProp } = {}
 local venue_props_started: { [string]: boolean } = {}
+local venue_tabletop_wait: { WaitingTabletopProp } = {}
+local venue_desk_z: { [string]: number } = {}
 
 local function ncall(name: string, sig: string, ...: any): any
 	local ok, r = pcall(vise.native.call, name, sig, ...)
@@ -371,10 +401,11 @@ end
 -- ---------------------------------------------------------------------------
 local function local_ground_z(x: number, y: number, ref_z: number): number
 	local oz, on = buffer.create(16), buffer.create(16)
-	for _, dz in ipairs({ 1.8, 0.9 }) do
+	-- Start low (+0.65m first) so covered motel/porch overhangs NEVER capture the raycast and float props!
+	for _, dz in ipairs({ 0.65, 1.35 }) do
 		if ncall("MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD", "v3,buf,buf->b", x, y, ref_z + dz, oz, on) == true then
 			local gz = buffer.readf32(oz, 0)
-			if gz == gz and math.abs(gz - ref_z) <= 2.4 then return gz end
+			if gz == gz and math.abs(gz - ref_z) <= 1.35 then return gz end
 		end
 	end
 	return ref_z
@@ -411,59 +442,125 @@ function Talk.ensure_venue_props(venue_id: string, kit_name: string?, x: number,
 
 	venue_props_started[venue_id] = true
 	venue_props[venue_id] = {}
-	for _, p in ipairs(kit) do
+	venue_desk_z[venue_id] = nil
+	local has_anchor_desk = (#kit > 0 and kit[1].dz <= 0.05)
+	for idx, p in ipairs(kit) do
 		local px = x + fx * p.fwd + rx * p.right
 		local py = y + fy * p.fwd + ry * p.right
-		local pz = if p.dz > 0.05 then (base_gz + p.dz) else local_ground_z(px, py, base_gz)
-		local req = ncall("VISE::_CREATE_OBJECT_TRACKED", "u64,v3,b->u32", p.model, px, py, pz, false)
-		if type(req) == "number" and req > 0 then
-			table.insert(venue_props_pending, {
+		if p.dz > 0.05 and has_anchor_desk then
+			-- Wait for the ground-snapped anchor desk to settle so tabletop items sit millimeter-flush at ANY terrain slope!
+			table.insert(venue_tabletop_wait, {
 				venue_id = venue_id,
-				req_id = req,
 				model = p.model,
+				px = px,
+				py = py,
+				dz = p.dz,
 				heading = heading + p.dh,
-				ground_snap = (p.dz <= 0.05),
 				age = 0.0,
 			})
 		else
-			ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", p.model)
+			local spot_gz = local_ground_z(px, py, base_gz)
+			local pz = if p.dz > 0.05 then (spot_gz + p.dz) else spot_gz
+			local req = ncall("VISE::_CREATE_OBJECT_TRACKED", "u64,v3,b->u32", p.model, px, py, pz, false)
+			if type(req) == "number" and req > 0 then
+				table.insert(venue_props_pending, {
+					venue_id = venue_id,
+					req_id = req,
+					model = p.model,
+					heading = heading + p.dh,
+					ground_snap = (p.dz <= 0.05),
+					is_anchor_desk = (idx == 1 and p.dz <= 0.05),
+					age = 0.0,
+				})
+			else
+				ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", p.model)
+			end
 		end
 	end
 end
 
 local function poll_pending_venue_props(dt: number)
-	if #venue_props_pending == 0 then return end
-	for i = #venue_props_pending, 1, -1 do
-		local job = venue_props_pending[i]
-		job.age += dt
-		local ok, state, handle = pcall(vise.native.call, "VISE::_CREATE_RESULT", "u32->i32,h", job.req_id)
-		if ok and state == 2 and exists(handle) then
-			local os = handle :: string
-			ncall("VISE::_CREATE_RELEASE", "u32->b", job.req_id)
-			ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", job.model)
-			if venue_props_started[job.venue_id] then
-				ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", os, job.heading)
-				if job.ground_snap then
-					ncall("OBJECT::PLACE_OBJECT_ON_GROUND_PROPERLY", "h,b,b->b", os, false, false)
+	if #venue_props_pending > 0 then
+		for i = #venue_props_pending, 1, -1 do
+			local job = venue_props_pending[i]
+			job.age += dt
+			local ok, state, handle = pcall(vise.native.call, "VISE::_CREATE_RESULT", "u32->i32,h", job.req_id)
+			if ok and state == 2 and exists(handle) then
+				local os = handle :: string
+				ncall("VISE::_CREATE_RELEASE", "u32->b", job.req_id)
+				ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", job.model)
+				if venue_props_started[job.venue_id] then
+					ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", os, job.heading)
+					if job.ground_snap then
+						ncall("OBJECT::PLACE_OBJECT_ON_GROUND_PROPERLY", "h,b,b->b", os, false, false)
+					end
+					ncall("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", os, true)
+					ncall("ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", os, true)
+					if job.is_anchor_desk then
+						local _, _, desk_z = ncall3("ENTITY::GET_ENTITY_COORDS", "h,b->v3", os, true)
+						if type(desk_z) == "number" and desk_z == desk_z then
+							venue_desk_z[job.venue_id] = desk_z
+						end
+					end
+					if venue_props[job.venue_id] == nil then venue_props[job.venue_id] = {} end
+					table.insert(venue_props[job.venue_id], os)
+				else
+					Cleanup.delete_object(os)
 				end
-				ncall("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", os, true)
-				ncall("ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", os, true)
-				if venue_props[job.venue_id] == nil then venue_props[job.venue_id] = {} end
-				table.insert(venue_props[job.venue_id], os)
-			else
-				Cleanup.delete_object(os)
+				table.remove(venue_props_pending, i)
+			elseif (ok and (state == 0 or state == 3)) or job.age > 5.0 then
+				ncall("VISE::_CREATE_RELEASE", "u32->b", job.req_id)
+				ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", job.model)
+				table.remove(venue_props_pending, i)
 			end
-			table.remove(venue_props_pending, i)
-		elseif (ok and (state == 0 or state == 3)) or job.age > 5.0 then
-			ncall("VISE::_CREATE_RELEASE", "u32->b", job.req_id)
-			ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", job.model)
-			table.remove(venue_props_pending, i)
+		end
+	end
+
+	-- Spawn waiting tabletop props once their venue's ground-snapped anchor desk has settled!
+	if #venue_tabletop_wait > 0 then
+		for i = #venue_tabletop_wait, 1, -1 do
+			local w = venue_tabletop_wait[i]
+			w.age += dt
+			if not venue_props_started[w.venue_id] or w.age > 6.0 then
+				ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", w.model)
+				table.remove(venue_tabletop_wait, i)
+			else
+				local dz_base = venue_desk_z[w.venue_id]
+				if dz_base ~= nil then
+					if ncall("STREAMING::HAS_MODEL_LOADED", "u64->b", w.model) ~= true then
+						ncall("STREAMING::REQUEST_MODEL", "u64->", w.model)
+					else
+						local req = ncall("VISE::_CREATE_OBJECT_TRACKED", "u64,v3,b->u32", w.model, w.px, w.py, dz_base + w.dz, false)
+						if type(req) == "number" and req > 0 then
+							table.insert(venue_props_pending, {
+								venue_id = w.venue_id,
+								req_id = req,
+								model = w.model,
+								heading = w.heading,
+								ground_snap = false,
+								is_anchor_desk = false,
+								age = 0.0,
+							})
+						else
+							ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", w.model)
+						end
+						table.remove(venue_tabletop_wait, i)
+					end
+				end
+			end
 		end
 	end
 end
 
 function Talk.release_venue_props(venue_id: string)
 	venue_props_started[venue_id] = nil
+	venue_desk_z[venue_id] = nil
+	for i = #venue_tabletop_wait, 1, -1 do
+		if venue_tabletop_wait[i].venue_id == venue_id then
+			ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", venue_tabletop_wait[i].model)
+			table.remove(venue_tabletop_wait, i)
+		end
+	end
 	for i = #venue_props_pending, 1, -1 do
 		if venue_props_pending[i].venue_id == venue_id then
 			ncall("VISE::_CREATE_RELEASE", "u32->b", venue_props_pending[i].req_id)

@@ -347,19 +347,20 @@ local function tick_spawn_queue(dt: number)
 				local gz = if (j.kind == "veh" and j.z < 1.0) or j.kind == "obj" then j.z else local_ground_z(j.x, j.y, j.z)
 				local r: any = nil
 				if j.kind == "ped" then
-					r = ncall("VISE::_CREATE_PED_TRACKED", "u64,v3,f32->u32", j.model, j.x, j.y, gz, j.h)
+					r = ncall("VISE::_CREATE_PED_TRACKED", "u64,v3,f32->u32", j.model, j.x, j.y, gz + 0.95, j.h)
 				elseif j.kind == "veh" then
 					r = ncall("VISE::_CREATE_VEHICLE_TRACKED", "u64,v3,f32->u32", j.model, j.x, j.y, gz + 0.35, j.h)
 				else
 					r = ncall("VISE::_CREATE_OBJECT_TRACKED", "u64,v3,b->u32", j.model, j.x, j.y, gz, false)
 				end
-				ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", j.model)
 				if type(r) == "number" and r ~= 0 then
 					j.req = r
+					j.t = 0.0
 				else
+					ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", j.model)
 					remove_it = true
 				end
-			elseif j.t >= 4.5 then
+			elseif j.t >= 5.5 then
 				ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", j.model)
 				remove_it = true
 			end
@@ -367,6 +368,9 @@ local function tick_spawn_queue(dt: number)
 			local ok_r, res_code, ent = pcall(vise.native.call, "VISE::_CREATE_RESULT", "u32->i32,h", j.req)
 			if ok_r and res_code == 2 and exists(ent) then
 				ncall("VISE::_CREATE_RELEASE", "u32->b", j.req)
+				ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", j.model)
+				ncall("ENTITY::SET_ENTITY_VISIBLE", "h,b->", ent, true)
+				ncall("ENTITY::SET_ENTITY_ALPHA", "h,i32,b->", ent, 255, false)
 				ncall("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", ent, true, true)
 				if j.kind == "veh" then
 					ncall("VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY", "h,b,i32,b->b", ent, true, 0, true)
@@ -375,6 +379,7 @@ local function tick_spawn_queue(dt: number)
 				remove_it = true
 			elseif (ok_r and (res_code == 0 or res_code == 3)) or j.t >= 5.5 then
 				ncall("VISE::_CREATE_RELEASE", "u32->b", j.req)
+				ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", j.model)
 				remove_it = true
 			end
 		end
@@ -1136,8 +1141,7 @@ local function register_hub_focus(hd: JobsCat.JobHub, p: string)
 end
 
 local function hub_venue_kit_for_hub(hub_id: string): string?
-	if hub_id == "hub_taxi_ob" or hub_id == "hub_doctor_hsp" then return "open_desk"
-	elseif hub_id == "hub_cashier_med" then return "counter_kiosk"
+	if hub_id == "hub_doctor_hsp" then return "open_desk"
 	elseif hub_id == "hub_lifeguard_ob" or hub_id == "hub_tow_buddys" then return "pit_booth"
 	else return nil end
 end

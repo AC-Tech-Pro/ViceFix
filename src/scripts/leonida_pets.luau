@@ -220,7 +220,7 @@ local PET_CATALOG: { PetSpec } = {
 	},
 	{
 		id = "horse", name = "Quarter Horse", species = "Ranch Stallion", tier = "exotic", size = "big",
-		enclosure_req = "stable", food_kind = "kibble", can_fight = false, price = 18500, model = "0xD408A41533BD716D", hp = 480, -- vise-validate: model-hash
+		enclosure_req = "stable", food_kind = "kibble", can_fight = false, price = 18500, model = "0x3221ACA0CDC1F58D", hp = 480, -- vise-validate: model-hash (crm_horse_generic_m_00)
 		desc = "Strong county ranch quarter horse ideal for rural estates — requires Stable & Paddock.",
 	},
 	{
@@ -282,7 +282,7 @@ local PET_SHOPS: { PetShopDef } = {
 		short = "Pet Pep Vet",
 		tier = "domestic",
 		icon = "pet_shop",
-		npc_name = "Dr. Sofia",
+		npc_name = "Dr. Priya Nair",
 		npc_scenario = 0x42F05C9B, -- stand_counter_shopkeeper
 		voice_pack = "pet_vet",
 		npc_model = "0x8EB4DCF5D5E5A2D4", -- vise-validate: model-hash (s_f_x_aa_medicalstaff_00)
@@ -309,6 +309,37 @@ local PET_SHOP_KITS: { [string]: string } = {
 	pet_pep_vet       = "pet_pavilion",
 	key_lento_exotics = "pit_booth",
 }
+
+-- Living ambient showcase animals resting beside each pet adoption pavilion!
+local shop_pet_cast = NpcDirector.Director.new({ auto_cleanup_on_unload = true, default_cleanup_mode = "delete" })
+local shop_ambient_started: { [string]: boolean } = {}
+local shop_ambient_handles: { [string]: { string } } = {}
+local shop_ambient_set: { [string]: boolean } = {}
+
+local SHOP_AMBIENT_SPECS: { [string]: { { model: string, fwd: number, right: number, dh: number, scen: number } } } = {
+	vice_pet_boutique = {
+		{ model = "0x90672F82474E460F", fwd = 1.35, right = -2.25, dh =  0.20, scen = Talk.SCENARIOS.DOG_SIT },       -- vise-validate: model-hash (Labrador Retriever clear beside dog bed!)
+		{ model = "0xC968E5447A26CB76", fwd = 1.65, right = -0.95, dh = -0.15, scen = Talk.SCENARIOS.DOG_SMALL_SIT }, -- vise-validate: model-hash (French Bulldog beside bowls!)
+	},
+	pet_pep_vet = {
+		{ model = "0x90672F82474E460F", fwd = 1.35, right = -2.25, dh =  0.20, scen = Talk.SCENARIOS.DOG_SIT },       -- vise-validate: model-hash (Labrador Retriever)
+		{ model = "0xE69175F200B551C1", fwd = 1.65, right = -0.95, dh = -0.15, scen = Talk.SCENARIOS.CAT_SIT },       -- vise-validate: model-hash (American Shorthair)
+	},
+	key_lento_exotics = {
+		{ model = "0x26417F50D0746FE7", fwd = 1.25, right = -2.35, dh =  0.20, scen = Talk.SCENARIOS.PANTHER_SIT },   -- vise-validate: model-hash (Florida Panther)
+		{ model = "0x1CFE14F55D98CE23", fwd = 1.50, right =  1.65, dh = -0.25, scen = Talk.SCENARIOS.DOG_SIT },       -- vise-validate: model-hash (German Shepherd)
+	},
+}
+
+type ShopPetJob = {
+	sid: string,
+	model: string,
+	x: number, y: number, z: number, h: number,
+	scen: number,
+	req: number?,
+	waited: number,
+}
+local shop_ambient_jobs: { ShopPetJob } = {}
 
 local CAMERA_TYPE = vise.joaat("DEFAULT_SCRIPTED_CAMERA")
 local ROT_ZYX = 2
@@ -360,6 +391,58 @@ local function local_ground_z(x: number, y: number, ref_z: number): number?
 		end
 	end
 	return nil
+end
+
+local function tick_shop_ambient_jobs(dt: number)
+	for i = #shop_ambient_jobs, 1, -1 do
+		local j = shop_ambient_jobs[i]
+		j.waited += dt
+		if not shop_ambient_started[j.sid] then
+			if j.req ~= nil then ncall("VISE::_CREATE_RELEASE", "u32->b", j.req) end
+			ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", j.model)
+			table.remove(shop_ambient_jobs, i)
+		elseif j.req == nil then
+			if ncall("STREAMING::HAS_MODEL_LOADED", "u64->b", j.model) == true then
+				local gz = local_ground_z(j.x, j.y, j.z) or j.z
+				-- Animal ped spawn Z is torso/capsule center (+0.85m above ground so paws settle cleanly above terrain!)
+				local req = ncall("VISE::_CREATE_PED_TRACKED", "u64,v3,f32->u32", j.model, j.x, j.y, gz + 0.85, j.h)
+				if type(req) == "number" and req > 0 then
+					j.req = req
+					j.waited = 0.0
+				else
+					ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", j.model)
+					table.remove(shop_ambient_jobs, i)
+				end
+			elseif j.waited > 6.0 then
+				ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", j.model)
+				table.remove(shop_ambient_jobs, i)
+			end
+		else
+			local ok, st_code, ent = pcall(vise.native.call, "VISE::_CREATE_RESULT", "u32->i32,h", j.req)
+			if ok and st_code == 2 and exists(ent) then
+				local eh = ent :: string
+				ncall("VISE::_CREATE_RELEASE", "u32->b", j.req)
+				ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", j.model)
+				ncall("ENTITY::SET_ENTITY_VISIBLE", "h,b->", eh, true)
+				ncall("ENTITY::SET_ENTITY_ALPHA", "h,i32,b->", eh, 255, false)
+				ncall("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", eh, true, true)
+				ncall("ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", eh, true)
+				ncall("FLOCK::_ALLOW_ANIMAL_WILD_BEHAVIOUR", "h,i32->", eh, 0)
+				ncall("TASK::TASK_SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", "h,b->", eh, true)
+				ncall("ENTITY::SET_ENTITY_HEADING", "h,f32->", eh, j.h)
+				ncall("TASK::TASK_STAND_STILL", "h,i32->", eh, -1)
+				ncall("TASK::TASK_START_SCENARIO_IN_PLACE_HASH", "h,u32,i32,b,u32,f32,b->", eh, j.scen, -1, false, 0, j.h, false)
+				shop_ambient_set[eh] = true
+				if shop_ambient_handles[j.sid] == nil then shop_ambient_handles[j.sid] = {} end
+				table.insert(shop_ambient_handles[j.sid], eh)
+				table.remove(shop_ambient_jobs, i)
+			elseif (ok and (st_code == 0 or st_code == 3)) or j.waited > 6.0 then
+				ncall("VISE::_CREATE_RELEASE", "u32->b", j.req)
+				ncall("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", j.model)
+				table.remove(shop_ambient_jobs, i)
+			end
+		end
+	end
 end
 
 local function play_snd(name: string)
@@ -1930,6 +2013,8 @@ vise.on_tick(function(dt: number)
 	if boot_s > 4.0 then ensure_blips() end
 	npc_cast:tick(step)
 	home_pet_cast:tick(step)
+	shop_pet_cast:tick(step)
+	tick_shop_ambient_jobs(step)
 	pet_prev_cast:tick(step)
 	Talk.tick(step)
 	Cinematics.tick(step)
@@ -2282,7 +2367,7 @@ vise.on_tick(function(dt: number)
 			local best_sp: PetSpec? = nil
 			local best_d2 = 6.5 * 6.5
 			for _, ph_e in ipairs(World.get_all_peds(90)) do
-				if exists(ph_e) and ph_e ~= player and ph_e ~= pet_handle and ph_e ~= pet_prev_ent then
+				if exists(ph_e) and ph_e ~= player and ph_e ~= pet_handle and ph_e ~= pet_prev_ent and not shop_ambient_set[ph_e] then
 					local is_home = false
 					for _, hh in pairs(home_pet_handles) do if hh == ph_e then is_home = true; break end end
 					if not is_home and ncall("ENTITY::IS_ENTITY_DEAD", "h,b->b", ph_e, false) ~= true then
@@ -2373,8 +2458,41 @@ vise.on_tick(function(dt: number)
 			end
 			if d < 65.0 then
 				Talk.ensure_venue_props("petshop_" .. s.id, PET_SHOP_KITS[s.id], s.x, s.y, s.z, s.h)
+				if not shop_ambient_started[s.id] then
+					local specs = SHOP_AMBIENT_SPECS[s.id]
+					local base_gz = local_ground_z(s.x, s.y, s.z)
+					if specs ~= nil and base_gz ~= nil then
+						shop_ambient_started[s.id] = true
+						shop_ambient_handles[s.id] = {}
+						local fx, fy = -math.sin(s.h), math.cos(s.h)
+						local rx, ry = math.cos(s.h), math.sin(s.h)
+						local sid = s.id
+						for _, ap in ipairs(specs) do
+							local ax = s.x + fx * ap.fwd + rx * ap.right
+							local ay = s.y + fy * ap.fwd + ry * ap.right
+							local az = local_ground_z(ax, ay, base_gz) or base_gz
+							local ah = s.h + ap.dh
+							ncall("STREAMING::REQUEST_MODEL", "u64->", ap.model)
+							table.insert(shop_ambient_jobs, {
+								sid = sid, model = ap.model, x = ax, y = ay, z = az, h = ah,
+								scen = ap.scen, req = nil, waited = 0.0,
+							})
+						end
+					end
+				end
 			elseif d > 105.0 then
 				Talk.release_venue_props("petshop_" .. s.id)
+				if shop_ambient_started[s.id] then
+					shop_ambient_started[s.id] = nil
+					local hl = shop_ambient_handles[s.id]
+					shop_ambient_handles[s.id] = nil
+					if hl ~= nil then
+						for _, h in ipairs(hl) do
+							shop_ambient_set[h] = nil
+							if exists(h) then Cleanup.delete_ped(h) end
+						end
+					end
+				end
 			end
 			if d < 65.0 and not npc_spawned[s.id] then
 				local existing = Talk.find_existing_venue_npc("petshop_" .. s.id, s.x, s.y, s.z, 6.0, npc_handles)
@@ -2445,7 +2563,21 @@ vise.on_unload(function(reason: string)
 	pcall(despawn_active_pet)
 	pcall(cleanup_all_enclosures)
 	pcall(clear_blips)
+	for sid, hl in pairs(shop_ambient_handles) do
+		shop_ambient_started[sid] = nil
+		for _, h in ipairs(hl) do
+			shop_ambient_set[h] = nil
+			if exists(h) then pcall(Cleanup.delete_ped, h) end
+		end
+	end
+	table.clear(shop_ambient_handles)
+	for _, j in ipairs(shop_ambient_jobs) do
+		if j.req ~= nil then pcall(ncall, "VISE::_CREATE_RELEASE", "u32->b", j.req) end
+		pcall(ncall, "STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", j.model)
+	end
+	table.clear(shop_ambient_jobs)
 	pcall(function() npc_cast:cleanup() end)
 	pcall(function() home_pet_cast:cleanup() end)
+	pcall(function() shop_pet_cast:cleanup() end)
 	pcall(function() pet_prev_cast:cleanup() end)
 end)

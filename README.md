@@ -8,7 +8,7 @@ VicePlus (formerly *ViceFix*) is a community mod for GTA VI 1.0.2.1 with VISE 1.
 
 ---
 
-**Windows beta** · [GUI installer, PowerShell command, diagnostics, toggle and removal](docs/beta.md) · [GitHub prerelease (`beta-4.0.0-6`)](https://github.com/AC-Tech-Pro/VicePlus/releases/tag/beta-4.0.0-6)
+**Windows beta** · [GUI installer, PowerShell command, diagnostics, toggle and removal](docs/beta.md) · [GitHub prerelease (`beta-4.0.0-7`)](https://github.com/AC-Tech-Pro/VicePlus/releases/tag/beta-4.0.0-7)
 
 The standalone beta ships as a single-file desktop GUI installer (`VicePlusSetup.exe`) with the Ocean Beach pier casino, official **VISE 1.3.0**, LMB v0.9 Moonshot Native + Vodka/VIctory/CNF 2.0 support, live game-load diagnostics, 1-click Disable/Enable vanilla toggle, and save-safe uninstall built in.
 

@@ -14,17 +14,22 @@
 
 local M = {}
 
-M.MODEL_HORSE_QUARTER = "0xD408A41533BD716D" -- vise-validate: model-hash (crm_horse_quarter_m_00)
-M.MODEL_HORSE_STD     = "0x8E6929B2E73E3F2C" -- vise-validate: model-hash (crm_horse_m_00)
+-- GTA VI 1.0.2.1 ships a single complete horse metaped `.zkit` (`crm_horse_generic_m_00.zkit`) with
+-- 5 verified outfit presets (`0x9C12E965`, `0x1C10695E`, `0x2E470DCB` bare coats; `0x03104D59` native saddled + blanketed!).
+-- `crm_horse_quarter_m_00` and `crm_horse_m_00` are fragment-only stubs without `.zkit`/body drawables.
 M.MODEL_HORSE_GENERIC = "0x3221ACA0CDC1F58D" -- vise-validate: model-hash (crm_horse_generic_m_00)
+M.MODEL_HORSE_QUARTER = "0x3221ACA0CDC1F58D" -- vise-validate: model-hash (crm_horse_generic_m_00)
+M.MODEL_HORSE_STD     = "0x3221ACA0CDC1F58D" -- vise-validate: model-hash (crm_horse_generic_m_00)
+M.PRESET_COATS        = { 0x9C12E965, 0x1C10695E, 0x2E470DCB }
+M.PRESET_SADDLED      = 0x03104D59 -- 8-component native metaped saddled + blanketed preset!
 M.PROP_SADDLE         = "0x9C8840F875FD8CDC" -- vise-validate: model-hash (crm_horse_generic_m_00_saddle_00)
 M.PROP_BLANKET        = "0xF10BF8B3ACB760C0" -- vise-validate: model-hash (crm_horse_generic_m_00_blanket_00)
 
 -- Verified GTA VI 1.0.2.1 paddock, stable & car-race-parity starting-gate/finish-arch props
-M.PROP_HAYBALE_1      = "0x94A3F84147AE8483" -- vise-validate: model-hash (prop_am_haybale_01a)
-M.PROP_HAYBALE_2      = "0x55BC8C6F52ED91CC" -- vise-validate: model-hash (prop_am_haybale_02a)
-M.PROP_FENCE_1        = "0x6AB7A2B58F06DC47" -- vise-validate: model-hash (prop_am_fence_rail_01a)
-M.PROP_FENCE_2        = "0xD7B7F2CBBEB3F80E" -- vise-validate: model-hash (prop_am_fence_rail_02a)
+M.PROP_HAYBALE_1      = "0x3A1DC83B7D0FD5FA" -- vise-validate: model-hash (prop_am_haybale_seating_01a — compact square straw bale)
+M.PROP_HAYBALE_2      = "0x3A1DC83B7D0FD5FA" -- vise-validate: model-hash (prop_am_haybale_seating_01a — compact square straw bale)
+M.PROP_FENCE_1        = "0xC59B417262AA40A8" -- vise-validate: model-hash (prop_am_fence_wood_01a — authentic timber ranch rail)
+M.PROP_FENCE_2        = "0xD2F488100C04C32D" -- vise-validate: model-hash (prop_am_fence_wood_02a — authentic timber ranch rail)
 M.PROP_TROUGH         = "0xCA2AECA3A57C8C7D" -- vise-validate: model-hash (prop_am_livestock_trough_01a)
 M.PROP_RACE_ARCH      = "0x57B87BD03A369D20" -- vise-validate: model-hash (prop_am_inflatable_arch_01a)
 M.PROP_START_GATE     = "0xC52F209463FA6991" -- vise-validate: model-hash (prop_am_gate_arched_01a_frame)
@@ -250,12 +255,12 @@ M.STABLES = {
 		horse_x = -156.00, horse_y = 2995.00, horse_z = 2.65, horse_h = 0.0,
 		is_racing_hq = true,
 		stalls = {
+			{ x = -163.2, y = 2991.5, z = 2.65, h = 2.35 },
+			{ x = -159.5, y = 2992.8, z = 2.65, h = 2.75 },
+			{ x = -156.2, y = 2991.6, z = 2.65, h = 2.90 },
 			{ x = -162.5, y = 2985.5, z = 2.65, h = 0.0 },
 			{ x = -159.0, y = 2985.5, z = 2.65, h = 0.0 },
 			{ x = -155.5, y = 2985.5, z = 2.65, h = 0.0 },
-			{ x = -162.5, y = 3001.5, z = 2.65, h = 3.14 },
-			{ x = -159.0, y = 3001.5, z = 2.65, h = 3.14 },
-			{ x = -155.5, y = 3001.5, z = 2.65, h = 3.14 },
 		},
 	},
 	{

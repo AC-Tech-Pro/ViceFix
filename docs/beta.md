@@ -1,4 +1,4 @@
-# VicePlus 4.0.0 Beta 6 for Windows x64 (GUI Installer & Launcher)
+# VicePlus 4.0.0 Beta 7 for Windows x64 (GUI Installer & Launcher)
 
 This is an unsigned, 100% offline Story Mode preview for GTA VI `1.0.2.1`. It ships as a single-file desktop **GUI installer & launcher (`VicePlusSetup.exe`)** with the VicePlus (`V+`) engine and official **VISE 1.3.0** compiled directly inside — zero console prompts, zero separate downloads, and zero developer tools required.
 
@@ -7,13 +7,13 @@ Works automatically with **LMB**, **LMB Moonshot Native**, **Vodka Continued**, 
 ## Install (Opens the GUI Immediately)
 
 1. Start unmodified GTA VI once, finish first-run screens to Story Mode, then close the game and your launcher.
-2. Paste the single line below into **PowerShell** (or download [VicePlusSetup.exe](https://github.com/AC-Tech-Pro/VicePlus/releases/download/beta-4.0.0-6/VicePlusSetup.exe) directly from the [GitHub prerelease](https://github.com/AC-Tech-Pro/VicePlus/releases/tag/beta-4.0.0-6) and double-click it). The command downloads the installer, verifies its SHA-256, and **immediately opens the VicePlus GUI** — nothing else runs in the terminal.
+2. Paste the single line below into **PowerShell** (or download [VicePlusSetup.exe](https://github.com/AC-Tech-Pro/VicePlus/releases/download/beta-4.0.0-7/VicePlusSetup.exe) directly from the [GitHub prerelease](https://github.com/AC-Tech-Pro/VicePlus/releases/tag/beta-4.0.0-7) and double-click it). The command downloads the installer, verifies its SHA-256, and **immediately opens the VicePlus GUI** — nothing else runs in the terminal.
 
 ```powershell
-$f="$env:LOCALAPPDATA\VicePlusSetup.exe"; curl.exe -fL "https://github.com/AC-Tech-Pro/VicePlus/releases/download/beta-4.0.0-6/VicePlusSetup.exe" -o $f; if ($LASTEXITCODE -eq 0 -and (Get-FileHash -LiteralPath $f).Hash -eq '0BA5F40CBF94ECFE97F7E0DF7DC00BF461ADDB8587B9B0183E51B7661CEA9321') { Start-Process -FilePath $f } else { throw 'VicePlus download or checksum failed' }
+$f="$env:LOCALAPPDATA\VicePlusSetup.exe"; curl.exe -fL "https://github.com/AC-Tech-Pro/VicePlus/releases/download/beta-4.0.0-7/VicePlusSetup.exe" -o $f; if ($LASTEXITCODE -eq 0 -and (Get-FileHash -LiteralPath $f).Hash -eq 'BC19485720E0F3AD72BB75F092A9E45716FC0188B282FE4B35A1582CBF192DF1') { Start-Process -FilePath $f } else { throw 'VicePlus download or checksum failed' }
 ```
 
-The installer SHA-256 is `0ba5f40cbf94ecfe97f7e0df7dc00bf461addb8587b9b0183e51b7661cea9321`.
+The installer SHA-256 is `bc19485720e0f3ad72bb75f092a9e45716fc0188b282fe4b35a1582cbf192df1`.
 
 3. Inside the **VicePlus** window:
    - Click **Install VicePlus** for 1-click setup (saves are backed up automatically and your original game files stay untouched), or click **Custom setup** to pick features, graphics, controls, and language.
@@ -41,6 +41,13 @@ Want to play unmodified GTA VI without uninstalling?
 
 - **Repair files:** Click **Repair files** on the Home screen after any game/port update to restore missing files without overwriting your in-game graphics settings.
 - **100% Save-Safe Uninstall:** Open **VicePlus** → **Uninstall** (or Windows **Settings → Apps → Installed Apps → VicePlus**). Uninstall removes every VicePlus file, restores your original configs byte-for-byte, and **never touches your GTA VI story saves**.
+
+## What Changed in Beta 7
+
+- **Vice City Casino Luxury Visuals, Seating & Lighting Overhaul:** Fixed floating seated billionaires and poker rivals (`SET_ENTITY_NO_COLLISION_ENTITY` + exact chair seat height + freeze until alarm/panic), fixed Blackjack dealer table clipping, upgraded barstools (`stool_gold`) and foyer Louis XV console, added real bill counter & cash bundles inside Cashier Cage and Manager Desk, and upgraded Cashier Cage, side-aisle, VIP Sovereign, BOH, and Pier lighting (**24/24** live Tier 2 Casino checks visually verified).
+- **Real GTA VI `1.0.2.1` Horse `.zkit` & Global Invisible Ped Fix:** Reverse-engineered `packs.rpf/packs/base/data/character_kits_streamed.rpf/crm_horse_generic_m_00.zkit` to discover that `crm_horse_quarter_m_00` and `crm_horse_m_00` are fragment-only stubs without `.zkit` drawables, and that `VISE::_CREATE_PED_TRACKED` spawns async peds hidden unless `ENTITY::SET_ENTITY_VISIBLE` + `ENTITY::SET_ENTITY_ALPHA` are applied. Switched all 8 horse breeds, races, ambient paddock horses, and exotic stable horses to the complete `crm_horse_generic_m_00` metaped with Rockstar's native `.zkit` coat and 8-component saddled presets (`0x03104D59`), and restored ped visibility across **Pets**, **Horses**, **Jobs**, and **Co-Op** — live grazing paddock horses and Pet Shop Labrador Retriever + French Bulldog companions are now visually verified in-game!
+- **World Venue Prop Kits & Real Walk-In Locations Overhaul:** Eliminated floating 2m ceiling-mount monitors (`prop_am_monitor_lcd_01a`), outdoor glass bakery cases, pop-up tent spam, and giant white silage bales across all Leonida venues; introduced **desk-anchored tabletop Z** (`poll_pending_venue_props` reads the settled desk's actual `GET_ENTITY_COORDS` Z before placing laptops/phones millimeter-flush on any terrain slope); moved **Ocean Beach Pharmacy & Mart** inside Rockstar's real walk-in convenience/pharmacy MLO (`sb33_cnv_1_gf_milo_`); moved **Vice City General Hospital ER** onto the bright sunlit ER main entrance terrace; placed **Tallaloko Lakeside Resort VIP** concierge right beside Rockstar's real lakeside Magnolia Resort Kiosk & Bar; grounded **Starlet Motel** and **Ocean Beach Cab Stand** cleanly off curbs/roads; and deduplicated NPC names across all motels, vet shops, and dealerships.
+- **Full Regression Verified (`108/108` Headless + `55/55` Live Tier 2 + `18/18` Rust + `14/14` Python + `9/9` Fresh E2E):** Every Tier 1 Headless input mode (`KBM`, `Xbox`, `DualSense`), all 5 live Tier 2 suites (`casino` 24/24, `world` 5/5, `list5` 10/10, `list4` 14/14, `standalone_phone` 2/2), all 5 validation gates (`40` Luau files, `0` errors), and fresh-machine real-mouse-click E2E passed cleanly.
 
 ## What Changed in Beta 6
 
