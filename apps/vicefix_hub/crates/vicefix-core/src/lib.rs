@@ -585,6 +585,54 @@ abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789 *VISE-Runner-Bu
     }
 
     #[test]
+    fn cnf2_launches_with_game_path_and_backs_up_gamesave_without_cross_format_sync() {
+        let tmp = TempDir::new().unwrap();
+        let cnf = tmp.path().join("cnf");
+        write_file(&cnf.join("bin/cnf.exe"), b"CNF");
+        let game_exe = tmp.path().join("My Games").join("Game").join("game_scarlett_master.exe");
+        write_file(&game_exe, b"MZ");
+        write_file(&cnf.join("game.txt"), format!("{}\r\n", game_exe.display()).as_bytes());
+        let save_rel = "000900002C4E0001/scid-0/f3ad35e1a05a7da0/v1/1";
+        write_file(&cnf.join("GameSave").join(save_rel), b"CNF_SAVE");
+
+        // The game path is the only argument, from the verified game or from CNF's own game.txt.
+        let port = inspect_port(&cnf).unwrap();
+        let game_arg = vec![game_exe.to_string_lossy().to_string()];
+        let cmd = build_launch_command(&port, Some(&game_exe)).unwrap();
+        assert_eq!(cmd.exe, cnf.join("bin/cnf.exe"));
+        assert_eq!(cmd.args, game_arg);
+        assert_eq!(build_launch_command(&port, None).unwrap().args, game_arg);
+
+        // The pre-install backup holds CNF's real saves.
+        let hub = HubPaths::from_root(tmp.path().join("Hub"));
+        let zip_path = crate::installer::backup_port_saves(&hub, &port).unwrap().unwrap();
+        let mut zip = zip::ZipArchive::new(File::open(zip_path).unwrap()).unwrap();
+        let mut saved = Vec::new();
+        std::io::Read::read_to_end(&mut zip.by_name(save_rel).unwrap(), &mut saved).unwrap();
+        assert_eq!(saved, b"CNF_SAVE");
+
+        // Saves are never copied between CNF and the ports with the other layout, in either direction.
+        let mk = |name: &str| {
+            let dir = tmp.path().join(name);
+            write_file(&dir.join("bin/larp.exe"), b"LARP");
+            write_file(&dir.join("data/7952987A/saves/u/s/SARC0015~x/v1/0"), name.as_bytes());
+            inspect_port(&dir).unwrap()
+        };
+        let (lmb, other) = (mk("larp-more-better"), mk("vodka-continued"));
+        assert!(sync_saves(&hub, &lmb, &[port.clone()]).is_err());
+        assert!(sync_saves(&hub, &port, &[lmb.clone()]).is_err());
+        let res = sync_saves(&hub, &lmb, &[port.clone(), other.clone()]).unwrap();
+        assert_eq!(res.synced_targets, vec![other.id]);
+        assert!(!cnf.join("GameSave/u").exists());
+        assert_eq!(fs::read(cnf.join("GameSave").join(save_rel)).unwrap(), b"CNF_SAVE");
+
+        // No game.txt and no selected game: a clear error instead of a process that exits at once.
+        fs::remove_file(cnf.join("game.txt")).unwrap();
+        let err = build_launch_command(&port, None).unwrap_err().to_string();
+        assert!(err.contains("cnf.exe"), "{err}");
+    }
+
+    #[test]
     fn process_lock_error_formatting_and_detection_helper() {
         assert!(check_process_names_locked(&["explorer.exe".into(), "notepad.exe".into()]).is_ok());
 

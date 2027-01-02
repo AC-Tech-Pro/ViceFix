@@ -37,8 +37,8 @@ use crate::game::{sha256_file, DLSS5_FP16_SHA256};
 use crate::hardware::HardwareProfile;
 use crate::modules::is_path_enabled;
 use crate::ports::{
-    inspect_port, inspect_port_health, read_game_dir_from_port, AttachmentHealth, DiscoveredPort,
-    ModifiedEntry, PortReceipt, ReceiptEntry, DISABLED_XINPUT_FILENAME,
+    inspect_port, inspect_port_health, is_cnf_runner_exe, read_game_dir_from_port,
+    AttachmentHealth, DiscoveredPort, ModifiedEntry, PortReceipt, ReceiptEntry, DISABLED_XINPUT_FILENAME,
 };
 
 pub const VICEFIX_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -677,7 +677,8 @@ pub fn read_engine_manifest(hub: &HubPaths) -> Option<EngineManifest> {
         .and_then(|s| serde_json::from_str(&s).ok())
 }
 
-/// Creates a timestamped ZIP archive of `<port>\data\7952987A\saves\` before modifying any port.
+/// Creates a timestamped ZIP archive of the port's saves (`data\7952987A\saves\`, or `GameSave\` for CNF 2.0)
+/// before modifying any port.
 /// Returns `Ok(None)` if the port has no saves yet.
 pub fn backup_port_saves(hub: &HubPaths, port: &DiscoveredPort) -> Result<Option<PathBuf>> {
     if !port.saves_dir.is_dir() {
@@ -1380,14 +1381,24 @@ pub fn sync_saves(
             source_port.saves_dir.display()
         )));
     }
+    // CNF 2.0 stores the same saves in another folder layout and file order, so a plain copy is unreadable there.
+    let uses_cnf_layout =
+        |p: &DiscoveredPort| p.runner_exe.as_deref().is_some_and(is_cnf_runner_exe);
+    let source_is_cnf = uses_cnf_layout(source_port);
+    let (compatible, incompatible): (Vec<_>, Vec<_>) = target_ports
+        .iter()
+        .filter(|t| t.id != source_port.id)
+        .partition(|t| uses_cnf_layout(t) == source_is_cnf);
+    if compatible.is_empty() && !incompatible.is_empty() {
+        return Err(ViceFixError::Port(
+            "CNF 2.0 uses a different save format, so saves can't be copied between it and other ports.".into(),
+        ));
+    }
     let mut synced_targets = Vec::new();
     let mut backups_created = Vec::new();
     let mut files_copied = 0usize;
 
-    for target in target_ports {
-        if target.id == source_port.id {
-            continue;
-        }
+    for target in compatible {
         if let Some(bak) = backup_port_saves(hub, target)? {
             backups_created.push(bak);
         }

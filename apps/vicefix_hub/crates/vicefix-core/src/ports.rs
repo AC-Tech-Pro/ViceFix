@@ -230,6 +230,25 @@ fn is_dynamic_runner_exe_name(name: &str) -> bool {
         || lo.starts_with("lmb_")
 }
 
+/// True for CNF 2.0 (`bin\cnf.exe`). It takes the game executable as its first argument and keeps its
+/// saves in its own `GameSave\` layout. The older CNF-Larp builds run `larp.exe` and are not affected.
+pub fn is_cnf_runner_exe(exe: &Path) -> bool {
+    exe.file_name()
+        .map(|n| n.to_string_lossy().eq_ignore_ascii_case("cnf.exe"))
+        .unwrap_or(false)
+}
+
+/// CNF 2.0 always keeps `game.txt` and `GameSave\` in `%LOCALAPPDATA%\cnf`, wherever its build folder is.
+fn cnf_data_dir(root_dir: &Path, local_appdata: Option<&Path>) -> PathBuf {
+    if root_dir.join("GameSave").is_dir() || root_dir.join("game.txt").is_file() {
+        return root_dir.to_path_buf();
+    }
+    local_appdata
+        .map(|la| la.join("cnf"))
+        .filter(|d| d.is_dir())
+        .unwrap_or_else(|| root_dir.to_path_buf())
+}
+
 fn dir_has_game_host_exe(dir: &Path) -> bool {
     if !dir.is_dir() {
         return false;
@@ -314,6 +333,20 @@ fn detect_runner_exe(root: &Path, bin_dir: &Path) -> Option<PathBuf> {
 }
 
 pub fn read_game_dir_from_port(port: &DiscoveredPort) -> Option<PathBuf> {
+    if port.runner_exe.as_deref().is_some_and(is_cnf_runner_exe) {
+        // `saves_dir` is `<cnf data dir>\GameSave`; `game.txt` beside it holds the full executable path.
+        let game_txt = port.saves_dir.parent()?.join("game.txt");
+        let txt = fs::read_to_string(game_txt).ok()?;
+        let raw = txt.trim_start_matches('\u{feff}').lines().next()?.trim().trim_matches('"');
+        let mut dir = PathBuf::from(raw);
+        if dir
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+        {
+            dir.pop();
+        }
+        return (!dir.as_os_str().is_empty()).then_some(dir);
+    }
     for dir in [&port.root_dir, &port.bin_dir] {
         for cfg in ["lmb.toml", "vodka.toml", "config.toml", "settings.toml"] {
             let toml_p = dir.join(cfg);
@@ -387,11 +420,17 @@ pub fn build_launch_command(
         && !fname.contains("launcher")
         && !fname.contains("more-better");
 
-    if is_hosted_cli_larp {
-        let mut args = vec!["run".to_string(), "--execute".to_string()];
-        if let Some(ref toml_p) = port.lmb_toml {
-            args.push("--config".to_string());
-            args.push(toml_p.to_string_lossy().to_string());
+    // CNF 2.0: `cnf.exe <game_scarlett_master.exe>`, as its own `launch.cmd` does. Without it, CNF exits at once.
+    let is_cnf = is_cnf_runner_exe(&exe);
+
+    if is_hosted_cli_larp || is_cnf {
+        let mut args = Vec::new();
+        if is_hosted_cli_larp {
+            args.extend(["run".to_string(), "--execute".to_string()]);
+            if let Some(ref toml_p) = port.lmb_toml {
+                args.push("--config".to_string());
+                args.push(toml_p.to_string_lossy().to_string());
+            }
         }
         let game_exe_path = verified_game_exe.map(Path::to_path_buf).or_else(|| {
             read_game_dir_from_port(port).map(|gd| {
@@ -405,8 +444,9 @@ pub fn build_launch_command(
         });
         let gexe = game_exe_path.ok_or_else(|| {
             ViceFixError::Port(
-                "Direct larp.exe launch requires a configured GTA VI Game\\ folder (select Game\\ in VicePlus)."
-                    .into(),
+                format!(
+                    "Direct {fname} launch requires a configured GTA VI Game\\ folder (select Game\\ in VicePlus)."
+                ),
             )
         })?;
         args.push(gexe.to_string_lossy().to_string());
@@ -637,11 +677,16 @@ pub fn inspect_port(dir: &Path) -> Option<DiscoveredPort> {
         .unwrap_or_else(|| "custom-port".into());
 
     let data_dir = root_dir.join("data").join(TITLE_ID_DIR);
-    let saves_dir = data_dir.join("saves");
     let settings_ini = data_dir.join("settings.ini");
     let lmb_toml_cand = root_dir.join("lmb.toml");
     let lmb_toml = lmb_toml_cand.is_file().then_some(lmb_toml_cand);
     let runner_exe = detect_runner_exe(&root_dir, &bin_dir);
+    let saves_dir = if runner_exe.as_deref().is_some_and(is_cnf_runner_exe) {
+        let la = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+        cnf_data_dir(&root_dir, la.as_deref()).join("GameSave")
+    } else {
+        data_dir.join("saves")
+    };
     let (has_vise, vise_version) = read_vise_version(&bin_dir);
     let has_rgvi_phone = bin_dir.join("plugins").join("rgvi-phone.asi").is_file()
         || bin_dir
