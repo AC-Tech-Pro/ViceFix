@@ -252,24 +252,19 @@ fn dir_has_game_host_exe(dir: &Path) -> bool {
 }
 
 fn detect_runner_exe(root: &Path, bin_dir: &Path) -> Option<PathBuf> {
-    // Prefer real GUI launchers (`larp-launcher.exe`, `vodka-launcher.exe`, etc.) before CLI exes!
-    let preferred = [
-        "larp-launcher.exe",
+    // ALWAYS prefer the direct game host binary over wrapper launchers (`larp-launcher.exe`, `vodka-launcher.exe`)
+    // so clicking "Play GTA VI" boots the game immediately instead of opening another launcher!
+    let direct_hosts = [
+        "larp.exe",
+        "native-vi.exe",
         "larp-more-better.exe",
-        "vodka-launcher.exe",
         "vodka-continued.exe",
         "vodka_continued.exe",
         "vodka.exe",
-        "tequila-launcher.exe",
         "tequila.exe",
         "victory.exe",
         "revictory.exe",
         "nvictory.exe",
-        "launcher.exe",
-        "larp.exe",
-        "native-vi.exe",
-        "larp-znver5.exe",
-        "larp-alderlake.exe",
         "cnf.exe",
         "darner.exe",
         "clancy.exe",
@@ -277,29 +272,41 @@ fn detect_runner_exe(root: &Path, bin_dir: &Path) -> Option<PathBuf> {
         "hustler.exe",
         "recomp.exe",
         "gtavi.exe",
+        "larp-znver5.exe",
+        "larp-alderlake.exe",
     ];
-    for name in preferred {
+    for name in direct_hosts {
         if is_phantom_helper_exe(name) {
             continue;
         }
-        for dir in [root, bin_dir] {
+        // Check bin_dir first (actual runtime folder), then root
+        for dir in [bin_dir, root] {
             let p = dir.join(name);
             if p.is_file() {
                 return Some(p);
             }
         }
     }
-    // Dynamic fallback for CPU-tuned / fork runner executable names (e.g. `larp-zen4.exe`, `vodka-v2.exe`)
-    for dir in [root, bin_dir] {
+    // Dynamic fallback for CPU-tuned / fork direct game binaries (skipping launcher-only wrappers)
+    for dir in [bin_dir, root] {
         if let Ok(rd) = fs::read_dir(dir) {
             for ent in rd.filter_map(|e| e.ok()) {
                 if !ent.file_type().map(|t| t.is_file()).unwrap_or(false) {
                     continue;
                 }
                 let n = ent.file_name().to_string_lossy().to_string();
-                if is_dynamic_runner_exe_name(&n) {
+                if is_dynamic_runner_exe_name(&n) && !is_launcher_only_exe(&n) {
                     return Some(ent.path());
                 }
+            }
+        }
+    }
+    // Last-resort fallback: wrapper launcher only if no direct host executable exists
+    for name in ["larp-launcher.exe", "vodka-launcher.exe", "tequila-launcher.exe", "launcher.exe"] {
+        for dir in [root, bin_dir] {
+            let p = dir.join(name);
+            if p.is_file() {
+                return Some(p);
             }
         }
     }
@@ -887,6 +894,7 @@ pub fn diagnose_port(port: &DiscoveredPort) -> PortDiagnostic {
                 let lo = t.to_lowercase();
                 (lo.starts_with("larp_no_mods") && (lo.contains("= \"1\"") || lo.ends_with("= 1")))
                     || (lo.starts_with("clean_session") && lo.contains("true"))
+                    || (lo.starts_with("clean_launch") && lo.contains("true"))
             })
         })
         .unwrap_or(false);
@@ -938,50 +946,49 @@ pub fn diagnose_port(port: &DiscoveredPort) -> PortDiagnostic {
     let (verdict, summary, next_step) = if matches!(port.health, AttachmentHealth::NotAttached) {
         (
             "not_attached".to_string(),
-            "ViceFix is not attached to this runner yet.".to_string(),
-            "Click Attach ViceFix or Install ViceFix to install into this runner.".to_string(),
+            "ViceFix is not installed in this folder yet.".to_string(),
+            "Click Install ViceFix to install it automatically.".to_string(),
         )
     } else if disabled_present && !xinput_present {
         (
             "blocked".to_string(),
-            "ViceFix is currently paused (Vanilla Mode).".to_string(),
-            "Click Enable ViceFix, then launch or restart GTA VI.".to_string(),
+            "ViceFix is currently turned off (Original Game mode).".to_string(),
+            "Flip the switch back to On, then start GTA VI.".to_string(),
         )
     } else if !xinput_present || !vise_core_present || !bridge_present {
         (
             "missing_files".to_string(),
-            "Required ViceFix/VISE files are missing from the runner folder (Windows Defender or a runner update may have removed xinput1_4.dll).".to_string(),
-            "Add an exclusion for the runner folder in Windows Security if quarantined, then click Verify / Repair.".to_string(),
+            "Some ViceFix files are missing (antivirus or a game update may have removed xinput1_4.dll).".to_string(),
+            "Allow the folder in Windows Security if blocked, then click Repair files.".to_string(),
         )
     } else if lmb_vise_off_present || lmb_no_mods_set {
         (
             "blocked".to_string(),
             if lmb_no_mods_set {
-                "LMB has Clean Session / LARP_NO_MODS enabled in lmb.toml, which blocks all mods.".to_string()
+                "Clean Session is turned on in LMB, which blocks all mods.".to_string()
             } else {
-                "LMB Launcher has VISE paused (xinput1_4.dll.off is present).".to_string()
+                "Mods are paused in LMB (xinput1_4.dll.off is present).".to_string()
             },
-            "Turn OFF Clean Session in LMB Launcher (or click Verify / Repair in ViceFix Hub), then start GTA VI.".to_string(),
+            "Turn off Clean Session in LMB or click Repair files, then launch GTA VI.".to_string(),
         )
     } else if vise_log_exists && bridge_ready_in_log {
         (
             "confirmed_loaded".to_string(),
             format!(
-                "Confirmed! GTA VI loaded VISE {} and ViceFix ModManagerBridge on last launch ({}).",
-                vise_log_version.as_deref().unwrap_or("OK"),
+                "Confirmed! ViceFix loaded properly on your last launch ({}).",
                 vise_log_updated_utc.as_deref().unwrap_or("recent")
             ),
-            "In Story Mode, open Pause -> Mods, check the Ocean Beach Casino pier, or open the Sunshine phone app.".to_string(),
+            "In-game, press Pause -> Mods, visit the Ocean Beach Casino pier, or open your phone.".to_string(),
         )
     } else {
         (
             "installed_not_launched_yet".to_string(),
             if vise_log_exists {
-                "VISE started, but ModManagerBridge was not logged yet (game may not have finished booting or plugins failed).".to_string()
+                "GTA VI started loading mods, but did not finish loading ViceFix yet.".to_string()
             } else {
-                "Files are installed & verified here, but no vise.log exists yet (either you haven't launched GTA VI yet, or you launched a different runner folder/exe).".to_string()
+                "ViceFix is installed and ready — launch GTA VI once to verify.".to_string()
             },
-            "Click the Launch button right here in ViceFix Hub so you launch this exact runner, load into Story Mode, then click Check Game Status again.".to_string(),
+            "Click Play GTA VI above, load into Story Mode, then click Check status again.".to_string(),
         )
     };
 

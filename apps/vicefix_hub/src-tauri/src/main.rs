@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 use std::process::Command;
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
@@ -78,7 +80,7 @@ fn extra_portable_roots() -> Vec<PathBuf> {
             roots.push(app);
         }
     }
-    for drive in ["C", "D", "E", "F", "G"] {
+    for drive in ["C", "D", "E", "F", "G", "H", "A"] {
         let g = PathBuf::from(format!("{drive}:\\Games"));
         if g.is_dir() {
             roots.push(g);
@@ -96,11 +98,114 @@ fn extra_portable_roots() -> Vec<PathBuf> {
     roots
 }
 
+/// Scans Desktop & Start Menu `.lnk` shortcuts for GTA VI runner folders (zero-effort discovery
+/// even if a beginner extracted LMB / Vodka / VIctory into a custom drive or nested directory).
+fn discover_shortcut_target_dirs() -> Vec<PathBuf> {
+    let mut lnk_dirs = Vec::new();
+    if let Ok(up) = std::env::var("USERPROFILE") {
+        lnk_dirs.push(PathBuf::from(&up).join("Desktop"));
+    }
+    if let Some(app) = roaming_appdata() {
+        lnk_dirs.push(
+            app.join("Microsoft")
+                .join("Windows")
+                .join("Start Menu")
+                .join("Programs"),
+        );
+    }
+    let mut found = Vec::new();
+    for dir in lnk_dirs {
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        for ent in rd.filter_map(|e| e.ok()) {
+            let p = ent.path();
+            let lo = ent.file_name().to_string_lossy().to_lowercase();
+            if !lo.ends_with(".lnk") {
+                continue;
+            }
+            if !["gta", "larp", "lmb", "vodka", "tequila", "victory", "cnf", "darner", "vice"]
+                .iter()
+                .any(|k| lo.contains(k))
+            {
+                continue;
+            }
+            if let Ok(bytes) = std::fs::read(&p) {
+                // Extract ASCII & UTF-16LE Windows drive paths (`X:\...\*.exe`) cleanly from .lnk binary
+                let mut candidates = Vec::new();
+                // ASCII scan
+                let mut i = 0;
+                while i + 6 < bytes.len() {
+                    if bytes[i].is_ascii_alphabetic() && bytes[i + 1] == b':' && bytes[i + 2] == b'\\' {
+                        let start = i;
+                        let mut end = i + 3;
+                        while end < bytes.len() && bytes[end] >= 0x20 && bytes[end] < 0x7F {
+                            end += 1;
+                        }
+                        if let Ok(s) = std::str::from_utf8(&bytes[start..end]) {
+                            if s.to_lowercase().ends_with(".exe") {
+                                candidates.push(PathBuf::from(s));
+                            }
+                        }
+                        i = end;
+                    } else {
+                        i += 1;
+                    }
+                }
+                // UTF-16LE scan
+                if bytes.len() >= 12 {
+                    let u16s: Vec<u16> = bytes
+                        .chunks_exact(2)
+                        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                        .collect();
+                    let mut j = 0;
+                    while j + 6 < u16s.len() {
+                        if u16s[j] < 128
+                            && (u16s[j] as u8).is_ascii_alphabetic()
+                            && u16s[j + 1] == b':' as u16
+                            && u16s[j + 2] == b'\\' as u16
+                        {
+                            let start = j;
+                            let mut end = j + 3;
+                            while end < u16s.len() && u16s[end] >= 0x20 && u16s[end] != 0 {
+                                end += 1;
+                            }
+                            let s = String::from_utf16_lossy(&u16s[start..end]);
+                            if s.to_lowercase().ends_with(".exe") {
+                                candidates.push(PathBuf::from(s));
+                            }
+                            j = end;
+                        } else {
+                            j += 1;
+                        }
+                    }
+                }
+                for exe in candidates {
+                    if let Some(parent) = exe.parent() {
+                        if parent.is_dir() {
+                            found.push(parent.to_path_buf());
+                            if parent
+                                .file_name()
+                                .map(|n| n.to_string_lossy().eq_ignore_ascii_case("bin"))
+                                .unwrap_or(false)
+                            {
+                                if let Some(grand) = parent.parent() {
+                                    found.push(grand.to_path_buf());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
 fn discover_all_ports(hub: &HubPaths) -> Vec<vicefix_core::ports::DiscoveredPort> {
     let la = local_appdata();
     let prof = load_profile(&hub.user_dir);
     let mut custom = prof.custom_port_dirs.clone();
     custom.extend(discover_vodka_family_dirs(roaming_appdata().as_deref()));
+    custom.extend(discover_shortcut_target_dirs());
     discover_ports_with_search_roots(la.as_deref(), &custom, &extra_portable_roots())
 }
 
@@ -108,15 +213,16 @@ fn run_scan(hub: &HubPaths) -> SystemScan {
     let la = local_appdata();
     let extras = extra_portable_roots();
     let mut scan = scan_system_with_roots(hub, la.as_deref(), &extras);
-    // Merge VODKA / Tequila runners discovered from %APPDATA%\app.skuza.vodka\launcher-config.json
-    let vodka_dirs = discover_vodka_family_dirs(roaming_appdata().as_deref());
-    if !vodka_dirs.is_empty() {
+    // Merge VODKA / Tequila config folders and Desktop/Start Menu shortcut targets
+    let mut extra_dirs = discover_vodka_family_dirs(roaming_appdata().as_deref());
+    extra_dirs.extend(discover_shortcut_target_dirs());
+    if !extra_dirs.is_empty() {
         let mut seen: std::collections::HashSet<String> = scan
             .ports
             .iter()
             .map(|p| p.bin_dir.to_string_lossy().to_lowercase())
             .collect();
-        for vd in vodka_dirs {
+        for vd in extra_dirs {
             if let Some(port) = inspect_port(&vd) {
                 let key = port.bin_dir.to_string_lossy().to_lowercase();
                 if seen.insert(key) {
@@ -265,9 +371,9 @@ fn cmd_add_custom_port(path: String) -> Result<SystemScan, String> {
     let p = PathBuf::from(&path);
     let Some(port) = inspect_port(&p) else {
         if p.join("game_scarlett_master.exe").is_file() || p.join("levels.rpf").is_file() {
-            return Err("You selected the read-only GTA VI Game\\ folder (no runner executable found there). Please select your PC runner folder instead (where larp-launcher.exe, larp.exe, vodka.exe, cnf.exe, or victory.exe lives).".into());
+            return Err("That is the original GTA VI Game folder. Select the folder where you normally launch GTA VI from (for example larp-more-better, vodka, or victory).".into());
         }
-        return Err("No compatible GTA VI PC port executable (larp-launcher.exe, larp.exe, vodka.exe, tequila.exe, cnf.exe, victory.exe, darner.exe) was found in that folder.".into());
+        return Err("No GTA VI launch file (larp.exe, vodka.exe, victory.exe, or larp-launcher.exe) was found in that folder.".into());
     };
     let mut prof = load_profile(&hub.user_dir);
     if !prof
@@ -282,7 +388,13 @@ fn cmd_add_custom_port(path: String) -> Result<SystemScan, String> {
 }
 
 #[tauri::command]
-fn cmd_install(app: AppHandle, req: InstallRequest) -> Result<InstallResult, String> {
+async fn cmd_install(app: AppHandle, req: InstallRequest) -> Result<InstallResult, String> {
+    tauri::async_runtime::spawn_blocking(move || cmd_install_sync(app, req))
+        .await
+        .map_err(|e| format!("Install task failed: {e}"))?
+}
+
+fn cmd_install_sync(app: AppHandle, req: InstallRequest) -> Result<InstallResult, String> {
     ensure_no_game_processes_running().map_err(|e| e.to_string())?;
     let hub = hub_paths()?;
     let total = 5usize;
@@ -291,8 +403,8 @@ fn cmd_install(app: AppHandle, req: InstallRequest) -> Result<InstallResult, Str
         &app,
         1,
         total,
-        "Preparing Offline ViceFix Engine",
-        "Unpacking verified ViceFix engine & pinned VISE 1.2.0 runtime into %LOCALAPPDATA%\\ViceFix...",
+        "Preparing ViceFix",
+        "Unpacking files...",
     );
     let scan_before = run_scan(&hub);
     let mut profile = req.profile;
@@ -347,8 +459,8 @@ fn cmd_install(app: AppHandle, req: InstallRequest) -> Result<InstallResult, Str
         &app,
         2,
         total,
-        "Checking VISE Runtime Dependency",
-        "Verifying official VISE >= 1.2.0 runtime (using bundled offline cache or local port)...",
+        "Checking Compatibility",
+        "Verifying GTA VI mod runtime...",
     );
     let _ = ensure_vise_cached(&hub.deps_vise_dir, &scan_before.ports, None, None)
         .map_err(|e| e.to_string())?;
@@ -379,11 +491,8 @@ fn cmd_install(app: AppHandle, req: InstallRequest) -> Result<InstallResult, Str
         &app,
         3,
         total,
-        "Backing Up Saves & Attaching Ports",
-        &format!(
-            "Hardlinking ViceFix into {} port(s) (zero Game\\ folder mutation)...",
-            targets.len()
-        ),
+        "Installing into GTA VI",
+        "Backing up your saves and installing ViceFix...",
     );
     let mut attached = Vec::new();
     for port in &targets {
@@ -428,8 +537,8 @@ fn cmd_install(app: AppHandle, req: InstallRequest) -> Result<InstallResult, Str
         &app,
         5,
         total,
-        "Installing Canonical Hub & Windows Entry",
-        "Copying ViceFixHub.exe to %LOCALAPPDATA%\\ViceFix\\ and registering HKCU Uninstall...",
+        "Finishing Setup",
+        "Saving your setup...",
     );
     if let Ok(exe) = std::env::current_exe() {
         let canonical = install_canonical_hub_exe(&hub, &exe).unwrap_or(exe);
@@ -613,14 +722,24 @@ fn cmd_launch_port(port_id: String) -> Result<(), String> {
         .ports
         .iter()
         .find(|p| p.id.eq_ignore_ascii_case(&port_id))
-        .ok_or_else(|| format!("Port '{port_id}' not found."))?;
+        .ok_or_else(|| format!("GTA VI installation '{port_id}' not found."))?;
     let game_exe = scan.game.as_ref().map(|g| g.exe_path.as_path());
     let launch = build_launch_command(port, game_exe).map_err(|e| e.to_string())?;
-    Command::new(&launch.exe)
-        .args(&launch.args)
-        .current_dir(&launch.cwd)
-        .spawn()
-        .map_err(|e| format!("Failed to launch {}: {e}", launch.exe.display()))?;
+    let mut cmd = Command::new(&launch.exe);
+    cmd.args(&launch.args).current_dir(&launch.cwd);
+    // Pass LARP_DATA_DIR & LARP_GAME_DIR so direct `bin\larp.exe` launch uses the exact right saves & Game\ folder
+    cmd.env("LARP_DATA_DIR", &port.root_dir.join("data"));
+    if let Some(gdir) = game_exe.and_then(|p| p.parent()) {
+        cmd.env("LARP_GAME_DIR", gdir);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        // CREATE_NO_WINDOW prevents a stray black console window when launching `bin\larp.exe` directly into GTA VI!
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd.spawn()
+        .map_err(|e| format!("Could not start GTA VI ({}): {e}", launch.exe.display()))?;
     Ok(())
 }
 
@@ -671,6 +790,18 @@ fn main() {
             let _ = uninstall_all(&hub, &ports, keep_user, true);
         }
         return;
+    }
+
+    // Keep WebView2 user data cleanly inside %LOCALAPPDATA%\ViceFix\webview so double-clicking
+    // ViceFixSetup.exe from Downloads or Desktop never leaves a stray `.WebView2` folder beside it.
+    if std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_none() {
+        if let Ok(hub) = hub_paths() {
+            let wv = hub.root.join("webview");
+            let _ = std::fs::create_dir_all(&wv);
+            unsafe {
+                std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", &wv);
+            }
+        }
     }
 
     tauri::Builder::default()

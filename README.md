@@ -8,7 +8,7 @@ ViceFix is a community mod for GTA VI 1.0.2.1 with VISE 1.2.0. Its scope include
 
 ---
 
-**Windows beta** · [GUI installer, PowerShell command, diagnostics, toggle and removal](docs/beta.md) · [GitHub prerelease (`beta-4.0.0-4`)](https://github.com/AC-Tech-Pro/ViceFix/releases/tag/beta-4.0.0-4)
+**Windows beta** · [GUI installer, PowerShell command, diagnostics, toggle and removal](docs/beta.md) · [GitHub prerelease (`beta-4.0.0-5`)](https://github.com/AC-Tech-Pro/ViceFix/releases/tag/beta-4.0.0-5)
 
 The standalone beta ships as a single-file desktop GUI installer (`ViceFixSetup.exe`) with the Ocean Beach pier casino, official **VISE 1.3.0**, LMB v0.9 Moonshot Native + Vodka/VIctory/CNF 2.0 support, live game-load diagnostics, 1-click Disable/Enable vanilla toggle, and save-safe uninstall built in.
 

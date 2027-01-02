@@ -206,8 +206,27 @@ pub fn find_running_game_processes() -> Vec<String> {
 }
 
 /// Refuses file mutations when GTA VI or any PC port runner is active (`PH-25`).
+/// If only our own orphaned `vicefix_phone_host.exe` remains after the game exited, closes it automatically
+/// so users are never stuck seeing a mysterious helper-process error!
 pub fn ensure_no_game_processes_running() -> Result<()> {
-    let running = find_running_game_processes();
+    let mut running = find_running_game_processes();
+    let only_phone_host = !running.is_empty()
+        && running
+            .iter()
+            .all(|n| n.eq_ignore_ascii_case("vicefix_phone_host.exe"));
+    if only_phone_host {
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let _ = std::process::Command::new("taskkill")
+                .args(["/F", "/IM", "vicefix_phone_host.exe"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output();
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+        running = find_running_game_processes();
+    }
     check_process_names_locked(&running)
 }
 

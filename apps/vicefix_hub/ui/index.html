@@ -26,11 +26,7 @@
       <span class="brand-ver" id="top-version">v4.0.0</span>
     </div>
     <div class="top-actions">
-      <button class="ghost-btn" id="btn-jump-dashboard" hidden>Dashboard</button>
-      <button class="ghost-btn" id="btn-rescan" title="Rescan installed runners">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
-        Rescan
-      </button>
+      <button class="ghost-btn" id="btn-jump-dashboard" hidden>Back to Home</button>
     </div>
   </header>
 
@@ -51,10 +47,10 @@
 
           <div class="hero-actions">
             <button class="btn primary lg" id="btn-express">Install ViceFix</button>
-            <button class="btn glass lg" id="btn-custom-start">Customize</button>
+            <button class="text-link-btn" id="btn-custom-start">Custom setup</button>
           </div>
 
-          <div class="hero-foot">Saves are backed up automatically &middot; Game files stay untouched</div>
+          <div class="hero-foot">Saves are backed up automatically &middot; Original game files stay untouched</div>
         </div>
       </div>
 
@@ -94,7 +90,7 @@
       </div>
     </section>
 
-    <!-- 5-Step Custom Setup -->
+    <!-- 3-Step Custom Setup -->
     <section id="setup-wizard" class="wizard-wrap" hidden>
       <div class="wizard-head">
         <div class="stepper" id="wizard-stepper"></div>
@@ -124,16 +120,16 @@
     </section>
   </main>
 
-  <!-- MODE 2: HUB DASHBOARD -->
+  <!-- MODE 2: HOME HUB -->
   <div class="hub-layout" id="view-dashboard" hidden>
     <aside class="sidebar">
       <button class="nav-btn active" data-tab="overview">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
-        Overview
+        Home
       </button>
       <button class="nav-btn" data-tab="modules">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
-        Modules
+        Features
       </button>
       <button class="nav-btn" data-tab="saves">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>

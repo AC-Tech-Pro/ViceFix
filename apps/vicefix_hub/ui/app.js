@@ -13,7 +13,15 @@
     ['ko', '한국어'], ['ja', '日本語'], ['zh', '中文'], ['tr', 'Türkçe'],
   ];
 
-  const WIZ_STEPS = ['Runner', 'Modules', 'Graphics', 'Controls', 'Install'];
+  const GFX_LABELS = {
+    keep_existing: 'Keep my current graphics',
+    auto_recommended: 'Auto',
+    performance: 'Performance',
+    quality: 'Quality',
+    ultra_rt: 'Ultra RT',
+  };
+
+  const WIZ_STEPS = ['Features', 'Settings', 'Install'];
 
   const MOD_ART = {
     core_engine: 'assets/hero.jpg',
@@ -49,9 +57,9 @@
   let activeTab = 'overview';
   let updateInfo = null;
   let busy = false;
-  let hasEmbeddedPayload = false;
   let displayVersion = '4.0.0';
-  let activeDiagnostics = {};
+  let activeDiag = null;
+  let activeDiagPortId = null;
 
   let toastTimer = null;
   function toast(msg, isErr = false) {
@@ -61,6 +69,17 @@
     el.hidden = false;
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { el.hidden = true; }, 4200);
+  }
+
+  function friendlyInstallName(p) {
+    const id = (p.id || '').toLowerCase();
+    if (id === 'larp-more-better') return 'GTA VI (LMB)';
+    if (id.includes('vodka')) return 'GTA VI (Vodka)';
+    if (id.includes('tequila')) return 'GTA VI (Tequila)';
+    if (id.includes('victory')) return 'GTA VI (VIctory)';
+    if (id.includes('cnf')) return 'GTA VI (CNF)';
+    if (id.includes('darner')) return 'GTA VI (Darner)';
+    return `GTA VI (${p.display_name})`;
   }
 
   function applyScan(newScan) {
@@ -76,14 +95,6 @@
       syncSourcePort = best ? best.id : '';
     }
     $('top-version').textContent = 'v' + (displayVersion || scan.vicefix_version);
-  }
-
-  function portStatus(health) {
-    if (!health || health.status === 'not_attached') return { cls: '', dot: '', text: 'Not installed' };
-    if (health.status === 'healthy') return { cls: 'ok', dot: 'ok', text: 'Active' };
-    if (health.status === 'disabled') return { cls: 'warn', dot: 'warn', text: 'Vanilla mode' };
-    const miss = (health.missing_files || []).length + (health.drifted_files || []).length;
-    return { cls: 'bad', dot: 'bad', text: `Needs repair (${miss})` };
   }
 
   function modInfo(m) {
@@ -110,54 +121,48 @@
     else if (mode === 'uninstall') renderDirectUninstall();
   }
 
-  // ---- WELCOME SCREEN ----
+  // ---- WELCOME SCREEN (Simple, 1-Click First) ----
   function renderSetupWelcome() {
     $('setup-welcome').hidden = false;
     $('setup-wizard').hidden = true;
     $('setup-progress').hidden = true;
     $('btn-jump-dashboard').hidden = !scan.engine_staged;
 
-    const g = scan.game;
     const hasPorts = scan.ports.length > 0;
-    const runnerLine = hasPorts
-      ? `<div class="env-item">
-           <span class="dot ok"></span>
-           <span>${esc(scan.ports.map((p) => p.display_name).join(', '))}</span>
-           <button class="env-link" id="env-add-port">Add another</button>
-         </div>`
-      : `<div class="env-item">
-           <span class="dot warn"></span>
-           <span>No PC runner detected yet</span>
-           <button class="env-link" id="env-add-port">Browse folder</button>
-         </div>`;
+    if (hasPorts) {
+      const countText = scan.ports.length === 1
+        ? 'Ready to install for GTA VI'
+        : `Ready to install (${scan.ports.length} GTA VI installs found)`;
+      $('welcome-env-strip').innerHTML = `
+        <div class="env-item">
+          <span class="dot ok"></span>
+          <span>${esc(countText)}</span>
+          <button class="env-link" id="env-add-port">Change folder</button>
+        </div>`;
+    } else {
+      $('welcome-env-strip').innerHTML = `
+        <div class="env-item">
+          <span class="dot warn"></span>
+          <span>Select the folder where you launch GTA VI from</span>
+        </div>`;
+    }
 
-    const gameLine = g && g.valid
-      ? `<div class="env-item">
-           <span class="dot ok"></span>
-           <span>GTA VI 1.0.2.1</span>
-           <button class="env-link" id="env-pick-game">Change</button>
-         </div>`
-      : `<div class="env-item">
-           <span class="dot warn"></span>
-           <span>GTA VI Game folder not located</span>
-           <button class="env-link" id="env-pick-game">Locate</button>
-         </div>`;
-
-    $('welcome-env-strip').innerHTML = runnerLine + gameLine;
-    $('env-add-port').onclick = handleAddPort;
-    $('env-pick-game').onclick = handlePickGame;
+    if ($('env-add-port')) $('env-add-port').onclick = handleAddPort;
 
     const primaryBtn = $('btn-express');
+    const customBtn = $('btn-custom-start');
     if (hasPorts) {
       primaryBtn.textContent = 'Install ViceFix';
       primaryBtn.onclick = () => runInstall(true);
+      customBtn.hidden = false;
     } else {
-      primaryBtn.textContent = 'Select Runner Folder';
+      primaryBtn.textContent = 'Select GTA VI Folder';
       primaryBtn.onclick = handleAddPort;
+      customBtn.hidden = true;
     }
   }
 
-  // ---- 5-STEP CUSTOM WIZARD ----
+  // ---- 3-STEP CUSTOM SETUP (Features -> Settings -> Install) ----
   function renderWizard() {
     $('setup-welcome').hidden = true;
     $('setup-wizard').hidden = false;
@@ -174,48 +179,6 @@
 
     const body = $('wizard-body');
     if (wizStep === 0) {
-      const g = scan.game;
-      body.innerHTML = `
-        <div class="stack">
-          <div class="panel stack-sm">
-            <div class="panel-head" style="margin-bottom:6px;">
-              <h2>Runners</h2>
-              <button class="btn sm" id="wiz-add-port">Add Folder</button>
-            </div>
-            ${scan.ports.map((p) => {
-              const on = selectedPorts.has(p.id);
-              return `
-                <label class="choice-row" data-port-row="${esc(p.id)}">
-                  <div class="port-info">
-                    <div class="port-title-line"><strong>${esc(p.display_name)}</strong></div>
-                    <div class="mono" style="margin-top:3px;" title="${esc(p.bin_dir)}">${esc(p.bin_dir)}</div>
-                  </div>
-                  <span class="switch ${on ? 'on' : ''}"></span>
-                </label>`;
-            }).join('') || '<p class="muted">Select the folder containing your GTA VI runner (LMB, Vodka, VIctory, CNF).</p>'}
-          </div>
-
-          <div class="panel">
-            <div class="panel-head" style="margin-bottom:0;">
-              <div>
-                <h3>GTA VI Game Folder</h3>
-                <div class="mono" style="margin-top:3px;">${g && g.valid ? esc(g.game_dir) : 'Not selected (read-only)'}</div>
-              </div>
-              <button class="btn sm" id="wiz-pick-game">Browse</button>
-            </div>
-          </div>
-        </div>`;
-
-      $('wiz-pick-game').onclick = handlePickGame;
-      $('wiz-add-port').onclick = handleAddPort;
-      body.querySelectorAll('[data-port-row]').forEach((row) => {
-        row.onclick = () => {
-          const id = row.dataset.portRow;
-          if (selectedPorts.has(id)) selectedPorts.delete(id); else selectedPorts.add(id);
-          renderWizard();
-        };
-      });
-    } else if (wizStep === 1) {
       const enabled = new Set(profile.enabled_modules);
       body.innerHTML = `
         <div class="panel stack">
@@ -225,7 +188,7 @@
               const info = modInfo(m);
               const on = enabled.has(m.id) || m.required;
               return `
-                <div class="mod-card ${on ? 'selected' : ''}" data-mod-card="${esc(m.id)}" data-req="${m.required ? '1' : '0'}">
+                <div class="mod-card" data-mod-card="${esc(m.id)}" data-req="${m.required ? '1' : '0'}">
                   <img class="mod-thumb" src="${info.img}" alt="">
                   <div class="mod-info">
                     <div class="mod-title">${esc(info.title)}</div>
@@ -246,91 +209,82 @@
           renderWizard();
         };
       });
-    } else if (wizStep === 2) {
-      const presets = [
-        ['keep_existing', 'Keep Current Settings', 'Leaves your existing graphics settings untouched'],
-        ['auto_recommended', 'Auto', scan.hardware.recommended_summary],
-        ['performance', 'Performance', 'Higher frame rate, lighter shadows and GI'],
-        ['quality', 'Quality', 'Balanced visuals and frame rate'],
-        ['ultra_rt', 'Ultra RT', 'Maximum shadows, reflections and global illumination'],
-      ];
-      const dlssAvail = !!(scan.game && scan.game.dlss5_available);
-      body.innerHTML = `
-        <div class="panel stack">
-          <div class="panel-head" style="margin-bottom:0;">
-            <h2>Graphics Preset</h2>
-            <span class="muted">${esc(scan.hardware.gpu_name)}</span>
-          </div>
-          <div class="stack-sm">
-            ${presets.map(([val, title, desc]) => `
-              <div class="choice-row ${profile.graphics_preset === val ? 'radio-selected' : ''}" data-gfx="${val}">
-                <div>
-                  <h3>${esc(title)}</h3>
-                  <div class="muted">${esc(desc)}</div>
-                </div>
-                <span class="radio ${profile.graphics_preset === val ? 'on' : ''}"></span>
-              </div>`).join('')}
-          </div>
-          ${dlssAvail ? `
-            <div class="choice-row" id="wiz-dlss5-row">
-              <div>
-                <h3>DLSS 5 Neural Rendering</h3>
-                <div class="muted">Stage verified FP16 model from your Game folder</div>
-              </div>
-              <span class="switch ${profile.enable_dlss5_if_verified ? 'on' : ''}"></span>
-            </div>` : ''}
-        </div>`;
-      body.querySelectorAll('[data-gfx]').forEach((row) => {
-        row.onclick = () => { profile.graphics_preset = row.dataset.gfx; renderWizard(); };
-      });
-      if ($('wiz-dlss5-row')) {
-        $('wiz-dlss5-row').onclick = () => { profile.enable_dlss5_if_verified = !profile.enable_dlss5_if_verified; renderWizard(); };
-      }
-    } else if (wizStep === 3) {
+    } else if (wizStep === 1) {
       const c = profile.controls;
+      const presets = [
+        ['keep_existing', 'Keep my current graphics'],
+        ['auto_recommended', `Auto (${scan.hardware.recommended_preset.replace('_', ' ')})`],
+        ['performance', 'Performance'],
+        ['quality', 'Quality'],
+        ['ultra_rt', 'Ultra RT'],
+      ];
+      const multiPortHtml = scan.ports.length > 1 ? `
+        <div class="panel stack-sm">
+          <div class="panel-head" style="margin-bottom:4px;">
+            <h3>Install into</h3>
+            <button class="util-link" id="wiz-add-port">Add another folder</button>
+          </div>
+          ${scan.ports.map((p) => {
+            const on = selectedPorts.has(p.id);
+            return `
+              <div class="choice-row" data-port-row="${esc(p.id)}">
+                <div><strong>${esc(friendlyInstallName(p))}</strong></div>
+                <span class="switch ${on ? 'on' : ''}"></span>
+              </div>`;
+          }).join('')}
+        </div>` : '';
+
       body.innerHTML = `
-        <div class="panel stack">
-          <h2>Controls &amp; Language</h2>
-          <div class="field-grid">
-            <div class="field">
-              <label>Language</label>
-              <select id="ctrl-lang">
-                ${LANGUAGES.map(([v, l]) => `<option value="${v}" ${profile.language === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}
-              </select>
+        <div class="stack">
+          <div class="panel stack">
+            <h2>Settings</h2>
+            <div class="field-grid">
+              <div class="field">
+                <label>Graphics</label>
+                <select id="wiz-gfx">
+                  ${presets.map(([v, l]) => `<option value="${v}" ${profile.graphics_preset === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}
+                </select>
+              </div>
+              <div class="field">
+                <label>Language</label>
+                <select id="ctrl-lang">
+                  ${LANGUAGES.map(([v, l]) => `<option value="${v}" ${profile.language === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}
+                </select>
+              </div>
+              <div class="field">
+                <label>Button Icons</label>
+                <select id="ctrl-glyphs">
+                  <option value="auto" ${c.input_glyphs === 'auto' ? 'selected' : ''}>Auto-Detect</option>
+                  <option value="kbm" ${c.input_glyphs === 'kbm' ? 'selected' : ''}>Keyboard &amp; Mouse</option>
+                  <option value="xbox" ${c.input_glyphs === 'xbox' ? 'selected' : ''}>Xbox</option>
+                  <option value="dualsense" ${c.input_glyphs === 'dualsense' ? 'selected' : ''}>PlayStation</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>First-Person FOV &amp; Key</label>
+                <div style="display:flex;gap:8px;">
+                  <input type="number" id="ctrl-fov-foot" min="70" max="120" value="${c.fp_fov_foot}" style="width:84px;">
+                  <select id="ctrl-fp-key" style="flex:1;">
+                    ${['F6', 'F7', 'F8', 'CapsLock', 'Mouse4', 'Mouse5', 'V', 'off'].map((k) => `<option value="${k}" ${c.fp_toggle_key === k ? 'selected' : ''}>${k}</option>`).join('')}
+                  </select>
+                </div>
+              </div>
             </div>
-            <div class="field">
-              <label>Button Prompts</label>
-              <select id="ctrl-glyphs">
-                <option value="auto" ${c.input_glyphs === 'auto' ? 'selected' : ''}>Auto-Detect</option>
-                <option value="kbm" ${c.input_glyphs === 'kbm' ? 'selected' : ''}>Keyboard &amp; Mouse</option>
-                <option value="xbox" ${c.input_glyphs === 'xbox' ? 'selected' : ''}>Xbox</option>
-                <option value="dualsense" ${c.input_glyphs === 'dualsense' ? 'selected' : ''}>PlayStation DualSense</option>
-              </select>
-            </div>
-            <div class="field">
-              <label>First-Person FOV (70–120)</label>
-              <input type="number" id="ctrl-fov-foot" min="70" max="120" value="${c.fp_fov_foot}">
-            </div>
-            <div class="field">
-              <label>First-Person Key</label>
-              <select id="ctrl-fp-key">
-                ${['F6', 'F7', 'F8', 'CapsLock', 'Mouse4', 'Mouse5', 'V', 'off'].map((k) => `<option value="${k}" ${c.fp_toggle_key === k ? 'selected' : ''}>${k}</option>`).join('')}
-              </select>
+            <div class="grid-2">
+              ${[
+                ['skip_intro', 'Skip Intro Logos', 'Load straight into Story Mode'],
+                ['classic_mission_exception', 'Free Combat', 'Draw weapons anywhere outside missions'],
+              ].map(([k, title, desc]) => `
+                <div class="choice-row" data-ckey="${k}">
+                  <div><h3>${title}</h3><div class="muted">${desc}</div></div>
+                  <span class="switch ${c[k] ? 'on' : ''}"></span>
+                </div>`).join('')}
             </div>
           </div>
-          <div class="grid-2">
-            ${[
-              ['desktop_mouse_calibration', 'Desktop Mouse Feel', 'Match aim speed to Windows DPI'],
-              ['skip_intro', 'Skip Intro Logos', 'Load straight into Leonida'],
-              ['classic_lock_professional', 'Professional Profile Lock', 'Keep Jason & Lucia at Professional'],
-              ['classic_mission_exception', 'Free Combat', 'Draw weapons anywhere outside missions'],
-            ].map(([k, title, desc]) => `
-              <div class="choice-row" data-ckey="${k}">
-                <div><h3>${title}</h3><div class="muted">${desc}</div></div>
-                <span class="switch ${c[k] ? 'on' : ''}"></span>
-              </div>`).join('')}
-          </div>
+          ${multiPortHtml}
         </div>`;
+
+      $('wiz-gfx').onchange = (e) => { profile.graphics_preset = e.target.value; };
       $('ctrl-lang').onchange = (e) => { profile.language = e.target.value; };
       $('ctrl-glyphs').onchange = (e) => { c.input_glyphs = e.target.value; };
       $('ctrl-fov-foot').onchange = (e) => { c.fp_fov_foot = Math.max(70, Math.min(120, Number(e.target.value) || 90)); c.fp_fov_vehicle = c.fp_fov_foot; };
@@ -338,38 +292,33 @@
       body.querySelectorAll('[data-ckey]').forEach((row) => {
         row.onclick = () => { c[row.dataset.ckey] = !c[row.dataset.ckey]; renderWizard(); };
       });
-    } else if (wizStep === 4) {
-      const chosen = scan.ports.filter((p) => selectedPorts.has(p.id));
-      const gfxLabels = {
-        keep_existing: 'Keep Current',
-        auto_recommended: 'Auto',
-        performance: 'Performance',
-        quality: 'Quality',
-        ultra_rt: 'Ultra RT',
-      };
+      if ($('wiz-add-port')) $('wiz-add-port').onclick = handleAddPort;
+      body.querySelectorAll('[data-port-row]').forEach((row) => {
+        row.onclick = () => {
+          const id = row.dataset.portRow;
+          if (selectedPorts.has(id)) selectedPorts.delete(id); else selectedPorts.add(id);
+          renderWizard();
+        };
+      });
+    } else if (wizStep === 2) {
       const langPair = LANGUAGES.find(([v]) => v === profile.language);
-      const gfxName = gfxLabels[profile.graphics_preset] || profile.graphics_preset;
+      const gfxName = GFX_LABELS[profile.graphics_preset] || profile.graphics_preset;
       const langName = langPair ? langPair[1] : profile.language.toUpperCase();
       body.innerHTML = `
         <div class="stack">
-          <div class="dash-hero" style="height:140px;">
+          <div class="dash-hero" style="height:150px;">
             <img src="assets/hero.jpg" alt="">
             <div class="dash-hero-scrim"></div>
             <div class="dash-hero-body">
               <div>
                 <h1>Ready to Install</h1>
-                <div class="muted">Saves are backed up first &middot; Game files stay untouched</div>
+                <div class="muted">Saves are backed up first &middot; Original game files stay untouched</div>
               </div>
             </div>
           </div>
           <div class="panel stack-sm">
             <div class="port-row">
-              <div><h3>Runners</h3><div class="muted">${chosen.map((p) => esc(p.display_name)).join(', ') || 'None selected'}</div></div>
-              <span class="status-label ok">${chosen.length} selected</span>
-            </div>
-            <div class="port-row">
-              <div><h3>Modules</h3><div class="muted">${profile.enabled_modules.length} of ${scan.modules.length} enabled</div></div>
-              <span class="status-label">Offline bundle</span>
+              <div><h3>Features</h3><div class="muted">${profile.enabled_modules.length} of ${scan.modules.length} turned on</div></div>
             </div>
             <div class="port-row">
               <div><h3>Graphics &amp; Language</h3><div class="muted">${esc(gfxName)} &middot; ${esc(langName)}</div></div>
@@ -382,7 +331,7 @@
   async function runInstall(isExpress) {
     if (busy) return;
     if (scan.ports.length === 0) {
-      toast('Select a runner folder first.', true);
+      toast('Select your GTA VI folder first.', true);
       return;
     }
     busy = true;
@@ -395,7 +344,7 @@
     const portIds = [...selectedPorts];
     if (portIds.length === 0) {
       busy = false;
-      toast('Select at least one runner.', true);
+      toast('Select at least one GTA VI folder.', true);
       return;
     }
 
@@ -404,10 +353,13 @@
     $('setup-welcome').hidden = true;
     $('setup-wizard').hidden = true;
     $('setup-progress').hidden = false;
+    $('prog-title').textContent = 'Installing ViceFix';
+    $('prog-detail').textContent = 'Preparing files...';
+    $('prog-step-label').textContent = 'Step 1 of 5';
     $('prog-fill').style.width = '14%';
 
     try {
-      const res = await invoke('cmd_install', {
+      await invoke('cmd_install', {
         req: {
           profile,
           port_ids: portIds,
@@ -416,7 +368,8 @@
       });
       $('prog-fill').style.width = '100%';
       applyScan(await invoke('cmd_scan'));
-      toast(`ViceFix v${res.version} installed.`);
+      toast('ViceFix is installed and ready.');
+      activeTab = 'overview';
       showMode('dashboard');
     } catch (e) {
       toast(String(e), true);
@@ -426,7 +379,7 @@
     }
   }
 
-  // ---- HUB DASHBOARD ----
+  // ---- HOME HUB ----
   function renderDashboard() {
     document.querySelectorAll('.nav-btn').forEach((b) => {
       b.classList.toggle('active', b.dataset.tab === activeTab);
@@ -444,11 +397,89 @@
 
   function renderTabOverview() {
     const primaryPort = scan.ports.find((p) => p.health && p.health.status === 'healthy' && p.runner_exe)
-      || scan.ports.find((p) => p.runner_exe);
+      || scan.ports.find((p) => p.runner_exe)
+      || scan.ports[0];
     const anyActive = scan.ports.some((p) => p.health && p.health.status === 'healthy');
     const anyDisabled = scan.ports.some((p) => p.health && p.health.status === 'disabled');
-    const heroState = anyActive ? 'Ready to Play' : (anyDisabled ? 'Paused (Vanilla Mode)' : 'Setup Complete');
+    const heroState = anyActive ? 'Ready to Play' : (anyDisabled ? 'Off — Original Game' : 'Setup Needed');
     const heroDot = anyActive ? 'ok' : (anyDisabled ? 'warn' : '');
+
+    const diagHtml = activeDiag ? `
+      <div class="diag-box" style="margin-top:0;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:14px;">
+          <div class="env-item" style="min-width:0;">
+            <span class="dot ${activeDiag.verdict === 'confirmed_loaded' ? 'ok' : (activeDiag.verdict === 'installed_not_launched_yet' ? 'warn' : 'bad')}"></span>
+            <strong>${esc(activeDiag.summary)}</strong>
+          </div>
+          <button class="btn sm" id="ov-copy-diag">Copy Report</button>
+        </div>
+        <div class="muted">${esc(activeDiag.next_step)}</div>
+      </div>` : '';
+
+    let controlsHtml = '';
+    if (scan.ports.length === 1) {
+      const p = scan.ports[0];
+      const st = p.health ? p.health.status : 'not_attached';
+      const isDisabled = st === 'disabled';
+      const attached = st !== 'not_attached';
+      controlsHtml = `
+        <div class="panel stack">
+          <div class="port-row ${isDisabled ? 'paused' : ''}" style="background:transparent;border:none;padding:2px 0;">
+            <div class="port-info">
+              <div class="port-title-line">
+                <span class="dot ${isDisabled ? 'warn' : (attached ? 'ok' : '')}"></span>
+                <strong>${isDisabled ? 'ViceFix is Off' : 'ViceFix is On'}</strong>
+              </div>
+              <div class="muted" style="margin-top:3px;">
+                ${isDisabled ? 'GTA VI will launch as the original game without mods.' : 'Turn off anytime to play the original game without mods.'}
+              </div>
+            </div>
+            ${attached ? `
+              <button type="button" class="switch-wrap" role="switch" aria-checked="${isDisabled ? 'false' : 'true'}" data-toggle="${esc(p.id)}" data-next="${isDisabled ? '1' : '0'}">
+                <span>${isDisabled ? 'Off' : 'On'}</span>
+                <span class="switch ${isDisabled ? '' : 'on'}"></span>
+              </button>` : `<button class="btn primary sm" data-attach="${esc(p.id)}">Install</button>`}
+          </div>
+          ${diagHtml}
+        </div>`;
+    } else if (scan.ports.length > 1) {
+      controlsHtml = `
+        <div class="panel stack">
+          <h2>Your GTA VI Installs</h2>
+          <div class="stack-sm">
+            ${scan.ports.map((p) => {
+              const st = p.health ? p.health.status : 'not_attached';
+              const attached = st !== 'not_attached';
+              const isDisabled = st === 'disabled';
+              return `
+                <div class="port-row ${isDisabled ? 'paused' : ''}">
+                  <div class="port-info">
+                    <div class="port-title-line">
+                      <span class="dot ${isDisabled ? 'warn' : (attached ? 'ok' : '')}"></span>
+                      <strong>${esc(friendlyInstallName(p))}</strong>
+                    </div>
+                  </div>
+                  <div class="btn-row">
+                    ${attached ? `
+                      <button type="button" class="switch-wrap" role="switch" aria-checked="${isDisabled ? 'false' : 'true'}" data-toggle="${esc(p.id)}" data-next="${isDisabled ? '1' : '0'}">
+                        <span>${isDisabled ? 'Off' : 'On'}</span>
+                        <span class="switch ${isDisabled ? '' : 'on'}"></span>
+                      </button>` : `<button class="btn primary sm" data-attach="${esc(p.id)}">Install</button>`}
+                    ${p.runner_exe ? `<button class="btn sm" data-launch="${esc(p.id)}">Play</button>` : ''}
+                  </div>
+                </div>`;
+            }).join('')}
+          </div>
+          ${diagHtml}
+        </div>`;
+    } else {
+      controlsHtml = `
+        <div class="panel stack-sm">
+          <h3>No GTA VI folder found</h3>
+          <div class="muted">Select the folder where you normally launch GTA VI from.</div>
+          <div class="btn-row"><button class="btn primary sm" id="ov-empty-add">Select GTA VI Folder</button></div>
+        </div>`;
+    }
 
     $('tab-overview').innerHTML = `
       <div class="stack">
@@ -465,83 +496,70 @@
               <div class="muted" style="margin-top:3px;">Pause &rarr; Mods &middot; Ocean Beach Casino &middot; Sunshine Phone &middot; F6 First-Person</div>
             </div>
             <div class="btn-row">
-              ${primaryPort ? `<button class="btn primary lg" id="ov-launch-hero">Play GTA VI</button>` : ''}
+              ${primaryPort && primaryPort.runner_exe ? `<button class="btn primary lg" id="ov-launch-hero">Play GTA VI</button>` : ''}
             </div>
           </div>
         </div>
 
-        <div class="panel stack">
-          <div class="panel-head" style="margin-bottom:0;">
-            <div>
-              <h2>Runners</h2>
-              <div class="muted">Toggle off to play unmodified vanilla GTA VI (restart game to apply)</div>
-            </div>
-            <button class="btn sm" id="ov-add-port">Add Runner</button>
-          </div>
+        ${controlsHtml}
 
-          <div class="stack-sm">
-            ${scan.ports.map((p) => {
-              const st = p.health ? p.health.status : 'not_attached';
-              const attached = st !== 'not_attached';
-              const isDisabled = st === 'disabled';
-              const info = portStatus(p.health);
-              const diag = activeDiagnostics[p.id];
-
-              const diagHtml = diag ? `
-                <div class="diag-box">
-                  <div style="display:flex;justify-content:space-between;align-items:center;gap:14px;">
-                    <div class="env-item" style="min-width:0;">
-                      <span class="dot ${diag.verdict === 'confirmed_loaded' ? 'ok' : (diag.verdict === 'installed_not_launched_yet' ? 'warn' : 'bad')}"></span>
-                      <strong>${esc(diag.summary)}</strong>
-                    </div>
-                    <button class="btn sm" data-copy-diag="${esc(p.id)}">Copy Report</button>
-                  </div>
-                  <div class="muted">${esc(diag.next_step)}</div>
-                  <div class="mono">${esc(diag.runtime_mode)} &middot; xinput1_4: ${diag.xinput_present ? 'OK' : 'Missing'} &middot; vise.log: ${diag.vise_log_exists ? esc(diag.vise_log_version || 'Found') : 'None yet'}</div>
-                </div>` : '';
-
-              const showInlineStatus = !attached || st === 'needs_repair';
-
-              return `
-                <div>
-                  <div class="port-row ${isDisabled ? 'paused' : ''}">
-                    <div class="port-info">
-                      <div class="port-title-line">
-                        <span class="dot ${info.dot}"></span>
-                        <strong>${esc(p.display_name)}</strong>
-                        ${showInlineStatus ? `<span class="status-label ${info.cls}">${esc(info.text)}</span>` : ''}
-                      </div>
-                      <div class="mono" style="margin-top:3px;" title="${esc(p.bin_dir)}">${esc(p.bin_dir)}</div>
-                    </div>
-                    <div class="btn-row">
-                      ${attached ? `
-                        <label class="switch-wrap" data-toggle="${esc(p.id)}" data-next="${isDisabled ? '1' : '0'}" title="${isDisabled ? 'Enable ViceFix' : 'Pause ViceFix (Vanilla Mode)'}">
-                          <span>${isDisabled ? 'Vanilla' : 'Active'}</span>
-                          <span class="switch ${isDisabled ? '' : 'on'}"></span>
-                        </label>` : ''}
-                      ${p.runner_exe ? `<button class="btn sm" data-launch="${esc(p.id)}">Play</button>` : ''}
-                      ${attached ? `<button class="btn sm" data-diag="${esc(p.id)}">Status</button>` : ''}
-                      ${!attached ? `<button class="btn primary sm" data-attach="${esc(p.id)}">Install</button>` : `<button class="btn sm" data-repair="${esc(p.id)}">Repair</button>`}
-                    </div>
-                  </div>
-                  ${diagHtml}
-                </div>`;
-            }).join('') || '<p class="muted">No runners found. Click Add Runner to select your folder.</p>'}
-          </div>
+        <div class="util-strip">
+          ${primaryPort ? `<button class="util-link" id="ov-check-status">Check status</button><span class="util-sep">&middot;</span>` : ''}
+          ${primaryPort ? `<button class="util-link" id="ov-repair-all">Repair files</button><span class="util-sep">&middot;</span>` : ''}
+          <button class="util-link" id="ov-add-port">Add another GTA VI folder</button>
         </div>
       </div>`;
 
     if ($('ov-launch-hero') && primaryPort) {
       $('ov-launch-hero').onclick = async () => {
-        try { await invoke('cmd_launch_port', { portId: primaryPort.id }); toast('Launching GTA VI...'); }
+        try { await invoke('cmd_launch_port', { portId: primaryPort.id }); toast('Starting GTA VI...'); }
         catch (e) { toast(String(e), true); }
       };
     }
-    $('ov-add-port').onclick = handleAddPort;
+    if ($('ov-empty-add')) $('ov-empty-add').onclick = handleAddPort;
+    if ($('ov-add-port')) $('ov-add-port').onclick = handleAddPort;
+
+    if ($('ov-check-status') && primaryPort) {
+      $('ov-check-status').onclick = async () => {
+        if (activeDiag && activeDiagPortId === primaryPort.id) {
+          activeDiag = null;
+          activeDiagPortId = null;
+          renderTabOverview();
+          return;
+        }
+        try {
+          activeDiag = await invoke('cmd_diagnose_port', { portId: primaryPort.id });
+          activeDiagPortId = primaryPort.id;
+          renderTabOverview();
+        } catch (e) { toast(String(e), true); }
+      };
+    }
+    if ($('ov-copy-diag') && activeDiag) {
+      $('ov-copy-diag').onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(activeDiag.sanitized_report);
+          toast('Status report copied.');
+        } catch (e) { toast(String(e), true); }
+      };
+    }
+    if ($('ov-repair-all') && primaryPort) {
+      $('ov-repair-all').onclick = async () => {
+        try {
+          for (const p of scan.ports) {
+            if (p.health && p.health.status !== 'not_attached') {
+              await invoke('cmd_repair_port', { portId: p.id });
+            }
+          }
+          applyScan(await invoke('cmd_scan'));
+          renderDashboard();
+          toast('All ViceFix files verified and repaired.');
+        } catch (e) { toast(String(e), true); }
+      };
+    }
 
     $('tab-overview').querySelectorAll('[data-launch]').forEach((b) => {
       b.onclick = async () => {
-        try { await invoke('cmd_launch_port', { portId: b.dataset.launch }); toast('Launching GTA VI...'); }
+        try { await invoke('cmd_launch_port', { portId: b.dataset.launch }); toast('Starting GTA VI...'); }
         catch (e) { toast(String(e), true); }
       };
     });
@@ -551,45 +569,21 @@
         busy = true;
         const enable = el.dataset.next === '1';
         try {
+          activeDiag = null;
           applyScan(await invoke('cmd_toggle_port', { portId: el.dataset.toggle, enabled: enable }));
           renderDashboard();
-          toast(enable ? 'ViceFix enabled. Restart game to apply.' : 'Paused (Vanilla mode). Restart game to apply.');
+          toast(enable ? 'ViceFix turned on.' : 'ViceFix turned off (original game mode).');
         } catch (e) { toast(String(e), true); }
         finally { busy = false; }
       };
     });
-    $('tab-overview').querySelectorAll('[data-diag]').forEach((b) => {
+    $('tab-overview').querySelectorAll('[data-attach]').forEach((b) => {
       b.onclick = async () => {
-        const pid = b.dataset.diag;
-        if (activeDiagnostics[pid]) {
-          delete activeDiagnostics[pid];
-          renderTabOverview();
-          return;
-        }
         try {
-          activeDiagnostics[pid] = await invoke('cmd_diagnose_port', { portId: pid });
-          renderTabOverview();
-        } catch (e) { toast(String(e), true); }
-      };
-    });
-    $('tab-overview').querySelectorAll('[data-copy-diag]').forEach((b) => {
-      b.onclick = async () => {
-        const d = activeDiagnostics[b.dataset.copyDiag];
-        if (!d) return;
-        try {
-          await navigator.clipboard.writeText(d.sanitized_report);
-          toast('Diagnostic report copied.');
-        } catch (e) { toast(String(e), true); }
-      };
-    });
-    $('tab-overview').querySelectorAll('[data-repair], [data-attach]').forEach((b) => {
-      b.onclick = async () => {
-        const pid = b.dataset.repair || b.dataset.attach;
-        try {
-          await invoke('cmd_repair_port', { portId: pid });
+          await invoke('cmd_repair_port', { portId: b.dataset.attach });
           applyScan(await invoke('cmd_scan'));
           renderDashboard();
-          toast('Runner verified and synced.');
+          toast('Installed cleanly.');
         } catch (e) { toast(String(e), true); }
       };
     });
@@ -602,15 +596,15 @@
       <div class="stack">
         <div class="panel stack">
           <div class="panel-head" style="margin-bottom:0;">
-            <h2>Modules</h2>
-            <button class="btn primary sm" id="mod-apply-all">Apply Changes</button>
+            <h2>Features</h2>
+            <button class="btn primary sm" id="mod-apply-all">Save Changes</button>
           </div>
           <div class="grid-2">
             ${scan.modules.map((m) => {
               const info = modInfo(m);
               const on = enabled.has(m.id) || m.required;
               return `
-                <div class="mod-card ${on ? 'selected' : ''}" data-dmod="${esc(m.id)}" data-req="${m.required ? '1' : '0'}">
+                <div class="mod-card" data-dmod="${esc(m.id)}" data-req="${m.required ? '1' : '0'}">
                   <img class="mod-thumb" src="${info.img}" alt="">
                   <div class="mod-info">
                     <div class="mod-title">${esc(info.title)}</div>
@@ -624,10 +618,10 @@
 
         <div class="panel field-grid">
           <div class="field">
-            <label>Graphics Preset</label>
+            <label>Graphics</label>
             <select id="dm-gfx">
-              <option value="keep_existing" ${profile.graphics_preset === 'keep_existing' ? 'selected' : ''}>Keep Current</option>
-              <option value="auto_recommended" ${profile.graphics_preset === 'auto_recommended' ? 'selected' : ''}>Auto (${esc(scan.hardware.recommended_preset)})</option>
+              <option value="keep_existing" ${profile.graphics_preset === 'keep_existing' ? 'selected' : ''}>Keep my current graphics</option>
+              <option value="auto_recommended" ${profile.graphics_preset === 'auto_recommended' ? 'selected' : ''}>Auto (${esc(scan.hardware.recommended_preset.replace('_', ' '))})</option>
               <option value="performance" ${profile.graphics_preset === 'performance' ? 'selected' : ''}>Performance</option>
               <option value="quality" ${profile.graphics_preset === 'quality' ? 'selected' : ''}>Quality</option>
               <option value="ultra_rt" ${profile.graphics_preset === 'ultra_rt' ? 'selected' : ''}>Ultra RT</option>
@@ -640,12 +634,12 @@
             </select>
           </div>
           <div class="field">
-            <label>Button Prompts</label>
+            <label>Button Icons</label>
             <select id="dm-glyphs">
               <option value="auto" ${c.input_glyphs === 'auto' ? 'selected' : ''}>Auto-Detect</option>
               <option value="kbm" ${c.input_glyphs === 'kbm' ? 'selected' : ''}>Keyboard &amp; Mouse</option>
               <option value="xbox" ${c.input_glyphs === 'xbox' ? 'selected' : ''}>Xbox</option>
-              <option value="dualsense" ${c.input_glyphs === 'dualsense' ? 'selected' : ''}>PlayStation DualSense</option>
+              <option value="dualsense" ${c.input_glyphs === 'dualsense' ? 'selected' : ''}>PlayStation</option>
             </select>
           </div>
           <div class="field">
@@ -680,16 +674,16 @@
       busy = true;
       const btn = $('mod-apply-all');
       btn.disabled = true;
-      btn.textContent = 'Applying...';
+      btn.textContent = 'Saving...';
       try {
-        const synced = await invoke('cmd_sync_config', { profile });
+        await invoke('cmd_sync_config', { profile });
         applyScan(await invoke('cmd_scan'));
-        toast(`Applied to ${synced.length} runner(s).`);
+        toast('Changes saved.');
         renderDashboard();
       } catch (e) {
         toast(String(e), true);
         btn.disabled = false;
-        btn.textContent = 'Apply Changes';
+        btn.textContent = 'Save Changes';
       } finally { busy = false; }
     };
   }
@@ -701,7 +695,7 @@
           <div class="panel-head" style="margin-bottom:0;">
             <div>
               <h2>Story Saves</h2>
-              <div class="muted">Back up saves anytime or mirror them between runners</div>
+              <div class="muted">Your saves are backed up automatically before installing</div>
             </div>
             <button class="btn sm" id="sav-open-dir">Open Backups</button>
           </div>
@@ -709,26 +703,26 @@
             ${scan.ports.map((p) => `
               <div class="port-row">
                 <div class="port-info">
-                  <strong>${esc(p.display_name)}</strong>
-                  <div class="muted">${p.save_file_count} save(s)${p.latest_save_utc ? ' &middot; ' + esc(p.latest_save_utc) : ''}</div>
+                  <strong>${esc(friendlyInstallName(p))}</strong>
+                  <div class="muted">${p.save_file_count} save file(s)${p.latest_save_utc ? ' &middot; ' + esc(p.latest_save_utc) : ''}</div>
                 </div>
-                <button class="btn sm" data-bak="${esc(p.id)}">Backup</button>
+                <button class="btn sm" data-bak="${esc(p.id)}">Backup Now</button>
               </div>`).join('')}
           </div>
         </div>
 
         ${scan.ports.length > 1 ? `
         <div class="panel stack-sm">
-          <h3>Copy Saves Between Runners</h3>
+          <h3>Copy Saves Between Installs</h3>
           <div class="field-grid">
             <div class="field">
               <label>Copy From</label>
               <select id="sync-src">
-                ${scan.ports.map((p) => `<option value="${esc(p.id)}" ${syncSourcePort === p.id ? 'selected' : ''}>${esc(p.display_name)} (${p.save_file_count})</option>`).join('')}
+                ${scan.ports.map((p) => `<option value="${esc(p.id)}" ${syncSourcePort === p.id ? 'selected' : ''}>${esc(friendlyInstallName(p))} (${p.save_file_count})</option>`).join('')}
               </select>
             </div>
             <div class="field" style="display:flex;align-items:flex-end;">
-              <button class="btn primary" id="btn-sync-now" style="width:100%;">Sync to Other Runners</button>
+              <button class="btn primary" id="btn-sync-now" style="width:100%;">Copy Saves</button>
             </div>
           </div>
         </div>` : ''}
@@ -761,7 +755,7 @@
     let statusHtml = `<span class="muted">Installed version: v${esc(scan.engine_version || displayVersion)}</span>`;
     if (updateInfo) {
       if (updateInfo.status === 'up_to_date') {
-        statusHtml = `<div class="env-item"><span class="dot ok"></span><span>Up to date (v${esc(updateInfo.current_version)})</span></div>`;
+        statusHtml = `<div class="env-item"><span class="dot ok"></span><span>You're up to date (v${esc(updateInfo.current_version)})</span></div>`;
       } else if (updateInfo.status === 'update_available') {
         statusHtml = `
           <div class="stack-sm">
@@ -814,22 +808,18 @@
 
   let keepUserDataOnUninstall = true;
   function renderTabUninstall(container, isDirect) {
-    const attachedPorts = scan.ports.filter((p) => p.health && p.health.status !== 'not_attached');
     container.innerHTML = `
       <div class="panel stack">
         <div>
           <h2>Uninstall ViceFix</h2>
           <p class="muted" style="margin:6px 0 0;">
-            Removes all ViceFix files and restores your original configs. Story saves are never touched.
+            Removes ViceFix and restores everything to how it was before. Your story saves are never touched.
           </p>
-          ${attachedPorts.length > 0
-            ? `<div class="muted" style="margin-top:8px;">Runners: ${attachedPorts.map((p) => esc(p.display_name)).join(', ')}</div>`
-            : ''}
         </div>
         <div class="choice-row" id="un-keep-row">
           <div>
             <h3>Keep my settings</h3>
-            <div class="muted">Save your preferences if you reinstall later</div>
+            <div class="muted">Remember your choices if you reinstall later</div>
           </div>
           <span class="switch ${keepUserDataOnUninstall ? 'on' : ''}"></span>
         </div>
@@ -845,10 +835,11 @@
     };
     container.querySelector('#un-confirm').onclick = async () => {
       try {
-        const res = await invoke('cmd_uninstall', { keepUserData: keepUserDataOnUninstall });
-        activeDiagnostics = {};
+        await invoke('cmd_uninstall', { keepUserData: keepUserDataOnUninstall });
+        activeDiag = null;
+        activeDiagPortId = null;
         applyScan(await invoke('cmd_scan'));
-        toast(`Uninstalled (${res.removed_files} removed, ${res.restored_files} restored).`);
+        toast('ViceFix uninstalled cleanly. Your saves are untouched.');
         showMode('setup');
       } catch (e) { toast(String(e), true); }
     };
@@ -860,27 +851,16 @@
     renderTabUninstall($('direct-uninstall-body'), true);
   }
 
-  // ---- SHARED PICKERS ----
-  async function handlePickGame() {
-    const dir = await pickFolder('Select your GTA VI Game folder');
-    if (!dir) return;
-    const ver = await invoke('cmd_verify_game', { path: dir });
-    applyScan(await invoke('cmd_scan'));
-    toast(ver.valid ? 'GTA VI 1.0.2.1 verified.' : ver.message, !ver.valid);
-    if (!$('setup-wizard').hidden) renderWizard();
-    else if (!$('view-setup').hidden) renderSetupWelcome();
-    else renderDashboard();
-  }
-
+  // ---- FOLDER PICKER ----
   async function handleAddPort() {
-    const dir = await pickFolder('Select your GTA VI runner folder');
+    const dir = await pickFolder('Select the folder where you launch GTA VI from');
     if (!dir) return;
     try {
       const prevIds = new Set((scan?.ports || []).map((p) => p.id));
       const nextScan = await invoke('cmd_add_custom_port', { path: dir });
       nextScan.ports.forEach((p) => { if (!prevIds.has(p.id)) selectedPorts.add(p.id); });
       applyScan(nextScan);
-      toast('Runner added.');
+      toast('GTA VI folder added.');
       if (!$('setup-wizard').hidden) renderWizard();
       else if (!$('view-setup').hidden) renderSetupWelcome();
       else renderDashboard();
@@ -888,13 +868,6 @@
   }
 
   // ---- WIRING ----
-  $('btn-rescan').onclick = async () => {
-    applyScan(await invoke('cmd_scan'));
-    toast('Rescan complete.');
-    if (!$('view-dashboard').hidden) renderDashboard();
-    else if (!$('setup-wizard').hidden) renderWizard();
-    else renderSetupWelcome();
-  };
   $('btn-custom-start').onclick = () => { wizStep = 0; renderWizard(); };
   $('btn-jump-dashboard').onclick = () => showMode('dashboard');
   $('wiz-back').onclick = () => {
@@ -910,18 +883,26 @@
 
   // ---- BOOT ----
   (async () => {
-    await listen('install-progress', (ev) => {
-      const p = ev.payload;
-      if (!p) return;
-      $('prog-title').textContent = p.label;
-      $('prog-detail').textContent = p.detail;
-      $('prog-step-label').textContent = `Step ${p.step} of ${p.total}`;
-      $('prog-fill').style.width = `${Math.round((p.step / Math.max(1, p.total)) * 100)}%`;
-    });
-    const boot = await invoke('cmd_startup_mode');
-    hasEmbeddedPayload = !!boot.has_embedded_payload;
-    displayVersion = boot.display_version || boot.scan.vicefix_version;
-    applyScan(boot.scan);
-    showMode(boot.mode);
+    try {
+      await listen('install-progress', (ev) => {
+        const p = ev.payload;
+        if (!p) return;
+        $('prog-title').textContent = p.label;
+        $('prog-detail').textContent = p.detail;
+        $('prog-step-label').textContent = `Step ${p.step} of ${p.total}`;
+        $('prog-fill').style.width = `${Math.round((p.step / Math.max(1, p.total)) * 100)}%`;
+      });
+      const boot = await invoke('cmd_startup_mode');
+      displayVersion = boot.display_version || boot.scan.vicefix_version;
+      applyScan(boot.scan);
+      showMode(boot.mode);
+    } catch (err) {
+      $('view-setup').hidden = false;
+      $('setup-welcome').innerHTML = `
+        <div class="panel stack">
+          <h2>Something went wrong starting ViceFix</h2>
+          <div class="muted">${esc(String(err))}</div>
+        </div>`;
+    }
   })();
 })();

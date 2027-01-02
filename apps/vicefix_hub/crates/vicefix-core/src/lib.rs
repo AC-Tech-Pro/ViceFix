@@ -546,14 +546,15 @@ abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789 *VISE-Runner-Bu
         write_file(&phantom_dir.join("bin/vicefix_phone_host.exe"), b"PHANTOM");
         assert!(inspect_port(&phantom_dir).is_none());
 
-        // Real LMB port with both `larp-launcher.exe` at root and `bin/larp.exe` must prefer `larp-launcher.exe`!
+        // Real LMB port with both `larp-launcher.exe` at root and `bin/larp.exe` MUST prefer direct `bin/larp.exe`
+        // so clicking Play GTA VI launches the game directly instead of opening another launcher!
         let lmb = tmp.path().join("larp-more-better");
         write_file(&lmb.join("larp-launcher.exe"), b"LAUNCHER");
         write_file(&lmb.join("bin/larp.exe"), b"CLI_LARP");
         let port = inspect_port(&lmb).unwrap();
         assert_eq!(
             port.runner_exe.unwrap().file_name().unwrap().to_string_lossy(),
-            "larp-launcher.exe"
+            "larp.exe"
         );
     }
 
@@ -575,12 +576,12 @@ abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789 *VISE-Runner-Bu
         assert_eq!(cmd.args[3], lmb.join("lmb.toml").to_string_lossy());
         assert_eq!(cmd.args[4], game_exe.to_string_lossy());
 
-        // Adding larp-launcher.exe switches to GUI launcher with zero CLI args
+        // Even when larp-launcher.exe is also present, direct `bin/larp.exe` stays preferred (zero launcher-in-launcher!)
         write_file(&lmb.join("larp-launcher.exe"), b"GUI");
-        let port_gui = inspect_port(&lmb).unwrap();
-        let cmd_gui = build_launch_command(&port_gui, Some(&game_exe)).unwrap();
-        assert_eq!(cmd_gui.exe, lmb.join("larp-launcher.exe"));
-        assert!(cmd_gui.args.is_empty());
+        let port_direct = inspect_port(&lmb).unwrap();
+        let cmd_direct = build_launch_command(&port_direct, Some(&game_exe)).unwrap();
+        assert_eq!(cmd_direct.exe, lmb.join("bin/larp.exe"));
+        assert_eq!(cmd_direct.args[0], "run");
     }
 
     #[test]
