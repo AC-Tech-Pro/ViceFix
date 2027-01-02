@@ -602,6 +602,54 @@ abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789 *VISE-Runner-Bu
     }
 
     #[test]
+    fn shortcuts_create_cleanup_legacy_and_remove_in_temp_dirs() {
+        use crate::installer::{
+            create_viceplus_shortcuts_in_dirs, remove_viceplus_shortcuts_in_dirs,
+        };
+        let tmp = TempDir::new().unwrap();
+        let desktop = tmp.path().join("Desktop");
+        let programs = tmp.path().join("Programs");
+        let hub_dir = tmp.path().join("VicePlus");
+        fs::create_dir_all(&desktop).unwrap();
+        fs::create_dir_all(&programs).unwrap();
+        fs::create_dir_all(&hub_dir).unwrap();
+        let hub_exe = hub_dir.join("VicePlusHub.exe");
+        fs::write(&hub_exe, b"MZfake").unwrap();
+
+        // Plant legacy ViceFix.lnk to confirm upgrade cleans it up automatically
+        let legacy_desktop = desktop.join("ViceFix.lnk");
+        fs::write(&legacy_desktop, b"old").unwrap();
+
+        let dirs = vec![desktop.clone(), programs.clone()];
+        let created = create_viceplus_shortcuts_in_dirs(&hub_exe, &dirs).unwrap();
+        assert_eq!(created.len(), 2);
+        assert!(desktop.join("VicePlus.lnk").is_file());
+        assert!(programs.join("VicePlus.lnk").is_file());
+        assert!(!legacy_desktop.exists(), "legacy ViceFix.lnk must be removed");
+
+        // Verify valid Windows Shell Link binary header (`0x0000004C`) and embedded target path
+        for lnk in &created {
+            let raw = fs::read(lnk).unwrap();
+            assert!(raw.len() > 76 && &raw[0..4] == &[0x4C, 0x00, 0x00, 0x00]);
+            let lower_ascii = String::from_utf8_lossy(&raw).to_lowercase();
+            let utf16_target: Vec<u8> = "VicePlusHub.exe"
+                .encode_utf16()
+                .flat_map(|u| u.to_le_bytes())
+                .collect();
+            assert!(
+                lower_ascii.contains("viceplushub.exe")
+                    || raw.windows(utf16_target.len()).any(|w| w == utf16_target),
+                "shortcut missing VicePlusHub.exe target"
+            );
+        }
+
+        // Clean removal removes both Desktop and Start Menu shortcuts
+        remove_viceplus_shortcuts_in_dirs(&dirs);
+        assert!(!desktop.join("VicePlus.lnk").exists());
+        assert!(!programs.join("VicePlus.lnk").exists());
+    }
+
+    #[test]
     fn bundled_beta_is_ordered_by_prerelease_and_installed_receipts() {
         use crate::installer::bundled_update_available;
         use crate::updater::is_newer_version;

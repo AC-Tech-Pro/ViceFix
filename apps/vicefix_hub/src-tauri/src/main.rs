@@ -11,10 +11,10 @@ use vicefix_core::config::{load_profile, save_profile, UserProfile};
 use vicefix_core::deps::ensure_vise_cached;
 use vicefix_core::game::{verify_game_dir, GameVerification};
 use vicefix_core::installer::{
-    attach_port, backup_port_saves, ensure_no_game_processes_running, install_canonical_hub_exe,
-    register_windows_uninstall, repair_port, set_port_enabled, stage_engine_from_source,
-    stage_engine_from_zip_bytes, sync_saves, uninstall_all, AttachSummary, HubPaths,
-    SaveSyncSummary, UninstallSummary, VICEFIX_VERSION,
+    attach_port, backup_port_saves, create_viceplus_shortcuts, ensure_no_game_processes_running,
+    install_canonical_hub_exe, register_windows_uninstall, repair_port, set_port_enabled,
+    stage_engine_from_source, stage_engine_from_zip_bytes, sync_saves, uninstall_all,
+    AttachSummary, HubPaths, SaveSyncSummary, UninstallSummary, VICEFIX_VERSION,
 };
 use vicefix_core::ports::{
     build_launch_command, diagnose_port, discover_ports_with_search_roots,
@@ -403,6 +403,7 @@ async fn cmd_install_bundled_update() -> Result<SystemScan, String> {
             &hub, display_version(), EMBEDDED_PAYLOAD, &scan, &exe,
         ).map_err(|e| e.to_string())?;
         register_windows_uninstall(&canonical, display_version()).map_err(|e| e.to_string())?;
+        let _ = create_viceplus_shortcuts(&canonical);
         Ok(run_scan(&hub))
     })
     .await
@@ -565,6 +566,7 @@ fn cmd_install_sync(app: AppHandle, req: InstallRequest) -> Result<InstallResult
     if let Ok(exe) = std::env::current_exe() {
         let canonical = install_canonical_hub_exe(&hub, &exe).unwrap_or(exe);
         let _ = register_windows_uninstall(&canonical, &manifest.version);
+        let _ = create_viceplus_shortcuts(&canonical);
     }
 
     Ok(InstallResult {
@@ -643,8 +645,13 @@ fn cmd_repair_port(port_id: String) -> Result<AttachSummary, String> {
         .find(|p| p.id.eq_ignore_ascii_case(&port_id))
         .ok_or_else(|| format!("Port '{port_id}' not found."))?;
     let dlss5 = scan.game.as_ref().and_then(|g| g.dlss5_path.as_deref());
-    repair_port(&hub, port, &scan.profile, &scan.hardware, dlss5, &scan.ports)
-        .map_err(|e| e.to_string())
+    let summary = repair_port(&hub, port, &scan.profile, &scan.hardware, dlss5, &scan.ports)
+        .map_err(|e| e.to_string())?;
+    let canonical = hub.root.join("VicePlusHub.exe");
+    if canonical.is_file() {
+        let _ = create_viceplus_shortcuts(&canonical);
+    }
+    Ok(summary)
 }
 
 #[tauri::command]

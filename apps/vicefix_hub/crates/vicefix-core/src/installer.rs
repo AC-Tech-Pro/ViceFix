@@ -8,14 +8,22 @@ use std::path::{Path, PathBuf};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use walkdir::WalkDir;
-use windows::core::PCWSTR;
-use windows::Win32::Foundation::CloseHandle;
+use windows::core::{Interface, GUID, PCWSTR};
+use windows::Win32::Foundation::{CloseHandle, RPC_E_CHANGED_MODE};
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IPersistFile,
+    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
+};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
 use windows::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
     KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ,
+};
+use windows::Win32::UI::Shell::{
+    FOLDERID_Desktop, FOLDERID_Programs, IShellLinkW, SHGetKnownFolderPath, ShellLink,
+    KNOWN_FOLDER_FLAG,
 };
 use zip::write::SimpleFileOptions;
 
@@ -1565,6 +1573,7 @@ pub fn uninstall_all(
     }
     if unregister_windows_entry {
         let _ = unregister_windows_uninstall();
+        let _ = remove_viceplus_shortcuts();
     }
 
     Ok(UninstallSummary {
@@ -1630,6 +1639,151 @@ pub fn unregister_windows_uninstall() -> Result<()> {
         let _ = RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(subkey.as_ptr()));
         let _ = RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(legacy.as_ptr()));
     }
+    Ok(())
+}
+
+const SHORTCUT_FILENAME: &str = "VicePlus.lnk";
+const LEGACY_SHORTCUT_FILENAME: &str = "ViceFix.lnk";
+const SHORTCUT_DESCRIPTION: &str = "VicePlus — GTA VI Story Mode Expansion";
+
+struct ComGuard {
+    should_uninit: bool,
+}
+
+impl ComGuard {
+    fn init() -> Result<Self> {
+        let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        if hr.is_ok() {
+            Ok(Self {
+                should_uninit: true,
+            })
+        } else if hr == RPC_E_CHANGED_MODE {
+            Ok(Self {
+                should_uninit: false,
+            })
+        } else {
+            Err(ViceFixError::Other(format!(
+                "CoInitializeEx failed creating shortcut: {hr:?}"
+            )))
+        }
+    }
+}
+
+impl Drop for ComGuard {
+    fn drop(&mut self) {
+        if self.should_uninit {
+            unsafe { CoUninitialize() };
+        }
+    }
+}
+
+/// Resolves a Windows Known Folder (e.g. `FOLDERID_Desktop`, `FOLDERID_Programs`) so OneDrive-redirected
+/// and non-English Desktop/Start Menu folders are always resolved accurately.
+fn known_folder_path(folder_id: &GUID) -> Option<PathBuf> {
+    unsafe {
+        let pwstr = SHGetKnownFolderPath(folder_id, KNOWN_FOLDER_FLAG(0), None).ok()?;
+        let s = pwstr.to_string().ok();
+        CoTaskMemFree(Some(pwstr.0 as *const core::ffi::c_void));
+        s.filter(|v| !v.is_empty()).map(PathBuf::from)
+    }
+}
+
+/// Creates a standard Windows `.lnk` shortcut via native COM (`IShellLinkW` + `IPersistFile`).
+pub fn create_windows_shortcut(
+    lnk_path: &Path,
+    target_exe: &Path,
+    working_dir: &Path,
+    description: &str,
+) -> Result<()> {
+    if let Some(parent) = lnk_path.parent() {
+        fs::create_dir_all(parent).map_err(|e| io_err(parent, e))?;
+    }
+    let _com = ComGuard::init()?;
+    let target_w = to_wide(&target_exe.to_string_lossy());
+    let work_w = to_wide(&working_dir.to_string_lossy());
+    let desc_w = to_wide(description);
+    let lnk_w = to_wide(&lnk_path.to_string_lossy());
+
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)
+            .map_err(|e| ViceFixError::Other(format!("CoCreateInstance(ShellLink) failed: {e}")))?;
+        link.SetPath(PCWSTR(target_w.as_ptr()))
+            .map_err(|e| ViceFixError::Other(format!("IShellLinkW::SetPath failed: {e}")))?;
+        link.SetWorkingDirectory(PCWSTR(work_w.as_ptr()))
+            .map_err(|e| {
+                ViceFixError::Other(format!("IShellLinkW::SetWorkingDirectory failed: {e}"))
+            })?;
+        link.SetDescription(PCWSTR(desc_w.as_ptr()))
+            .map_err(|e| ViceFixError::Other(format!("IShellLinkW::SetDescription failed: {e}")))?;
+        link.SetIconLocation(PCWSTR(target_w.as_ptr()), 0)
+            .map_err(|e| {
+                ViceFixError::Other(format!("IShellLinkW::SetIconLocation failed: {e}"))
+            })?;
+        let persist: IPersistFile = link
+            .cast()
+            .map_err(|e| ViceFixError::Other(format!("QueryInterface(IPersistFile) failed: {e}")))?;
+        persist
+            .Save(PCWSTR(lnk_w.as_ptr()), true)
+            .map_err(|e| ViceFixError::Other(format!("IPersistFile::Save failed: {e}")))?;
+    }
+    Ok(())
+}
+
+/// Creates `VicePlus.lnk` inside the supplied Desktop / Start Menu directories and cleans up any legacy `ViceFix.lnk`.
+pub fn create_viceplus_shortcuts_in_dirs(
+    hub_exe_path: &Path,
+    dirs: &[PathBuf],
+) -> Result<Vec<PathBuf>> {
+    let work_dir = hub_exe_path
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let mut created = Vec::new();
+    for dir in dirs {
+        let lnk = dir.join(SHORTCUT_FILENAME);
+        create_windows_shortcut(&lnk, hub_exe_path, &work_dir, SHORTCUT_DESCRIPTION)?;
+        let legacy = dir.join(LEGACY_SHORTCUT_FILENAME);
+        if legacy.exists() {
+            let _ = fs::remove_file(&legacy);
+        }
+        created.push(lnk);
+    }
+    Ok(created)
+}
+
+/// Removes `VicePlus.lnk` (and legacy `ViceFix.lnk`) from the supplied directories.
+pub fn remove_viceplus_shortcuts_in_dirs(dirs: &[PathBuf]) {
+    for dir in dirs {
+        for name in [SHORTCUT_FILENAME, LEGACY_SHORTCUT_FILENAME] {
+            let p = dir.join(name);
+            if p.exists() {
+                let _ = fs::remove_file(&p);
+            }
+        }
+    }
+}
+
+fn user_shortcut_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(desktop) = known_folder_path(&FOLDERID_Desktop) {
+        dirs.push(desktop);
+    }
+    if let Some(programs) = known_folder_path(&FOLDERID_Programs) {
+        dirs.push(programs);
+    }
+    dirs
+}
+
+/// Creates Desktop & Start Menu `VicePlus.lnk` shortcuts pointing to the installed `VicePlusHub.exe`.
+pub fn create_viceplus_shortcuts(hub_exe_path: &Path) -> Result<Vec<PathBuf>> {
+    let dirs = user_shortcut_dirs();
+    create_viceplus_shortcuts_in_dirs(hub_exe_path, &dirs)
+}
+
+/// Removes Desktop & Start Menu `VicePlus.lnk` (and legacy `ViceFix.lnk`) shortcuts cleanly on uninstall.
+pub fn remove_viceplus_shortcuts() -> Result<()> {
+    let dirs = user_shortcut_dirs();
+    remove_viceplus_shortcuts_in_dirs(&dirs);
     Ok(())
 }
 
